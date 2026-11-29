@@ -40,6 +40,15 @@ object SharedPictures {
 expect fun uprightPicture(picture: ByteArray, orientation: Int): ByteArray?
 
 /**
+ * A small JPEG of [picture] for the list of recent uploads (at most
+ * [THUMB_SIZE] px a side), or null where it can't be made.
+ */
+expect fun thumbnail(picture: ByteArray): ByteArray?
+
+/** The longest side of a recent upload's thumbnail, in px. */
+const val THUMB_SIZE = 96
+
+/**
  * Decodes a picture of another kind (HEIC, AVIF …) and encodes it as JPEG,
  * or PNG when it has transparency; the result carries no metadata. Null
  * where it can't.
@@ -189,6 +198,9 @@ class PictureUploader(
     /** The ControlC account, for uploads there; null where it isn't offered. */
     val controlc: ControlC? = null,
     private val check: () -> NudityCheck = ::nudityCheck,
+    /** Where each upload is listed afterwards; null keeps no list. */
+    val recent: RecentUploads? = null,
+    private val shrink: (ByteArray) -> ByteArray? = ::thumbnail,
 ) {
     var step by mutableStateOf<UploadStep?>(null)
         private set
@@ -243,18 +255,30 @@ class PictureUploader(
         job?.cancel()
         job = scope.launch {
             try {
-                val link = if (host == PictureHost.ControlC) {
+                val uploaded = if (host == PictureHost.ControlC) {
                     val account = controlc ?: throw UploadFailed("ControlC isn't available here")
-                    account.upload(prepared.picture, controlcTime, check()) { what, p ->
-                        if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p, what)
-                    }
+                    Uploaded(
+                        account.upload(prepared.picture, controlcTime, check()) { what, p ->
+                            if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p, what)
+                        },
+                    )
                 } else {
                     uploadPicture(http, host, time, prepared.picture) { p ->
                         if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p)
                     }
                 }
                 step = null
-                onLink(link)
+                onLink(uploaded.link)
+                recent?.let { list ->
+                    val kept = when (host) {
+                        PictureHost.Litterbox -> time.hours * 3_600_000L
+                        PictureHost.ControlC -> controlcTime.seconds * 1000L
+                        else -> null
+                    }
+                    // A thumbnail from the bytes that went up; nothing is fetched back.
+                    val thumb = withContext(Dispatchers.Default) { runCatching { shrink(prepared.picture.bytes) }.getOrNull() }
+                    list.add(host, uploaded, kept, thumb)
+                }
             } catch (e: UploadFailed) {
                 step = UploadStep.Failed(prepared.takeUnless { e.final }, e.message ?: "The upload failed")
             }

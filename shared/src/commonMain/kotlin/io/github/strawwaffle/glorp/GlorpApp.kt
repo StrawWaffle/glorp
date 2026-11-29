@@ -115,6 +115,8 @@ fun GlorpApp(
     pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
     /** Where the ControlC account's token is kept (encrypted on Android). */
     controlcTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
+    /** Where femboy.beauty's delete links for the recent uploads are kept (encrypted on Android). */
+    uploadDeleteLinks: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
     /** This build's version, for the User-Agent ControlC sees. */
     appVersion: String = "?",
 ) {
@@ -271,8 +273,14 @@ fun GlorpApp(
                 controlcTokens, prefs, appVersion,
             )
         }
+        // The last uploads on this phone, for deleting one later; not synced.
+        val recentUploads = remember(prefs) {
+            io.github.strawwaffle.glorp.upload.RecentUploads(prefs, uploadDeleteLinks, io.github.strawwaffle.glorp.net.uploadHttpClient())
+        }
         val uploader = remember(chat) {
-            io.github.strawwaffle.glorp.upload.PictureUploader(io.github.strawwaffle.glorp.net.uploadHttpClient(), uploadSettings, uploadScope, controlc)
+            io.github.strawwaffle.glorp.upload.PictureUploader(
+                io.github.strawwaffle.glorp.net.uploadHttpClient(), uploadSettings, uploadScope, controlc, recent = recentUploads,
+            )
         }
         val uploading = pictures != null && uploadSettings.enabled
         // In the share sheet only while uploads and sharing are both on (also put right on each start).
@@ -562,6 +570,7 @@ fun GlorpApp(
                             sync = sync.takeIf { it.available },
                             uploads = uploadSettings.takeIf { pictures != null },
                             controlc = controlc,
+                            recentUploads = recentUploads,
                             openAt = settingsAt,
                         )
                     }

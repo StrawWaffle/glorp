@@ -121,6 +121,8 @@ class MainActivity : ComponentActivity() {
         val syncTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "sync-token")
         // The ControlC account's token, the same way; and the context its nudity check's web view needs.
         val controlcTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "controlc-token")
+        // femboy.beauty's delete links for the recent uploads: each deletes a picture, so sealed the same way.
+        val uploadDeleteLinks = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "upload-delete-links")
         io.github.strawwaffle.glorp.upload.WebViewNudityCheck.context = applicationContext
         if (BuildConfig.DEV_IMPORT) {
             importDevSession(sessions)
@@ -144,6 +146,8 @@ class MainActivity : ComponentActivity() {
         }
         if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("emote-cdn")?.let { io.github.strawwaffle.glorp.ui.ChatRendering.emoteCdn = it }
         if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("emote-clock")?.toLongOrNull()?.let { io.github.strawwaffle.glorp.ui.ChatRendering.clockAt = it }
+        // Dev builds: `--es upload-list-demo 1` fills the recent uploads with made-up rows, for screenshots (nothing is uploaded).
+        if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("upload-list-demo") != null) io.github.strawwaffle.glorp.upload.fillUploadListDemo(applicationContext, uploadDeleteLinks)
         // Dev builds: `--es crash-test 1` crashes a few seconds in, to try the crash report.
         if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("crash-test") != null) {
             android.os.Handler(mainLooper).postDelayed({ error("Crash test from a dev build") }, 4_000)
@@ -176,6 +180,7 @@ class MainActivity : ComponentActivity() {
                 syncTokens = syncTokens,
                 pictures = pictures,
                 controlcTokens = controlcTokens,
+                uploadDeleteLinks = uploadDeleteLinks,
                 appVersion = BuildConfig.VERSION_NAME,
             )
         }

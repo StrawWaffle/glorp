@@ -67,3 +67,27 @@ private fun encode(bitmap: Bitmap, format: Bitmap.CompressFormat): ByteArray? {
     val out = ByteArrayOutputStream()
     return if (bitmap.compress(format, 92, out)) out.toByteArray() else null
 }
+
+actual fun thumbnail(picture: ByteArray): ByteArray? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(picture, 0, picture.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    // Decoded at no more than twice the size wanted, then scaled down.
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= THUMB_SIZE * 2 && bounds.outHeight / (sample * 2) >= THUMB_SIZE * 2) sample *= 2
+    val decoded = BitmapFactory.decodeByteArray(picture, 0, picture.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+    val scale = THUMB_SIZE.toFloat() / maxOf(decoded.width, decoded.height)
+    val w = (decoded.width * minOf(1f, scale)).toInt().coerceAtLeast(1)
+    val h = (decoded.height * minOf(1f, scale)).toInt().coerceAtLeast(1)
+    // Drawn on grey, so a transparent picture doesn't turn black as a JPEG.
+    val small = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    android.graphics.Canvas(small).apply {
+        drawColor(0xFF3A3A44.toInt())
+        drawBitmap(decoded, null, android.graphics.Rect(0, 0, w, h), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+    }
+    decoded.recycle()
+    val out = ByteArrayOutputStream()
+    val ok = small.compress(Bitmap.CompressFormat.JPEG, 70, out)
+    small.recycle()
+    if (ok) out.toByteArray() else null
+}.getOrNull()

@@ -35,11 +35,11 @@ enum class PictureHost(val label: String, val endpoint: String, val previewed: B
 }
 
 /** How long Litterbox keeps a picture. */
-enum class LitterboxTime(val code: String, val label: String) {
-    Hour("1h", "1 hour"),
-    HalfDay("12h", "12 hours"),
-    Day("24h", "1 day"),
-    ThreeDays("72h", "3 days"),
+enum class LitterboxTime(val code: String, val label: String, val hours: Int) {
+    Hour("1h", "1 hour", 1),
+    HalfDay("12h", "12 hours", 12),
+    Day("24h", "1 day", 24),
+    ThreeDays("72h", "3 days", 72),
 }
 
 /** "kept on femboy.beauty", as the prompt says it. */
@@ -81,14 +81,14 @@ fun readAnswer(host: PictureHost, status: Int, body: String): String {
     return link
 }
 
-/** Uploads [picture] to [host]; the link to it. [progress] goes from 0 to 1. */
+/** Uploads [picture] to [host]; the link to it, and femboy.beauty's delete link. [progress] goes from 0 to 1. */
 suspend fun uploadPicture(
     http: HttpClient,
     host: PictureHost,
     time: LitterboxTime,
     picture: Stripped,
     progress: (Float) -> Unit,
-): String {
+): Uploaded {
     if (picture.bytes.size > MAX_UPLOAD) throw UploadFailed(tooBig(picture.bytes.size.toLong()))
     // A name of Glorp's own: the original file name stays on the phone.
     val file = Headers.build {
@@ -121,7 +121,9 @@ suspend fun uploadPicture(
     } catch (e: Exception) {
         throw UploadFailed("Couldn't reach ${host.label}. Check your connection and try again")
     }
-    return readAnswer(host, response.status.value, response.bodyAsText())
+    val body = response.bodyAsText()
+    val link = readAnswer(host, response.status.value, body)
+    return Uploaded(link, if (host == PictureHost.FemboyBeauty) readDeleteLink(body) else null)
 }
 
 internal fun tooBig(bytes: Long) = "The picture is ${sizeLabel(bytes)}; Glorp uploads pictures up to 50 MB"

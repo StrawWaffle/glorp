@@ -109,6 +109,8 @@ fun SettingsScreen(
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
     /** The ControlC account, one of the upload hosts. */
     controlc: io.github.strawwaffle.glorp.upload.ControlC? = null,
+    /** The last uploads on this phone. */
+    recentUploads: io.github.strawwaffle.glorp.upload.RecentUploads? = null,
     /** A page to open on: "uploads", from the picture button. */
     openAt: String? = null,
 ) {
@@ -377,7 +379,7 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Uploads && uploads != null) {
-            item { UploadSettingsPage(uploads, controlc) }
+            item { UploadSettingsPage(uploads, controlc, recentUploads) }
         }
 
         if (section == SettingsSection.Player) {
@@ -927,7 +929,11 @@ private fun ControlCAccount(controlc: io.github.strawwaffle.glorp.upload.Control
 
 /** Uploading pictures: off until turned on, explained the first time. */
 @Composable
-private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.UploadSettings, controlc: io.github.strawwaffle.glorp.upload.ControlC?) {
+private fun UploadSettingsPage(
+    uploads: io.github.strawwaffle.glorp.upload.UploadSettings,
+    controlc: io.github.strawwaffle.glorp.upload.ControlC?,
+    recent: io.github.strawwaffle.glorp.upload.RecentUploads?,
+) {
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
         UploadExplanation(
@@ -1007,5 +1013,6 @@ private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.Uploa
             else "Beside the message box; while uploading is off, it brings you here",
             !uploads.buttonHidden,
         ) { on -> uploads.hideButton(!on) }
+        if (recent != null) RecentUploadsList(recent)
     }
 }
