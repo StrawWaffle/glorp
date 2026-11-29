@@ -135,7 +135,7 @@ class LocalOptions(private val prefs: ChatPrefs) {
     }
 
     companion object {
-        const val DEFAULT_OVERLAY_SHADE = 0.35f
+        const val DEFAULT_OVERLAY_SHADE = 0f
         const val MAX_OVERLAY_SHADE = 0.85f
         private const val SIDEWAYS_CHAT_WIDTH = "sideways.chat.width"
         private const val CHAT_OVER_VIDEO = "chat.over.video"

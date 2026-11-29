@@ -463,7 +463,7 @@ internal fun SwitchRow(title: String, detail: String?, on: Boolean, onChange: (B
     }
 }
 
-private val overlayShades = listOf("Clear" to 0f, "Light" to 0.2f, "Medium" to LocalOptions.DEFAULT_OVERLAY_SHADE, "Dark" to 0.55f, "Darker" to 0.75f)
+private val overlayShades = listOf("Clear" to 0f, "Light" to 0.2f, "Medium" to 0.35f, "Dark" to 0.55f, "Darker" to 0.75f)
 
 /** One of a few values, all in view. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

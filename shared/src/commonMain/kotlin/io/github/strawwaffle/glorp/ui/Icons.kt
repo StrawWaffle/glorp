@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.unit.dp
 
 /**
@@ -47,24 +48,33 @@ internal object GlorpIcons {
     )
 
     // Lucide's "tv", which destiny.gg's bigscreen uses for its cinema mode: drawn as outlines, as Lucide's are.
-    val Cinema = outline("Cinema mode", "M17,2l-5,5l-5,-5", "M4,7h16a2,2 0 0 1 2,2v11a2,2 0 0 1 -2,2H4a2,2 0 0 1 -2,-2V9a2,2 0 0 1 2,-2z")
+    // Its screen sits low under the aerial, so it's moved up and made a little smaller to sit level with the
+    // icons beside it on the bar.
+    val Cinema = outline(
+        "Cinema mode",
+        "M17,2l-5,5l-5,-5", "M4,7h16a2,2 0 0 1 2,2v11a2,2 0 0 1 -2,2H4a2,2 0 0 1 -2,-2V9a2,2 0 0 1 2,-2z",
+        shiftUp = 2f,
+        scale = 0.92f,
+    )
 
-    private fun outline(name: String, vararg paths: String) = ImageVector.Builder(
+    private fun outline(name: String, vararg paths: String, shiftUp: Float = 0f, scale: Float = 1f) = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f,
     ).apply {
-        for (path in paths) {
-            addPath(
-                addPathNodes(path),
-                fill = null,
-                stroke = SolidColor(Color.White),
-                strokeLineWidth = 2f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round,
-            )
+        group(scaleX = scale, scaleY = scale, pivotX = 12f, pivotY = 12f, translationY = -shiftUp) {
+            for (path in paths) {
+                addPath(
+                    addPathNodes(path),
+                    fill = null,
+                    stroke = SolidColor(Color.White),
+                    strokeLineWidth = 2f,
+                    strokeLineCap = StrokeCap.Round,
+                    strokeLineJoin = StrokeJoin.Round,
+                )
+            }
         }
     }.build()
 
