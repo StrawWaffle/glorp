@@ -11,6 +11,7 @@
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
 // @connect      glorp-api.strawwaffle.dev
+// @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev
 // @connect      polecat.me
 // @connect      rustlesearch.dev
@@ -332,8 +333,9 @@
       return sideBySide.matches;
     } catch (e) { return false; }
   }
-  // When chat's message area fades: the mouse is elsewhere, nothing is typed, no menu is open.
-  var FADED = "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active))";
+  // When chat's message area fades: the mouse is elsewhere, nothing is typed, no menu
+  // (nor the radio bar's playlist picker) is open.
+  var FADED = "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active)):not(:has(.glorp-radio-pick))";
   // The OBS chat overlay's "strong outline": four 1px shadows and a soft glow.
   var OUTLINE = "-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 0 4px #000";
   // How far down the stream's side the site's header reaches, followed as it changes
@@ -673,7 +675,9 @@
         // Its parts fade, not the box around them, so the whispers button can stay
         // while it has an unread count (chat-gui writes the count and shows it only
         // then; it's empty before the count is known).
-        "#chat-input-wrap,#chat-tools-wrap .chat-tool-btn{transition:opacity .25s}" +
+        "#chat-input-wrap,#chat-tools-wrap .chat-tool-btn,#glorp-radio-bar{transition:opacity .25s}" +
+        // The radio bar sits in the message box's frame, above the box, and fades with it.
+        "#glorp-radio-bar{background:rgba(24,25,27,.85)}" +
         // Chat's lines run down behind the message box, as they run up behind the bars, to
         // just above the tools row, which stays theirs alone (the whispers count shows there
         // when the rest fades). The box lies over the lines' bottom; while it shows, the lines
@@ -682,7 +686,7 @@
         "#chat-input-frame{position:relative;z-index:2;margin-top:calc(-1 * var(--glorp-box, 0px))}" +
         "#chat-output-frame>.chat-output{transition:transform .25s;transform:translateY(calc(-1 * var(--glorp-box, 0px)))}" +
         FADED + " #chat-output-frame>.chat-output{transform:none}" +
-        FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn){opacity:0;pointer-events:none}" +
+        FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn,#glorp-radio-bar){opacity:0;pointer-events:none}" +
         FADED + " #chat-whisper-btn:has(#chat-whisper-unread-indicator:not(:empty):not([style*=none])){opacity:1;pointer-events:auto}";
     } else {
       overlayStyle.textContent = button;
@@ -1213,6 +1217,7 @@
     checkSticky();
     renderSettings();
     renderNames();
+    applyRadio();
   }
 
   // ---- Updates ----------------------------------------------------------------------
@@ -3840,7 +3845,8 @@
   var mentionsButton = null;
   /** The menus off chat's bar (Mentions, Log search, Links, Name icons), closed. */
   function closeMentions() {
-    [mentionsPanel, mentionsButton, searchPanel, searchButton, linksPanel, linksButton, namesPanel, namesButton].forEach(function (x) { if (x) x.classList.remove("active"); });
+    [mentionsPanel, mentionsButton, searchPanel, searchButton, linksPanel, linksButton, namesPanel, namesButton, radio && radio.panel].forEach(function (x) { if (x) x.classList.remove("active"); });
+    if (radio && radio.button) radio.button.classList.remove("is-active");
   }
   /** As the site's own menus: one open at a time. Every other menu closes and no other button stays marked. */
   function closeOtherMenus(keep) {
@@ -3851,7 +3857,8 @@
   function watchEscape() {
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      var open = [panel, mentionsPanel, searchPanel, linksPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
+      if (radio && radio.pick) { radio.pick = false; renderRadio(); return; }
+      var open = [panel, mentionsPanel, searchPanel, linksPanel, namesPanel, radio && radio.panel].some(function (m) { return m && m.classList.contains("active"); });
       if (!open) return;
       if (panel) panel.classList.remove("active");
       closeOtherMenus(null);
@@ -4258,6 +4265,809 @@
   }
   function openNames() { if (!namesPanel.classList.contains("active")) toggleNames(); }
 
+  // ---- DGG Radio -------------------------------------------------------------------
+  // A bar in chat, just above the message box, showing what DGG Radio's station
+  // plays, with its votes, saving to playlists and a Queue panel. Off by default,
+  // and this browser only (state.local.radio, state.local.radioStation): while it's
+  // off, nothing is asked of DGG Radio. destiny.gg's CSP allows neither a frame from
+  // the station's site nor its socket, so the bar asks the API through the script
+  // manager and polls: the station's revision (one indexed read) every 15 to 20 s
+  // while chat is on screen, and the whole station only when that number moves,
+  // after the bar's own writes and when the Queue panel opens.
+
+  // ---- DGG Radio: requests
+  var RADIO_API = "https://radio-api.strawwaffle.dev";
+  var RADIO_SITE = "https://strawwaffle.dev/dgg-radio/";
+  var RADIO_LOGIN = RADIO_API + "/api/auth/login";
+  var RADIO_EVERY = 15000, RADIO_JITTER = 5000; // 15 to 20 s between revision checks
+  var RADIO_MAX_WAIT = 5 * 60000; // the longest wait after errors
+  var RADIO_WAKE_GAP = 5000; // chat back on screen looks again, but not twice in this long
+  var RADIO_SEARCHES = 10; // the API's search allowance: 10 a minute per person
+
+  function radioStationUrl(slug) { return !slug || slug === "main" ? RADIO_SITE : RADIO_SITE + "s/" + encodeURIComponent(slug); }
+  /** Retry-After in ms (seconds only, as the API sends it), 0 when absent. */
+  function radioRetryAfter(headers) {
+    var m = /(?:^|[\r\n])\s*retry-after:\s*(\d+)/i.exec(headers || "");
+    return m ? Math.min(3600, +m[1]) * 1000 : 0;
+  }
+  function radioShort(s) {
+    s = typeof s === "string" ? s.replace(/\s+/g, " ").trim() : "";
+    return s ? (s.length > 140 ? s.slice(0, 139) + "…" : s) : null;
+  }
+  /**
+   * An answer, read: { status, body (its JSON, or null), error (null, or { code, message }),
+   * wait (ms to wait after a 429) }. Refusals are { error: { code, message } }; a body
+   * the route couldn't validate (Zod's, which has no code) only comes from a request
+   * the bar got wrong, so it gets no message of its own.
+   */
+  function radioAnswer(status, text, headers) {
+    var body = null;
+    try { body = text ? JSON.parse(text) : null; } catch (e) { body = null; }
+    var out = { status: status, body: body, error: null, wait: status === 429 ? (radioRetryAfter(headers) || 60000) : 0 };
+    if (status >= 200 && status < 300) return out;
+    var e = body && typeof body === "object" ? body.error : null;
+    if (e && typeof e === "object" && typeof e.code === "string") out.error = { code: e.code, message: radioShort(e.message) };
+    else out.error = { code: status === 401 ? "AUTH_REQUIRED" : status === 429 ? "RATE_LIMITED" : "HTTP_" + status, message: null };
+    return out;
+  }
+  function radioOk(a) { return !!a && a.status >= 200 && a.status < 300; }
+  /** A short line for the listener about a refusal (null: it didn't get through). */
+  function radioErrorText(a) {
+    if (!a) return "Couldn't reach DGG Radio.";
+    if (a.status === 429) return "Too fast for DGG Radio. Try again in " + Math.ceil(a.wait / 1000) + " s.";
+    if (a.status === 401) return "Signed out of DGG Radio.";
+    if (a.error && a.error.message) return a.error.message;
+    if (a.status >= 500) return "DGG Radio couldn't do that just now.";
+    return "That didn't work.";
+  }
+  /**
+   * One request to DGG Radio's API, with [xhr] the manager's GM.xmlHttpRequest.
+   * Cookies: these are the only requests in Glorp that send any. anonymous is false,
+   * so the listener's own DGG Radio session cookie (dgg_radio_session, SameSite=None)
+   * goes along; that is how the API knows who votes. Every other request Glorp makes
+   * is anonymous. Writes say their body is JSON, or the API doesn't read it.
+   * Resolves with radioAnswer's reading, or null when the request didn't get through.
+   */
+  function radioSend(xhr, method, path, body) {
+    var headers = { accept: "application/json" };
+    if (method !== "GET") headers["content-type"] = "application/json";
+    return new Promise(function (resolve) {
+      var o = {
+        method: method, url: RADIO_API + path, headers: headers, anonymous: false, timeout: 15000,
+        onload: function (r) { resolve(radioAnswer(r.status, r.responseText, r.responseHeaders)); },
+        onerror: function () { resolve(null); },
+        ontimeout: function () { resolve(null); },
+      };
+      if (body !== undefined) o.data = JSON.stringify(body);
+      xhr(o);
+    });
+  }
+  /** How long until another search fits the allowance; [times] the searches made, oldest first. */
+  function radioSearchWait(times, now) {
+    var recent = times.filter(function (t) { return now - t < 60000; });
+    return recent.length < RADIO_SEARCHES ? 0 : 60000 - (now - recent[recent.length - RADIO_SEARCHES]);
+  }
+  /** A link to add, or null for words to search. Bare youtube.com/… and soundcloud.com/… count too. */
+  function radioLink(s) {
+    s = String(s || "").trim();
+    if (/^https?:\/\/\S+$/i.test(s)) return s;
+    if (/^(?:www\.|m\.|music\.)?(?:youtube\.com|youtu\.be|soundcloud\.com|on\.soundcloud\.com)\/\S*$/i.test(s)) return "https://" + s;
+    return null;
+  }
+  /**
+   * Keeps the bar up to date. o: revision() and snapshot() (promises of radioAnswer
+   * readings), visible(), eager() (load the whole station at every step, for a while
+   * after a sign-in link was followed), onSnapshot(answer), onTrouble(answer or null),
+   * now(), later(fn, ms), cancel(timer), every() (ms to the next step).
+   * While visible() it asks the revision every every() ms, and the station only when
+   * that moves or refresh() asks. Hidden, it stops until wake(). Errors wait twice as
+   * long each time (at most RADIO_MAX_WAIT), and a 429 as long as its Retry-After.
+   */
+  function radioPoller(o) {
+    var p = { revision: null, timer: null, running: false, busy: false, failures: 0, restUntil: 0, lastAsk: -Infinity, want: false };
+    function schedule(ms) {
+      if (p.timer !== null) o.cancel(p.timer);
+      p.timer = o.later(function () { p.timer = null; step(); }, Math.max(0, ms));
+    }
+    function failed(a) {
+      p.failures++;
+      var wait = a && a.status === 429 ? Math.max(a.wait, o.every()) : Math.min(RADIO_MAX_WAIT, o.every() * Math.pow(2, p.failures));
+      p.restUntil = o.now() + wait;
+      o.onTrouble(a);
+    }
+    function load() {
+      return o.snapshot().then(function (a) {
+        if (!p.running) return;
+        if (!radioOk(a) || !a.body || typeof a.body !== "object") return failed(a);
+        p.failures = 0;
+        if (typeof a.body.revision === "number") p.revision = a.body.revision;
+        o.onSnapshot(a);
+      });
+    }
+    function step() {
+      if (!p.running || p.busy || !o.visible()) return; // hidden: wake() goes on
+      var now = o.now();
+      if (now < p.restUntil) return schedule(p.restUntil - now);
+      p.busy = true;
+      p.lastAsk = now;
+      var whole = p.want || p.revision === null || o.eager();
+      p.want = false;
+      var run = whole ? load() : o.revision().then(function (a) {
+        if (!p.running) return;
+        if (!radioOk(a) || !a.body || typeof a.body.revision !== "number") return failed(a);
+        p.failures = 0;
+        if (a.body.revision !== p.revision) return load();
+      });
+      run.then(null, function () {}).then(function () {
+        p.busy = false;
+        if (!p.running) return;
+        var rest = p.restUntil - o.now();
+        schedule(rest > 0 ? rest : p.want ? 0 : o.every());
+      });
+    }
+    return {
+      start: function () { if (p.running) return; p.running = true; p.failures = 0; p.restUntil = 0; step(); },
+      stop: function () { p.running = false; if (p.timer !== null) o.cancel(p.timer); p.timer = null; p.revision = null; },
+      /** Chat is on screen again: look now, unless it looked a moment ago or was asked to wait. */
+      wake: function () {
+        if (!p.running || p.busy || !o.visible()) return;
+        schedule(Math.max(p.lastAsk + RADIO_WAKE_GAP, p.restUntil) - o.now());
+      },
+      /** The whole station at once (after a write, the panel opening), or straight after the step under way. */
+      refresh: function () {
+        if (!p.running) return;
+        p.want = true;
+        if (!p.busy) schedule(p.restUntil - o.now());
+      },
+      state: p,
+    };
+  }
+  // ---- end of DGG Radio: requests
+
+  // Lucide's icons (ISC), as DGG Radio draws them: thumbs-up, thumbs-down, heart,
+  // chevron-down, plus, x, list-music and radio-tower.
+  var RADIO_ICONS = {
+    up: '<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"></path><path d="M7 10v12"></path>',
+    down: '<path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"></path><path d="M17 14V2"></path>',
+    heart: '<path d="M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5"></path>',
+    chevron: '<path d="m6 9 6 6 6-6"></path>',
+    plus: '<path d="M5 12h14"></path><path d="M12 5v14"></path>',
+    x: '<path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>',
+    queue: '<path d="M16 5H3"></path><path d="M11 12H3"></path><path d="M11 19H3"></path><path d="M21 16V5"></path><circle cx="18" cy="16" r="3"></circle>',
+    tower: '<path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"></path><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"></path><circle cx="12" cy="9" r="2"></circle><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"></path><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"></path><path d="M9.5 18h5"></path><path d="m8 22 4-11 4 11"></path>',
+  };
+  function radioIcon(name, filled) {
+    var s = document.createElement("span");
+    s.className = "glorp-radio-svg";
+    s.setAttribute("aria-hidden", "true");
+    s.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="' + (filled ? "currentColor" : "none") + '" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + RADIO_ICONS[name] + "</svg>";
+    return s;
+  }
+
+  // The station's look (DGG Radio's global.css and its listen embed), kept to the
+  // bar, its picker and its panel. Its fonts are Google Fonts, which destiny.gg's CSP
+  // allows (style-src fonts.googleapis.com, font-src fonts.gstatic.com); they're
+  // asked for only once the bar is on, and the system's monospace stands in until then.
+  var RADIO_FONTS = "https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap";
+  var RADIO_CSS =
+    ".glorp-radio{--r-surface:#18191b;--r-raised:#1f2023;--r-line:#26282c;--r-line-strong:#43484e;--r-hover-line:#5c626a;--r-input:#0d0e10;" +
+    "--r-text:#edeef0;--r-muted:#777b84;--r-faint:#5b5f67;--r-accent:#0090ff;--r-accent-hover:#33a6ff;--r-accent-soft:#70b8ff;--r-accent-bg:#0d2847;" +
+    "--r-success:#1fd8a4;--r-success-bg:#0f2e22;--r-success-line:#1b5745;--r-danger:#ff9592;--r-danger-bg:#3b1219;--r-danger-line:#72232d;" +
+    "--r-youtube:#ff4057;--r-soundcloud:#ff6a21;" +
+    "--r-display:'VT323','Share Tech Mono',ui-monospace,monospace;--r-mono:'Share Tech Mono',ui-monospace,'Cascadia Mono',monospace;" +
+    "color:var(--r-text);font-family:var(--r-mono);font-size:14px;line-height:1.25}" +
+    "#glorp-radio-bar{position:relative;container-type:inline-size;border-top:1px solid var(--r-line);background:var(--r-surface)}" +
+    // A narrow chat gives the track's title the room: Queue becomes its icon alone.
+    "@container (max-width:420px){.glorp-radio .glorp-radio-queue{width:30px;padding:0}.glorp-radio-queue .glorp-radio-word{display:none}}" +
+    ".glorp-radio-row{display:flex;align-items:center;gap:6px;min-width:0;padding:6px 8px}" +
+    ".glorp-radio-now{flex:1;min-width:0;display:flex;flex-direction:column;color:var(--r-text) !important;text-decoration:none !important}" +
+    ".glorp-radio-now strong,.glorp-radio-now span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+    ".glorp-radio-now strong{font-weight:400;font-size:14px}.glorp-radio-now span{color:var(--r-muted);font-size:13px}" +
+    "a.glorp-radio-now:hover strong{text-decoration:underline;text-underline-offset:2px}" +
+    ".glorp-radio button,.glorp-radio .glorp-radio-btn{box-sizing:border-box;display:inline-flex;flex:none;align-items:center;justify-content:center;gap:5px;height:30px;margin:0;padding:0 9px;" +
+    "border:1px solid var(--r-line-strong);border-radius:6px;background:var(--r-surface);color:var(--r-text);font:inherit;font-size:13px;line-height:1;cursor:pointer;text-decoration:none !important;" +
+    "transition:background-color 140ms ease,border-color 140ms ease,color 140ms ease}" +
+    ".glorp-radio button:hover:not(:disabled),.glorp-radio a.glorp-radio-btn:hover{border-color:var(--r-hover-line);background:var(--r-raised)}" +
+    ".glorp-radio button:focus-visible,.glorp-radio a:focus-visible,.glorp-radio input:focus-visible{outline:2px solid var(--r-accent);outline-offset:2px}" +
+    ".glorp-radio button:disabled{cursor:not-allowed;opacity:.5}" +
+    ".glorp-radio .glorp-radio-svg{display:inline-flex;flex:none}.glorp-radio svg{display:block;width:15px;height:15px}" +
+    ".glorp-radio .glorp-radio-word{font-family:var(--r-display);font-size:18px;letter-spacing:.01em}" +
+    ".glorp-radio .glorp-radio-icon{width:30px;padding:0}" +
+    ".glorp-radio .glorp-radio-up.is-active{border-color:var(--r-success-line);background:var(--r-success-bg);color:var(--r-success)}" +
+    ".glorp-radio .glorp-radio-down.is-active{border-color:var(--r-danger-line);background:var(--r-danger-bg);color:var(--r-danger)}" +
+    ".glorp-radio .glorp-radio-vote:disabled{cursor:default}" +
+    ".glorp-radio-save{display:inline-flex;flex:none;align-items:stretch}" +
+    ".glorp-radio .glorp-radio-heart{padding:0 .3rem;border-top-right-radius:0;border-bottom-right-radius:0}" +
+    ".glorp-radio .glorp-radio-heart.is-saved{border-color:var(--r-danger-line);color:var(--r-danger)}" +
+    ".glorp-radio .glorp-radio-more{margin-left:-1px;padding:0 .2rem;border-top-left-radius:0;border-bottom-left-radius:0}" +
+    ".glorp-radio .glorp-radio-more svg{width:13px;height:13px}.glorp-radio .glorp-radio-more.is-saved{color:var(--r-danger)}" +
+    ".glorp-radio .glorp-radio-queue.is-active{border-color:var(--r-accent);color:var(--r-accent-soft)}" +
+    ".glorp-radio a{color:var(--r-accent-soft)}" +
+    ".glorp-radio-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 8px 6px;color:var(--r-muted);font-size:13px}" +
+    ".glorp-radio-sub button{height:24px;padding:0 8px}" +
+    ".glorp-radio-notice{display:flex;align-items:flex-start;gap:6px;padding:0 8px 6px;font-size:13px;color:var(--r-danger)}" +
+    ".glorp-radio-notice[hidden],.glorp-radio-sub[hidden],.glorp-radio-pick[hidden]{display:none}" +
+    ".glorp-radio-notice>span{flex:1;min-width:0}.glorp-radio-notice.is-info{color:var(--r-text)}" +
+    ".glorp-radio .glorp-radio-dismiss{width:22px;height:22px;padding:0;border-color:transparent;background:transparent;color:var(--r-muted)}" +
+    ".glorp-radio .glorp-radio-dismiss svg{width:13px;height:13px}" +
+    // The playlist picker: DGG Radio's dialog, opened over chat from the bar.
+    ".glorp-radio-pick{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:40;max-height:min(24rem,70vh);overflow:auto;box-sizing:border-box;" +
+    "padding:12px;border:1px solid var(--r-line-strong);border-radius:8px;background:var(--r-surface)}" +
+    ".glorp-radio-pick header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid var(--r-line)}" +
+    ".glorp-radio-pick header>div{min-width:0}" +
+    ".glorp-radio-pick h2{margin:0;font-family:var(--r-display);font-size:20px;font-weight:400;letter-spacing:.01em;color:var(--r-text)}" +
+    ".glorp-radio-pick header p{margin:0;overflow:hidden;color:var(--r-muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}" +
+    ".glorp-radio-pick header button{width:28px;height:28px;padding:0}" +
+    ".glorp-radio-list{display:flex;flex-direction:column;padding:6px 0}.glorp-radio-list>p{margin:0;padding:9px 0;color:var(--r-muted);font-size:13px}" +
+    ".glorp-radio-list label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;min-height:36px;margin:0;border-bottom:1px solid var(--r-line);font-size:13px;font-weight:400;cursor:pointer}" +
+    ".glorp-radio-list label>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.glorp-radio-list small{color:var(--r-faint);font-size:12px}" +
+    ".glorp-radio-list em{color:var(--r-muted);font-style:normal}" +
+    ".glorp-radio input[type=checkbox]{margin:0;accent-color:var(--r-accent)}" +
+    ".glorp-radio-form{padding-top:10px}.glorp-radio-form>label{display:block;margin:0 0 5px;color:var(--r-muted);font-size:12px;font-weight:400}" +
+    ".glorp-radio-form>div{display:flex;gap:8px}" +
+    ".glorp-radio input[type=text]{flex:1;min-width:0;box-sizing:border-box;height:30px;margin:0;padding:0 8px;border:1px solid var(--r-line-strong);border-radius:6px;background:var(--r-input);color:var(--r-text);font:inherit;font-size:13px}" +
+    ".glorp-radio input[type=text]::placeholder{color:var(--r-faint)}" +
+    ".glorp-radio-error{margin:9px 0 0;color:var(--r-danger);font-size:13px}" +
+    // The Queue panel: one of chat's menus, as Mentions and Links are.
+    "#glorp-radio .chat-menu-inner{display:flex;flex-direction:column;background:var(--r-surface);border-color:var(--r-line)}" +
+    "#glorp-radio .toolbar h5{display:flex;align-items:center;gap:.5em}#glorp-radio .toolbar h5>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+    "#glorp-radio .toolbar .glorp-radio-word{font-size:20px;color:var(--r-text)}#glorp-radio .toolbar small{color:var(--r-muted);font-size:13px;margin-left:.4em}" +
+    "#glorp-radio .scrollable{flex:1;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--r-line-strong) transparent}" +
+    ".glorp-radio-part{padding:8px 10px;border-bottom:1px solid var(--r-line)}.glorp-radio-part:empty{display:none}" +
+    ".glorp-radio-part h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-family:var(--r-display);font-size:19px;font-weight:400;letter-spacing:.01em;color:var(--r-text)}" +
+    ".glorp-radio-part h3 small{font-family:var(--r-mono);font-size:12px;color:var(--r-muted)}" +
+    ".glorp-radio-part p{margin:4px 0;color:var(--r-muted);font-size:13px}" +
+    ".glorp-radio-part .glorp-radio-error{margin:6px 0}.glorp-radio-part .glorp-radio-ok{margin:6px 0;color:var(--r-text)}" +
+    ".glorp-radio-panel-notice{display:flex;gap:6px;align-items:flex-start;margin:0 0 6px;padding:6px 8px;border:1px solid var(--r-danger-line);border-radius:6px;background:var(--r-danger-bg);color:var(--r-danger);font-size:13px}" +
+    ".glorp-radio-panel-notice>span{flex:1;min-width:0}" +
+    ".glorp-radio-track{display:flex;align-items:center;gap:8px;min-height:36px;border-bottom:1px solid var(--r-line)}.glorp-radio-track:last-child{border-bottom:0}" +
+    ".glorp-radio-track>div{flex:1;min-width:0;display:flex;flex-direction:column}" +
+    ".glorp-radio-track strong,.glorp-radio-track span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
+    ".glorp-radio-track strong{font-weight:400;font-size:13px;color:var(--r-text)}.glorp-radio-track span{font-size:12px;color:var(--r-muted)}" +
+    ".glorp-radio-track .glorp-radio-mine{color:var(--r-accent-soft)}" +
+    ".glorp-radio-track time{flex:none;font-size:12px;color:var(--r-faint)}" +
+    ".glorp-radio-track button{height:26px}.glorp-radio-track .glorp-radio-icon{width:26px}" +
+    ".glorp-radio-yt{color:var(--r-youtube)}.glorp-radio-sc{color:var(--r-soundcloud)}" +
+    ".glorp-radio .glorp-radio-primary{border-color:var(--r-accent);background:var(--r-accent);color:#fff}" +
+    ".glorp-radio .glorp-radio-primary:hover:not(:disabled){border-color:var(--r-accent-hover);background:var(--r-accent-hover)}" +
+    ".glorp-radio-foot{padding:8px 10px;font-size:13px}";
+
+  var radio = null; // while the bar is on: what it knows (see radioStart)
+  var chatMounted = false;
+  function radioSlug() {
+    var s = state.local.radioStation;
+    return typeof s === "string" && /^[a-z0-9][a-z0-9-]{1,31}$/.test(s) ? s : "main";
+  }
+  // On screen: the tab is shown, and chat isn't folded away (bigscreen hides its frame).
+  function radioVisible() { return document.visibilityState === "visible" && window.innerWidth > 0; }
+  function radioCall(method, path, body) { return radioSend(GM.xmlHttpRequest, method, path, body); }
+  function radioPath(slug, rest) { return "/api/stations/" + encodeURIComponent(slug) + (rest || ""); }
+  function radioMe() { return radio && radio.snap ? radio.snap.me : null; }
+  function radioOpenText(name, slug) { return slug === "main" ? "Open DGG Radio" : "Open " + name + " on DGG Radio"; }
+  function radioTime(sec) {
+    sec = Math.max(0, Math.round(sec || 0));
+    var h = Math.floor(sec / 3600), m = Math.floor(sec / 60) % 60, s = sec % 60;
+    return (h ? h + ":" + ("0" + m).slice(-2) : m) + ":" + ("0" + s).slice(-2);
+  }
+
+  /** The bar on or off, and on the station picked, as the settings say. */
+  function applyRadio() {
+    var want = state.local.radio === true && chatMounted;
+    if (!want) { if (radio) radioStop(); return; }
+    if (radio && radio.slug === radioSlug()) return;
+    if (radio) radioStop();
+    radioStart(radioSlug());
+  }
+  var radioStyle = null;
+  function radioStart(slug) {
+    var frame = document.getElementById("chat-input-frame");
+    if (!frame) return;
+    if (!radioStyle) {
+      radioStyle = el("style", { text: RADIO_CSS });
+      document.head.appendChild(radioStyle);
+      if (!document.querySelector('link[href="' + RADIO_FONTS + '"]')) document.head.appendChild(el("link", { rel: "stylesheet", href: RADIO_FONTS }));
+    }
+    radio = { slug: slug, snap: null, trouble: null, busy: false, notice: null, noticeFor: null, queueNotice: null,
+      lib: null, libFor: null, libError: null, pick: false, pickError: null, signInAt: 0, lastFocus: 0,
+      results: null, searchTimes: [], searchRest: 0, panelMsg: null, panelOk: null, bar: null, panel: null, button: null };
+    radio.bar = el("div", { id: "glorp-radio-bar", "class": "glorp-radio" });
+    frame.insertBefore(radio.bar, frame.firstChild);
+    buildRadioPanel();
+    var r = radio;
+    radio.poller = radioPoller({
+      revision: function () { return radioCall("GET", radioPath(slug, "/revision")); },
+      snapshot: function () { return radioCall("GET", radioPath(slug)); },
+      visible: radioVisible,
+      // Signed out after following the sign-in link: the revision doesn't move when
+      // someone signs in, so the station is asked each time for ten minutes.
+      eager: function () { return r.signInAt > 0 && !(r.snap && r.snap.me) && Date.now() - r.signInAt < 10 * 60000; },
+      onSnapshot: function (a) { if (radio === r) radioTake(a.body); },
+      onTrouble: function (a) { if (radio === r) radioTrouble(a); },
+      now: function () { return Date.now(); },
+      later: function (fn, ms) { return setTimeout(fn, ms); },
+      cancel: function (t) { clearTimeout(t); },
+      every: function () { return RADIO_EVERY + Math.random() * RADIO_JITTER; },
+    });
+    renderRadio();
+    radio.poller.start();
+  }
+  function radioStop() {
+    if (!radio) return;
+    radio.poller.stop();
+    if (radio.bar) radio.bar.remove();
+    if (radio.panel) radio.panel.remove();
+    radio = null;
+  }
+  function radioTrouble(a) {
+    // The station was deleted: back to the main one.
+    if (a && a.status === 404 && a.error && a.error.code === "STATION_NOT_FOUND" && radio.slug !== "main") {
+      state.local.radioStation = "main"; state.local.radioStationName = "DGG Radio";
+      save(); apply();
+      return;
+    }
+    radio.trouble = a && a.status === 429 ? "DGG Radio asked to wait a moment." : "DGG Radio isn't answering.";
+    renderRadio();
+  }
+  /** A new snapshot of the station. */
+  function radioTake(snap) {
+    var before = radio.snap;
+    radio.snap = snap;
+    radio.trouble = null;
+    // Reading the snapshot cleared it on the server, so it's shown until dismissed.
+    if (snap.queueNotice) radio.queueNotice = snap.queueNotice;
+    var cur = snap.current;
+    if (!cur || !before || !before.current || before.current.id !== cur.id) { radio.notice = null; radio.pick = false; }
+    var media = cur && snap.me ? cur.media.id : null;
+    if (media !== radio.libFor) { radio.libFor = media; radio.lib = null; radio.libError = null; if (media) radioLoadLib(); }
+    if (!snap.me) radio.lib = null;
+    renderRadio();
+    renderRadioPanel();
+  }
+  function radioSignedOut() {
+    if (radio.snap) radio.snap = Object.assign({}, radio.snap, { me: null, myQueue: [], inQueue: false, queueNotice: null, myNotices: [] });
+    radio.lib = null; radio.libFor = null; radio.pick = false;
+  }
+  /** Which playlists hold the track on air. */
+  function radioLoadLib() {
+    var r = radio, media = radio.libFor;
+    return radioCall("GET", "/api/playlists?mediaIds=" + encodeURIComponent(media)).then(function (a) {
+      if (radio !== r || r.libFor !== media) return;
+      if (a && a.status === 401) { radioSignedOut(); if (r.poller) r.poller.refresh(); }
+      else if (radioOk(a) && a.body && Array.isArray(a.body.playlists)) { r.lib = a.body; r.libError = null; }
+      else r.libError = radioErrorText(a);
+      renderRadio();
+    });
+  }
+  /**
+   * One of the bar's writes. Afterwards the station is asked again, since the answer
+   * doesn't carry the new state; a 401 shows the sign-in link.
+   */
+  function radioWrite(method, path, body) {
+    var r = radio;
+    r.busy = true; renderRadio(); renderRadioPanel();
+    return radioCall(method, path, body).then(function (a) {
+      if (radio !== r) return a;
+      r.busy = false;
+      if (a && a.status === 401) radioSignedOut();
+      r.poller.refresh();
+      renderRadio(); renderRadioPanel();
+      return a;
+    });
+  }
+  function radioSay(text, info) {
+    radio.notice = text ? { text: text, info: !!info } : null;
+    renderRadio();
+  }
+
+  function radioVote(value) {
+    var cur = radio.snap && radio.snap.current;
+    if (!cur || radio.busy) return;
+    // The same button again takes the vote back, as on the site.
+    var v = cur.myVote === value ? 0 : value;
+    // Shown at once; the next snapshot has the real counts.
+    var shown = Object.assign({}, cur, { myVote: v,
+      upvotes: cur.upvotes - (cur.myVote === 1 ? 1 : 0) + (v === 1 ? 1 : 0),
+      downvotes: cur.downvotes - (cur.myVote === -1 ? 1 : 0) + (v === -1 ? 1 : 0) });
+    radio.snap = Object.assign({}, radio.snap, { current: shown });
+    radio.notice = null;
+    radioWrite("POST", "/api/queue/" + encodeURIComponent(cur.id) + "/vote", { value: v }).then(function (a) {
+      if (!radio || radioOk(a)) return;
+      var code = a && a.error && a.error.code;
+      radio.snap = Object.assign({}, radio.snap, { current: radio.snap.current && radio.snap.current.id === cur.id ? cur : radio.snap.current });
+      if (code === "OWN_TRACK") radioSay("You can't vote on your own request.");
+      else if (code === "NOT_PLAYING") radioSay("That track ended before the vote arrived.");
+      else radioSay(radioErrorText(a));
+    });
+  }
+  function radioLiked() {
+    var lib = radio.lib;
+    var liked = lib && lib.playlists.filter(function (p) { return p.builtIn; })[0];
+    var held = lib && radio.libFor && lib.memberships ? lib.memberships[radio.libFor] || [] : [];
+    return { liked: liked || null, held: held, isLiked: !!liked && held.indexOf(liked.id) >= 0 };
+  }
+  /** Puts the track on air in a playlist, or takes it out; says why not in the picker. */
+  function radioKeep(playlistId, keep) {
+    var media = radio.libFor;
+    if (!media || radio.busy) return;
+    radio.pickError = null;
+    radioWrite(keep ? "PUT" : "DELETE", "/api/playlists/" + encodeURIComponent(playlistId) + "/tracks/" + encodeURIComponent(media)).then(function (a) {
+      if (!radio) return;
+      if (!radioOk(a)) { radio.pickError = radioErrorText(a); if (a && a.status !== 401) radio.pick = true; renderRadio(); }
+      if (radioMe()) radioLoadLib();
+    });
+  }
+  function radioCreate(name) {
+    var media = radio.libFor;
+    name = name.trim();
+    if (!media || !name || radio.busy) return Promise.resolve(false);
+    radio.pickError = null;
+    return radioWrite("POST", "/api/playlists", { name: name.slice(0, 80) }).then(function (a) {
+      if (!radio) return false;
+      if (!radioOk(a) || !a.body || !a.body.id) { radio.pickError = radioErrorText(a); renderRadio(); return false; }
+      return radioWrite("PUT", "/api/playlists/" + encodeURIComponent(a.body.id) + "/tracks/" + encodeURIComponent(media)).then(function (b) {
+        if (!radio) return false;
+        if (!radioOk(b)) radio.pickError = radioErrorText(b);
+        radioLoadLib();
+        return radioOk(b);
+      });
+    });
+  }
+
+  /** The bar, drawn again from what's known. */
+  function renderRadio() {
+    if (!radio || !radio.bar) return;
+    var bar = radio.bar, snap = radio.snap, me = snap && snap.me, cur = snap && snap.current;
+    var typing = bar.querySelector(".glorp-radio-pick input[type=text]");
+    var typed = typing ? typing.value : "";
+    var focused = typing && document.activeElement === typing;
+    bar.textContent = "";
+    var row = el("div", { "class": "glorp-radio-row" });
+    var stationName = snap ? snap.station.name : state.local.radioStationName || "DGG Radio";
+    if (cur) {
+      row.appendChild(el("a", { "class": "glorp-radio-now", href: cur.media.canonicalUrl, target: "_blank", rel: "noopener noreferrer",
+        title: cur.media.title + (cur.media.artist ? " · " + cur.media.artist : "") + (cur.requestedBy ? "\nRequested by " + cur.requestedBy.username : "") },
+        [el("strong", { text: cur.media.title }), el("span", { text: cur.media.artist || stationName })]));
+    } else {
+      row.appendChild(el("div", { "class": "glorp-radio-now" }, [
+        el("strong", { text: !snap ? stationName : !snap.onAir ? "Off air" : "Nothing playing" }),
+        el("span", { text: !snap ? (radio.trouble || "Loading…") : stationName }),
+      ]));
+    }
+    if (cur && me) {
+      var own = !!(cur.requestedBy && cur.requestedBy.id === me.id);
+      [[1, "up", "Like", cur.upvotes], [-1, "down", "Dislike", cur.downvotes]].forEach(function (v) {
+        var on = cur.myVote === v[0];
+        var b = el("button", { type: "button", "class": "glorp-radio-vote glorp-radio-" + v[1] + (on ? " is-active" : ""), "aria-pressed": String(on),
+          "aria-label": v[2] + ", " + v[3], title: own ? "Your own request" : on ? "Take the vote back" : v[2],
+          onclick: function () { radioVote(v[0]); } }, [radioIcon(v[1], on), String(v[3])]);
+        b.disabled = own || radio.busy;
+        row.appendChild(b);
+      });
+      var k = radioLiked();
+      var heart = el("button", { type: "button", "class": "glorp-radio-heart" + (k.isLiked ? " is-saved" : ""), "aria-pressed": String(k.isLiked),
+        "aria-label": (k.isLiked ? "Unlike " : "Like ") + cur.media.title,
+        title: k.isLiked ? "In your Liked playlist. Click to take it out." : "Add to your Liked playlist",
+        onclick: function () { if (k.liked) radioKeep(k.liked.id, !k.isLiked); } }, [radioIcon("heart", k.isLiked)]);
+      heart.disabled = !k.liked || radio.busy;
+      var more = el("button", { type: "button", "class": "glorp-radio-more" + (k.held.some(function (id) { return !k.liked || id !== k.liked.id; }) ? " is-saved" : ""),
+        "aria-label": "Save " + cur.media.title + " to a playlist", "aria-expanded": String(radio.pick), title: "Save to another playlist",
+        onclick: function (e) { e.stopPropagation(); radio.pick = !radio.pick; radio.pickError = null; renderRadio(); } }, [radioIcon("chevron")]);
+      row.appendChild(el("span", { "class": "glorp-radio-save" }, [heart, more]));
+    }
+    radio.button = el("button", { type: "button", "class": "glorp-radio-queue" + (radio.panel && radio.panel.classList.contains("active") ? " is-active" : ""),
+      title: "Up next, and your queue", "aria-label": "Queue",
+      onclick: function (e) { e.stopPropagation(); toggleRadioPanel(); } }, [radioIcon("queue"), el("span", { "class": "glorp-radio-word", text: "Queue" })]);
+    row.appendChild(radio.button);
+    row.appendChild(el("a", { "class": "glorp-radio-btn glorp-radio-icon", href: radioStationUrl(radio.slug), target: "_blank", rel: "noopener",
+      title: radioOpenText(stationName, radio.slug), "aria-label": radioOpenText(stationName, radio.slug) }, [radioIcon("tower")]));
+    bar.appendChild(row);
+
+    if (snap && !me) {
+      bar.appendChild(el("div", { "class": "glorp-radio-sub" }, [
+        el("a", { href: RADIO_LOGIN, target: "_blank", rel: "noopener", text: "Sign in to DGG Radio",
+          onclick: function () { radio.signInAt = Date.now(); } }),
+        el("span", { text: "to vote, save and queue" }),
+        el("button", { type: "button", text: "Refresh", title: "Look again, once you've signed in", onclick: function () { radio.poller.refresh(); } }),
+      ]));
+    }
+    // Something to say: the station's one-time notice first (it's gone once read), then the bar's own.
+    var say = radio.queueNotice ? { text: radio.queueNotice, keep: true } : radio.notice;
+    if (say) {
+      bar.appendChild(el("div", { "class": "glorp-radio-notice" + (say.info ? " is-info" : ""), role: "status" }, [
+        el("span", { text: say.text }),
+        el("button", { type: "button", "class": "glorp-radio-dismiss", title: "Dismiss", "aria-label": "Dismiss",
+          onclick: function () { if (say.keep) radio.queueNotice = null; else radio.notice = null; renderRadio(); renderRadioPanel(); } }, [radioIcon("x")]),
+      ]));
+    }
+    if (radio.pick && cur && me) {
+      bar.appendChild(radioPicker(cur, typed));
+      if (focused) { var back = bar.querySelector(".glorp-radio-pick input[type=text]"); if (back) back.focus({ preventScroll: true }); }
+    }
+  }
+  /** DGG Radio's "Save to playlist" dialog, small, over chat. */
+  function radioPicker(cur, typed) {
+    var k = radioLiked();
+    var list = el("div", { "class": "glorp-radio-list" });
+    if (!radio.lib) list.appendChild(el("p", { text: radio.libError || "Loading playlists…" }));
+    else if (!radio.lib.playlists.length) list.appendChild(el("p", { text: "You have no playlists yet." }));
+    else radio.lib.playlists.forEach(function (p) {
+      var box = el("input", { type: "checkbox", onchange: function () { radioKeep(p.id, box.checked); } });
+      box.checked = k.held.indexOf(p.id) >= 0;
+      box.disabled = radio.busy;
+      list.appendChild(el("label", {}, [box, el("span", {}, [p.name, p.builtIn ? el("em", { text: " · the heart" }) : null]), el("small", { text: String(p.trackCount) })]));
+    });
+    var name = el("input", { type: "text", id: "glorp-radio-new", maxlength: "80", placeholder: "Playlist name", spellcheck: "false" });
+    name.value = typed;
+    var create = el("button", { type: "submit" }, [radioIcon("plus"), "Create"]);
+    create.disabled = radio.busy;
+    var pick = el("section", { "class": "glorp-radio-pick", role: "dialog", "aria-label": "Save " + cur.media.title + " to a playlist",
+      onclick: function (e) { e.stopPropagation(); } }, [
+      el("header", {}, [
+        el("div", {}, [el("h2", { text: "Save to playlist" }), el("p", { text: cur.media.title })]),
+        el("button", { type: "button", "aria-label": "Close", title: "Close", onclick: function () { radio.pick = false; renderRadio(); } }, [radioIcon("x")]),
+      ]),
+      list,
+      el("form", { "class": "glorp-radio-form", onsubmit: function (e) {
+        e.preventDefault();
+        radioCreate(name.value).then(function (ok) { if (ok && radio) { var n = radio.bar.querySelector("#glorp-radio-new"); if (n) n.value = ""; } });
+      } }, [el("label", { "for": "glorp-radio-new", text: "New playlist" }), el("div", {}, [name, create])]),
+      radio.pickError ? el("p", { "class": "glorp-radio-error", role: "status", text: radio.pickError }) : null,
+    ]);
+    return pick;
+  }
+
+  // ---- DGG Radio: the Queue panel
+  function buildRadioPanel() {
+    var input = el("input", { type: "text", id: "glorp-radio-add", placeholder: "A YouTube or SoundCloud link, or words to search", spellcheck: "false", autocomplete: "off" });
+    var go = el("button", { type: "submit", "class": "glorp-radio-primary" }, [el("span", { "class": "glorp-radio-word", text: "Search" })]);
+    input.addEventListener("input", function () { go.firstChild.textContent = radioLink(input.value) ? "Add" : "Search"; });
+    var p = el("div", { id: "glorp-radio", "class": "chat-menu left glorp-menu glorp-radio" }, [
+      el("div", { "class": "chat-menu-inner" }, [
+        el("div", { "class": "toolbar" }, [el("h5", {}, [
+          el("span", {}, [el("span", { "class": "glorp-radio-word", text: "Queue" }), el("small", { "class": "glorp-radio-station-name" })]),
+          el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } }),
+        ])]),
+        el("div", { "class": "scrollable" }, [
+          el("div", { "class": "glorp-radio-part glorp-radio-notices" }),
+          el("div", { "class": "glorp-radio-part glorp-radio-adding" }, [
+            el("form", { "class": "glorp-radio-form", onsubmit: function (e) { e.preventDefault(); radioSubmit(input); } }, [el("div", {}, [input, go])]),
+            el("div", { "class": "glorp-radio-msg" }),
+            el("div", { "class": "glorp-radio-results" }),
+          ]),
+          el("div", { "class": "glorp-radio-part glorp-radio-signin" }),
+          el("div", { "class": "glorp-radio-part glorp-radio-yours" }),
+          el("div", { "class": "glorp-radio-part glorp-radio-next" }),
+        ]),
+        el("div", { "class": "glorp-radio-foot" }, [el("a", { "class": "glorp-radio-site", target: "_blank", rel: "noopener" })]),
+      ]),
+    ]);
+    p._input = input;
+    radio.panel = p;
+    document.getElementById("chat").appendChild(p);
+  }
+  function toggleRadioPanel() {
+    if (!radio) return;
+    var open = !radio.panel.classList.contains("active");
+    closeOtherMenus(radio.panel);
+    closeMentions();
+    radio.panel.classList.toggle("active", open);
+    if (open) { radio.poller.refresh(); renderRadioPanel(); }
+    renderRadio();
+  }
+  function radioTrackRow(item, extra) {
+    var m = item.media || item;
+    var by = item.requestedBy ? item.requestedBy.username : null;
+    var mine = !!(item.requestedBy && radioMe() && item.requestedBy.id === radioMe().id);
+    var provider = m.provider === "youtube" ? el("span", { "class": "glorp-radio-yt", text: "YouTube" }) : m.provider === "soundcloud" ? el("span", { "class": "glorp-radio-sc", text: "SoundCloud" }) : null;
+    return el("div", { "class": "glorp-radio-track" }, [
+      el("div", {}, [
+        m.canonicalUrl || m.url ? el("a", { href: m.canonicalUrl || m.url, target: "_blank", rel: "noopener noreferrer", style: "color:inherit;text-decoration:none;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap", title: m.title }, [el("strong", { text: m.title })]) : el("strong", { text: m.title }),
+        el("span", {}, [m.artist || "", by ? el("span", { "class": mine ? "glorp-radio-mine" : "", text: (m.artist ? " · " : "") + (mine ? "you" : by) }) : null,
+          !by && provider ? (m.artist ? " · " : "") : null, !by ? provider : null]),
+      ]),
+      el("time", { text: radioTime(m.durationSeconds) }),
+      extra || null,
+    ]);
+  }
+  /** The Queue panel, drawn again from what's known. Its input keeps what's typed. */
+  function renderRadioPanel() {
+    if (!radio || !radio.panel) return;
+    var p = radio.panel, snap = radio.snap, me = snap && snap.me;
+    var name = snap ? snap.station.name : state.local.radioStationName || "DGG Radio";
+    p.querySelector(".glorp-radio-station-name").textContent = name;
+    var site = p.querySelector(".glorp-radio-site");
+    site.href = radioStationUrl(radio.slug); site.textContent = radioOpenText(name, radio.slug);
+    if (radio.button) radio.button.classList.toggle("is-active", p.classList.contains("active"));
+
+    var notes = p.querySelector(".glorp-radio-notices");
+    notes.textContent = "";
+    if (radio.queueNotice) {
+      notes.appendChild(el("div", { "class": "glorp-radio-panel-notice", role: "status" }, [el("span", { text: radio.queueNotice }),
+        el("button", { type: "button", "class": "glorp-radio-dismiss", title: "Dismiss", "aria-label": "Dismiss", onclick: function () { radio.queueNotice = null; renderRadio(); renderRadioPanel(); } }, [radioIcon("x")])]));
+    }
+    ((snap && snap.myNotices) || []).forEach(function (n) {
+      notes.appendChild(el("div", { "class": "glorp-radio-panel-notice", role: "status" }, [el("span", { text: "“" + n.title + "”: " + n.message }),
+        el("button", { type: "button", "class": "glorp-radio-dismiss", title: "Dismiss", "aria-label": "Dismiss", onclick: function () {
+          radioWrite("DELETE", "/api/queue/" + encodeURIComponent(n.queueItemId) + "/notice");
+        } }, [radioIcon("x")])]));
+    });
+
+    var adding = p.querySelector(".glorp-radio-adding");
+    adding.hidden = !me;
+    var msg = p.querySelector(".glorp-radio-msg");
+    msg.textContent = "";
+    if (radio.panelMsg) msg.appendChild(el("p", { "class": radio.panelOk ? "glorp-radio-ok" : "glorp-radio-error", role: "status" }, radio.panelMsg));
+    var results = p.querySelector(".glorp-radio-results");
+    results.textContent = "";
+    if (me && radio.results) {
+      if (!radio.results.length) results.appendChild(el("p", { text: "Nothing found." }));
+      radio.results.forEach(function (r) {
+        var add = el("button", { type: "button", "class": "glorp-radio-icon", title: "Add to your queue", "aria-label": "Add " + r.title + " to your queue",
+          onclick: function () { radioAdd(r.url, r.title); } }, [radioIcon("plus")]);
+        add.disabled = radio.busy;
+        results.appendChild(radioTrackRow(r, add));
+      });
+    }
+    p.querySelectorAll(".glorp-radio-adding button").forEach(function (b) { if (b.type === "submit") b.disabled = radio.busy; });
+
+    var signin = p.querySelector(".glorp-radio-signin");
+    signin.textContent = "";
+    if (snap && !me) {
+      signin.appendChild(el("p", {}, [el("a", { href: RADIO_LOGIN, target: "_blank", rel: "noopener", text: "Sign in to DGG Radio", onclick: function () { radio.signInAt = Date.now(); } }),
+        " to add tracks and see your queue."]));
+    }
+
+    var yours = p.querySelector(".glorp-radio-yours");
+    yours.textContent = "";
+    if (me) {
+      var mine = snap.myQueue || [];
+      yours.appendChild(el("h3", {}, ["Your queue", el("small", { text: mine.length ? String(mine.length) : "" })]));
+      var elsewhere = snap.tunedStation && snap.tunedStation.slug !== snap.station.slug;
+      if (elsewhere && mine.length) {
+        yours.appendChild(el("p", {}, ["Your tracks wait at " + snap.tunedStation.name + ". ",
+          el("a", { href: radioStationUrl(snap.tunedStation.slug), target: "_blank", rel: "noopener", text: "Open it" })]));
+      } else if (snap.inQueue) {
+        var leave = el("button", { type: "button", text: "Leave queue", title: "Give up your seat in the rotation", onclick: function () { radioSeat(false); } });
+        leave.disabled = radio.busy;
+        yours.appendChild(el("p", {}, ["You're in the rotation. ", leave]));
+      } else if (mine.length) {
+        var join = el("button", { type: "button", "class": "glorp-radio-primary", onclick: function () { radioSeat(true); } }, [el("span", { "class": "glorp-radio-word", text: "Join queue" })]);
+        join.disabled = radio.busy || !snap.onAir;
+        yours.appendChild(el("p", {}, ["Nothing of yours plays until you join. ", join]));
+      }
+      if (!mine.length) yours.appendChild(el("p", { text: "Nothing waiting. Add a link or search above." }));
+      mine.forEach(function (item) {
+        var w = el("button", { type: "button", "class": "glorp-radio-icon", title: "Withdraw", "aria-label": "Withdraw " + item.media.title,
+          onclick: function () { radioWithdraw(item); } }, [radioIcon("x")]);
+        w.disabled = radio.busy;
+        yours.appendChild(radioTrackRow(item, w));
+      });
+    }
+
+    var next = p.querySelector(".glorp-radio-next");
+    next.textContent = "";
+    if (snap) {
+      next.appendChild(el("h3", {}, ["Up next", el("small", { text: snap.queue.length ? String(snap.queue.length) : "" })]));
+      if (!snap.onAir) next.appendChild(el("p", { text: "The station is off air." }));
+      else if (!snap.queue.length) next.appendChild(el("p", { text: "Nobody's waiting." }));
+      snap.queue.forEach(function (item) { next.appendChild(radioTrackRow(item)); });
+    } else next.appendChild(el("p", { text: radio.trouble || "Loading…" }));
+  }
+  function radioPanelSay(text, ok) {
+    radio.panelMsg = text ? [].concat(text) : null;
+    radio.panelOk = !!ok;
+    renderRadioPanel();
+  }
+  function radioSubmit(input) {
+    var text = input.value.trim();
+    if (!text || radio.busy) return;
+    var link = radioLink(text);
+    if (link) { radioAdd(link, null).then(function (ok) { if (ok) { input.value = ""; input.dispatchEvent(new Event("input")); } }); return; }
+    if (text.length < 2) return radioPanelSay("Type at least two letters.");
+    radioSearch(text.slice(0, 120));
+  }
+  /** Search, on submit only: each one costs the station a YouTube lookup, 10 a minute at most. */
+  function radioSearch(q) {
+    var wait = Math.max(radioSearchWait(radio.searchTimes, Date.now()), radio.searchRest - Date.now());
+    if (wait > 0) return radioPanelSay("That's ten searches this minute. Search again in " + Math.ceil(wait / 1000) + " s.");
+    radio.searchTimes = radio.searchTimes.filter(function (t) { return Date.now() - t < 60000; }).concat(Date.now());
+    var r = radio;
+    r.busy = true; radioPanelSay("Searching…", true);
+    radioCall("GET", "/api/search?q=" + encodeURIComponent(q) + "&provider=all").then(function (a) {
+      if (radio !== r) return;
+      r.busy = false;
+      if (a && a.status === 401) { radioSignedOut(); r.results = null; radioPanelSay("Signed out of DGG Radio."); renderRadio(); return; }
+      if (a && a.status === 429) r.searchRest = Date.now() + a.wait;
+      if (!radioOk(a) || !a.body || !Array.isArray(a.body.results)) { r.results = null; radioPanelSay(radioErrorText(a)); return; }
+      r.results = a.body.results.filter(function (x) { return x && x.url && x.title; }).slice(0, 20);
+      radioPanelSay(a.body.youtube === "failed" ? "YouTube didn't answer; these are from SoundCloud." : a.body.youtube === "empty" ? "YouTube gave nothing for that, signed out." : null);
+    });
+  }
+  function radioAdd(url, title) {
+    var r = radio;
+    return radioWrite("POST", radioPath(r.slug, "/queue"), { url: url }).then(function (a) {
+      if (radio !== r) return false;
+      if (radioOk(a)) {
+        var seated = r.snap && r.snap.inQueue;
+        radioPanelSay((title ? "Added “" + title + "”." : "Added to your queue.") + (seated ? "" : " It plays once you join the queue."), true);
+        return true;
+      }
+      var code = a && a.error && a.error.code;
+      if (code === "QUEUED_ELSEWHERE") radioPanelSay([radioErrorText(a) + " ", el("a", { href: radioStationUrl(r.slug), target: "_blank", rel: "noopener", text: "Move them on DGG Radio" })]);
+      else radioPanelSay(radioErrorText(a));
+      return false;
+    });
+  }
+  function radioWithdraw(item) {
+    radioWrite("POST", "/api/queue/withdraw", { ids: [item.id] }).then(function (a) {
+      if (radio && !radioOk(a)) radioPanelSay(radioErrorText(a));
+    });
+  }
+  function radioSeat(join) {
+    radioWrite(join ? "PUT" : "DELETE", radioPath(radio.slug, "/queue/seat")).then(function (a) {
+      if (!radio || radioOk(a)) return;
+      radioPanelSay(a && a.error && a.error.code === "QUEUE_EMPTY" ? "Add a track first: there's nothing of yours to play." : radioErrorText(a));
+    });
+  }
+
+  // Coming back to chat: look again (the revision), and signed out, the whole station,
+  // since signing in happens in another tab and doesn't move the revision.
+  function watchRadioScreen() {
+    document.addEventListener("visibilitychange", function () { if (radio) radio.poller.wake(); });
+    window.addEventListener("focus", function () {
+      if (!radio) return;
+      if (radio.snap && !radio.snap.me && Date.now() - radio.lastFocus > RADIO_WAKE_GAP) { radio.lastFocus = Date.now(); radio.poller.refresh(); }
+      else radio.poller.wake();
+    });
+    // A click elsewhere closes the playlist picker.
+    document.addEventListener("click", function (e) {
+      if (radio && radio.pick && !(e.target.closest && e.target.closest(".glorp-radio-pick"))) { radio.pick = false; renderRadio(); }
+    });
+  }
+
+  // The station list, for the settings' dropdown: asked only while that's on show, once in five minutes.
+  var radioStations = { list: null, at: 0, asking: false };
+  function radioLoadStations() {
+    if (radioStations.asking || Date.now() - radioStations.at < 5 * 60000) return;
+    radioStations.asking = true;
+    radioCall("GET", "/api/stations").then(function (a) {
+      radioStations.asking = false;
+      radioStations.at = Date.now();
+      if (radioOk(a) && a.body && Array.isArray(a.body.stations)) radioStations.list = a.body.stations.filter(function (s) { return s && s.slug && s.name; });
+      fillRadioStations();
+    });
+  }
+  function fillRadioStations(sel) {
+    sel = sel || document.getElementById("glorp-radio-station");
+    if (!sel) return;
+    var slug = radioSlug();
+    var list = radioStations.list || [];
+    if (!list.some(function (s) { return s.slug === slug; })) list = [{ slug: slug, name: state.local.radioStationName || (slug === "main" ? "DGG Radio" : slug) }].concat(list);
+    sel.textContent = "";
+    list.forEach(function (s) {
+      var o = el("option", { value: s.slug, text: s.name + (s.slug === "main" ? "" : " (" + s.slug + ")") + (s.onAir === false ? ", off air" : "") });
+      if (s.slug === slug) o.selected = true;
+      sel.appendChild(o);
+    });
+  }
+  function fillRadio(form) {
+    var on = state.local.radio === true;
+    form.appendChild(checkRow("Show the DGG Radio bar", on, keepLocal("radio"),
+      { title: "What DGG Radio plays, with its votes, saving and a Queue panel, above chat's message box" }));
+    var sel = el("select", { "class": "form-control", id: "glorp-radio-station", onfocus: function () { if (state.local.radio === true) radioLoadStations(); }, onchange: function () {
+      var s = (radioStations.list || []).filter(function (x) { return x.slug === sel.value; })[0];
+      state.local.radioStation = sel.value;
+      state.local.radioStationName = s ? s.name : sel.value;
+      save(); apply();
+    } });
+    sel.disabled = !on;
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-radio-station", text: "Station" }), sel]));
+    form.appendChild(el("p", { "class": "glorp-note", text: "While chat is on screen the bar asks DGG Radio every 15 to 20 seconds whether anything changed. Voting, saving and queueing use your DGG Radio sign-in, made on its site." }));
+    fillRadioStations(sel);
+    if (on && sectionOpen("radio") && ccSettingsOpen()) radioLoadStations();
+  }
+
+
   // ---- The panel ----------------------------------------------------------------------
   var panel = null;
   function el(tag, attrs, children) {
@@ -4287,7 +5097,7 @@
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
   var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
-    ["upload", "Uploading pictures"], ["sync", "Sync"], ["about", "About"]];
+    ["radio", "DGG Radio"], ["upload", "Uploading pictures"], ["sync", "Sync"], ["about", "About"]];
   function sectionOpen(id) { return !!(state.local.sections && state.local.sections[id]); }
   function keepSection(id, open) {
     var next = Object.assign({}, state.local.sections);
@@ -4483,7 +5293,7 @@
       box.appendChild(el("div", { "class": "form-group" }, [copyBtn, clearBtn]));
     }));
   }
-  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, upload: fillUpload, sync: fillSync, about: fillAbout };
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout };
 
   function renderSettings() {
     var form = panel && panel.querySelector("#glorp-settings-form");
@@ -4761,6 +5571,8 @@
     watchUserInfo();
     watchLinks();
     watchPreviewClicks();
+    watchRadioScreen();
+    chatMounted = true;
     apply();
     syncSoon();
     keepSyncing();
