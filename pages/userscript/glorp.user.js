@@ -23,6 +23,7 @@
 // @connect      litterbox.catbox.moe
 // @connect      controlc.com
 // @connect      cdn.jsdelivr.net
+// @connect      vyneer.me
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
 // @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
@@ -912,6 +913,67 @@
   function trapList(words) {
     return words.filter(function (w) { return w.trim() !== ""; }).map(function (w) { return { word: w, catches: trap(w) }; });
   }
+
+  // Nukes, mutelinks and banned phrases (Warnings.kt and VyneerTools.kt in the app).
+  // The app's link test: an address, or a word ending in a common top-level domain.
+  var MOD_LINK = /(?:https?:\/\/|www\.)\S|\b[\w-]+\.(?:com|org|ru|net|uk|au|in|de|ir|ca|gov|be|tv|it|gg|io|ly|co|me)\b/i;
+  /**
+   * Why a draft would get its sender in trouble, in the app's order: banned
+   * phrases, links while mutelinks is on, nukes, then your own alert words.
+   * watch: { phrases, nukes, mutelinks } as vyneer.me's lists are read below.
+   * Null when nothing, and for whispers and commands (but /me), which don't go to chat.
+   */
+  function draftWarning(draft, watch, alertTraps) {
+    var text = String(draft).trim();
+    if (!text) return null;
+    var lower = text.toLowerCase();
+    if (WHISPER_COMMANDS.some(function (c) { return lower.indexOf(c) === 0; })) return null;
+    if (lower.charAt(0) === "/" && lower.indexOf("/me ") !== 0) return null;
+    var k, list = (watch && watch.phrases) || [];
+    for (k = 0; k < list.length; k++) if (list[k].catches(text)) return { kind: "phrase", what: list[k].phrase, type: list[k].type, duration: list[k].duration };
+    var links = watch && watch.mutelinks;
+    if (links && (links.status === "on" || links.status === "all") && MOD_LINK.test(text)) return { kind: "links", what: "links", type: "mute", duration: links.duration };
+    list = (watch && watch.nukes) || [];
+    for (k = 0; k < list.length; k++) if (list[k].catches(text)) return { kind: "nuke", what: list[k].word, type: list[k].type, duration: list[k].duration };
+    var word = alertIn(text, alertTraps || []);
+    return word ? { kind: "alert", what: word, type: "", duration: "" } : null;
+  }
+  /** One line, for over the message box: the app's words (Warning.text). */
+  function warningText(w) {
+    var penalty = "a " + (w.duration ? w.duration + " " : "") + (/^ban/i.test(w.type || "") ? "ban" : "mute");
+    if (w.kind === "phrase") return "\u201c" + w.what + "\u201d is a banned phrase: " + penalty + ".";
+    if (w.kind === "nuke") return "\u201c" + w.what + "\u201d is nuked: " + penalty + ".";
+    if (w.kind === "links") return "Mutelinks is on. Posting a link gets you " + penalty + ".";
+    return "\u201c" + w.what + "\u201d is one of your alert words.";
+  }
+  function vyneerStr(x) { return typeof x === "string" ? x : typeof x === "number" ? String(x) : null; }
+  function vyneerEntries(body) { return body && Array.isArray(body.data) ? body.data.filter(function (e) { return e && typeof e === "object"; }) : null; }
+  /** nmptimestamps: each list's last change, { nukes: 1795144303307, ... }; null if it doesn't read. */
+  function readStamps(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+    var out = {};
+    Object.keys(body).forEach(function (k) { var n = Number(body[k]); if (body[k] !== null && body[k] !== "" && isFinite(n)) out[k] = n; });
+    return out;
+  }
+  function readNukes(body) {
+    var list = vyneerEntries(body);
+    return list && list.filter(function (e) { return vyneerStr(e.word) !== null; }).map(function (e) {
+      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.word)) };
+    });
+  }
+  function readPhrases(body) {
+    var list = vyneerEntries(body);
+    return list && list.filter(function (e) { var p = vyneerStr(e.phrase); return p !== null && p.trim() !== ""; }).map(function (e) {
+      return { phrase: vyneerStr(e.phrase), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.phrase)) };
+    });
+  }
+  /** The newest entry says how mutelinks stands; none means off. */
+  function readMutelinks(body) {
+    var list = vyneerEntries(body);
+    if (!list) return null;
+    var e = list[0];
+    return e ? { status: vyneerStr(e.status) || "off", by: vyneerStr(e.user), duration: vyneerStr(e.duration) || "" } : { status: "off", by: null, duration: "" };
+  }
   // ---- end of Hiding: matching
 
   var trapCache = {};
@@ -1030,20 +1092,81 @@
     set("hiddenFlairs", list.sort());
   }
 
-  // Alert words: what's typed is checked as it changes. chat-gui sends on
-  // Enter's keypress; one with an alert word in it is held back once.
+  // Nukes, mutelinks and banned phrases from vyneer.me, the service behind the
+  // d.gg utilities userscript, as the app gets them (VyneerTools.kt): a small
+  // request for the lists' timestamps every 30 seconds while chat is open, on
+  // screen and signed in, and a list again only when its timestamp moves. On
+  // unless turned off; the switch is this browser's, as the app keeps it on the phone.
+  var VYNEER = "https://vyneer.me/tools/";
+  var MOD_EVERY = 30000;
+  var modWatch = { nukes: [], phrases: [], mutelinks: null };
+  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null;
+  function vyneer(path) {
+    return new Promise(function (resolve) {
+      GM.xmlHttpRequest({
+        method: "GET", url: VYNEER + path, anonymous: true, timeout: 15000,
+        onload: function (r) { var body = null; if (r.status >= 200 && r.status < 300) { try { body = JSON.parse(r.responseText); } catch (e) { /* none */ } } resolve(body); },
+        onerror: function () { resolve(null); },
+        ontimeout: function () { resolve(null); },
+      });
+    });
+  }
+  function warningsOn() { return state.local.warnings !== false; }
+  function checkMods() {
+    if (modBusy || !warningsOn() || document.hidden || !myNick() || Date.now() - modLast < MOD_EVERY - 1000) return;
+    modBusy = true;
+    modLast = Date.now();
+    var lists = [["nukes", readNukes], ["mutelinks", readMutelinks], ["phrases", readPhrases]];
+    vyneer("nmptimestamps").then(function (body) {
+      var now = readStamps(body);
+      if (!now) return;
+      // One after another, as the app asks them.
+      return lists.reduce(function (p, l) {
+        return p.then(function () {
+          if (now[l[0]] === modStamps[l[0]]) return;
+          return vyneer(l[0] + "?ts=1").then(function (b) {
+            var v = l[1](b);
+            if (v !== null && v !== undefined) modWatch[l[0]] = v;
+          });
+        });
+      }, Promise.resolve()).then(function () { modStamps = now; });
+    }).catch(function () {}).then(function () {
+      modBusy = false;
+      if (!warningsOn()) clearMods();
+      checkDraft();
+    });
+  }
+  function clearMods() { modWatch = { nukes: [], phrases: [], mutelinks: null }; modStamps = {}; modLast = 0; }
+  /** Starts or stops the watch with the setting. */
+  function applyMods() {
+    if (!warningsOn()) {
+      if (modTimer) { clearInterval(modTimer); modTimer = null; document.removeEventListener("visibilitychange", checkMods); }
+      clearMods();
+      return;
+    }
+    if (modTimer) return;
+    // Checked often and cheaply here; vyneer.me is asked only once 30 s have passed.
+    modTimer = setInterval(checkMods, 5000);
+    document.addEventListener("visibilitychange", checkMods);
+    checkMods();
+  }
+
+  // Alert words, nukes, mutelinks and banned phrases: what's typed is checked as
+  // it changes. chat-gui sends on Enter's keypress; a message that would set one
+  // off is held back once.
   var alertBar = null;
   var armed = null;
+  function warningFor(draft) { return draftWarning(draft, warningsOn() ? modWatch : null, trapsOf("alertWords")); }
   function checkDraft() {
     var input = document.getElementById("chat-input-control");
     var frame = document.getElementById("chat-input-frame");
     if (!input || !frame) return;
-    var word = alertIn(input.value, trapsOf("alertWords"));
-    if (!word && (!alertBar || alertBar.hidden)) return;
+    var w = warningFor(input.value);
+    if (!w && (!alertBar || alertBar.hidden)) return;
     if (!alertBar) { alertBar = el("div", { id: "glorp-alert", role: "status", hidden: "" }); frame.insertBefore(alertBar, frame.firstChild); }
-    var text = word ? "\u201c" + word + "\u201d is one of your alert words." + (armed === input.value ? " Send again to send it anyway." : " Sending asks again first.") : "";
-    if (alertBar.textContent === text && alertBar.hidden === !word) return;
-    stayAtBottom(function () { alertBar.textContent = text; alertBar.hidden = !word; });
+    var text = w ? warningText(w) + (armed === input.value ? " Send again to send it anyway." : " Sending asks again first.") : "";
+    if (alertBar.textContent === text && alertBar.hidden === !w) return;
+    stayAtBottom(function () { alertBar.textContent = text; alertBar.hidden = !w; });
   }
   function watchDraft() {
     var input = document.getElementById("chat-input-control");
@@ -1055,7 +1178,7 @@
     // Ahead of chat's own handler on the box.
     document.addEventListener("keypress", function (e) {
       if (e.target !== input || (e.key !== "Enter" && e.keyCode !== 13) || e.shiftKey || e.ctrlKey) return;
-      if (!alertIn(input.value, trapsOf("alertWords"))) { armed = null; return; }
+      if (!warningFor(input.value)) { armed = null; return; }
       if (armed !== input.value) {
         armed = input.value;
         e.preventDefault();
@@ -1078,6 +1201,7 @@
     applyExtras();
     hideAll();
     decorateAll();
+    applyMods();
     checkDraft();
     checkSticky();
     renderSettings();
@@ -4009,6 +4133,9 @@
     // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
     form.appendChild(checkRow("YouTube links show their title", get("linkTitles", true) !== false, function (v) { set("linkTitles", v); },
       { synced: true, title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }));
+    // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
+    form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), keepLocal("warnings"),
+      { title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
     form.appendChild(wordsRow("glorp-alert-words", "alertWords", "My alert words",
       "Words to be warned about before sending: the first Enter only asks. Chat's own Custom Highlights are for other people's messages."));
   }
