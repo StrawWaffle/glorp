@@ -1752,7 +1752,11 @@
   };
   var LITTER_TIMES = [["1h", "1 hour"], ["12h", "12 hours"], ["24h", "1 day"], ["72h", "3 days"]];
   var UPLOAD_MAX = 50 * 1024 * 1024;
-  function uploadHostId() { return UPLOAD_HOSTS[state.local.uploadHost] ? state.local.uploadHost : "femboy"; }
+  // ControlC answers the userscript with 403 "Use the ControlC website to access this
+  // feature": it's shown but can't be picked until its owner lets Glorp in.
+  var CONTROLC_OPEN = false;
+  var CONTROLC_CLOSED = "ControlC doesn't let Glorp upload from the browser yet. DinkDonk dancantstream to fix this.";
+  function uploadHostId() { var h = state.local.uploadHost; return UPLOAD_HOSTS[h] && (h !== "controlc" || CONTROLC_OPEN) ? h : "femboy"; }
   function litterTime() { var t = state.local.uploadExpiry; return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
   function retention(host) {
     if (host === "litterbox") { var t = litterTime(); return "deleted after " + LITTER_TIMES.filter(function (x) { return x[0] === t; })[0][1]; }
@@ -3666,8 +3670,15 @@
       ]));
     }
     var hostSel = el("select", { "class": "form-control", id: "glorp-upload-host", onchange: function () { state.local.uploadHost = hostSel.value; save(); apply(); } });
-    Object.keys(UPLOAD_HOSTS).forEach(function (h) { var o = el("option", { value: h, text: UPLOAD_HOSTS[h].label }); if (h === uploadHostId()) o.selected = true; hostSel.appendChild(o); });
+    Object.keys(UPLOAD_HOSTS).forEach(function (h) {
+      var closed = h === "controlc" && !CONTROLC_OPEN;
+      var o = el("option", { value: h, text: UPLOAD_HOSTS[h].label + (closed ? " (not available)" : "") });
+      if (closed) o.disabled = true;
+      if (h === uploadHostId()) o.selected = true;
+      hostSel.appendChild(o);
+    });
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-host", text: "Upload to" }), hostSel]));
+    if (!CONTROLC_OPEN) form.appendChild(el("p", { "class": "glorp-note", text: CONTROLC_CLOSED }));
     form.appendChild(el("p", { "class": "glorp-note" }, [el("a", { href: UPLOAD_HOSTS[uploadHostId()].terms, target: "_blank", rel: "noopener noreferrer", text: "Terms of service", title: UPLOAD_HOSTS[uploadHostId()].label + "'s terms of service" })]));
     if (uploadHostId() === "litterbox") {
       var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { state.local.uploadExpiry = timeSel.value; save(); apply(); } });

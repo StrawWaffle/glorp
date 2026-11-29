@@ -875,9 +875,11 @@ private fun MutedPage(options: BigscreenOptions, onBack: () -> Unit, onChanged: 
  * Connecting a ControlC account: a code to type on controlc.com, asked about every 3 s while
  * this is on screen (leaving it, or Cancel, withdraws the request). Nothing is asked otherwise.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ControlCAccount(controlc: io.github.strawwaffle.glorp.upload.ControlC) {
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     // Each tap on Connect starts one pairing; 0 is none. Leaving the page cancels it.
     var attempt by remember { mutableStateOf(0) }
@@ -900,14 +902,19 @@ private fun ControlCAccount(controlc: io.github.strawwaffle.glorp.upload.Control
             }
             pairing != null -> {
                 Text("On controlc.com, type this code:", color = Palette.White, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
-                Text(
-                    pairing.code,
-                    color = Palette.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
-                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, letterSpacing = 2.sp,
-                    modifier = Modifier.padding(vertical = 6.dp),
-                )
-                Row {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        pairing.code,
+                        color = Palette.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, letterSpacing = 2.sp,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                }
+                // For typing it in on another device: the code, or the whole page's link.
+                androidx.compose.foundation.layout.FlowRow {
                     TextButton(onClick = { runCatching { uri.openUri(pairing.url) } }) { Text("Open ControlC", color = Palette.Glorp) }
+                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(pairing.code)) }) { Text("Copy code", color = Palette.Blue) }
+                    TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(pairing.url)) }) { Text("Copy link", color = Palette.Blue) }
                     TextButton(onClick = { attempt = 0 }) { Text("Cancel", color = Palette.TextDim) }
                 }
                 Text("Waiting for you to approve on controlc.com …", color = Palette.TextDim, fontSize = 13.sp)
