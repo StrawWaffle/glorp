@@ -24,4 +24,16 @@ class RegexScanTest {
             assertEquals(pattern.findAll(css).map { it.groupValues }.toList(), pattern.groupsOfAll(css), pattern.pattern)
         }
     }
+
+    /** The same on the site's real stylesheet, when one is given (`-Pglorp.emotes=<dir>`, as [RealStylesheetTest]). */
+    @Test
+    fun matchesFindAllOnTheRealStylesheet() {
+        val dir = System.getProperty("glorp.emotes")?.let { java.io.File(it) } ?: return
+        val real = java.io.File(dir, "emotes.css").readText().replace(Regex("""(?s)/\*.*?\*/"""), "")
+        for (pattern in patterns) {
+            val found = pattern.groupsOfAll(real)
+            assertEquals(pattern.findAll(real).map { it.groupValues }.toList(), found, pattern.pattern)
+            println("${found.size} matches: ${pattern.pattern.take(40)}")
+        }
+    }
 }
