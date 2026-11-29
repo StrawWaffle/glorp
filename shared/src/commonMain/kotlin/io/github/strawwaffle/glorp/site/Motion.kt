@@ -286,9 +286,9 @@ internal fun motionKeyframes(css: String): Map<String, List<KeyFrame>> {
     val out = HashMap<String, List<KeyFrame>>()
     val block = Regex("""@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}""")
     val step = Regex("""([^{}]+)\{([^{}]*)\}""")
-    for (match in block.findAll(css)) {
+    for (match in block.groupsOfAll(css)) {
         val frames = ArrayList<KeyFrame>()
-        for (s in step.findAll(match.groupValues[2])) {
+        for (s in step.findAll(match[2])) {
             val decls = declarations(s.groupValues[2])
             val transform = decls["transform"]?.let(::readTransform)
             val opacity = decls["opacity"]?.trim()?.let(::number)
@@ -324,7 +324,7 @@ internal fun motionKeyframes(css: String): Map<String, List<KeyFrame>> {
                 )
             }
         }
-        if (frames.isNotEmpty()) out[match.groupValues[1]] = frames.sortedBy { it.at }
+        if (frames.isNotEmpty()) out[match[1]] = frames.sortedBy { it.at }
     }
     return out
 }

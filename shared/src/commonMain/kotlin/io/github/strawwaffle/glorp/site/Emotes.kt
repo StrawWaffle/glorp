@@ -580,11 +580,11 @@ private fun baseRules(css: String): Map<String, Decls> {
     val out = HashMap<String, HashMap<String, MutableList<String>>>()
     // The `}` before a rule is looked at, not taken, or a rule straight after
     // another would be missed.
-    for (match in Regex("""(?:^|(?<=\}))\s*(?:\.text\s*>\s*)?\.emote\.([A-Za-z0-9_-]+)(:hover)?(::?(?:before|after))?\s*\{([^{}]*)\}""").findAll(clean)) {
+    for (match in Regex("""(?:^|(?<=\}))\s*(?:\.text\s*>\s*)?\.emote\.([A-Za-z0-9_-]+)(:hover)?(::?(?:before|after))?\s*\{([^{}]*)\}""").groupsOfAll(clean)) {
         // `.emote.GSN:before` and `::before` alike, kept as `GSN::before`; `:hover` ones as `GSN:hover`, `GSN:hover::before`.
-        val pseudo = match.groupValues[3].trimStart(':').takeIf { it.isNotEmpty() }?.let { "::$it" }.orEmpty()
-        val decls = out.getOrPut(match.groupValues[1] + match.groupValues[2] + pseudo) { HashMap() }
-        for (decl in match.groupValues[4].split(';')) {
+        val pseudo = match[3].trimStart(':').takeIf { it.isNotEmpty() }?.let { "::$it" }.orEmpty()
+        val decls = out.getOrPut(match[1] + match[2] + pseudo) { HashMap() }
+        for (decl in match[4].split(';')) {
             val colon = decl.indexOf(':')
             if (colon <= 0) continue
             // Custom properties keep their case: `var(--t-NoTears)` names `--t-NoTears`.
@@ -609,18 +609,18 @@ private fun keyframeOffsets(css: String): Map<String, StripKeyframes> {
     val block = Regex("""@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}""")
     val step = Regex("""([^{}]+)\{([^{}]*)\}""")
     val position = Regex("""background-position:\s*([^;}\s]+(?:\([^)]*\))?)""")
-    for (match in block.findAll(clean)) {
+    for (match in block.groupsOfAll(clean)) {
         val positions = ArrayList<String>()
         var start: String? = null
         var end: String? = null
-        for (s in step.findAll(match.groupValues[2])) {
+        for (s in step.findAll(match[2])) {
             val value = position.find(s.groupValues[2])?.groupValues?.get(1) ?: continue
             positions += value
             val selectors = s.groupValues[1].split(',').map { it.trim() }
             if ("0%" in selectors || "from" in selectors) start = value
             if ("100%" in selectors || "to" in selectors) end = value
         }
-        if (positions.isNotEmpty()) out[match.groupValues[1]] = StripKeyframes(positions, start, end)
+        if (positions.isNotEmpty()) out[match[1]] = StripKeyframes(positions, start, end)
     }
     return out
 }

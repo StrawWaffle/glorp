@@ -45,10 +45,10 @@ internal class EmoteContext private constructor(
         fun parse(css: String): EmoteContext {
             val out = HashMap<String, MutableList<ContextRule>>()
             var order = 0
-            for (match in Regex("""(?:^|(?<=[}]))([^{}@]+)\{([^{}]*)\}""").findAll(css)) {
-                val selectorText = match.groupValues[1].trim()
+            for (match in Regex("""(?:^|(?<=[}]))([^{}@]+)\{([^{}]*)\}""").groupsOfAll(css)) {
+                val selectorText = match[1].trim()
                 if ("emote" !in selectorText) continue
-                val all = match.groupValues[2].split(';').mapNotNull { decl ->
+                val all = match[2].split(';').mapNotNull { decl ->
                     val colon = decl.indexOf(':')
                     if (colon <= 0) null
                     else decl.substring(0, colon).trim().let { if (it.startsWith("--")) it else it.lowercase() } to decl.substring(colon + 1).replace("!important", "").trim()
