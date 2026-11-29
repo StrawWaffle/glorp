@@ -11,8 +11,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Keeps the sign-in session (the site's cookies or a login key, never a
- * password) encrypted with an AES key that lives in the Android Keystore and
+ * Keeps the sign-in session (the site's cookies, never a password)
+ * encrypted with an AES key that lives in the Android Keystore and
  * never leaves it: the app can use the key but not read it, so the stored
  * ciphertext is useless to anything else. It sits in the app's private
  * preferences. If the key is gone (a restored backup, a wiped keystore) the
@@ -27,7 +27,15 @@ class KeystoreSessionStore(context: Context) : SessionStore {
             val bytes = Base64.decode(blob, Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORM)
             cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, IV_SIZE))
-            Session.decode(cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE).decodeToString())
+            val text = cipher.doFinal(bytes, IV_SIZE, bytes.size - IV_SIZE).decodeToString()
+            if (Session.isLoginKey(text)) {
+                // Glorp signs in with the site's cookies only now: clear the
+                // key, and remember to tell the user (whoever loads first).
+                io.github.strawwaffle.glorp.diag.AppLog.note("signin", "cleared a stored login key")
+                prefs.edit().remove(KEY).putBoolean(CLEARED_KEY, true).apply()
+                return null
+            }
+            Session.decode(text)
         } catch (e: Exception) {
             // Unreadable for good (the key was replaced, or the data is
             // damaged): forget it. Anything else may pass; keep the login.
@@ -53,6 +61,12 @@ class KeystoreSessionStore(context: Context) : SessionStore {
         }.onFailure { io.github.strawwaffle.glorp.diag.AppLog.note("signin", "couldn't save the login", it) }
     }
 
+    override fun takeClearedLoginKey(): Boolean {
+        val cleared = prefs.getBoolean(CLEARED_KEY, false)
+        if (cleared) prefs.edit().remove(CLEARED_KEY).apply()
+        return cleared
+    }
+
     private fun key(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (keyStore.getKey(ALIAS, null) as? SecretKey)?.let { return it }
@@ -70,6 +84,7 @@ class KeystoreSessionStore(context: Context) : SessionStore {
     private companion object {
         const val ALIAS = "glorp-session"
         const val KEY = "login-v2"
+        const val CLEARED_KEY = "login-key-cleared"
         const val TRANSFORM = "AES/GCM/NoPadding"
         const val IV_SIZE = 12
     }

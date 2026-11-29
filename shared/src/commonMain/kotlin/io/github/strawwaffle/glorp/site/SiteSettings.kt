@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonElement
 
 /**
  * The chat settings saved with the account, read and written as chat-gui
- * does. Cookies only: login keys are refused.
+ * does, with the site's login cookies.
  */
 class SiteSettings(private val client: HttpClient, private val site: Site, private val cookies: Session.Cookies) {
     /** The account's copy; null when it couldn't be read (which must never look like an empty copy). */

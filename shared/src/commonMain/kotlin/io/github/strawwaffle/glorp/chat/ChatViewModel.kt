@@ -73,6 +73,18 @@ class ChatViewModel(
     private val log = ChatLog()
     private var session: Session? = store.load()
 
+    private val _loginKeyCleared = MutableStateFlow(store.takeClearedLoginKey())
+    /**
+     * A login key an older version stored was cleared at launch (Glorp signs
+     * in with the site's cookies only), so the sign-in screen says why it's
+     * there. Off once signed in or seen.
+     */
+    val loginKeyCleared: StateFlow<Boolean> = _loginKeyCleared.asStateFlow()
+
+    fun loginKeyNoted() {
+        _loginKeyCleared.value = false
+    }
+
     /**
      * What plays here, told to the site (see [LiveSocket]); a banned embed
      * counts as nothing, as on bigscreen, and so does one bigscreen can't
@@ -141,15 +153,12 @@ class ChatViewModel(
     private var pollTimer: Job? = null
 
     private val _inbox = MutableStateFlow(Inbox())
-    /** Whisper conversations: this session's, and the site's with a cookie login. */
+    /** Whisper conversations: this session's, and the site's history when signed in. */
     val inbox: StateFlow<Inbox> = _inbox.asStateFlow()
 
     private val _opening = MutableStateFlow<String?>(null)
     /** A conversation `/open` asked for, for the screens to show; taken with [conversationShown]. */
     val opening: StateFlow<String?> = _opening.asStateFlow()
-
-    /** Whether the site's whisper history can be read: only with its cookies, not a login key. */
-    val whisperHistory: Boolean get() = session is Session.Cookies
 
     /** Whispers sent and not yet confirmed by the server, oldest first. */
     private val unconfirmed = ArrayDeque<Pair<String, String>>()
@@ -333,7 +342,6 @@ class ChatViewModel(
             }
             // Like chat-gui on page load: ask who the cookies belong to first,
             // which also renews `sid` from `rememberme` when it has run out.
-            // A login key can only be checked by chat itself, on connect.
             (session as? Session.Cookies)?.let { refresh(it) }
             ready.complete(Unit)
         }
@@ -463,69 +471,28 @@ class ChatViewModel(
         if (background) stopWhenIdle { canNotifyLive() && nativePlaybackPlaying() }
     }
 
-    /** A login key being tried: chat's ME answer decides, then [onResult] hears. */
-    private class Pending(val key: Session.LoginKey, val previous: Session?, val onResult: (String?) -> Unit)
-    private var pending: Pending? = null
-    private var pendingTimeout: Job? = null
-
-    /**
-     * Signs in. Cookies are checked with the site first; a login key can only
-     * be checked by connecting to chat with it and reading who chat says we
-     * are, so the connection is swapped over and swapped back if it fails.
-     */
-    fun signIn(candidate: Session, onResult: (String?) -> Unit) {
+    /** Signs in with the site's cookies, checked with the site first. */
+    fun signIn(candidate: Session.Cookies, onResult: (String?) -> Unit) {
         viewModelScope.launch {
             ready.await()
-            when (candidate) {
-                is Session.Cookies -> {
-                    _signingIn.value = true
-                    val result = checkSession(client, site, candidate)
-                    _signingIn.value = false
-                    AppLog.note("signin", "/api/chat/me: " + when (result) {
-                        is SessionCheck.Valid -> "ok, ${result.account.nick}"
-                        SessionCheck.Invalid -> "the site refused the login"
-                        SessionCheck.Unreachable -> "couldn't ask (no answer, or not JSON)"
-                    })
-                    when (result) {
-                        is SessionCheck.Valid -> {
-                            adopt(result.session, result.account)
-                            notice("Signed in as ${result.account.nick}.")
-                            reconnect()
-                            onResult(null)
-                        }
-                        SessionCheck.Invalid -> onResult("$host didn't accept that login. It may have expired; sign in again.")
-                        SessionCheck.Unreachable -> onResult("Couldn't reach $host. Check the connection and try again.")
-                    }
-                }
-                is Session.LoginKey -> {
-                    AppLog.note("signin", "trying a login key with chat")
-                    _signingIn.value = true
-                    pending = Pending(candidate, session, onResult)
-                    session = candidate
+            _signingIn.value = true
+            val result = checkSession(client, site, candidate)
+            _signingIn.value = false
+            AppLog.note("signin", "/api/chat/me: " + when (result) {
+                is SessionCheck.Valid -> "ok, ${result.account.nick}"
+                SessionCheck.Invalid -> "the site refused the login"
+                SessionCheck.Unreachable -> "couldn't ask (no answer, or not JSON)"
+            })
+            when (result) {
+                is SessionCheck.Valid -> {
+                    adopt(result.session, result.account)
+                    notice("Signed in as ${result.account.nick}.")
                     reconnect()
-                    pendingTimeout = launch {
-                        delay(20.seconds)
-                        finishPending(null, "Chat didn't answer. Check the connection and try again.")
-                    }
+                    onResult(null)
                 }
+                SessionCheck.Invalid -> onResult("$host didn't accept that login. It may have expired; sign in again.")
+                SessionCheck.Unreachable -> onResult("Couldn't reach $host. Check the connection and try again.")
             }
-        }
-    }
-
-    private fun finishPending(account: Account?, error: String?) {
-        val attempt = pending ?: return
-        pending = null
-        pendingTimeout?.cancel()
-        _signingIn.value = false
-        AppLog.note("signin", if (account != null) "chat took the login key: ${account.nick}" else "chat didn't take the login key")
-        if (account != null) {
-            adopt(attempt.key, account)
-            notice("Signed in as ${account.nick}.")
-            attempt.onResult(null)
-        } else {
-            session = attempt.previous
-            reconnect()
-            attempt.onResult(error)
         }
     }
 
@@ -863,6 +830,7 @@ class ChatViewModel(
     }
 
     private fun adopt(newSession: Session, account: Account) {
+        _loginKeyCleared.value = false
         session = newSession
         store.save(newSession)
         setAccount(account)
@@ -1029,11 +997,6 @@ class ChatViewModel(
             is ChatEvent.Me -> {
                 val me = event.account
                 when {
-                    pending != null -> {
-                        if (me != null) finishPending(me, null)
-                        else finishPending(null, "Chat didn't accept that key. Copy it again from the developer page.")
-                        false
-                    }
                     me != null -> {
                         watchMods()
                         // Chat doesn't say the user id; the site's pages did.
@@ -1073,15 +1036,6 @@ class ChatViewModel(
                             }
                         }
                         false
-                    }
-                    session is Session.Cookies -> false
-                    session != null -> {
-                        // Chat doesn't know the stored login any more: a key
-                        // removed on the site.
-                        session = null
-                        store.save(null)
-                        setAccount(null)
-                        log.add(ChatLine.info("Your login on $host no longer works. Sign in again to chat.", now()))
                     }
                     else -> false
                 }

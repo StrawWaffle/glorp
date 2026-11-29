@@ -83,7 +83,7 @@ fun SettingsScreen(
     notify: NotifyControls? = null,
     notifyOptions: NotifyOptions? = null,
     onNotifyChanged: () -> Unit = {},
-    /** Mentions and whispers are read with the site's cookies; a login key can't. */
+    /** Signed in: mentions and whispers are read with the site's cookies. */
     signedInWithCookies: Boolean = false,
     /** Glorp's mentions service is there: mentions work with any sign-in. */
     mentionsService: Boolean = false,

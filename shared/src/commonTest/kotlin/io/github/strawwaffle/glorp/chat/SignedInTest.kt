@@ -40,20 +40,20 @@ class SignedInTest {
     }
 
     @Test
-    fun readsLoginKeysAndCookies() {
-        val key = "a".repeat(64)
-        assertEquals("authtoken=$key", Session.loginKey(" $key\n")?.cookieHeader)
-        assertNull(Session.loginKey("not a key"))
+    fun readsCookies() {
         val cookies = Session.cookies(" sid=abc ", "def")
         assertEquals("sid=abc; rememberme=def", cookies?.cookieHeader)
         assertNull(Session.cookies("ab c", ""))
         // Stored and read back the same.
-        assertEquals(Session.LoginKey(key), Session.decode(Session.encode(Session.LoginKey(key))))
         assertEquals(cookies, Session.decode(Session.encode(cookies!!)))
         assertEquals(Session.Cookies("abc", null), Session.decode("c\nabc\n"))
+        // A login key an older version stored isn't taken, only recognised so it can be cleared.
+        val oldKey = "k\n" + "a".repeat(64)
+        assertNull(Session.decode(oldKey))
+        assertTrue(Session.isLoginKey(oldKey))
+        assertFalse(Session.isLoginKey(Session.encode(cookies)))
         // Printing a session never shows the values.
         assertFalse("abc" in cookies.toString())
-        assertFalse(key in Session.LoginKey(key).toString())
     }
 
     @Test

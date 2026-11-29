@@ -171,8 +171,6 @@ class MainActivity : ComponentActivity() {
                 notify = notify,
                 diagnostics = Crashes.diagnostics(applicationContext, BuildConfig.VERSION_NAME),
                 scanCode = ::scanCode,
-                loginKeys = BuildConfig.LOGIN_KEYS,
-                computerSignIn = BuildConfig.COMPUTER_SIGN_IN,
                 pictures = pictures,
             )
         }
@@ -204,7 +202,7 @@ class MainActivity : ComponentActivity() {
             .addOnSuccessListener { onResult(it.rawValue) }
             .addOnCanceledListener { onResult(null) }
             .addOnFailureListener { error ->
-                AppLog.note("signin", "code scanner failed", error)
+                AppLog.note("sync", "code scanner failed", error)
                 onResult(null)
             }
     }
@@ -269,7 +267,7 @@ class MainActivity : ComponentActivity() {
      * Dev and debug builds only: a test-site login in the app's external files
      * folder (`Android/data/<package>/files/dev-session`, which adb can write)
      * is moved into the encrypted store and the file deleted. The file holds
-     * `k` and a login key, or `c`, `sid` and `rememberme`, one per line.
+     * `c`, `sid` and `rememberme`, one per line (the stored form, [Session.decode]).
      * Release builds never look for it.
      */
     /**
@@ -296,7 +294,6 @@ class MainActivity : ComponentActivity() {
             "signin",
             "dev-session imported: " + when (session) {
                 is Session.Cookies -> "cookies"
-                is Session.LoginKey -> "login key"
                 null -> "unreadable, ignored"
             },
         )

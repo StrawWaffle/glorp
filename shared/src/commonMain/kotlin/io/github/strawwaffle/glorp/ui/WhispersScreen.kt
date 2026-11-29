@@ -42,22 +42,17 @@ import io.github.strawwaffle.glorp.site.Flairs
 
 /**
  * Whisper conversations, as chat-gui's whisper list and windows: newest
- * first, unread counts, and each one's messages with a box to reply. With a
- * login key only this session's whispers are here; the site's history needs
- * its cookies.
+ * first, unread counts, and each one's messages with a box to reply.
  */
 @Composable
 fun WhispersScreen(
     inbox: Inbox,
     /** The conversation to show first, from `/open` or a whisper tapped in chat. */
     start: String?,
-    history: Boolean,
     account: io.github.strawwaffle.glorp.site.Account,
     connected: Boolean,
     /** The reply box's draft and history, sharing chat's suggestions. */
     input: io.github.strawwaffle.glorp.chat.ChatInputState,
-    /** Opens the cookie sign-in, offered when only a login key is in. */
-    onCookies: () -> Unit,
     flairs: Flairs,
     emotes: Emotes,
     onOpen: (String) -> Unit,
@@ -77,7 +72,7 @@ fun WhispersScreen(
     val nick = open
     if (nick == null) {
         OnBack(true, onBack)
-        ConversationList(inbox, history, onCookies, onPick = { open = it })
+        ConversationList(inbox, onPick = { open = it })
     } else {
         OnBack(true) { open = null }
         ConversationView(inbox[nick] ?: Conversation(nick), account, connected, input, flairs, emotes, { onSend(nick, it) }, onEmbed)
@@ -85,27 +80,12 @@ fun WhispersScreen(
 }
 
 @Composable
-private fun ConversationList(inbox: Inbox, history: Boolean, onCookies: () -> Unit, onPick: (String) -> Unit) {
+private fun ConversationList(inbox: Inbox, onPick: (String) -> Unit) {
     var to by remember { mutableStateOf("") }
     LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
         item {
             Column(Modifier.padding(16.dp)) {
                 Text("Whispers", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                if (!history) {
-                    Text(
-                        "Signed in with a login key, so only whispers from while Glorp is open show here. " +
-                            "Sign in with destiny.gg for your history.",
-                        color = Palette.TextDim,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                    Text(
-                        "Sign in with destiny.gg",
-                        color = Palette.Blue,
-                        fontSize = 14.sp,
-                        modifier = Modifier.clickable(onClick = onCookies).padding(vertical = 8.dp),
-                    )
-                }
             }
         }
         item {

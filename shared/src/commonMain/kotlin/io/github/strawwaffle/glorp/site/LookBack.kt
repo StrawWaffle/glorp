@@ -27,8 +27,8 @@ import kotlinx.serialization.json.longOrNull
 
 /**
  * chat-gui's `/stalk` (someone's last messages) and `/mentions` (the last
- * messages naming someone). The site answers both only with its cookies; with
- * a login key, or signed out, they come from rustlesearch's logs instead, and
+ * messages naming someone). The site answers both only with its cookies;
+ * signed out, they come from rustlesearch's logs instead, and
  * mentions first from Glorp's mentions service, which keeps the last hours.
  */
 class LookBack(

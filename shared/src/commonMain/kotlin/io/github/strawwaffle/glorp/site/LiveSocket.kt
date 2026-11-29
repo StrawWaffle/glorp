@@ -44,12 +44,11 @@ import kotlin.time.TimeSource
  * messages (the site's "watching the same stream" dimming, the embeds list).
  * The site keeps one per account, from whichever device told it last, so
  * this says nothing on connecting unless something plays here.
- * A login key isn't taken here, so then nothing is sent.
  */
 class LiveSocket(
     private val client: HttpClient,
     site: Site,
-    /** The site's login cookies; null for a login key or signed out. */
+    /** The site's login cookies; null signed out. */
     private val cookieHeader: String? = null,
     /** What plays here, if anything; sent each time it changes. */
     private val watching: StateFlow<Embed?> = MutableStateFlow(null),

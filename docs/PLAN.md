@@ -57,16 +57,15 @@ with memory and battery throughout.
    the site are drawn too. `scripts/emote-compare` checks every animated
    emote and combo frame by frame against the site in headless Chrome and
    lists what's still unread.
-3. **Logged in** (started): a login key made on the site's developer page in
-   the phone's browser and pasted into the app; chat takes it as the
-   `authtoken` cookie (now hidden behind the `glorp.loginKeys` build flag).
-   The site's own login page runs in the app's sign-in web view, which hands
-   over its `sid`/`rememberme` cookies once the login lands on `/profile`;
-   every provider works there (passkeys can't, inside an app). Signing in
-   from a computer (a QR code from `pages/signin/legacy.html`) and typing
-   the cookies in are kept behind the `glorp.computerSignIn` build flag, off
-   on Android and on where there's no sign-in web view yet (iOS), and
-   `pages/signin/` now redirects to the home page. The cookies are checked with
+3. **Logged in** (started): the site's own login page runs in the app's
+   sign-in web view, which hands over its `sid`/`rememberme` cookies once the
+   login lands on `/profile`; every provider works there (passkeys can't,
+   inside an app). It's the only way in: login keys, signing in from a
+   computer and typing the cookies in are gone. A login key an older version
+   stored is cleared at launch, and the sign-in screen says to sign in again.
+   iOS has no sign-in web view yet, so it says signing in isn't available
+   there and chat works signed out. `pages/signin/` redirects to the home
+   page. The cookies are checked with
    `/api/chat/me`, which renews `sid`. The session (not a password; Glorp never
    sees one stored) is kept encrypted with an Android Keystore key that can't
    be exported, and deleted on sign-out. Sending messages, `/me`, whispers out
@@ -90,8 +89,7 @@ with memory and battery throughout.
    sync with the account (`/api/chat/me/settings`) by chat-gui's own rules
    (`settingssync.js`, ported with its tests): merged on a device's first
    sync, the account's copy after that unless this device has unsent
-   changes, uploaded a second after a change. With a login key they stay on
-   the device. Glorp uses the ignore and highlight lists, timestamps
+   changes, uploaded a second after a change. Glorp uses the ignore and highlight lists, timestamps
    (`showtime`, `timestampformat` and `/timestampformat`), hiding flair
    icons, highlighting mentions (`highlight`), highlight words
    (`customhighlight`, read as chat-gui reads them: each word can be a
@@ -108,9 +106,8 @@ with memory and battery throughout.
    bar's whispers button with its unread count): conversations newest first with unread
    counts, each with a reply box. A whisper shows as sent only once the
    server takes it (`PRIVMSGSENT`); a refusal shows in the conversation.
-   They're kept in memory only. With the site's cookies the site's
-   conversation list and history load too (`/api/messages/...`, which
-   refuses login keys).
+   They're kept in memory only. Signed in, the site's conversation list and
+   history load too (`/api/messages/...`).
    Still to do: the rest of chat-gui's settings (notifications,
    `showremoved`, hiding NSFW links),
    cookies for site pages.

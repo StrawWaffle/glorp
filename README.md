@@ -159,11 +159,6 @@ but can't read it out, so the stored session is unreadable to other apps, to a
 copy of Glorp's files and to backups (which are off for Glorp anyway). It's
 sent only to destiny.gg, and signing out in Glorp deletes it.
 
-Developer and fallback: builds made with `-Pglorp.computerSignIn=true` also
-offer the older sign-in from a computer, a QR code made by
-[`pages/signin/legacy.html`](pages/signin/legacy.html) from the browser's
-login cookies (the iOS app will use it until it has its own sign-in).
-
 ## Problems and ideas
 
 In Glorp, Menu → Report a problem writes a GitHub issue with the details
@@ -197,7 +192,7 @@ Open Font License.
 
 - `androidApp/`, `shared/` and `grayjay/` hold the app, in Kotlin
   Multiplatform.
-- `pages/` holds the website, and the old computer sign-in page (`signin/legacy.html`).
+- `pages/` holds the website.
   `.github/workflows/pages.yml` publishes it to GitHub Pages.
 - `server/` and `compose.yaml` run a small service that watches destiny.gg
   chat, so the app can notify mentions without the site's login. See

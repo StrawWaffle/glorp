@@ -72,8 +72,6 @@ internal fun SiteSignIn(
     host: String,
     busy: Boolean,
     onCookies: (Session.Cookies, (String?) -> Unit) -> Unit,
-    /** Where to go when this fails; null leaves just "Try again" (the computer sign-in is off). */
-    onComputer: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     // A new attempt gets a new web view; the old one has forgotten everything.
@@ -106,8 +104,7 @@ internal fun SiteSignIn(
             Text(
                 // Passkeys can't work here: a WebView only passes them on for sites that
                 // name the app in their assetlinks.json, or for browsers Google approves.
-                "Remember me is ticked for you. Passkeys don't work inside apps; use your password or an authenticator code." +
-                    if (onComputer != null) " If it fails, use Sign in from a computer." else "",
+                "Remember me is ticked for you. Passkeys don't work inside apps; use your password or an authenticator code.",
                 color = Palette.TextDim,
                 fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 12.dp, vertical = 8.dp),
@@ -122,8 +119,7 @@ internal fun SiteSignIn(
                         val session = WebSignIn.session(cookies)
                         if (session == null) {
                             trace.finished("no sid cookie")
-                            problem = "You reached $host, but it didn't hand over a login. " +
-                                if (onComputer != null) "Try again, or sign in from a computer." else "Try again."
+                            problem = "You reached $host, but it didn't hand over a login. Try again."
                         } else {
                             problem = null
                             onCookies(session) { error -> trace.finished(error); problem = error }
@@ -146,7 +142,6 @@ internal fun SiteSignIn(
                             onClick = { problem = null; landed = false; progress = 0; attempt++ },
                             colors = ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
                         ) { Text("Try again") }
-                        if (onComputer != null) TextButton(onClick = onComputer) { Text("Sign in from a computer", color = Palette.Blue) }
                     }
                 }
             }

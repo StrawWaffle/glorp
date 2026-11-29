@@ -70,8 +70,6 @@ private data class Me(
 
 /**
  * Asks the site who these cookies belong to, the way chat-gui does on load.
- * (Login keys can't be checked here: the site's pages don't accept them, only
- * chat does.)
  * When `sid` has run out and `rememberme` is good, the site answers with a new
  * `sid`, which comes back in [SessionCheck.Valid.session].
  */

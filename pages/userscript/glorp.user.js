@@ -5,8 +5,6 @@
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
-// @grant        GM_cookie
-// @grant        GM.cookie
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.xmlHttpRequest
@@ -42,14 +40,9 @@
   "use strict";
 
   var site = location.hostname.replace(/^www\./, "");
-  var origin = location.origin;
   var ICON = "data:image/png;base64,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";
   var DEFAULT_SERVER = "https://glorp-sync.netlify.app";
   var SCRIPT_URL = "https://strawwaffle.dev/glorp/userscript/glorp.user.js";
-  // Signing the Glorp app in from here (the QR code): the app signs in by
-  // itself now, so the entries are hidden. The code stays for builds that
-  // still take the code (iOS, for now).
-  var COMPUTER_SIGN_IN = false;
 
   // ---- Stored state -------------------------------------------------------
   // settings: what syncs, each as { v: value, t: when it was last changed }.
@@ -2739,11 +2732,6 @@
     form.appendChild(el("div", { id: "glorp-sync" }));
     renderSync();
 
-    if (COMPUTER_SIGN_IN) {
-      form.appendChild(el("h4", { text: "Glorp app" }));
-      form.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", text: "Sign in to Glorp", onclick: openSignIn })]));
-    }
-
     form.appendChild(el("h4", { text: "This userscript" }));
     form.appendChild(el("div", { id: "glorp-update" }));
     renderUpdate();
@@ -2790,111 +2778,6 @@
       el("button", { "class": "btn btn-dark", text: "Stop syncing here", onclick: function () { state.local.code = null; lastSync = null; save(); renderSync(); } })]));
     box.appendChild(qrBox);
   }
-
-  // ---- Sign in to Glorp (reads the login cookies, shows the code Glorp scans) ----------
-  // Why the last read came back empty, as the manager put it, to show the user.
-  var cookieError = null;
-  var manager = (typeof GM_info !== "undefined" && GM_info.scriptHandler) || "";
-
-  function readCookie(name) {
-    return new Promise(function (resolve) {
-      // The trailing slash matters: Tampermonkey checks the URL against
-      // @match https://www.destiny.gg/* as given, and the bare origin fails it.
-      var details = { url: origin + "/", name: name };
-      // Chrome only lists partitioned cookies when asked; Tampermonkey takes an
-      // empty partitionKey for "all". Violentmonkey doesn't need it.
-      if (/tampermonkey/i.test(manager)) details.partitionKey = {};
-      function failed(error) {
-        cookieError = error ? String(error && error.message || error) : cookieError;
-        resolve(null);
-      }
-      try {
-        if (typeof GM !== "undefined" && GM.cookie && GM.cookie.list) {
-          GM.cookie.list(details).then(function (list) { resolve(pick(list)); }, failed);
-        } else if (typeof GM_cookie !== "undefined" && GM_cookie.list) {
-          GM_cookie.list(details, function (list, error) { if (error) failed(error); else resolve(pick(list)); });
-        } else {
-          failed("This userscript manager has no GM_cookie.");
-        }
-      } catch (e) { failed(e); }
-    });
-    function pick(list) {
-      var found = (list || []).filter(function (c) { return c.name === name && c.value; })[0];
-      return found ? found.value : null;
-    }
-  }
-
-  var signInHost = null;
-  function closeSignIn() { if (signInHost) signInHost.remove(); signInHost = null; }
-  function openSignIn() {
-    closeSignIn();
-    // The sign-in box opens on the top page, where there's room, if it can.
-    signInHost = document.createElement("div");
-    var root = signInHost.attachShadow({ mode: "closed" });
-    root.innerHTML =
-      "<style>" +
-      ".back{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:2147483647;display:flex;align-items:center;justify-content:center;font:14px/1.45 system-ui,sans-serif}" +
-      ".box{background:#18191b;color:#edeef0;border:1px solid #363a3f;border-radius:10px;padding:20px;width:min(420px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto}" +
-      "h2{margin:0 0 8px;font-size:17px}p{margin:8px 0}.quiet{color:#9a9ea6}.problem{color:#ff8f8f}ol{margin:8px 0;padding-left:20px}" +
-      "button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid #43484e;background:#212225;color:#edeef0;cursor:pointer;margin:8px 8px 0 0}" +
-      "button.primary{background:#0090ff;border-color:#0090ff;color:#fff}button:disabled{opacity:.5;cursor:default}" +
-      ".qr{background:#fff;border-radius:8px;padding:8px;margin:12px auto;width:240px}.qr svg{display:block;width:100%;height:auto}" +
-      "label{display:flex;gap:8px;align-items:flex-start;margin:12px 0}a{color:#70b8ff}" +
-      "</style>" +
-      "<div class='back'><div class='box' role='dialog' aria-label='Sign in to Glorp'>" +
-      "<h2>Sign in to Glorp</h2>" +
-      "<div class='body'><p class='quiet'>Reading this site's login cookies…</p></div>" +
-      "<button class='close'>Close</button>" +
-      "</div></div>";
-    root.querySelector(".close").addEventListener("click", closeSignIn);
-    root.querySelector(".back").addEventListener("click", function (e) { if (e.target === e.currentTarget) closeSignIn(); });
-    document.body.appendChild(signInHost);
-    var body = root.querySelector(".body");
-
-    Promise.all([readCookie("sid"), readCookie("rememberme")]).then(function (values) {
-      var sid = values[0];
-      var rememberme = values[1] || "";
-      if (!sid) {
-        body.innerHTML =
-          "<p class='problem'>Your userscript manager didn't give this script the login cookies.</p>" +
-          "<p>In Violentmonkey, tick <b>Allow GM_cookie to access HTTP-only cookies</b> in two places, then reload this page " +
-          "(as named in Violentmonkey 2.50; other versions may word or place them differently):</p>" +
-          "<ol><li>Violentmonkey's dashboard, <b>Settings</b>.</li>" +
-          "<li>This script's own <b>Settings</b> tab: in the dashboard, open <b>Glorp</b> with its edit button.</li></ol>" +
-          "<p>In Tampermonkey (5.3 or later), open its <b>Dashboard</b> → <b>Settings</b>, set <b>Config mode</b> to <b>Advanced</b>, " +
-          "then under <b>Security</b> set <b>Allow scripts to access cookies</b> to <b>All</b>, and reload this page.</p>" +
-          "<p>Or you may not be signed in here: sign in with Remember me ticked.</p>" +
-          (cookieError ? "<p class='quiet'>" + manager.replace(/[<>&]/g, "") + " said: " + cookieError.replace(/[<>&]/g, "") + "</p>" : "") +
-          "<p class='quiet'>Without a manager that can, <a href='https://strawwaffle.dev/glorp/signin/legacy.html?site=" + encodeURIComponent(site) + "'>Glorp's sign-in page</a> shows how to copy them by hand.</p>";
-        return;
-      }
-      body.innerHTML =
-        (rememberme ? "" : "<p class='quiet'>There's no rememberme cookie, so Glorp gets signed out again when this browser session ends. Sign in with Remember me ticked to stay signed in.</p>") +
-        "<p>The code holds your destiny.gg login. Anyone who scans or copies it is signed in as you until you sign out on the site.</p>" +
-        "<label><input type='checkbox' class='ack'> <span>Nobody else can see this screen.</span></label>" +
-        "<button class='primary reveal' disabled>Show the code</button>";
-      var ack = body.querySelector(".ack");
-      var reveal = body.querySelector(".reveal");
-      ack.addEventListener("change", function () { reveal.disabled = !ack.checked; });
-      reveal.addEventListener("click", function () {
-        if (!ack.checked) return;
-        var code = "glorp-signin:1:" + site + ":" + sid + ":" + rememberme;
-        var q = qrcode(0, "M");
-        q.addData(code);
-        q.make();
-        body.innerHTML =
-          "<p>In Glorp, open the menu, choose <b>Sign in</b>, then <b>Scan the code</b>, and point the camera here.</p>" +
-          "<div class='qr'>" + q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }) + "</div>" +
-          "<button class='copy'>Copy it as text</button>";
-        var copy = body.querySelector(".copy");
-        copy.addEventListener("click", function () {
-          navigator.clipboard.writeText(code).then(function () { copy.textContent = "Copied"; });
-        });
-      });
-    });
-  }
-  // Leaving the tab hides the sign-in code.
-  document.addEventListener("visibilitychange", function () { if (document.hidden) closeSignIn(); });
 
   // ---- Into the chat --------------------------------------------------------------------
   function mountChat() {
@@ -3067,19 +2950,12 @@
       });
     }
     if (typeof GM_registerMenuCommand !== "undefined") {
-      if (COMPUTER_SIGN_IN) GM_registerMenuCommand("Sign in to Glorp", openSignIn);
       GM_registerMenuCommand("Check for updates", function () {
         checkUpdate().then(function (isNewer) {
           if (isNewer) window.open(SCRIPT_URL, "_blank");
           else alert("Glorp userscript is up to date (" + installed + ").");
         }).catch(function () { alert("Couldn't check for updates. Try again in a bit."); });
       });
-    }
-    // A link where the site lists your account.
-    if (COMPUTER_SIGN_IN && window.top === window && /^\/profile/.test(location.pathname)) {
-      var link = el("a", { href: "#", text: "Sign in to Glorp", style: "display:inline-block;margin:12px 0;color:#70b8ff", onclick: function (e) { e.preventDefault(); openSignIn(); } });
-      var main = document.querySelector("main") || document.body;
-      main.insertBefore(link, main.firstChild);
     }
     // Bigscreen's bar is drawn by the site's own script, a moment after load.
     var barTries = 0;

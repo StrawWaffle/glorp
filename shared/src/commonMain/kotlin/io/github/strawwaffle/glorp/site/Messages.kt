@@ -19,9 +19,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 /**
- * The site's whisper inbox, as chat-gui reads it. It takes the site's login
- * cookies; login keys are refused (403), so with a key Glorp has only the
- * whispers heard while it runs.
+ * The site's whisper inbox, as chat-gui reads it, with the site's login
+ * cookies.
  */
 class Messages(private val client: HttpClient, private val site: Site, private val cookies: Session.Cookies) {
     @Serializable

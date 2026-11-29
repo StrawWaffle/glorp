@@ -56,7 +56,6 @@ import io.github.strawwaffle.glorp.ui.Fullscreen
 import io.github.strawwaffle.glorp.ui.GlorpTheme
 import io.github.strawwaffle.glorp.ui.AppFont
 import io.github.strawwaffle.glorp.ui.ColorTheme
-import io.github.strawwaffle.glorp.site.readSignInCode
 import io.github.strawwaffle.glorp.ui.Palette
 import io.github.strawwaffle.glorp.ui.TagsScreen
 import io.github.strawwaffle.glorp.ui.textScales
@@ -108,21 +107,11 @@ fun GlorpApp(
     notify: NotifyControls? = null,
     /** Problem reports and the last crash; null where there are none. */
     diagnostics: Diagnostics? = null,
-    /** Scans a QR code (the computer sign-in); null where there's no scanner. */
+    /** Scans a QR code (the userscript's sync code); null where there's no scanner. */
     scanCode: (((String?) -> Unit) -> Unit)? = null,
-    /** Offer signing in with a login key (a build flag, off by default; see SignInScreen). */
-    loginKeys: Boolean = false,
-    /**
-     * Offer signing in from a computer (the QR code) and typing in the cookies.
-     * Android turns it off by default (a build flag: the sign-in web view does
-     * every login); where there's no sign-in web view yet (iOS) it's the way
-     * in, so it's on there whatever is passed.
-     */
-    computerSignIn: Boolean = !siteLoginAvailable,
     /** The photo picker and share sheet, for uploading pictures; null where there are none. */
     pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
 ) {
-    val offerComputer = computerSignIn || !siteLoginAvailable
     setSingletonImageLoaderFactory { context -> glorpImageLoader(context) }
     // Keep a stream's sound going with the screen off: on unless turned off in the menu.
     var backgroundAudio by remember { mutableStateOf(prefs.get(BACKGROUND_AUDIO) != "false") }
@@ -188,6 +177,7 @@ fun GlorpApp(
         val state by chat.socketState.collectAsStateWithLifecycle()
         val account by chat.account.collectAsStateWithLifecycle()
         val signingIn by chat.signingIn.collectAsStateWithLifecycle()
+        val loginKeyCleared by chat.loginKeyCleared.collectAsStateWithLifecycle()
         // Chat, the menu, or signing in. Back goes chat -> menu -> out of the
         // app; signing in goes back to the menu.
         var screen by rememberSaveable { mutableStateOf("chat") }
@@ -220,6 +210,8 @@ fun GlorpApp(
         // The site hears what plays here (signed in with cookies), as bigscreen tells it.
         LaunchedEffect(chat, embed, playerShown) { chat.reportWatching(if (playerShown) embed else null) }
         if (screen == "signin" && account != null) screen = "menu"
+        // A login key an older version stored was cleared at launch: sign in again.
+        LaunchedEffect(Unit) { if (chat.loginKeyCleared.value) screen = "signin" }
         // Back: from anywhere to the menu, from the menu out of the app.
         OnBack(enabled = screen != "menu") { screen = "menu" }
         // Full screen while a player shows; Back leaves it first.
@@ -509,7 +501,7 @@ fun GlorpApp(
                     {
                         SettingsScreen(
                             settings = settings,
-                            synced = account != null && chat.whisperHistory,
+                            synced = account != null,
                             backgroundAudio = backgroundAudio,
                             onBackgroundAudio = {
                                 backgroundAudio = it
@@ -526,7 +518,7 @@ fun GlorpApp(
                             notify = notify,
                             notifyOptions = notifyOptions,
                             onNotifyChanged = { notifyVersion++ },
-                            signedInWithCookies = account != null && chat.whisperHistory,
+                            signedInWithCookies = account != null,
                             mentionsService = prefs.get(NotifyOptions.SERVER) != null,
                             warnings = chat.warnings,
                             onWarnings = chat::warnAbout,
@@ -550,29 +542,18 @@ fun GlorpApp(
                 }
                 "report" -> diagnostics?.let { d -> { ReportScreen(d) } }
                 "tags" -> {
-                    { TagsScreen(chat.input.tags, chat.input.options, synced = account != null && chat.whisperHistory) }
+                    { TagsScreen(chat.input.tags, chat.input.options, synced = account != null) }
                 }
-                "signin", "signin-cookies" -> {
+                "signin" -> {
                     {
-                        val forWhispers = screen == "signin-cookies"
                         SignInScreen(
-                            origin = origin,
                             host = chat.host,
                             busy = signingIn,
-                            onSession = { session, result ->
-                                chat.signIn(session) { error ->
-                                    result(error)
-                                    if (error == null) screen = if (forWhispers) "whispers" else "chat"
-                                }
-                            },
-                            onClose = { screen = "menu" },
-                            scanCode = scanCode,
-                            readCode = { readSignInCode(it, chat.site) },
-                            loginKeys = loginKeys,
-                            computerSignIn = offerComputer,
+                            onClose = { chat.loginKeyNoted(); screen = "menu" },
                             onSiteSignIn = if (siteLoginAvailable) {
-                                { siteSignIn = if (forWhispers) "whispers" else "chat" }
+                                { siteSignIn = "chat" }
                             } else null,
+                            note = if (loginKeyCleared) "Glorp no longer signs in with login keys, so you've been signed out. Sign in again with ${chat.host}." else null,
                         )
                     }
                 }
@@ -584,11 +565,9 @@ fun GlorpApp(
                         else WhispersScreen(
                             inbox = inbox,
                             start = communityArg,
-                            history = chat.whisperHistory,
                             account = me,
                             connected = state == SocketState.Connected,
                             input = chat.whisperInput,
-                            onCookies = { screen = "signin-cookies" },
                             flairs = flairs,
                             emotes = emotes,
                             onOpen = chat::openConversation,
@@ -638,7 +617,6 @@ fun GlorpApp(
                         if (error == null) { siteSignIn = null; screen = next }
                     }
                 },
-                onComputer = if (offerComputer) { { siteSignIn = null } } else null,
                 onClose = { siteSignIn = null },
             )
         }

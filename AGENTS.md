@@ -57,10 +57,10 @@
   slower in them, so they say nothing about performance.
 - A test-site login for dev and debug builds: write it to the app's external
   files folder, `/sdcard/Android/data/io.github.strawwaffle.glorp.dev/files/dev-session`
-  (adb can write there), as `k` and a login key, or `c`, `sid` and
-  `rememberme`, one per line, piped from the owner's secrets folder. The next
-  launch moves it into the encrypted store and deletes the file. Never put the
-  values in the repo or on the host's command line.
+  (adb can write there), as `c`, `sid` and `rememberme`, one per line, piped
+  from the owner's secrets folder. The next launch moves it into the
+  encrypted store and deletes the file. Never put the values in the repo or
+  on the host's command line.
 - Emotes are drawn from the site's own `emotes.css`. After changing how
   (site/Emotes.kt, Motion.kt, Filter.kt, ui/ChatText.kt), run
   `scripts/emote-compare/compare.sh` with a dev build on the phone: it renders
@@ -75,17 +75,15 @@
   there. Once the login lands on `/profile` the app takes `sid` and
   `rememberme` from the web view's cookies, checks them like any cookie login
   and wipes the web views' cookies and storage. All six providers (Twitch,
-  Google, Kick, Reddit, Discord, X) sign in there on the real site.
-  "Sign in from a computer" (the QR code from `pages/signin/legacy.html`, and
-  typing in the cookies) is hidden unless built with
-  `-Pglorp.computerSignIn=true` (`BuildConfig.COMPUTER_SIGN_IN`); the shared
-  code keeps it on where there's no sign-in web view (`siteLoginAvailable`
-  false: iOS, for now). `pages/signin/` itself only redirects to the home
-  page; the userscript's sign-in sits behind `COMPUTER_SIGN_IN = false`. Its
-  `@require` pins `pages/signin/qrcode.js` by commit, so leave that file where
-  it is. Sign-in steps are logged as `signin:` lines (method, provider, hosts
-  and paths without queries, errors, cookies present yes/no, the result),
-  never values.
+  Google, Kick, Reddit, Discord, X) sign in there on the real site. It is the
+  only way in; where there's no sign-in web view (`siteLoginAvailable`
+  false: iOS, for now) the sign-in screen says signing in isn't available
+  yet, and chat works signed out. `pages/signin/` itself only redirects to
+  the home page, and `pages/index.html` uses its `style.css`. The
+  userscript's `@require` pins `pages/signin/qrcode.js` by commit (its sync
+  code's QR), so leave that file where it is. Sign-in steps are logged as
+  `signin:` lines (method, provider, hosts and paths without queries, errors,
+  cookies present yes/no, the result), never values.
   Passkeys can't work there: WebView's WebAuthn (`setWebAuthenticationSupport`)
   serves only sites whose `assetlinks.json` names the app (`FOR_APP`), or any
   site for browsers Google Password Manager has approved (`FOR_BROWSER`); the
@@ -93,9 +91,10 @@
   The player's web view is no place to try logins: it has no
   `WebViewClient` (the web view cancels cross-site redirects) and, left to
   wrap its content, gives pages a zero-height `vh`, which blanks Twitch's.
-  Login keys (developer page, Create Login Key; chat takes them as the
-  `authtoken` cookie, the site's pages don't) are hidden from the sign-in
-  screen unless built with `-Pglorp.loginKeys=true`; keys in use keep working.
+  Login keys (developer page, Create Login Key) aren't taken any more: one
+  an older version stored is cleared at the next launch
+  (`KeystoreSessionStore`), and the sign-in screen opens with a note to sign
+  in again.
 
 ## Licence
 
