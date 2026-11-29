@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# app.sh <cases.json> <times.json> <outdir>: plays every case into the dev build on the spare device with
-# the emote clock frozen, 12 lines per case at the site's moments, and saves a screenshot per case.
-# Uses the one device adb sees, or the one ANDROID_SERIAL names.
+# app.sh <cases.json> <times.json> <outdir>: plays every case into the dev build on a device with
+# the emote clock frozen, 12 lines per case at the site's moments, and saves a screenshot per case,
+# plus rows.json: where the last case's 12 lines are on the screen (from the accessibility tree,
+# `uiautomator dump`) and the screen's size and density, for sheets.py.
+# Uses the one device adb sees, or the one ANDROID_SERIAL names; any screen, either way round.
 set -u
 PKG=io.github.strawwaffle.glorp.dev
 cases=$1; times=$2; out=$3
@@ -33,4 +35,29 @@ for i in $(seq 0 $((n - 1))); do
   [ $due -gt $now ] && sleep "$(python -c "print(($due - $now) / 1000)")"
   adb exec-out screencap -p > "$out/app-$(printf %03d $i).png"
 done
+# Where the lines are: read once, after the last case (nothing new arrives then).
+# Rows are all one height, so the last case's tell where every case's are.
+UI=/sdcard/emote-compare-ui.xml
+for try in 1 2 3; do
+  MSYS_NO_PATHCONV=1 adb shell uiautomator dump $UI >/dev/null 2>&1 && MSYS_NO_PATHCONV=1 adb exec-out cat $UI > "$out/ui.xml" && grep -q 'text="t11: ' "$out/ui.xml" && break
+  sleep 1
+done
+MSYS_NO_PATHCONV=1 adb shell rm -f $UI
+python - "$out/ui.xml" "$out/app-$(printf %03d $((n - 1))).png" "$(adb shell wm size)" "$(adb shell wm density)" > "$out/rows.json" <<'EOF'
+import json, re, struct, sys
+ui, shot, size, density = sys.argv[1:]
+rows = {}
+for m in re.finditer(r'<node [^>]*?text="t(\d+): [^"]*"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', open(ui, encoding='utf-8').read()):
+    k, box = int(m.group(1)), [int(v) for v in m.groups()[1:]]
+    if k < 12 and (k not in rows or box[1] > rows[k][1]):
+        rows[k] = box  # the lowest line of that name: the last case's
+if len(rows) < 12:
+    sys.exit(f'app.sh: found {len(rows)} of the 12 lines on the screen ({ui})')
+w, h = struct.unpack('>II', open(shot, 'rb').read()[16:24])
+dpi = [int(v) for v in re.findall(r'density: (\d+)', density)]
+print(json.dumps({'rows': [rows[k] for k in range(12)], 'screen': [w, h], 'size': size.strip(),
+                  'density': dpi[-1] / 160 if dpi else None}))
+EOF
+[ -s "$out/rows.json" ] || { echo "app.sh: no rows.json" >&2; exit 1; }
+rm -f "$out/ui.xml"
 echo done $n

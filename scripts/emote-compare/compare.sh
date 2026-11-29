@@ -11,12 +11,16 @@
 #    each `A + B` pair rule and each flair rule (cases.json).
 # 4. site.py renders every case with the real stylesheet in headless Chrome,
 #    12 lines per case at evenly spaced moments of its animation.
-# 5. app.sh plays the same lines into a dev build on a phone over adb, with the
+# 5. app.sh plays the same lines into a dev build on a device over adb, with the
 #    emote clock frozen at the same moments (`--es emote-clock`) and emotes from
-#    destiny.gg (`--es emote-cdn`), and screenshots each case.
+#    destiny.gg (`--es emote-cdn`), screenshots each case and reads where the
+#    lines are on the screen (app/rows.json).
 # 6. sheets.py puts the two side by side: sheet-NN.png.
 #
-# Needs the dev build installed on the phone, Chrome, and Python with Pillow and
+# Any phone or tablet, either way round, with chat on screen (beside the player
+# in landscape). adb is the one on PATH; ANDROID_SERIAL picks the device.
+#
+# Needs the dev build installed on the device, Chrome, and Python with Pillow and
 # websockets. Only the site's public stylesheet and made-up test lines are used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -38,9 +42,10 @@ c = json.load(open('cases.json')); t = json.load(open('out/times.json'))
 json.dump([c[i] for i in ids], open('cs.json', 'w')); json.dump([t[i] for i in ids], open('ts.json', 'w'))
 EOF
   rm -rf chunk
-  bash "$here/app.sh" cs.json ts.json chunk
+  bash "$here/app.sh" cs.json ts.json chunk || exit 1
   k=0
   for i in "$@"; do mv "chunk/app-$(printf %03d $k).png" "app/app-$(printf %03d "$i").png"; k=$((k + 1)); done
+  mv chunk/rows.json app/rows.json
   rm -rf chunk cs.json ts.json
   python "$here/sheets.py" "$@"
   echo "sheet-picked.png"
@@ -58,7 +63,8 @@ for ((s = 0; s < n; s += 20)); do
 import json; s=$s; c=json.load(open('cases.json'))[s:s+20]; t=json.load(open('out/times.json'))[s:s+20]
 json.dump(c,open('cs.json','w')); json.dump(t,open('ts.json','w'))"
   rm -rf chunk
-  bash "$here/app.sh" cs.json ts.json chunk >/dev/null
+  bash "$here/app.sh" cs.json ts.json chunk >/dev/null || exit 1
+  mv chunk/rows.json app/rows.json
   for f in chunk/app-*.png; do i=$((10#$(basename "$f" .png | cut -d- -f2) + s)); mv "$f" "app/app-$(printf %03d $i).png"; done
 done
 rm -rf chunk cs.json ts.json
