@@ -34,9 +34,8 @@
 
 // What Glorp the app does that destiny.gg's chat doesn't, in the site's chat:
 // a Glorp button among the chat's own (next to the eye) opens its settings.
-// Hidden phrases, hidden flairs and alert words, which Glorp took from the
-// d.gg utilities userscript, are left to that script; they still sync between
-// Glorp installs, and this script keeps them as they come.
+// Hidden phrases, hidden flairs and alert words (the app's, which it took from
+// the d.gg utilities userscript) work here as in the app and sync with it.
 (function () {
   "use strict";
 
@@ -798,7 +797,8 @@
     if (get("otherStreams", "Show") === "Hide") {
       css += ".watching-focus:not(.focus) :is(.msg-user,.msg-emote,.msg-death):not(.watching-same):not(.msg-highlight):not(.msg-own){display:none!important}\n";
     }
-    extraStyle.textContent = css;
+    css += HIDING_CSS + hiddenFlairCss();
+    if (extraStyle.textContent !== css) extraStyle.textContent = css;
   }
 
   // Chat's eye button in three steps, as the app's Show, Dim and Hide: off
@@ -847,7 +847,7 @@
     var frame = document.getElementById("chat-output-frame");
     var on = get("stickyMentions", true) !== false;
     var m = latestMention;
-    if (!on || !m || !m.isConnected || m === closedMention) { stuck.hidden = true; return; }
+    if (!on || !m || !m.isConnected || m === closedMention || m.classList.contains("glorp-hidden")) { stuck.hidden = true; return; }
     var top = frame.getBoundingClientRect().top;
     var scrolledPast = m.getBoundingClientRect().bottom < top;
     if (!scrolledPast) { stuck.hidden = true; return; }
@@ -861,6 +861,212 @@
     stuck.hidden = false;
   }
 
+  // ---- Hidden phrases, hidden flairs, alert words ---------------------------------
+  // The app's own (LocalOptions in Hiding.kt), synced as hiddenPhrases, hiddenFlairs
+  // and alertWords, each a list of strings: phrases and words as typed, flairs by
+  // name (flair14) and in order. As in the app: a message with a hidden phrase is
+  // left out of chat, except your own; a hidden flair's icon isn't drawn beside
+  // names; an alert word in what you're about to send says so over the message
+  // box, and the first Enter only arms it. They add to chat's own settings (the
+  // ignore list, Harsh ignore, Hide messages with nsfw/nsfl, Show flairs, Custom
+  // Highlights) and change none of them.
+  function wordList(key) {
+    var v = get(key, []);
+    return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : [];
+  }
+
+  // ---- Hiding: matching
+  /** A list typed between commas, as the app reads one (highlightWords in Tags.kt). */
+  function splitWords(text) {
+    var out = [];
+    String(text).split(",").forEach(function (w) { w = w.trim(); if (w && out.indexOf(w) < 0) out.push(w); });
+    return out;
+  }
+  /**
+   * A word or phrase as the app matches it (Trap in Warnings.kt): text anywhere
+   * in the message, ignoring case, or a pattern written /like this/. As there,
+   * the pattern is lower-cased before it's read, and one that doesn't read is
+   * matched as plain text.
+   */
+  function trap(raw) {
+    var t = String(raw).trim().toLowerCase();
+    if (t.length > 2 && t.charAt(0) === "/" && t.charAt(t.length - 1) === "/") {
+      try { var re = new RegExp(t.slice(1, -1), "i"); return function (m) { return re.test(m); }; } catch (e) { /* plain text */ }
+    }
+    return function (m) { return t !== "" && String(m).toLowerCase().indexOf(t) >= 0; };
+  }
+  var WHISPER_COMMANDS = ["/w ", "/whisper ", "/msg ", "/message ", "/notify ", "/tell ", "/t ", "/r ", "/reply "];
+  /** The first of [traps] a draft would send to chat, as the app checks one (checkDraft in Warnings.kt); null when none. */
+  function alertIn(draft, traps) {
+    var text = String(draft).trim();
+    if (!text) return null;
+    var lower = text.toLowerCase();
+    // Whispers and commands don't go to chat; /me does.
+    if (WHISPER_COMMANDS.some(function (c) { return lower.indexOf(c) === 0; })) return null;
+    if (lower.charAt(0) === "/" && lower.indexOf("/me ") !== 0) return null;
+    for (var k = 0; k < traps.length; k++) if (traps[k].catches(text)) return traps[k].word;
+    return null;
+  }
+  /** [words] made ready to match, blank ones left out. */
+  function trapList(words) {
+    return words.filter(function (w) { return w.trim() !== ""; }).map(function (w) { return { word: w, catches: trap(w) }; });
+  }
+  // ---- end of Hiding: matching
+
+  var trapCache = {};
+  function trapsOf(key) {
+    var words = wordList(key), src = JSON.stringify(words);
+    if (!trapCache[key] || trapCache[key].src !== src) trapCache[key] = { src: src, traps: trapList(words) };
+    return trapCache[key].traps;
+  }
+
+  /** A message's text as it was sent: emotes by name, links as written (not as Glorp's titles show them). */
+  function messageText(msg) {
+    var box = msg.querySelector(":scope > .text");
+    if (!box) return "";
+    var out = "";
+    (function walk(n) {
+      n.childNodes.forEach(function (c) {
+        if (c.nodeType === 3) out += c.nodeValue;
+        else if (c.nodeType !== 1) return;
+        else if (c.classList.contains("emote")) out += c.getAttribute("title") || c.textContent.trim();
+        else if (c.tagName === "A" && c.classList.contains("externallink")) {
+          var t = c.dataset.glorpText != null ? c.dataset.glorpText : c.textContent;
+          // chat shortens long links with "..." in the middle; the address is whole.
+          out += /\.\.\./.test(t) ? (c.dataset.glorpHref || c.href) : t;
+        } else walk(c);
+      });
+    })(box);
+    return out;
+  }
+  function nickOf(msg) { var u = msg.querySelector(":scope > .user"); return u ? u.textContent.trim().toLowerCase() : null; }
+  /** Whether a hidden phrase leaves [msg] out: other people's messages only, not whispers. */
+  function hidesLine(msg) {
+    if (!msg.classList.contains("msg-user") || msg.classList.contains("msg-own") || msg.classList.contains("msg-whisper")) return false;
+    var traps = trapsOf("hiddenPhrases");
+    if (!traps.length) return false;
+    var text = messageText(msg);
+    return traps.some(function (t) { return t.catches(text); });
+  }
+  /**
+   * chat-gui leaves the name off the rest of a run of one person's lines. When
+   * the line it ran on from is hidden, this one shows the name again, as the app
+   * works out runs after leaving lines out.
+   */
+  function markRunHead(msg) {
+    var head = false;
+    if (msg.classList.contains("msg-continue")) {
+      var p = msg.previousElementSibling;
+      while (p && p.classList.contains("glorp-hidden")) p = p.previousElementSibling;
+      head = p !== msg.previousElementSibling && (!p || !p.classList.contains("msg-user") || nickOf(p) !== nickOf(msg));
+    }
+    if (msg.classList.contains("glorp-run-head") !== head) msg.classList.toggle("glorp-run-head", head);
+  }
+  function hideLine(msg) {
+    var hide = hidesLine(msg);
+    if (msg.classList.contains("glorp-hidden") !== hide) msg.classList.toggle("glorp-hidden", hide);
+    markRunHead(msg);
+  }
+  /**
+   * Runs [change] to chat's lines and keeps chat at the newest line if it was
+   * there: chat-gui follows new lines only while it's at the bottom.
+   */
+  function stayAtBottom(change) {
+    var lines = document.querySelector("#chat-output-frame .chat-lines");
+    var out = lines && lines.closest(".chat-output");
+    var pinned = !!(out && !out.classList.contains("chat-unpinned"));
+    change();
+    if (pinned) lines.scrollTop = lines.scrollHeight;
+  }
+  /** Every line in chat again, after the hidden phrases changed. */
+  function hideAll() {
+    var lines = document.querySelectorAll("#chat-output-frame .chat-lines > .msg-chat");
+    if (!lines.length) return;
+    if (!trapsOf("hiddenPhrases").length && !document.querySelector("#chat-output-frame .glorp-hidden, #chat-output-frame .glorp-run-head")) return;
+    stayAtBottom(function () {
+      lines.forEach(function (m) { var h = hidesLine(m); if (m.classList.contains("glorp-hidden") !== h) m.classList.toggle("glorp-hidden", h); });
+      lines.forEach(markRunHead);
+    });
+  }
+  /** Hidden flairs: their icons beside names in chat's lines (chat-gui marks each with data-flair). */
+  function hiddenFlairCss() {
+    var names = wordList("hiddenFlairs").filter(function (f) { return /^[\w-]+$/.test(f); });
+    if (!names.length) return "";
+    return names.map(function (f) { return ".msg-chat .features .flair[data-flair=\"" + f + "\"]"; }).join(",") + "{display:none!important}\n";
+  }
+  var HIDING_CSS = ".msg-chat.glorp-hidden{display:none!important}" +
+    // The run's new first line: its name and flairs back, no "> ", the ": " after the name.
+    ".msg-continue.glorp-run-head .user{display:inline}" +
+    ".chat:not(.pref-hideflairicons) .msg-user.msg-continue.glorp-run-head .features{display:inline-flex}" +
+    ".msg-continue.glorp-run-head .text:before{content:none}" +
+    ".msg-continue.glorp-run-head .ctrl:empty::before{content:\": \"}" +
+    "#glorp-alert{padding:.35em .9em;font-size:.95em;line-height:1.35;background:#5a1a12;color:#fff}#glorp-alert[hidden]{display:none}\n";
+
+  // The site's flairs (flairs.json), as the app lists them to choose from
+  // (Flairs.allBadges): those with a picture that chat shows, by priority. Read
+  // only when the choice is open in the panel.
+  var siteFlairs = null;
+  var flairsState = ""; // "", "loading" or "failed"
+  function loadFlairs() {
+    if (siteFlairs || flairsState === "loading") return;
+    flairsState = "loading";
+    var cdn = site === "omniliberal.dev" ? "https://cdn.omniliberal.dev" : "https://cdn.destiny.gg";
+    request("GET", cdn + "/flairs/flairs.json").then(function (r) {
+      if (r.status !== 200) throw new Error("server " + r.status);
+      var list = JSON.parse(r.text);
+      siteFlairs = (Array.isArray(list) ? list : []).filter(function (f) {
+        var img = f && Array.isArray(f.image) && f.image[0];
+        return f && typeof f.name === "string" && /^[\w-]+$/.test(f.name) && !f.hidden && img && /^https:\/\//.test(img.url || "");
+      }).sort(function (a, b) { return (a.priority || 0) - (b.priority || 0); })
+        .map(function (f) { return { name: f.name, label: String(f.label || f.name) }; });
+      flairsState = "";
+    }).catch(function () { flairsState = "failed"; }).then(function () { renderSettings(); });
+  }
+  function flairsWanted() { return ccSettingsOpen() && sectionOpen("hiding") && sectionOpen("hiddenflairs"); }
+  function setFlairHidden(name, hidden) {
+    var list = wordList("hiddenFlairs").filter(function (f) { return f !== name; });
+    if (hidden) list.push(name);
+    set("hiddenFlairs", list.sort());
+  }
+
+  // Alert words: what's typed is checked as it changes. chat-gui sends on
+  // Enter's keypress; one with an alert word in it is held back once.
+  var alertBar = null;
+  var armed = null;
+  function checkDraft() {
+    var input = document.getElementById("chat-input-control");
+    var frame = document.getElementById("chat-input-frame");
+    if (!input || !frame) return;
+    var word = alertIn(input.value, trapsOf("alertWords"));
+    if (!word && (!alertBar || alertBar.hidden)) return;
+    if (!alertBar) { alertBar = el("div", { id: "glorp-alert", role: "status", hidden: "" }); frame.insertBefore(alertBar, frame.firstChild); }
+    var text = word ? "\u201c" + word + "\u201d is one of your alert words." + (armed === input.value ? " Send again to send it anyway." : " Sending asks again first.") : "";
+    if (alertBar.textContent === text && alertBar.hidden === !word) return;
+    stayAtBottom(function () { alertBar.textContent = text; alertBar.hidden = !word; });
+  }
+  function watchDraft() {
+    var input = document.getElementById("chat-input-control");
+    if (!input || input._glorpAlert) return;
+    input._glorpAlert = true;
+    input.addEventListener("input", checkDraft);
+    // Chat's history (up and down) and sending change the box without an input event.
+    input.addEventListener("keyup", checkDraft);
+    // Ahead of chat's own handler on the box.
+    document.addEventListener("keypress", function (e) {
+      if (e.target !== input || (e.key !== "Enter" && e.keyCode !== 13) || e.shiftKey || e.ctrlKey) return;
+      if (!alertIn(input.value, trapsOf("alertWords"))) { armed = null; return; }
+      if (armed !== input.value) {
+        armed = input.value;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        checkDraft();
+        return;
+      }
+      armed = null;
+      setTimeout(checkDraft, 0);
+    }, true);
+  }
+
   // ---- Applying everything ---------------------------------------------------------
   function apply() {
     applyTheme();
@@ -869,7 +1075,9 @@
     watchScrolling();
     inlineAll();
     applyExtras();
+    hideAll();
     decorateAll();
+    checkDraft();
     checkSticky();
     renderSettings();
     renderNames();
@@ -3564,7 +3772,7 @@
 
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
-  var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
+  var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
     ["upload", "Uploading pictures"], ["sync", "Sync"], ["about", "About"]];
   function sectionOpen(id) { return !!(state.local.sections && state.local.sections[id]); }
   function keepSection(id, open) {
@@ -3573,8 +3781,11 @@
     state.local.sections = next;
     save();
   }
-  /** A heading button that folds what's under it: h4 for a section, h5 for a group inside one. */
-  function foldable(id, title, level, fill) {
+  /**
+   * A heading button that folds what's under it: h4 for a section, h5 for a group
+   * inside one. title: text, or a list of text and elements; onOpen: run each time it opens.
+   */
+  function foldable(id, title, level, fill, onOpen) {
     var body = el("div", { "class": "glorp-fold-body", id: "glorp-fold-" + id });
     var open = sectionOpen(id);
     body.hidden = !open;
@@ -3583,7 +3794,8 @@
       head.setAttribute("aria-expanded", String(now));
       body.hidden = !now;
       keepSection(id, now);
-    } }, [el("span", { "class": "glorp-chevron", "aria-hidden": "true" }), el("span", { text: title })]);
+      if (now && onOpen) onOpen();
+    } }, [el("span", { "class": "glorp-chevron", "aria-hidden": "true" }), el("span", {}, [].concat(title))]);
     fill(body);
     return el("section", { "class": "glorp-fold glorp-fold-" + level, "data-section": id }, [el(level, {}, [head]), body]);
   }
@@ -3622,6 +3834,51 @@
     // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
     form.appendChild(checkRow("YouTube links show their title", get("linkTitles", true) !== false, function (v) { set("linkTitles", v); },
       { synced: true, title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }));
+    form.appendChild(wordsRow("glorp-alert-words", "alertWords", "My alert words",
+      "Words to be warned about before sending: the first Enter only asks. Chat's own Custom Highlights are for other people's messages."));
+  }
+  /** A synced list of words, typed between commas as in the app; kept when it changes (Enter, or leaving the box). */
+  function wordsRow(id, key, label, note) {
+    var input = el("input", { type: "text", "class": "form-control", id: id, placeholder: "None. Between commas", autocomplete: "off", spellcheck: "false",
+      onchange: function () {
+        var next = splitWords(input.value);
+        if (canon(next) !== canon(wordList(key))) set(key, next);
+        else input.value = next.join(", ");
+      } });
+    input.value = wordList(key).join(", ");
+    return el("div", { "class": "form-group" }, [
+      el("label", { "for": id }, [label, syncedMark()]), input,
+      note ? el("p", { "class": "glorp-note glorp-under", text: note }) : null,
+    ]);
+  }
+  function fillHiding(form) {
+    form.appendChild(wordsRow("glorp-hidden-phrases", "hiddenPhrases", "Hide messages with these words",
+      "Anywhere in a message, any case; a word can be a /pattern/. Your own messages always show."));
+    var hidden = wordList("hiddenFlairs");
+    var wantFlairs = function () { if (flairsWanted()) loadFlairs(); };
+    form.appendChild(foldable("hiddenflairs", ["Flair icons to hide", el("span", { "class": "glorp-count", text: " \u00b7 " + (hidden.length ? hidden.length + " hidden" : "none hidden") }), syncedMark()], "h5", function (box) {
+      if (!siteFlairs) {
+        if (flairsState === "failed") {
+          box.appendChild(el("p", { "class": "glorp-note", text: "Couldn't load the site's flairs." }));
+          box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Try again", onclick: function () { flairsState = ""; loadFlairs(); } })]));
+        } else {
+          box.appendChild(el("p", { "class": "glorp-note", text: "Loading the site's flairs\u2026" }));
+          if (flairsWanted()) setTimeout(loadFlairs, 0);
+        }
+        return;
+      }
+      var list = siteFlairs.slice();
+      // Hidden elsewhere (the app, another copy of the site) and not in this list: still shown, to show again.
+      hidden.forEach(function (n) { if (!list.some(function (f) { return f.name === n; })) list.push({ name: n, label: n }); });
+      list.forEach(function (f) {
+        var box2 = el("input", { type: "checkbox", onchange: function () { setFlairHidden(f.name, box2.checked); } });
+        box2.checked = hidden.indexOf(f.name) >= 0;
+        box.appendChild(el("div", { "class": "form-group checkbox glorp-flair-row" }, [
+          el("label", { title: f.name }, [box2, el("i", { "class": "flair " + f.name, "data-glorp-flair": f.name, "aria-hidden": "true" }), " " + f.label]),
+        ]));
+      });
+      box.appendChild(el("p", { "class": "glorp-note", text: "Beside names in chat. Chat's own Show flairs turns them all off." }));
+    }, wantFlairs));
   }
   function fillPictures(form) {
     var inlineOn = state.local.inline === true;
@@ -3705,18 +3962,22 @@
       box.appendChild(el("div", { "class": "form-group" }, [copyBtn, clearBtn]));
     }));
   }
-  var FILLS = { look: fillLook, chat: fillChat, pictures: fillPictures, overlay: fillOverlay, upload: fillUpload, sync: fillSync, about: fillAbout };
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, upload: fillUpload, sync: fillSync, about: fillAbout };
 
   function renderSettings() {
     var form = panel && panel.querySelector("#glorp-settings-form");
     if (!form) return;
     var scroller = panel.querySelector(".scrollable");
     var top = scroller ? scroller.scrollTop : 0;
+    var a = document.activeElement;
+    var typing = a && a.id && a.tagName === "INPUT" && a.type === "text" && form.contains(a) ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     form.textContent = "";
     SECTIONS.forEach(function (s) { form.appendChild(foldable(s[0], s[1], "h4", FILLS[s[0]])); });
     renderSync();
     renderUpdate();
     renderControlC();
+    var back = typing && document.getElementById(typing.id);
+    if (back) { back.value = typing.value; back.focus({ preventScroll: true }); try { back.setSelectionRange(typing.start, typing.end); } catch (e) { /* not a text box */ } }
     if (scroller) scroller.scrollTop = top;
   }
 
@@ -3742,8 +4003,8 @@
   }
 
   function syncClock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
-  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here and in the Glorp app, with the eye button's step and the app's hidden words, " +
-    "flairs and alert words, which this script keeps as they come. They go through Glorp's server, tied to your destiny.gg account, " +
+  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here and in the Glorp app, with the eye button's step. " +
+    "They go through Glorp's server, tied to your destiny.gg account, " +
     "and the server can read them. Everything else in this panel stays in this browser.";
   function renderSync() {
     var box = panel && panel.querySelector("#glorp-sync");
@@ -3868,6 +4129,8 @@
       "#glorp-settings .glorp-fold-h4>.glorp-fold-body{padding-bottom:.6em}" +
       "#glorp-settings .glorp-synced{margin-left:.5em;font-size:.8em;font-weight:normal;text-transform:none;color:#777}" +
       "#glorp-names .glorp-synced{font-size:.8em;font-weight:normal;color:#777}" +
+      "#glorp-settings .glorp-note.glorp-under{margin:.4em 0 0}#glorp-settings .glorp-count{text-transform:none}" +
+      "#glorp-settings .glorp-flair-row{margin:.35em .9em .35em 1.8em}#glorp-settings .glorp-flair-row .flair{flex:0 0 auto;order:0;display:inline-block;background-size:contain;background-repeat:no-repeat;background-position:center;margin-right:.35em;min-width:16px;min-height:16px}" +
       "#glorp-settings .glorp-sub{margin-left:2.4em}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
       "#glorp-settings .glorp-status{margin:.9em}" +
       "#glorp-settings label{display:inline-block;font-weight:normal;max-width:100%;margin-bottom:.6em}" +
@@ -3940,8 +4203,9 @@
       records.forEach(function (r) {
         r.addedNodes.forEach(function (n) {
           if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
+          hideLine(n);
           if (n.classList.contains("msg-user")) { decorate(n); inline(n); titleLinks(n); }
-          if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user")) latestMention = n;
+          if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user") && !n.classList.contains("glorp-hidden")) latestMention = n;
         });
       });
       checkSticky();
@@ -3951,12 +4215,14 @@
       if (!lines) return setTimeout(watchLines, 500);
       seen.observe(lines, { childList: true });
       lines.addEventListener("scroll", checkSticky, { passive: true });
+      hideAll();
       decorateAll();
       watchScrolling();
     };
     watchLines();
     watchEye();
     watchPaste();
+    watchDraft();
     watchUserInfo();
     watchLinks();
     watchPreviewClicks();
