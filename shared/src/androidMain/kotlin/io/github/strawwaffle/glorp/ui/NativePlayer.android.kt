@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,6 +16,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,20 +52,37 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
     val zoom = remember(playable.hlsUrl) { VideoZoom() }
     val pip = LocalPictureInPicture.current.active
     LaunchedEffect(pip) { if (pip) zoom.reset() }
+    // Sideways, the space around the picture takes pinches too (LocalZoomArea);
+    // elsewhere the picture is its own area.
+    val outer = LocalZoomArea.current
+    val own = remember { ZoomArea() }
+    val area = outer ?: own
+    DisposableEffect(area, zoom, pip) {
+        area.zoom = zoom.takeUnless { pip }
+        onDispose { if (area.zoom === zoom) area.zoom = null }
+    }
 
-    Box(modifier.clipToBounds().then(if (pip) Modifier else Modifier.videoZoom(zoom))) {
-        // The update block runs again whenever the zoom it reads changes,
-        // without the rest of the player being composed again.
-        AndroidView(
-            factory = { view },
-            modifier = Modifier.fillMaxSize(),
-            update = {
-                it.scaleX = zoom.scale
-                it.scaleY = zoom.scale
-                it.translationX = zoom.pan.x
-                it.translationY = zoom.pan.y
-            },
-        )
+    // The zoom goes onto the video's own SurfaceView whenever it changes.
+    // Not from AndroidView's update block: that stops being watched when the
+    // view is detached and attached again, which happens each time the player
+    // moves between layouts (picture in picture, turning sideways), and the
+    // label then said zoomed over a picture that wasn't.
+    LaunchedEffect(zoom, view) {
+        snapshotFlow { zoom.scale to zoom.pan }.collect { (scale, pan) ->
+            val surface = view.videoSurfaceView ?: view
+            surface.scaleX = scale
+            surface.scaleY = scale
+            surface.translationX = pan.x
+            surface.translationY = pan.y
+        }
+    }
+
+    Box(
+        modifier.clipToBounds()
+            .onGloballyPositioned { area.video = it.boundsInWindow() }
+            .then(if (outer == null && !pip) Modifier.zoomArea(area) else Modifier),
+    ) {
+        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
         controller?.let { PlayerControls(it, Modifier.fillMaxSize(), retry = { it.restart(); reload() }) }
         ZoomChip(zoom, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
     }

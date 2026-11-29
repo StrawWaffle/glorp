@@ -17,6 +17,10 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -74,41 +78,68 @@ class VideoZoom {
 }
 
 /**
- * Pinch and pan for [zoom]. It looks at touches before the controls do: two
- * fingers always zoom, one finger moves the picture only once zoomed and only
- * after it's really moving, so taps still reach the controls.
+ * Where a pinch can start: the native player's zoom, and where its picture
+ * is, shared with the area around it. Sideways with chat wide, the picture
+ * shrinks to stay 16:9 and leaves space above and below it; a pinch that
+ * starts there zooms the picture too.
  */
-fun Modifier.videoZoom(zoom: VideoZoom): Modifier = pointerInput(zoom) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var dragging = false
-        var travelled = Offset.Zero
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            val fingers = event.changes.count { it.pressed }
-            val centre = Offset(size.width / 2f, size.height / 2f)
-            when {
-                fingers >= 2 -> {
-                    zoom.change(event.calculateZoom(), event.calculateCentroid(useCurrent = true) - centre, event.calculatePan(), size)
-                    event.changes.forEach { if (it.positionChanged()) it.consume() }
-                }
-                fingers == 1 && zoom.zoomed -> {
-                    val move = event.calculatePan()
-                    if (!dragging) {
-                        travelled += move
-                        dragging = abs(travelled.x) + abs(travelled.y) > viewConfiguration.touchSlop
-                    }
-                    if (dragging) {
-                        zoom.change(1f, Offset.Zero, move, size)
+@Stable
+class ZoomArea {
+    /** The playing native player's zoom; null while nothing zoomable plays (a web player, nothing). */
+    var zoom by mutableStateOf<VideoZoom?>(null)
+
+    /** The picture's box in the window, kept up to date by the player. */
+    internal var video: Rect? = null
+
+    /** Where the area itself is in the window. */
+    internal var origin: Offset = Offset.Zero
+}
+
+/** The area around the player that takes pinches for it; null where the player is its own area. */
+val LocalZoomArea = staticCompositionLocalOf<ZoomArea?> { null }
+
+/**
+ * Pinch and pan for [area]'s zoom, anywhere in this element. It looks at
+ * touches before the controls do: two fingers always zoom, one finger moves
+ * the picture only once zoomed and only after it's really moving, so taps
+ * still reach the controls. With nothing zoomable playing it does nothing.
+ */
+fun Modifier.zoomArea(area: ZoomArea): Modifier =
+    onGloballyPositioned { area.origin = it.positionInWindow() }.pointerInput(area) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val zoom = area.zoom ?: return@awaitEachGesture
+            var dragging = false
+            var travelled = Offset.Zero
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val fingers = event.changes.count { it.pressed }
+                val video = area.video ?: continue
+                val videoSize = IntSize(video.width.roundToInt(), video.height.roundToInt())
+                when {
+                    fingers >= 2 -> {
+                        // The fingers' middle, from the picture's centre: the picture scales from there.
+                        val centroid = event.calculateCentroid(useCurrent = true) + area.origin - video.center
+                        zoom.change(event.calculateZoom(), centroid, event.calculatePan(), videoSize)
                         event.changes.forEach { if (it.positionChanged()) it.consume() }
                     }
+                    fingers == 1 && zoom.zoomed -> {
+                        val move = event.calculatePan()
+                        if (!dragging) {
+                            travelled += move
+                            dragging = abs(travelled.x) + abs(travelled.y) > viewConfiguration.touchSlop
+                        }
+                        if (dragging) {
+                            zoom.change(1f, Offset.Zero, move, videoSize)
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    }
                 }
-            }
-        } while (event.changes.any { it.pressed })
-        // Let go almost all the way out: all the way.
-        if (zoom.scale < 1.05f) zoom.reset()
+            } while (event.changes.any { it.pressed })
+            // Let go almost all the way out: all the way.
+            if (zoom.scale < 1.05f) zoom.reset()
+        }
     }
-}
 
 /** "2.0×" over a zoomed video; tapping it goes back to the whole picture. */
 @Composable

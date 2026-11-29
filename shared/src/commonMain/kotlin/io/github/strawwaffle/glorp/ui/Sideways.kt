@@ -108,13 +108,19 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
     val width = (dragged ?: sideways.widthDp?.dp ?: defaultChatWidth(screen)).coerceIn(MIN_CHAT, widest)
     val over = sideways.overVideo
     val left = sideways.onLeft
+    // The whole video side takes pinches, not just the picture inside it.
+    val zoomArea = remember { ZoomArea() }
     // The player bar takes the height of chat's input beside it.
     var chatBottom by remember { mutableIntStateOf(0) }
     val reportBottom = remember { { height: Int -> chatBottom = height } }
     Layout(
         // Drawn in this order: the edge last, over the line between video and chat.
         contents = listOf(
-            { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { player() } },
+            {
+                Box(Modifier.fillMaxSize().zoomArea(zoomArea), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(LocalZoomArea provides zoomArea) { player() }
+                }
+            },
             { CompositionLocalProvider(LocalSideways provides sideways) { bar() } },
             {
                 Box(Modifier.fillMaxSize().then(if (over) Modifier.background(Color.Black.copy(alpha = sideways.shade)) else Modifier).imePadding()) {
