@@ -306,12 +306,12 @@
         "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
         "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
-        // The bar over chat, and the embed list under it if the panel keeps it, lie over
+        // The bar over chat, and the embed list under it, lie over
         // chat's top (its lines run up behind them) and show only while the mouse is on chat.
         "#chat-panel>#chat-controls{position:absolute;top:0;left:0;right:0;z-index:5;background-color:rgba(0,0,0,.8) !important;border-bottom-color:transparent !important;transition:opacity .2s}" +
         "#chat-panel>#chat-panel-embeds{position:absolute;top:2rem;left:0;right:0;z-index:5;transition:opacity .2s}" +
         "#chat-panel:not(:hover)>:is(#chat-controls,#chat-panel-embeds){opacity:0}" +
-        (state.local.overlayEmbeds === true ? "#chat-panel-embeds{background-color:rgba(0,0,0,.8) !important}" : "#chat-panel-embeds{display:none !important}") +
+        "#chat-panel-embeds{background-color:rgba(0,0,0,.8) !important}" +
         "}" + button;
     } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
@@ -1004,9 +1004,6 @@
       // Settled: the panel is drawn again with the rest.
       onchange: function () { apply(); } });
     form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
-    var embeds = el("input", { type: "checkbox", onchange: function () { state.local.overlayEmbeds = !embeds.checked; save(); apply(); } });
-    embeds.checked = state.local.overlayEmbeds !== true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "The row of embeds chat is watching, under the bar above bigscreen's chat" }, [embeds, " Hide the embed list"])]));
     form.appendChild(el("p", { "class": "glorp-note", text: "For chat over the stream: the button beside Popout above bigscreen's chat." }));
 
     form.appendChild(el("h4", { text: "Chat" }));
