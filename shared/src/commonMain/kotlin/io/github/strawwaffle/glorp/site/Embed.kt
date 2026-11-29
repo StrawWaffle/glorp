@@ -1,5 +1,6 @@
 package io.github.strawwaffle.glorp.site
 
+import io.github.strawwaffle.glorp.video.LinkersStream
 import io.ktor.http.encodeURLParameter
 
 /**
@@ -27,11 +28,16 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
                 "${site.origin}/api/kick/vod/${channel.encodeURLParameter()}/${video.encodeURLParameter()}"
             }
             "angelthump" -> "https://player.angelthump.com/?channel=$id"
+            LinkersStream.PLATFORM -> LinkersStream.playerUrl(id)
             else -> null
         }
     }
 
+    /** Whether bigscreen knows the platform (Linkers it doesn't: see [LinkersStream]). */
+    val onBigscreen: Boolean get() = platform in platforms
+
     companion object {
+        /** Bigscreen's platforms, the ones chat's links and the site's lists can name. */
         val platforms = setOf(
             "twitch", "twitch-vod", "twitch-clip", "youtube", "facebook", "rumble", "vimeo", "kick", "kick-vod", "angelthump",
         )

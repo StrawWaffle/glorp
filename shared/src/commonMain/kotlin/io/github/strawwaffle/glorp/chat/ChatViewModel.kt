@@ -73,11 +73,15 @@ class ChatViewModel(
     private val log = ChatLog()
     private var session: Session? = store.load()
 
-    /** What plays here, told to the site (see [LiveSocket]); a banned embed counts as nothing, as on bigscreen. */
+    /**
+     * What plays here, told to the site (see [LiveSocket]); a banned embed
+     * counts as nothing, as on bigscreen, and so does one bigscreen can't
+     * show (a Linkers stream).
+     */
     private val reportedWatching = MutableStateFlow<Embed?>(null)
 
     fun reportWatching(embed: Embed?) {
-        reportedWatching.value = embed?.takeUnless { _live.value.isBanned(it) }
+        reportedWatching.value = embed?.takeUnless { !it.onBigscreen || _live.value.isBanned(it) }
     }
     private var socket: ChatSocket? = null
 

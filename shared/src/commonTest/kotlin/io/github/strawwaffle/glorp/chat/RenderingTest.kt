@@ -72,6 +72,7 @@ class RenderingTest {
     fun findsLinks() {
         assertEquals("https://destiny.gg/bigscreen", linkFor("https://destiny.gg/bigscreen"))
         assertEquals("https://youtube.com/watch?v=x", linkFor("youtube.com/watch?v=x,"))
+        assertEquals("https://linkers.ooo/user/nuddel", linkFor("linkers.ooo/user/nuddel"))
         assertNull(linkFor("hello"))
         assertNull(linkFor("e.g."))
         val parts = segments(ChatLine.user("a", emptyList(), "see www.example.com now", 1), Emotes.None)

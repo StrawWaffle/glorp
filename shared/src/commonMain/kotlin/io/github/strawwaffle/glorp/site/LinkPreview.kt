@@ -2,6 +2,7 @@ package io.github.strawwaffle.glorp.site
 
 import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.chat.chatJson
+import io.github.strawwaffle.glorp.video.LinkersStream
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -34,6 +35,8 @@ sealed interface LinkPreview {
 /** What a preview would come from, worked out from the link alone. */
 sealed interface PreviewKind {
     data object Video : PreviewKind
+    /** A Linkers Streaming channel, by its name (see [LinkersStream]). */
+    data class Stream(val channel: String) : PreviewKind
     data class Post(val id: String) : PreviewKind
     data class Picture(val url: String) : PreviewKind
 }
@@ -85,6 +88,7 @@ internal fun xPostId(href: String): String? {
 /** Whether [href] gets a preview, and of what; null for a link that just opens. */
 fun previewKind(href: String, anyHost: Boolean): PreviewKind? {
     if (mediaOf(href) != null) return PreviewKind.Video
+    LinkersStream.channelOf(href)?.let { return PreviewKind.Stream(it) }
     xPostId(href)?.let { return PreviewKind.Post(it) }
     picturePreviewUrl(href, anyHost)?.let { return PreviewKind.Picture(it) }
     return null
@@ -102,6 +106,26 @@ suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String
         null
     }
     is PreviewKind.Picture -> LinkPreview.Picture(kind.url)
+    is PreviewKind.Stream -> try {
+        LinkersStream.info(client, kind.channel, ChatSocket.USER_AGENT)?.let { linkersPreview(kind.channel, it) }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** A Linkers channel's card: what it's called, whether it's on, and Watch while it is. */
+internal fun linkersPreview(channel: String, info: LinkersStream.Info): LinkPreview.Video {
+    val status = when {
+        !info.live -> "offline"
+        info.viewers != null -> "live, ${info.viewers} watching"
+        else -> "live"
+    }
+    return LinkPreview.Video(
+        LinkTitles.Title(info.title ?: "${info.name}'s stream", "${info.name} · $status", LinkersStream.PLATFORM),
+        Embed(LinkersStream.PLATFORM, channel).takeIf { info.live },
+    )
 }
 
 /** A YouTube video plays in Glorp's own player. */

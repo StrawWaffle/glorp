@@ -67,8 +67,8 @@ fun LinkCard(
     val links = LocalUriHandler.current
     @Suppress("DEPRECATION") // The newer clipboard API is suspend-only and platform-typed.
     val clipboard = LocalClipboardManager.current
-    // A video's title is harmless; pictures and posts wait when the message is flagged.
-    var revealed by remember(url) { mutableStateOf(flag == null || kind == PreviewKind.Video) }
+    // A video's or a stream's title is harmless; pictures and posts wait when the message is flagged.
+    var revealed by remember(url) { mutableStateOf(flag == null || kind == PreviewKind.Video || kind is PreviewKind.Stream) }
     var loading by remember(url) { mutableStateOf(true) }
     var preview by remember(url) { mutableStateOf<LinkPreview?>(null) }
     var copied by remember(url) { mutableStateOf(false) }
@@ -112,7 +112,7 @@ fun LinkCard(
                     ) { Text("Watch here") }
                 }
                 val openLabel = when {
-                    embed != null -> "Open in YouTube"
+                    embed != null -> "Open in ${PlatformIcons.name(embed.platform)}"
                     kind is PreviewKind.Post -> "Open in X"
                     else -> "Open $host"
                 }

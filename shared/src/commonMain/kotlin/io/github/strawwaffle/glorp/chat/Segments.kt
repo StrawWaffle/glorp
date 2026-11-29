@@ -93,7 +93,7 @@ private val leadingCommand = Regex("""^/[a-z0-9]+\s?""", RegexOption.IGNORE_CASE
 
 private val schemeLink = Regex("""^https?://\S+$""", RegexOption.IGNORE_CASE)
 private val bareLink = Regex(
-    """^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|gg|tv|io|dev|me|co|be|ly|app|uk|us|ca|de|fr|es|it|nl|ru|jp|xyz|info|news|live)(?:[/?#]\S*)?$""",
+    """^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|net|org|gg|tv|io|dev|me|co|be|ly|app|uk|us|ca|de|fr|es|it|nl|ru|jp|xyz|info|news|live|ooo)(?:[/?#]\S*)?$""",
     RegexOption.IGNORE_CASE,
 )
 

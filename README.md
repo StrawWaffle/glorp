@@ -63,6 +63,8 @@ the way it does in a browser.
   recorded. It has a quality menu, picture in picture and sound with the
   screen off. On Kick it sits about 4 seconds behind live. Other platforms use
   their web player.
+- A link in chat to a stream on linkers.ooo's Linkers Streaming shows whether
+  it's live, and Watch plays it in the same player.
 - Notifications tell you when Destiny goes live, when someone mentions you,
   and when you get a whisper, without chat open. Mentions come from
   polecat.me's chat logs, so they work with any sign-in, as often as every

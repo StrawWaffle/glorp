@@ -150,6 +150,8 @@ internal fun label(embed: Embed, live: LiveState): String {
     live.embeds.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.let { listing ->
         return (listing.displayName ?: embed.key) + (listing.title?.let { ": $it" } ?: "")
     }
+    // Picked from a link to a platform bigscreen doesn't have (Linkers): its key would read as a path.
+    if (!embed.onBigscreen) return "${embed.id} on ${PlatformIcons.name(embed.platform)}"
     return embed.key
 }
 
