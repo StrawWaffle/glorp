@@ -889,12 +889,23 @@
       if (b[i] !== 0xFF) throw new StripError("This JPEG is damaged.");
       var marker = b[i + 1];
       if (marker === 0xFF) { i++; continue; } // fill byte
-      if (marker === 0xD9) { parts.push(b.subarray(i, i + 2)); i += 2; break; }
+      // The end: whatever follows (a phone's motion-photo video, extra pictures) stays behind.
+      if (marker === 0xD9) { parts.push(b.subarray(i, i + 2)); if (i + 2 < b.length) report.removed.other = true; i += 2; return concat(parts); }
       if (marker >= 0xD0 && marker <= 0xD7) { parts.push(b.subarray(i, i + 2)); i += 2; continue; }
       var len = u16(b, i + 2);
       if (len < 2 || i + 2 + len > b.length) throw new StripError("This JPEG is damaged.");
       var seg = b.subarray(i, i + 2 + len);
-      if (marker === 0xDA) { parts.push(b.subarray(i)); i = b.length; break; } // scan: the picture itself, to the end
+      if (marker === 0xDA) {
+        // A scan: its header, then the picture data up to the next marker (0xFF
+        // followed by anything but a stuffed 0x00 or a restart marker). Progressive
+        // JPEGs have several scans, with tables (and maybe comments) between them.
+        var j = i + 2 + len;
+        while (j + 1 < b.length && !(b[j] === 0xFF && b[j + 1] !== 0x00 && !(b[j + 1] >= 0xD0 && b[j + 1] <= 0xD7))) j++;
+        if (j + 1 >= b.length) throw new StripError("This JPEG is damaged.");
+        parts.push(b.subarray(i, j));
+        i = j;
+        continue;
+      }
       var keep = true;
       if (marker >= 0xE0 && marker <= 0xEF) {
         var name = ascii(b, i + 4, 12);
@@ -914,7 +925,7 @@
       if (keep) parts.push(seg);
       i += 2 + len;
     }
-    return concat(parts);
+    throw new StripError("This JPEG is damaged.");
   }
   var PNG_KEEP = ["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"];
   function stripPng(b, report) {
