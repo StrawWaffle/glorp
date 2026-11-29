@@ -21,6 +21,8 @@
 // @connect      femboy.beauty
 // @connect      catbox.moe
 // @connect      litterbox.catbox.moe
+// @connect      controlc.com
+// @connect      cdn.jsdelivr.net
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
 // @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
@@ -1718,6 +1720,8 @@
     femboy: { label: "femboy.beauty", note: "kept on femboy.beauty", terms: "https://femboy.beauty/terms" },
     catbox: { label: "catbox.moe", note: "kept permanently; it can't be deleted", terms: "https://catbox.moe/legal.php" },
     litterbox: { label: "Litterbox (catbox.moe, temporary)", note: null, terms: "https://catbox.moe/legal.php" },
+    // Through a ControlC account; see "ControlC" below.
+    controlc: { label: "ControlC (your account, temporary)", note: null, terms: "https://controlc.com/terms" },
   };
   var LITTER_TIMES = [["1h", "1 hour"], ["12h", "12 hours"], ["24h", "1 day"], ["72h", "3 days"]];
   var UPLOAD_MAX = 50 * 1024 * 1024;
@@ -1725,6 +1729,7 @@
   function litterTime() { var t = state.local.uploadExpiry; return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
   function retention(host) {
     if (host === "litterbox") { var t = litterTime(); return "deleted after " + LITTER_TIMES.filter(function (x) { return x[0] === t; })[0][1]; }
+    if (host === "controlc") return "deleted after " + ccTimeLabel();
     return UPLOAD_HOSTS[host].note;
   }
   function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
@@ -1801,6 +1806,438 @@
       });
     });
   }
+  // ---- ControlC ------------------------------------------------------------------------
+  // ControlC (controlc.com) has no public API; this is the one its desktop app (1.2.3) uses,
+  // on best behaviour: every request names Glorp (User-Agent, and X-Client for managers that
+  // don't let a script set the User-Agent) so ControlC can tell it apart and block it; it pairs
+  // as "glorp"; nothing is sent but on a click (connect, upload, disconnect) and the pairing poll
+  // while Glorp's settings are open; parts go one at a time; a 401, 403 or 429 stops it without
+  // trying again. No cookies go with any of it. Pictures pass the desktop app's own nudity check
+  // first (controlcCheck, in a worker), and the checksum the upload ends with is made only for a
+  // picture that passed. The token is kept in the script manager's storage (state.local.controlc).
+  var CONTROLC = "https://controlc.com";
+  var CONTROLC_VERSION = (typeof GM_info !== "undefined" && GM_info.script && GM_info.script.version) || "?";
+  var CONTROLC_HEADERS = { "User-Agent": "Glorp/" + CONTROLC_VERSION + " (unofficial ControlC client; +https://strawwaffle.dev/glorp)", "X-Client": "Glorp/" + CONTROLC_VERSION };
+  var CONTROLC_TIMES = [[300, "5 minutes"], [3600, "1 hour"], [10800, "3 hours"], [21600, "6 hours"], [43200, "12 hours"], [86400, "1 day"], [172800, "2 days"]];
+  var CONTROLC_POLL = 3000, CONTROLC_POLLS = 200; // every 3 s for 10 minutes, as the desktop app
+  var CONTROLC_STOP = [401, 403, 429];
+  // nsfwjs 2.4.2 (with TensorFlow.js 3.7.0) and its quantized MobileNetV2 model: byte for byte what
+  // the desktop app ships. Fetched on the first ControlC upload of a page only, and checked.
+  var CONTROLC_FILES = {
+    lib: ["https://cdn.jsdelivr.net/npm/nsfwjs@2.4.2/dist/nsfwjs.min.js", "ed166292880456978d31f36cbe5586b7442550cee60da4ce36b567bed4ababc0"],
+    topology: ["https://cdn.jsdelivr.net/gh/infinitered/nsfwjs@4.4.0/models/mobilenet_v2/model.json", "11846416217e68bf1eb7b0e651bcfd305973566453c63275bbd16766ab089979"],
+    weights: ["https://cdn.jsdelivr.net/gh/infinitered/nsfwjs@4.4.0/models/mobilenet_v2/group1-shard1of1", "8e7dddbb16acacc1bf1601b1b8a761e730ff934b7f2d7771312b2f000e5f5f13"],
+  };
+  var ccPairing = null; // { code, url, token }
+  var ccEmail = null; // from the approval, this page only
+  var ccProblem = null;
+  function ccInfo() { return state.local.controlc || {}; }
+  function ccToken() { return ccInfo().token || null; }
+  function ccKeep(changes) { state.local.controlc = Object.assign({}, ccInfo(), changes); save(); }
+  function ccTime() { var t = state.local.controlcExpires; return CONTROLC_TIMES.some(function (x) { return x[0] === t; }) ? t : 3600; }
+  function ccTimeLabel() { var t = ccTime(); return CONTROLC_TIMES.filter(function (x) { return x[0] === t; })[0][1]; }
+  /** What the desktop app sends as its platform on this computer. */
+  function ccOsPlatform() {
+    var p = ((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "").toLowerCase();
+    return /win/.test(p) ? "windows" : /mac/.test(p) ? "macos" : /linux|x11|cros|android/.test(p) ? "linux" : "";
+  }
+  function ccSend(method, path, o) {
+    o = o || {};
+    var headers = Object.assign({}, CONTROLC_HEADERS);
+    if (o.token) headers.Authorization = "Bearer " + o.token;
+    if (o.upload) headers["X-Upload-Token"] = o.upload;
+    if (o.json) headers["Content-Type"] = "application/json";
+    if (o.bytes) headers["Content-Type"] = "application/octet-stream";
+    return new Promise(function (resolve, reject) {
+      GM.xmlHttpRequest({
+        method: method, url: CONTROLC + path, headers: headers, anonymous: true, timeout: o.bytes ? 180000 : 60000,
+        data: o.json ? JSON.stringify(o.json) : o.bytes ? new Blob([o.bytes], { type: "application/octet-stream" }) : undefined,
+        onload: function (r) { resolve({ status: r.status, text: r.responseText || "" }); },
+        onerror: function () { reject(new Error("Couldn't reach ControlC.")); },
+        ontimeout: function () { reject(new Error("ControlC took too long.")); },
+      });
+    });
+  }
+  function ccQuietly(method, path, token) { return ccSend(method, path, { token: token }).catch(function () {}); }
+  function ccJson(text) { try { var j = JSON.parse(text); return j && typeof j === "object" ? j : null; } catch (e) { return null; } }
+  function ccError(text) { var j = ccJson(text); return j && typeof j.error === "string" && j.error.trim() ? j.error.replace(/\s+/g, " ").trim().slice(0, 120) : null; }
+  function ccDetail(r) { var e = ccError(r.text); return "HTTP " + r.status + (e ? ": " + e : ""); }
+  /** A 401, 403 or 429: stop there. A 401 also ends the connection here. */
+  function ccTurnedAway(r) {
+    if (r.status === 401) { ccKeep({ token: null }); ccEmail = null; renderControlC(); }
+    var err = new Error("ControlC turned Glorp away (" + ccDetail(r) + ")" +
+      (r.status === 401 ? ". The connection was ended; connect again in Glorp's settings." : r.status === 429 ? ". Wait a while before trying again." : "."));
+    err.turnedAway = true;
+    return err;
+  }
+  function ccCheckAnswer(r) {
+    if (r.status >= 200 && r.status < 300) return r;
+    if (CONTROLC_STOP.indexOf(r.status) >= 0) throw ccTurnedAway(r);
+    throw new Error("ControlC didn't take it (" + ccDetail(r) + ").");
+  }
+  function ccSettingsOpen() { return !!(panel && panel.classList.contains("active")); }
+
+  /** Pairs as "glorp"; if ControlC won't take that, once more as the desktop app would here, remembered. */
+  function ccPair() {
+    var platform = ccInfo().platform || "glorp";
+    return ccSend("POST", "/api/desktop/pair", { json: { platform: platform } }).then(function (r) {
+      if (platform === "glorp" && r.status >= 400 && r.status < 500 && CONTROLC_STOP.indexOf(r.status) < 0 && /platform/i.test(r.text)) {
+        var other = ccOsPlatform();
+        return ccSend("POST", "/api/desktop/pair", { json: { platform: other } }).then(function (again) {
+          if (again.status >= 200 && again.status < 300) ccKeep({ platform: other });
+          return again;
+        });
+      }
+      return r;
+    }).then(function (r) {
+      if (CONTROLC_STOP.indexOf(r.status) >= 0) throw ccTurnedAway(r);
+      if (r.status < 200 || r.status >= 300) throw new Error("ControlC couldn't start connecting (" + ccDetail(r) + ").");
+      var j = ccJson(r.text);
+      if (!j || !/^[a-f0-9]{64}$/.test(j.token || "") || typeof j.code !== "string" || !/^[A-Z0-9-]{4,12}$/.test(j.code) ||
+        typeof j.url !== "string" || j.url.indexOf(CONTROLC + "/desktop/connect?id=") !== 0) throw new Error("ControlC's answer wasn't a connection request.");
+      return { token: j.token, code: j.code, url: j.url };
+    });
+  }
+  function ccConnect() {
+    ccProblem = null;
+    var old = ccToken();
+    var start = old ? ccQuietly("POST", "/api/desktop/logout", old).then(function () { ccKeep({ token: null }); }) : Promise.resolve();
+    return start.then(ccPair).then(function (p) {
+      p.polls = 0;
+      ccPairing = p;
+      renderControlC();
+      return new Promise(function (done) { setTimeout(function () { ccPoll(p, done); }, CONTROLC_POLL); });
+    }, function (e) { ccProblem = e.message; renderControlC(); });
+  }
+  function ccPoll(p, done) {
+    if (ccPairing !== p) return done();
+    // Only while the settings are open: closing them withdraws the request.
+    if (!ccSettingsOpen()) { ccCancel(); return done(); }
+    var again = function () {
+      if (ccPairing !== p) return done();
+      if (++p.polls >= CONTROLC_POLLS) { ccCancel("The code expired. Connect again for a new one."); return done(); }
+      setTimeout(function () { ccPoll(p, done); }, CONTROLC_POLL);
+    };
+    ccSend("GET", "/api/desktop/me", { token: p.token }).then(function (r) {
+      if (ccPairing !== p) return done();
+      if (r.status === 200) {
+        ccPairing = null;
+        var j = ccJson(r.text);
+        ccEmail = j && typeof j.email === "string" ? j.email : null;
+        ccKeep({ token: p.token });
+        renderControlC();
+        return done();
+      }
+      if (r.status === 403 || r.status === 429) { ccPairing = null; ccProblem = ccTurnedAway(r).message; renderControlC(); return done(); }
+      again(); // 401: not approved yet; anything else: ask again, as the desktop app does
+    }, again);
+  }
+  /** Withdraws the request being approved. */
+  function ccCancel(why) {
+    var p = ccPairing;
+    ccPairing = null;
+    ccProblem = why || null;
+    renderControlC();
+    if (p) ccQuietly("POST", "/api/desktop/logout", p.token);
+  }
+  function ccDisconnect() {
+    var token = ccToken();
+    ccKeep({ token: null });
+    ccEmail = null;
+    renderControlC();
+    return token ? ccQuietly("POST", "/api/desktop/logout", token) : Promise.resolve();
+  }
+  function renderControlC() {
+    var box = panel && panel.querySelector("#glorp-controlc");
+    if (!box) return;
+    box.textContent = "";
+    box.appendChild(el("p", { "class": "glorp-note", text: "Glorp is an unofficial ControlC client. It connects the way ControlC's desktop app does, " +
+      "and ControlC can see and disconnect it on its account page. Before each upload Glorp runs ControlC's own nudity check on the picture, in this browser; ControlC doesn't take pictures it flags." }));
+    if (ccToken()) {
+      box.appendChild(el("p", {}, [el("strong", { text: "Connected to ControlC" + (ccEmail ? " as " + ccEmail : "") })]));
+      box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Disconnect", onclick: function () { ccDisconnect(); } })]));
+    } else if (ccPairing) {
+      box.appendChild(el("p", { "class": "glorp-note", text: "On controlc.com, type this code:" }));
+      box.appendChild(el("p", { "class": "glorp-cc-code", text: ccPairing.code }));
+      box.appendChild(el("div", { "class": "form-group" }, [
+        el("a", { "class": "btn btn-dark", href: ccPairing.url, target: "_blank", rel: "noopener noreferrer", text: "Open ControlC" }),
+        el("button", { "class": "btn btn-dark", type: "button", text: "Cancel", onclick: function () { ccCancel(); } }),
+      ]));
+      box.appendChild(el("p", { "class": "glorp-note", text: "Waiting for you to approve on controlc.com…" }));
+    } else {
+      box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Connect your ControlC account", onclick: function (e) { e.target.disabled = true; ccConnect(); } })]));
+    }
+    if (ccProblem) box.appendChild(el("p", { "class": "glorp-note", text: ccProblem }));
+  }
+
+  // ---- ControlC's check
+  /**
+   * As ControlC Desktop 1.2.3 runs it (scan-client.js, scanner/js/nsfw-worker.js): the
+   * picture drawn at most 512 px on its longer side, nsfwjs's classify on those pixels
+   * (it scales them to 224x224 itself), Porn + Hentai as the score. A GIF: one frame for
+   * each second of its running time, the worst counting, stopping at the first at 0.60 or
+   * more. It only reports the classes; the caller decides, and refuses on any error.
+   */
+  function controlcCheck(model, blob) {
+    function canvas(w, h) {
+      if (typeof OffscreenCanvas !== "undefined") return new OffscreenCanvas(w, h);
+      var c = document.createElement("canvas"); c.width = w; c.height = h; return c;
+    }
+    function classify(bmp) {
+      var scale = Math.min(1, 512 / Math.max(bmp.width, bmp.height));
+      var w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+      var ctx = canvas(w, h).getContext("2d");
+      ctx.drawImage(bmp, 0, 0, w, h);
+      var data = ctx.getImageData(0, 0, w, h);
+      if (bmp.close) bmp.close();
+      return model.classify(data).then(function (preds) {
+        var out = {};
+        preds.forEach(function (p) { out[p.className] = p.probability; });
+        if (!Number.isFinite(out.Porn) || !Number.isFinite(out.Hentai)) throw new Error("the check gave no score");
+        return out;
+      });
+    }
+    function score(c) { return c.Porn + c.Hentai; }
+    function sized(w, h, limit) {
+      if (w < 8 || h < 8 || w > 12000 || h > 12000 || w * h > limit) throw new Error("the picture is outside ControlC's size limits");
+    }
+    // Each frame's delay in hundredths of a second; under 2 counts as 10, as browsers play
+    // them, and a frame without its own delay keeps the last one, as the desktop app reads them.
+    function gifFrames(b) {
+      function fail() { throw new Error("the GIF couldn't be read"); }
+      if (b.length < 13 || b[0] !== 71 || b[1] !== 73 || b[2] !== 70) fail();
+      var width = b[6] | b[7] << 8, height = b[8] | b[9] << 8, delay = 0, delays = [];
+      var at = 13 + (b[10] & 128 ? 3 * (1 << ((b[10] & 7) + 1)) : 0);
+      function skip() { for (;;) { if (at >= b.length) fail(); var n = b[at++]; if (!n) return; at += n; } }
+      while (at < b.length) {
+        var kind = b[at++];
+        if (kind === 0x3b) break;
+        if (kind === 0x21) {
+          if (b[at++] === 0xf9 && b[at] === 4) delay = b[at + 2] | b[at + 3] << 8;
+          skip();
+        } else if (kind === 0x2c) {
+          if (at + 9 > b.length) fail();
+          var x = b[at] | b[at + 1] << 8, y = b[at + 2] | b[at + 3] << 8, fw = b[at + 4] | b[at + 5] << 8, fh = b[at + 6] | b[at + 7] << 8, packed = b[at + 8];
+          if (x + fw > width || y + fh > height) fail();
+          at += 9 + (packed & 128 ? 3 * (1 << ((packed & 7) + 1)) : 0) + 1;
+          skip();
+          delays.push(delay < 2 ? 10 : delay);
+        } else fail();
+      }
+      if (!delays.length) fail();
+      return { width: width, height: height, delays: delays };
+    }
+    async function gif() {
+      if (typeof ImageDecoder === "undefined") throw new Error("this browser can't read a GIF's frames");
+      var buf = await blob.arrayBuffer();
+      var info = gifFrames(new Uint8Array(buf));
+      sized(info.width, info.height, 16777216);
+      var total = info.delays.reduce(function (a, d) { return a + d; }, 0);
+      if (total > 1500) throw new Error("ControlC takes GIFs of up to 15 seconds");
+      var dec = new ImageDecoder({ data: buf, type: "image/gif" });
+      try {
+        await dec.tracks.ready;
+        await dec.completed;
+        if (dec.tracks.selectedTrack.frameCount !== info.delays.length) throw new Error("the GIF's frames couldn't be counted");
+        var worst = null, checked = 0, start = 0, next = 0;
+        for (var v = 0; v < info.delays.length && next < total; v++) {
+          var end = start + info.delays[v];
+          if (next < end) {
+            var frame = (await dec.decode({ frameIndex: v })).image;
+            var bmp = await createImageBitmap(frame);
+            frame.close();
+            var c = await classify(bmp);
+            checked++;
+            if (!worst || score(c) > score(worst)) worst = c;
+            if (score(worst) >= 0.6) break;
+            while (next < end) next += 100;
+          }
+          start = end;
+        }
+        return { classes: worst, frames: checked };
+      } finally { dec.close(); }
+    }
+    if (blob.type === "image/gif") return gif();
+    return createImageBitmap(blob).then(function (bmp) {
+      try { sized(bmp.width, bmp.height, 40000000); } catch (e) { bmp.close(); throw e; }
+      return classify(bmp).then(function (c) { return { classes: c, frames: 1 }; });
+    });
+  }
+  // ---- end of ControlC's check
+
+  /** In the worker: the model from the bytes it's given (already checked), then the picture. */
+  function controlcWorker() {
+    self.onmessage = function (e) {
+      var m = e.data;
+      var io = { load: function () { return Promise.resolve({ modelTopology: m.topology, weightSpecs: m.weightSpecs, weightData: m.weights }); } };
+      nsfwjs.load(io, { size: 224 }).then(function (model) { return controlcCheck(model, m.picture); })
+        .then(function (r) { self.postMessage(r); }, function (err) { self.postMessage({ error: String((err && err.message) || err) }); });
+    };
+  }
+  /**
+   * The page's CSP (no 'unsafe-eval') reaches into the worker too, and nsfwjs's bundled GIF readers
+   * (ndarray, cwise) compile helpers with new Function as the bundle loads. ControlC's check never uses
+   * them (it gives nsfwjs pixels), so in the bundle's own scope Function makes functions that refuse to
+   * run; the bundle's bytes stay as checked.
+   */
+  function controlcNoEval() {
+    var refuse = function () { throw new Error("not available under this page's CSP"); };
+    var stand = function () { return function () { return refuse; }; };
+    stand.prototype = Function.prototype;
+    return stand;
+  }
+  function ccFetchChecked(file) {
+    return new Promise(function (resolve, reject) {
+      GM.xmlHttpRequest({
+        method: "GET", url: file[0], responseType: "arraybuffer", anonymous: true, timeout: 120000,
+        onload: function (r) { r.status === 200 && r.response ? resolve(r.response) : reject(new Error("it didn't download (" + r.status + ")")); },
+        onerror: function () { reject(new Error("it didn't download")); },
+        ontimeout: function () { reject(new Error("it took too long to download")); },
+      });
+    }).then(function (buf) {
+      return crypto.subtle.digest("SHA-256", buf).then(function (d) {
+        if (toHex(d) !== file[1]) throw new Error("a download wasn't the file it should be");
+        return buf;
+      });
+    });
+  }
+  /**
+   * Runs the check on [pic] in a worker made for it, ended afterwards: { classes, frames }.
+   * destiny.gg's CSP lets the page start workers from blob: URLs (worker-src blob:) but not run
+   * fetched scripts or eval, so the worker's one blob is nsfwjs and the check together.
+   */
+  function controlcRun(pic, say) {
+    say("Loading ControlC's nudity check (about 5 MB, once for this page)…");
+    return Promise.all([ccFetchChecked(CONTROLC_FILES.lib), ccFetchChecked(CONTROLC_FILES.topology), ccFetchChecked(CONTROLC_FILES.weights)]).then(function (got) {
+      var model = JSON.parse(new TextDecoder().decode(got[1]));
+      var groups = model.weightsManifest;
+      if (!groups || groups.length !== 1 || groups[0].paths.length !== 1) throw new Error("the model isn't the one expected");
+      say("Checking the picture as ControlC's app does…");
+      var code = new Blob(["(function (Function) {\n", got[0], "\n}).call(self, (" + controlcNoEval.toString() + ")());\nvar controlcCheck = " + controlcCheck.toString() +
+        ";\n(" + controlcWorker.toString() + ")();\n"], { type: "text/javascript" });
+      var url = URL.createObjectURL(code);
+      return new Promise(function (resolve, reject) {
+        var worker;
+        try { worker = new Worker(url); } catch (e) { URL.revokeObjectURL(url); throw new Error("the check couldn't start in this browser"); }
+        var timer = setTimeout(function () { finish(new Error("it took too long")); }, 60000);
+        function finish(err, value) { clearTimeout(timer); worker.terminate(); URL.revokeObjectURL(url); err ? reject(err) : resolve(value); }
+        worker.onerror = function (e) { if (e && e.preventDefault) e.preventDefault(); finish(new Error("the check couldn't start in this browser" + (e && e.message ? ": " + e.message : ""))); };
+        worker.onmessage = function (e) { var r = e.data || {}; r.error ? finish(new Error(r.error)) : finish(null, r); };
+        worker.postMessage({ topology: model.modelTopology, weightSpecs: groups[0].weights, weights: got[2], picture: new Blob([pic.bytes], { type: MIME[pic.format] }) });
+      });
+    });
+  }
+  /** MD5, for the checksum ControlC's upload ends with (Web Crypto has none). */
+  function md5Hex(input) {
+    var n = input.length, len = ((n + 8) >>> 6 << 6) + 64, b = new Uint8Array(len), v = new DataView(b.buffer);
+    b.set(input); b[n] = 0x80;
+    v.setUint32(len - 8, (n * 8) >>> 0, true); v.setUint32(len - 4, Math.floor(n / 536870912), true);
+    var K = [], S = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21], M = new Int32Array(16);
+    for (var i = 0; i < 64; i++) K[i] = Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0;
+    var a0 = 0x67452301, b0 = 0xefcdab89 | 0, c0 = 0x98badcfe | 0, d0 = 0x10325476;
+    for (var off = 0; off < len; off += 64) {
+      for (var j = 0; j < 16; j++) M[j] = v.getInt32(off + 4 * j, true);
+      var A = a0, B = b0, C = c0, D = d0;
+      for (i = 0; i < 64; i++) {
+        var F, g;
+        if (i < 16) { F = (B & C) | (~B & D); g = i; } else if (i < 32) { F = (D & B) | (~D & C); g = (5 * i + 1) % 16; }
+        else if (i < 48) { F = B ^ C ^ D; g = (3 * i + 5) % 16; } else { F = C ^ (B | ~D); g = (7 * i) % 16; }
+        F = (F + A + K[i] + M[g]) | 0; A = D; D = C; C = B;
+        var s = S[(i >> 4) * 4 + (i & 3)];
+        B = (B + ((F << s) | (F >>> (32 - s)))) | 0;
+      }
+      a0 = (a0 + A) | 0; b0 = (b0 + B) | 0; c0 = (c0 + C) | 0; d0 = (d0 + D) | 0;
+    }
+    var out = new DataView(new ArrayBuffer(16));
+    [a0, b0, c0, d0].forEach(function (x, k) { out.setInt32(4 * k, x, true); });
+    return toHex(out.buffer);
+  }
+  /** The checksum the desktop app sends once the check has passed: MD5 of "hash:" and the picture. */
+  function ccChecksum(bytes) {
+    var prefix = new TextEncoder().encode("hash:"), all = new Uint8Array(prefix.length + bytes.length);
+    all.set(prefix); all.set(bytes, prefix.length);
+    return md5Hex(all);
+  }
+  /** ControlC's desktop app's size limits. */
+  function ccLimits(pic) {
+    var gif = pic.format === "GIF";
+    if (pic.width < 8 || pic.height < 8) return "ControlC takes pictures of at least 8×8 pixels.";
+    if (pic.width > 12000 || pic.height > 12000) return "ControlC takes pictures of up to 12000 pixels a side.";
+    if (pic.width * pic.height > (gif ? 16777216 : 40000000)) return "ControlC takes pictures of up to " + (gif ? "16.7" : "40") + " million pixels.";
+    return null;
+  }
+  function ccWait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  /**
+   * Checks [pic], then uploads it: the link. [say] shows how far it got. [run] is the check
+   * (controlcRun); the checksum is made from its verdict only.
+   */
+  function controlcUpload(pic, say, run) {
+    var token = ccToken();
+    if (!token) return Promise.reject(new Error("Connect your ControlC account first, in Glorp's settings under Uploading pictures."));
+    var limit = ccLimits(pic);
+    if (limit) return Promise.reject(new Error(limit));
+    var id = null, upload = null, completed = false;
+    return (run || controlcRun)(pic, say).then(function (r) {
+      var c = (r && r.classes) || {};
+      var score = c.Porn + c.Hentai;
+      if (!Number.isFinite(score)) throw new Error("Glorp couldn't run ControlC's nudity check (it gave no score), so nothing was uploaded.");
+      if (score >= 0.6) { var flagged = new Error("ControlC doesn't take this picture: its nudity check flagged it. Nothing was uploaded."); flagged.final = true; throw flagged; }
+      return ccChecksum(pic.bytes);
+    }, function (e) {
+      throw new Error("Glorp couldn't run ControlC's nudity check (" + ((e && e.message) || "it failed") + "), so nothing was uploaded.");
+    }).then(function (checksum) {
+      say("Uploading to ControlC…");
+      return ccSend("POST", "/api/media/init", { token: token, json: { expires: ccTime(), files: [{ name: "picture." + EXT[pic.format], size: pic.bytes.length, type: MIME[pic.format] }] } }).then(function (r) {
+        ccCheckAnswer(r);
+        var j = ccJson(r.text), f = j && Array.isArray(j.files) && j.files[0];
+        if (!f || !/^[A-Za-z0-9]{7}$/.test(f.id || "") || !(f.partSize > 0) || Math.floor(f.partSize) !== f.partSize ||
+          typeof f.deleteToken !== "string" || !f.deleteToken || Math.ceil(pic.bytes.length / f.partSize) > 10000) throw new Error("ControlC's answer didn't say where the picture goes.");
+        id = f.id; upload = f.deleteToken;
+        var parts = [];
+        var next = function (n, offset) {
+          if (offset >= pic.bytes.length) return Promise.resolve(parts);
+          var end = Math.min(offset + f.partSize, pic.bytes.length);
+          return ccSend("PUT", "/api/media/" + id + "/part/" + n, { token: token, upload: upload, bytes: pic.bytes.subarray(offset, end) }).then(function (pr) {
+            ccCheckAnswer(pr);
+            var pj = ccJson(pr.text);
+            if (!pj) throw new Error("ControlC's answer to a part wasn't readable.");
+            parts.push(pj);
+            say("Uploading to ControlC… " + Math.round(end * 100 / pic.bytes.length) + "%");
+            return next(n + 1, end);
+          });
+        };
+        return next(1, 0);
+      }).then(function (parts) {
+        return ccSend("POST", "/api/media/" + id + "/complete", { token: token, upload: upload, json: { parts: parts, scanChecksum: checksum } });
+      }).then(function (r) {
+        ccCheckAnswer(r);
+        completed = true;
+        var j = ccJson(r.text);
+        if (!j || typeof j.url !== "string" || !/^\/[iv]\/[A-Za-z0-9]{7}$/.test(j.url)) throw new Error("ControlC gave back something that isn't one of its links.");
+        say("ControlC is checking the picture…");
+        return ccModerated(id, token, 2).then(function () { return CONTROLC + j.url; });
+      }).catch(function (e) {
+        // Taken away again, as the desktop app does, unless ControlC turned Glorp away.
+        if (id && !completed && !e.turnedAway) ccQuietly("DELETE", "/api/desktop/files/" + id, token);
+        throw e;
+      });
+    });
+  }
+  /** Asks [left] times, 3 s apart, whether ControlC's own check kept it; still checking after that, the link goes. */
+  function ccModerated(id, token, left) {
+    if (!left) return Promise.resolve();
+    return ccWait(CONTROLC_POLL).then(function () { return ccSend("GET", "/api/media/status/" + id, { token: token }); }).then(function (r) {
+      var rejected = new Error("ControlC's own check rejected the picture and removed it, so there's no link to post.");
+      rejected.final = true;
+      if (r.status === 404) throw rejected;
+      ccCheckAnswer(r);
+      var j = ccJson(r.text);
+      if (j && j.status === "approved") return;
+      if (j && j.status === "rejected") throw rejected;
+      return ccModerated(id, token, left - 1);
+    }, function (e) { if (e.turnedAway) throw e; });
+  }
+  // ---- end of ControlC
   /** Puts [text] into chat's message box at the cursor, with spaces around it as needed. */
   function insertIntoInput(input, text) {
     var v = input.value, start = input.selectionStart != null ? input.selectionStart : v.length, end = input.selectionEnd != null ? input.selectionEnd : start;
@@ -1838,17 +2275,25 @@
       body.appendChild(el("p", { text: removedText(pic.removed) }));
       body.appendChild(el("p", { text: "To " + UPLOAD_HOSTS[host].label + ": " + retention(host) + ". Anyone with the link can see it." }));
       if (host === "litterbox") body.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
+      if (host === "controlc") {
+        body.appendChild(el("p", { "class": "glorp-note", text: "Glorp runs ControlC's own nudity check on it first, in this browser; ControlC doesn't take pictures it flags. Chat doesn't preview ControlC links for others." }));
+        if (!ccToken()) body.appendChild(el("p", { "class": "glorp-note", text: "Connect your ControlC account first, in Glorp's settings under Uploading pictures." }));
+      }
       body.appendChild(el("p", { "class": "glorp-note", text: "The link goes into your message. Nothing is sent until you send it." }));
       var status = el("p", { "class": "glorp-note" });
       body.appendChild(status);
       var go = el("button", { type: "button", "class": "btn btn-dark glorp-up-go", text: "Upload" });
       go.addEventListener("click", function () {
         go.disabled = true; go.textContent = "Uploading…"; status.textContent = "";
-        uploadPicture(pic, host).then(function (link) {
+        var say = function (text) { status.textContent = text; };
+        (host === "controlc" ? controlcUpload(pic, say) : uploadPicture(pic, host)).then(function (link) {
           closeUploadDialog();
           insertIntoInput(input, link);
         }).catch(function (e) {
-          go.disabled = false; go.textContent = "Retry"; status.textContent = e.message || "The upload failed.";
+          status.textContent = e.message || "The upload failed.";
+          // Flagged, or removed by ControlC: trying again won't change that.
+          if (e.final) go.remove();
+          else { go.disabled = false; go.textContent = "Retry"; }
         });
       });
       buttons.insertBefore(go, cancel);
@@ -3066,7 +3511,7 @@
     if (state.local.upload === true && state.local.uploadShowNote) {
       form.appendChild(el("div", { "class": "form-group glorp-up-explain" }, [
         el("p", { text: "When you paste a picture into chat's message box, Glorp asks before doing anything. If you say yes, it removes the picture's hidden details (location, camera, dates and the like), uploads it to the host below, and puts its link in your message. You send it yourself." }),
-        el("p", { text: "Once uploaded, anyone with the link can see the picture. Uploads to femboy.beauty and catbox.moe stay up; Litterbox deletes them after the time you pick." }),
+        el("p", { text: "Once uploaded, anyone with the link can see the picture. Uploads to femboy.beauty and catbox.moe stay up; Litterbox and ControlC delete them after the time you pick." }),
         el("button", { type: "button", "class": "btn btn-dark", text: "Got it", onclick: function () { state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); apply(); } }),
       ]));
     }
@@ -3079,6 +3524,13 @@
       LITTER_TIMES.forEach(function (t) { var o = el("option", { value: t[0], text: t[1] }); if (t[0] === litterTime()) o.selected = true; timeSel.appendChild(o); });
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), timeSel]));
       form.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
+    }
+    if (uploadHostId() === "controlc") {
+      var ccSel = el("select", { "class": "form-control", id: "glorp-controlc-time", onchange: function () { state.local.controlcExpires = Number(ccSel.value); save(); apply(); } });
+      CONTROLC_TIMES.forEach(function (t) { var o = el("option", { value: String(t[0]), text: t[1] }); if (t[0] === ccTime()) o.selected = true; ccSel.appendChild(o); });
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-controlc-time", text: "Delete after" }), ccSel]));
+      form.appendChild(el("div", { id: "glorp-controlc", "class": "form-group" }));
+      renderControlC();
     }
     form.appendChild(el("p", { "class": "glorp-note", text: "JPEG, PNG, WebP and GIF, up to 50 MB. Hidden details are always removed first, and a picture is never uploaded if any are left." }));
 
@@ -3171,6 +3623,7 @@
       // A magnifying glass, as the site's icons are drawn.
       "#chat-glorp-search-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       UPLOAD_CSS + "#glorp-settings .glorp-up-explain{background:rgba(127,127,127,.12);border-radius:6px;padding:.5em .7em}" +
+      "#glorp-settings .glorp-cc-code{font:600 2em/1.3 ui-monospace,Consolas,monospace;letter-spacing:.08em;margin:.2em 0;user-select:all}" +
       "#glorp-search .chat-menu-inner,#glorp-links .chat-menu-inner{display:flex;flex-direction:column}" +
       // Lucide's link (ISC), white strokes as the site's own icons.
       "#chat-glorp-links-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E\") center/contain no-repeat}" +

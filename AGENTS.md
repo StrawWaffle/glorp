@@ -54,6 +54,21 @@
   kept like the login (`KeystoreSecretStore`) and in the userscript's GM
   storage, never the page's. It runs only while Glorp is on screen: on start,
   a few seconds after a change and every 5 minutes.
+- ControlC uploads (`upload/ControlC.kt`, the userscript's "ControlC" block) use
+  the API of ControlC's desktop app (1.2.3), which has no public one. Best
+  behaviour, always: every request sends `User-Agent: Glorp/<version>
+  (unofficial ControlC client; +https://strawwaffle.dev/glorp)` and
+  `X-Client: Glorp/<version>`, it pairs as `glorp`, requests go only on a tap
+  and in the pairing poll while the connect screen is open, parts one at a
+  time, and a 401, 403 or 429 stops it with no retry. The desktop app's
+  nudity check (nsfwjs 2.4.2's quantized MobileNetV2; Porn + Hentai at 0.60
+  or more refused) runs before every upload, and `scanChecksum` is made only
+  from a picture that passed; never send one otherwise. The app bundles the
+  model (`androidApp/src/main/assets/controlc`); the userscript fetches the
+  same files, pinned by SHA-256. The check's code is the same text in both
+  (`scripts/userscript-test/controlc.test.cjs` checks it, with the userscript's
+  ControlC code; `nudity-check.cjs` runs the check in Chromium). Never test
+  against controlc.com without the owner.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is
