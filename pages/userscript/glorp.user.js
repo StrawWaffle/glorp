@@ -1923,6 +1923,8 @@
   }
   function previewImage(src, href, onLoad) {
     var img = el("img", { "class": "glorp-inline-img", src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    var full = previewOriginal(href, src);
+    if (full !== src) img.dataset.glorpFull = full;
     img.addEventListener("load", onLoad || function () {});
     img.addEventListener("error", function () { var a = img.closest(".glorp-inline"); if (a) a.remove(); });
     return el("a", { "class": "glorp-inline", href: href, target: "_blank", rel: "nofollow noopener" }, [img]);
@@ -1951,6 +1953,277 @@
     var src = imageUrl(href);
     return src ? previewImage(src, href, onLoad) : null;
   }
+
+  // ---- Previews, large ----------------------------------------------------------------
+  // A click on a picture preview (under a message, or in the Links panel) opens it
+  // over the whole page. On bigscreen chat is a frame of the same site, so it's
+  // drawn into the top page. It shows what the preview already loaded (an Imgur
+  // thumbnail's original instead; Imgur's .mp4 and .gifv as the video they are),
+  // so nothing new is looked up, and nothing is loaded ahead. The arrows step
+  // through the previews still shown in chat (or in the panel), in order; what
+  // the NSFW and NSFL settings or a spoiler keep from chat never gets there.
+  // Nothing runs while it's closed but the one click listener.
+  function lightboxOn() { return state.local.lightbox !== false; }
+  /** The Imgur original for a link previewed by its thumbnail, else the preview's own address. */
+  function previewOriginal(href, src) {
+    var url; try { url = new URL(href); } catch (e) { return src; }
+    if (IMGUR_HOSTS.indexOf(url.hostname) >= 0 || url.hostname === "i.imgur.com") {
+      var m = /^\/(\w{5,8})(?:\.(gifv|mp4))?$/.exec(url.pathname);
+      if (m) return "https://i.imgur.com/" + m[1] + (m[2] ? ".mp4" : ".jpg");
+    }
+    return src;
+  }
+  function isVideo(src) { try { return /\.(?:mp4|webm)$/i.test(new URL(src).pathname); } catch (e) { return false; } }
+  function lightboxScope(img) { return img.closest("#glorp-links") || img.closest("#chat-output-frame") || document; }
+  /** The previews that can open: still shown, and allowed by the settings their message's link is under. */
+  function lightboxItems(scope) {
+    return Array.prototype.filter.call(scope.querySelectorAll(".glorp-inline img.glorp-inline-img"), function (img) {
+      var card = img.closest(".glorp-inline");
+      return !!img.getAttribute("src") && !(card._glorpLink && !inlineAllowed(card._glorpLink));
+    });
+  }
+  var LIGHTBOX_CSS =
+    "#glorp-lightbox{position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.85);color:#eee;font:14px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}" +
+    "#glorp-lightbox .glorp-lb-stage{position:absolute;inset:0;overflow:hidden}" +
+    "#glorp-lightbox .glorp-lb-media{position:absolute;left:0;top:0;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;visibility:hidden;background:#000}" +
+    "#glorp-lightbox img.glorp-lb-media{cursor:zoom-in;-webkit-user-drag:none}#glorp-lightbox.glorp-lb-zoomed img.glorp-lb-media{cursor:zoom-out}" +
+    "#glorp-lightbox.glorp-lb-pan img.glorp-lb-media{cursor:grab}#glorp-lightbox.glorp-lb-dragging img.glorp-lb-media{cursor:grabbing}" +
+    "#glorp-lightbox .glorp-lb-bar{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:8px 10px;pointer-events:none}" +
+    "#glorp-lightbox .glorp-lb-bar>*{pointer-events:auto}#glorp-lightbox .glorp-lb-gap{flex:1;pointer-events:none}" +
+    "#glorp-lightbox .glorp-lb-count{padding:4px 8px;border-radius:4px;background:rgba(0,0,0,.6);font-variant-numeric:tabular-nums}" +
+    "#glorp-lightbox .glorp-lb-btn,#glorp-lightbox .glorp-lb-original{font:inherit;color:#eee !important;background:#2b2b2b;border:1px solid #444;border-radius:4px;padding:4px 10px;line-height:1.4;cursor:pointer;text-decoration:none !important;box-shadow:none}" +
+    "#glorp-lightbox .glorp-lb-btn:hover,#glorp-lightbox .glorp-lb-btn:focus-visible,#glorp-lightbox .glorp-lb-original:hover,#glorp-lightbox .glorp-lb-original:focus-visible{color:#fff !important;background:#3a3a3a}" +
+    "#glorp-lightbox .glorp-lb-btn:disabled{opacity:.35;cursor:default;background:#2b2b2b}" +
+    "#glorp-lightbox .glorp-lb-step{position:absolute;top:50%;margin-top:-32px;width:44px;height:64px;padding:0;font-size:28px;line-height:60px;text-align:center}" +
+    "#glorp-lightbox .glorp-lb-prev{left:8px}#glorp-lightbox .glorp-lb-next{right:8px}" +
+    "#glorp-lightbox [hidden]{display:none !important}";
+
+  var lightbox = null; // the open one's close(), or null
+  function openLightbox(start) {
+    if (lightbox) lightbox(false);
+    // The top page when it's this site (bigscreen around chat's frame), else chat's own.
+    var doc = document;
+    try { if (window.top !== window && window.top.document.body) doc = window.top.document; } catch (e) { doc = document; }
+    var win = doc.defaultView;
+    var left = doc.getElementById("glorp-lightbox");
+    if (left) { if (left._glorpClose) left._glorpClose(false); else left.remove(); }
+    if (!doc.getElementById("glorp-lightbox-style")) {
+      var st = doc.createElement("style"); st.id = "glorp-lightbox-style"; st.textContent = LIGHTBOX_CSS;
+      (doc.head || doc.documentElement).appendChild(st);
+    }
+    var scope = lightboxScope(start);
+    var back = document.activeElement && document.activeElement !== document.body ? document.activeElement : start.closest("a");
+    var current = null, at = 0, media = null, fit = 1, natural = { w: 0, h: 0 }, view = { s: 1, x: 0, y: 0 };
+
+    var stage = el("div", { "class": "glorp-lb-stage" });
+    var count = el("span", { "class": "glorp-lb-count" });
+    var original = el("a", { "class": "glorp-lb-original", target: "_blank", rel: "noopener noreferrer", text: "Open original" });
+    var closeBtn = el("button", { type: "button", "class": "glorp-lb-btn", title: "Close (Esc)", "aria-label": "Close", text: "✕", onclick: function () { close(true); } });
+    var prev = el("button", { type: "button", "class": "glorp-lb-btn glorp-lb-step glorp-lb-prev", title: "Previous (←)", "aria-label": "Previous", text: "‹", onclick: function () { step(-1); } });
+    var next = el("button", { type: "button", "class": "glorp-lb-btn glorp-lb-step glorp-lb-next", title: "Next (→)", "aria-label": "Next", text: "›", onclick: function () { step(1); } });
+    var root = el("div", { id: "glorp-lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Preview", tabindex: "-1" },
+      [stage, el("div", { "class": "glorp-lb-bar" }, [count, el("span", { "class": "glorp-lb-gap" }), original, closeBtn]), prev, next]);
+    root._glorpClose = close;
+
+    function area() { return { w: win.innerWidth, h: win.innerHeight }; }
+    function zoomable() { return media && media.tagName === "IMG"; }
+    function clampView() {
+      var a = area(), w = natural.w * view.s, h = natural.h * view.s;
+      view.x = w <= a.w ? (a.w - w) / 2 : Math.min(0, Math.max(a.w - w, view.x));
+      view.y = h <= a.h ? (a.h - h) / 2 : Math.min(0, Math.max(a.h - h, view.y));
+    }
+    function paint() {
+      if (!media || !natural.w) return;
+      clampView();
+      media.style.left = view.x + "px"; media.style.top = view.y + "px";
+      media.style.width = natural.w * view.s + "px"; media.style.height = natural.h * view.s + "px";
+      media.style.visibility = "visible";
+      var a = area();
+      root.classList.toggle("glorp-lb-zoomed", zoomable() && Math.abs(view.s - fit) > 1e-3);
+      root.classList.toggle("glorp-lb-pan", zoomable() && (natural.w * view.s > a.w + 1 || natural.h * view.s > a.h + 1));
+    }
+    // Fitted with room around it: more at the top and bottom, where the buttons are.
+    function fitView() {
+      if (!natural.w) return;
+      var a = area(), side = a.w < 600 ? 8 : 64, ends = 52;
+      fit = Math.max(0.01, Math.min((a.w - 2 * side) / natural.w, (a.h - 2 * ends) / natural.h));
+      view.s = fit; view.x = 0; view.y = 0;
+      paint();
+    }
+    function minScale() { return Math.min(fit, 1); }
+    function maxScale() { return Math.max(8, fit * 2); }
+    /** Zoomed to s, keeping the point (ax, ay) of the view `from` under (tx, ty). */
+    function zoomTo(s, from, ax, ay, tx, ty) {
+      s = Math.min(maxScale(), Math.max(minScale(), s));
+      view = { s: s, x: tx - (ax - from.x) * s / from.s, y: ty - (ay - from.y) * s / from.s };
+      paint();
+    }
+    function settled(node) { if (media !== node) return false; return true; }
+
+    function put(node) {
+      stage.textContent = "";
+      natural = { w: 0, h: 0 };
+      media = node;
+      stage.appendChild(node);
+    }
+    function showImage(src, fallback) {
+      var node = el("img", { "class": "glorp-lb-media", alt: "", referrerpolicy: "no-referrer", draggable: "false" });
+      node.addEventListener("load", function () { if (!settled(node)) return; natural = { w: node.naturalWidth, h: node.naturalHeight }; fitView(); });
+      node.addEventListener("error", function () { if (settled(node) && fallback && node.src !== fallback) node.src = fallback; });
+      node.addEventListener("dblclick", function (e) {
+        if (Math.abs(view.s - fit) > 1e-3) fitView();
+        else zoomTo(1, view, e.clientX, e.clientY, e.clientX, e.clientY);
+      });
+      put(node);
+      node.src = src;
+    }
+    function showVideo(src, fallback) {
+      var node = el("video", { "class": "glorp-lb-media", src: src, controls: "", muted: "", autoplay: "", loop: "", playsinline: "", preload: "auto" });
+      node.muted = true;
+      node.addEventListener("loadedmetadata", function () { if (!settled(node)) return; natural = { w: node.videoWidth || 640, h: node.videoHeight || 360 }; fitView(); });
+      node.addEventListener("error", function () { if (settled(node)) showImage(fallback, null); });
+      put(node);
+    }
+    function show(img) {
+      current = img;
+      var items = lightboxItems(scope);
+      at = Math.max(0, items.indexOf(img));
+      var shown = img.getAttribute("src");
+      var full = img.dataset.glorpFull || shown;
+      var card = img.closest(".glorp-inline");
+      original.href = (card && card.href) || full;
+      if (isVideo(full)) showVideo(full, shown); else showImage(full, shown);
+      counter(items);
+    }
+    function counter(items) {
+      var i = items.indexOf(current);
+      count.textContent = (i < 0 ? at + 1 : i + 1) + " / " + items.length;
+      var many = items.length > 1;
+      count.hidden = !many; prev.hidden = !many; next.hidden = !many;
+      prev.disabled = i <= 0 && at <= 0;
+      next.disabled = i < 0 ? at >= items.length : i >= items.length - 1;
+    }
+    function step(d) {
+      var items = lightboxItems(scope);
+      var i = items.indexOf(current);
+      // Gone from chat since (old lines leave as new ones come): from where it was.
+      var to = i >= 0 ? i + d : d > 0 ? at : at - 1;
+      if (to >= 0 && to < items.length) show(items[to]);
+      else counter(items);
+    }
+
+    // Wheel and pinch zoom around the pointer; a drag pans once the picture is bigger than the window.
+    var pointers = new Map(), drag = null, pinch = null, moved = false, downOn = null;
+    function onWheel(e) {
+      e.preventDefault();
+      if (!zoomable() || !natural.w) return;
+      var dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+      zoomTo(view.s * Math.exp(-dy * 0.0015), view, e.clientX, e.clientY, e.clientX, e.clientY);
+    }
+    function onDown(e) {
+      if (e.target.closest(".glorp-lb-bar > *, .glorp-lb-btn") || (media && media.tagName === "VIDEO" && e.target === media)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 1) { moved = false; downOn = e.target; }
+      if (!zoomable()) return;
+      if (pointers.size === 2) {
+        pointers.forEach(function (v, id) { try { root.setPointerCapture(id); } catch (err) {} });
+        var p = Array.from(pointers.values());
+        pinch = { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1, mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2, from: { s: view.s, x: view.x, y: view.y } };
+        drag = null;
+      } else if (pointers.size === 1 && e.target === media && root.classList.contains("glorp-lb-pan")) {
+        drag = { x: e.clientX, y: e.clientY, from: { s: view.s, x: view.x, y: view.y } };
+        root.classList.add("glorp-lb-dragging");
+      }
+    }
+    function onMove(e) {
+      if (!pointers.has(e.pointerId)) return;
+      var first = pointers.get(e.pointerId);
+      if (!moved && Math.abs(e.clientX - first.x) + Math.abs(e.clientY - first.y) > 4) {
+        moved = true;
+        // Held from here, so a drag can leave the window; a plain click or double-click isn't retargeted.
+        if (drag) try { root.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      if (pinch) {
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        var p = Array.from(pointers.values());
+        var d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1;
+        zoomTo(pinch.from.s * d / pinch.d, pinch.from, pinch.mx, pinch.my, (p[0].x + p[1].x) / 2, (p[0].y + p[1].y) / 2);
+      } else if (drag && moved) {
+        view = { s: drag.from.s, x: drag.from.x + e.clientX - drag.x, y: drag.from.y + e.clientY - drag.y };
+        paint();
+      }
+    }
+    function onUp(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinch = null;
+      if (!pointers.size) { drag = null; root.classList.remove("glorp-lb-dragging"); }
+    }
+    // Only a click that started and ended on the backdrop closes.
+    function onClick(e) {
+      var on = downOn; downOn = null;
+      if (moved) { moved = false; return; }
+      if ((e.target === root || e.target === stage) && (on === root || on === stage)) close(true);
+    }
+    function onKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); }
+      else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); step(e.key === "ArrowLeft" ? -1 : 1); }
+      else if (e.key === "Tab") {
+        // Focus stays in here while it's open.
+        var f = [original, closeBtn, prev, next].filter(function (b) { return !b.hidden && !b.disabled; });
+        var i = f.indexOf(doc.activeElement);
+        e.preventDefault();
+        f[(i < 0 ? 0 : i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
+      }
+    }
+    // Focus stays in here while it's open (chat moves it to its message box after a click).
+    function onFocus(e) { if (!root.contains(e.target)) closeBtn.focus({ preventScroll: true }); }
+    function onResize() { if (Math.abs(view.s - fit) < 1e-3) fitView(); else paint(); }
+    function onGone() { close(false); }
+
+    var overflow = doc.documentElement.style.overflow;
+    function close(restore) {
+      if (lightbox !== close) return;
+      lightbox = null;
+      doc.removeEventListener("keydown", onKey, true);
+      doc.removeEventListener("focusin", onFocus, true);
+      if (doc !== document) { document.removeEventListener("keydown", onKey, true); document.removeEventListener("focusin", onFocus, true); }
+      win.removeEventListener("resize", onResize);
+      window.removeEventListener("pagehide", onGone);
+      if (media && media.pause) media.pause();
+      root.remove();
+      doc.documentElement.style.overflow = overflow;
+      if (restore && back && back.isConnected) try { back.focus({ preventScroll: true }); } catch (e) {}
+    }
+
+    root.addEventListener("wheel", onWheel, { passive: false });
+    root.addEventListener("pointerdown", onDown);
+    root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerup", onUp);
+    root.addEventListener("pointercancel", onUp);
+    root.addEventListener("click", onClick);
+    doc.addEventListener("keydown", onKey, true);
+    doc.addEventListener("focusin", onFocus, true);
+    if (doc !== document) { document.addEventListener("keydown", onKey, true); document.addEventListener("focusin", onFocus, true); }
+    win.addEventListener("resize", onResize);
+    window.addEventListener("pagehide", onGone);
+    lightbox = close;
+    doc.documentElement.style.overflow = "hidden";
+    doc.body.appendChild(root);
+    show(start);
+    closeBtn.focus({ preventScroll: true });
+  }
+  // A plain click on a picture preview opens it; ctrl-, cmd-, shift- and middle-click open the link as before.
+  function watchPreviewClicks() {
+    document.addEventListener("click", function (e) {
+      if (!lightboxOn() || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      var img = e.target.closest && e.target.closest(".glorp-inline img.glorp-inline-img");
+      if (!img || lightboxItems(lightboxScope(img)).indexOf(img) < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openLightbox(img);
+    }, true);
+  }
+
 
 
   // ---- YouTube and Reddit ------------------------------------------------------------
@@ -2076,15 +2349,17 @@
   function inline(msg) {
     var old = msg.querySelectorAll(":scope > .glorp-inline-row");
     if (state.local.inline !== true) { old.forEach(function (n) { n.remove(); }); return; }
-    if (old.length) return;
+    var key = (state.local.inlineNsfw === true ? "w" : "") + (state.local.inlineNsfl === true ? "l" : "");
+    if (old.length && old[0].dataset.glorpKey === key) return;
+    old.forEach(function (n) { n.remove(); });
     var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
     var made = [];
     links.forEach(function (a) {
       if (made.length >= INLINE_MAX) return;
       var p = linkPreview(a.href, keepBottom(msg));
-      if (p) made.push(p);
+      if (p) { p._glorpLink = a; made.push(p); }
     });
-    if (made.length) msg.appendChild(el("div", { "class": "glorp-inline-row" }, made));
+    if (made.length) msg.appendChild(el("div", { "class": "glorp-inline-row", "data-glorp-key": key }, made));
   }
   // A picture arriving makes its line taller; chat keeps to the newest line only
   // when its window changes size, so this does it when chat was at the bottom.
@@ -2770,6 +3045,9 @@
       box.checked = state.local[o[0]] === true;
       form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", {}, [box, " " + o[1]])]));
     });
+    var big = el("input", { type: "checkbox", onchange: function () { state.local.lightbox = big.checked; save(); apply(); } });
+    big.checked = lightboxOn();
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }, [big, " Open previews large when clicked"])]));
     // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
     var ytt = el("input", { type: "checkbox", onchange: function () { set("linkTitles", ytt.checked); } });
     ytt.checked = get("linkTitles", true) !== false;
@@ -3026,6 +3304,7 @@
     watchPaste();
     watchUserInfo();
     watchLinks();
+    watchPreviewClicks();
     apply();
     syncSoon();
     keepSyncing();
