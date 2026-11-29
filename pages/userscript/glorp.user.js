@@ -535,6 +535,23 @@
     }
   }
 
+  // In bigscreen's chat frame: how tall the message box is, with the space above it
+  // (#chat-input-frame less the tools row), as --glorp-box on the page, followed as
+  // the box grows with what's typed. A ResizeObserver on the box only: nothing runs
+  // until its size changes.
+  var boxWatch = null;
+  function watchMessageBox() {
+    if (boxWatch) return;
+    var frame = document.getElementById("chat-input-frame"), tools = document.getElementById("chat-tools-wrap");
+    if (!frame || !tools || typeof ResizeObserver === "undefined") return;
+    var last = -1;
+    boxWatch = new ResizeObserver(function () {
+      var h = Math.max(0, frame.offsetHeight - tools.offsetHeight);
+      if (h !== last) { last = h; document.documentElement.style.setProperty("--glorp-box", h + "px"); }
+    });
+    boxWatch.observe(frame);
+  }
+
   // In bigscreen's chat frame: how far down chat the page's bar and embed list reach.
   var barsWatch = null;
   function barsBelow() {
@@ -616,6 +633,7 @@
       placeGlow(); // the player may have moved
     } else if (bigscreenFrame && parentSideBySide()) {
       glassEvents();
+      watchMessageBox();
       var picked = pickedTheme();
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
       // gradient clipped to the letters, which a text shadow would paint over: they
@@ -649,6 +667,14 @@
         // while it has an unread count (chat-gui writes the count and shows it only
         // then; it's empty before the count is known).
         "#chat-input-wrap,#chat-tools-wrap .chat-tool-btn{transition:opacity .25s}" +
+        // Chat's lines run down behind the message box, as they run up behind the bars, to
+        // just above the tools row, which stays theirs alone (the whispers count shows there
+        // when the rest fades). The box lies over the lines' bottom; while it shows, the lines
+        // move up by its height, so it never covers the newest. A transform, not a change of
+        // size: chat's scrolling doesn't notice, and stays pinned to the newest line.
+        "#chat-input-frame{position:relative;z-index:2;margin-top:calc(-1 * var(--glorp-box, 0px))}" +
+        "#chat-output-frame>.chat-output{transition:transform .25s;transform:translateY(calc(-1 * var(--glorp-box, 0px)))}" +
+        FADED + " #chat-output-frame>.chat-output{transform:none}" +
         FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn){opacity:0;pointer-events:none}" +
         FADED + " #chat-whisper-btn:has(#chat-whisper-unread-indicator:not(:empty):not([style*=none])){opacity:1;pointer-events:auto}";
     } else {
