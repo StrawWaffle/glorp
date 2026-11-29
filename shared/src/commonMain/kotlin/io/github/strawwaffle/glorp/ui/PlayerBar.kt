@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.strawwaffle.glorp.chat.OtherStreams
 import io.github.strawwaffle.glorp.site.Embed
+import io.github.strawwaffle.glorp.video.LinkersStream
+import androidx.compose.runtime.produceState
 import io.github.strawwaffle.glorp.site.LiveState
 import io.github.strawwaffle.glorp.site.EmbedListing
 import io.github.strawwaffle.glorp.notify.BigscreenOptions
@@ -73,6 +75,8 @@ fun PlayerBar(
     onOtherStreams: (OtherStreams) -> Unit = {},
     /** Following and muting from the list (long-press); null where there are no notifications. */
     follows: BigscreenFollows? = null,
+    /** The live stream Linkers features, asked when the list opens; null leaves it out. */
+    linkersFeatured: (suspend () -> LinkersStream.Info?)? = null,
 ) {
     var listOpen by remember { mutableStateOf(false) }
     Row(
@@ -104,7 +108,7 @@ fun PlayerBar(
         BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)
     }
     if (listOpen) {
-        EmbedList(live, picked, otherStreams, onOtherStreams, follows, onPick = { listOpen = false; onPick(it) }, onDismiss = { listOpen = false })
+        EmbedList(live, picked, otherStreams, onOtherStreams, follows, linkersFeatured, onPick = { listOpen = false; onPick(it) }, onDismiss = { listOpen = false })
     }
 }
 
@@ -145,9 +149,12 @@ private fun EmbedList(
     otherStreams: OtherStreams,
     onOtherStreams: (OtherStreams) -> Unit,
     follows: BigscreenFollows?,
+    linkersFeatured: (suspend () -> LinkersStream.Info?)?,
     onPick: (Embed?) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Not on destiny.gg's lists: looked up once while the sheet is open.
+    val featured by produceState<LinkersStream.Info?>(null) { value = linkersFeatured?.invoke() }
     // Bumped when a follow or mute changes, to redraw the marks.
     var version by remember { mutableStateOf(0) }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = Palette.Navy) {
@@ -176,7 +183,14 @@ private fun EmbedList(
             items(embeds, key = { "e:" + it.embed.key }) { listing ->
                 EmbedEntry(listing, follows, version, onChanged = { version++; follows?.onChanged?.invoke() }) { onPick(listing.embed) }
             }
-            if (streams.isEmpty() && embeds.isEmpty()) {
+            featured?.let { stream ->
+                item(key = "linkers") {
+                    Entry(stream.name, "Featured on Linkers" + (stream.title?.let { ": $it" } ?: ""), stream.viewers, LinkersStream.PLATFORM) {
+                        onPick(Embed(LinkersStream.PLATFORM, stream.slug))
+                    }
+                }
+            }
+            if (streams.isEmpty() && embeds.isEmpty() && featured == null) {
                 item { Text("Nothing right now.", color = Palette.TextDim, modifier = Modifier.padding(16.dp)) }
             }
         }

@@ -399,6 +399,7 @@ fun GlorpApp(
                     onWhispers = { communityArg = inbox.sorted.firstOrNull { it.unread > 0 }?.nick; screen = "whispers" },
                     otherStreams = chat.input.options.otherStreams,
                     onOtherStreams = chat.input.options::treatOtherStreams,
+                    linkersFeatured = chat::linkersFeatured,
                     follows = BigscreenFollows(chat.bigscreen, chat.channels) {
                         // Following asks for Android's permission the first time, and wakes the background check.
                         if (notify != null && !notify.permitted) notify.ask { notifyVersion++ } else notifyVersion++

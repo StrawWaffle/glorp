@@ -276,6 +276,19 @@ class ChatViewModel(
     /** Looks up a stream the app's own player can play, or says to use the web player. */
     suspend fun resolve(embed: Embed): Resolution = resolver.resolve(embed)
 
+    /**
+     * The stream Linkers Streaming features, when it's live, for the embeds
+     * list: asked once each time the list opens, never polled.
+     */
+    suspend fun linkersFeatured(): io.github.strawwaffle.glorp.video.LinkersStream.Info? = try {
+        io.github.strawwaffle.glorp.video.LinkersStream.info(client, null, ChatSocket.USER_AGENT)?.takeIf { it.live }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.note("player", "couldn't ask Linkers what it features", e)
+        null
+    }
+
     /** The platform player's address for [embed], or null for a platform the site doesn't embed. */
     fun playerUrl(embed: Embed): String? = embed.playerUrl(site)
 
