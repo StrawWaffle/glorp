@@ -31,9 +31,6 @@ import io.github.strawwaffle.glorp.notify.Notifier
 import io.github.strawwaffle.glorp.notify.NotifyControls
 import io.github.strawwaffle.glorp.notify.NotifyOptions
 import io.github.strawwaffle.glorp.notify.OpenRequests
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 class MainActivity : ComponentActivity() {
     private var inPip by mutableStateOf(false)
@@ -120,6 +117,8 @@ class MainActivity : ComponentActivity() {
         AppLog.note("app", "started" + if (savedInstanceState != null) " again (restored)" else "")
         enableEdgeToEdge()
         val sessions = KeystoreSessionStore(applicationContext)
+        // Settings sync's device token, encrypted as the login is.
+        val syncTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "sync-token")
         if (BuildConfig.DEV_IMPORT) {
             importDevSession(sessions)
             io.github.strawwaffle.glorp.video.Playback.logLive = true
@@ -153,8 +152,8 @@ class MainActivity : ComponentActivity() {
         inPip = isInPictureInPictureMode
         takeOpenRequest(intent)
         // Where the background check asks for mentions (see Notifier).
-        SharedChatPrefs(applicationContext).put(NotifyOptions.SERVER, BuildConfig.MENTIONS_URL.ifBlank { null })
-        SharedChatPrefs(applicationContext).put(io.github.strawwaffle.glorp.notify.MovieNightOptions.SERVER, BuildConfig.VOTES_URL.ifBlank { null })
+        SharedChatPrefs(applicationContext).put(NotifyOptions.SERVER, BuildConfig.MENTIONS_API_URL.ifBlank { null })
+        SharedChatPrefs(applicationContext).put(io.github.strawwaffle.glorp.notify.MovieNightOptions.SERVER, BuildConfig.API_URL.ifBlank { null })
         setContent {
             GlorpApp(
                 origin = BuildConfig.SITE_ORIGIN,
@@ -170,7 +169,8 @@ class MainActivity : ComponentActivity() {
                 ),
                 notify = notify,
                 diagnostics = Crashes.diagnostics(applicationContext, BuildConfig.VERSION_NAME),
-                scanCode = ::scanCode,
+                syncServer = BuildConfig.API_URL.ifBlank { null },
+                syncTokens = syncTokens,
                 pictures = pictures,
             )
         }
@@ -189,22 +189,6 @@ class MainActivity : ComponentActivity() {
             )
         }
         Notifier.post(applicationContext, alert)
-    }
-
-    /**
-     * Google's code scanner, from Play services: its own camera screen, so
-     * Glorp asks for no camera permission. Null when it can't run (no Play
-     * services) or was closed.
-     */
-    private fun scanCode(onResult: (String?) -> Unit) {
-        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
-        GmsBarcodeScanning.getClient(this, options).startScan()
-            .addOnSuccessListener { onResult(it.rawValue) }
-            .addOnCanceledListener { onResult(null) }
-            .addOnFailureListener { error ->
-                AppLog.note("sync", "code scanner failed", error)
-                onResult(null)
-            }
     }
 
     /** A tapped notification says where to go (see Notifier). */

@@ -76,7 +76,7 @@ fun SettingsScreen(
     catchUp: Float,
     catchUpSpeeds: List<Float>,
     onCatchUp: (Float) -> Unit,
-    /** The options kept on this phone: hidden phrases and flairs, alert words. */
+    /** Glorp's own options (hidden phrases and flairs, alert words and the rest), which Settings → Sync syncs. */
     options: LocalOptions,
     flairs: Flairs,
     /** Notifications, where the platform has them. */
@@ -105,7 +105,6 @@ fun SettingsScreen(
     onTestVersions: (Boolean) -> Unit = {},
     /** Settings sync with other Glorps and the userscript; null where it isn't available. */
     sync: io.github.strawwaffle.glorp.chat.GlorpSync? = null,
-    scanCode: (((String?) -> Unit) -> Unit)? = null,
     /** Uploading pictures; null where the platform has no photo picker. */
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
     /** A page to open on: "uploads", from the picture button. */
@@ -152,7 +151,7 @@ fun SettingsScreen(
             }
         }
         if (section == SettingsSection.Sync && sync != null) {
-            item { SyncSettings(sync, scanCode) }
+            item { SyncSettings(sync) }
         }
         if (section == SettingsSection.Look) {
         item {
@@ -258,7 +257,7 @@ fun SettingsScreen(
         item {
             WordsSetting(
                 "My alert words",
-                "None. Words to be warned about before sending, kept on this phone",
+                "None. Words to be warned about before sending; synced by Settings → Sync",
                 options.alertWords,
                 options::alertOn,
             )
@@ -294,7 +293,7 @@ fun SettingsScreen(
         item {
             WordsSetting(
                 "Hide messages with these words",
-                "None. Kept on this phone; a word can be a /pattern/",
+                "None. A word can be a /pattern/; synced by Settings → Sync",
                 options.hiddenPhrases,
                 options::hidePhrases,
             )
@@ -338,7 +337,7 @@ fun SettingsScreen(
         item {
             SwitchRow(
                 "Keep my latest mention in view",
-                "After it scrolls past, it stays at the top of chat until you close it. Kept on this phone",
+                "After it scrolls past, it stays at the top of chat until you close it. Synced by Settings → Sync",
                 options.stickyMentions,
                 options::keepMentions,
             )
@@ -677,57 +676,65 @@ private fun NotificationSettings(
 }
 
 /**
- * Sync: start with a new code, or join one from the userscript (scanning the
- * code it shows) or another phone (pasting it). Once on, what's synced and
- * the code to give the next device.
+ * Sync: connect with destiny.gg (the browser signs in, the app waits for the
+ * server to hand over this device's token), then pause, delete what's stored
+ * or disconnect.
  */
 @Composable
-private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync, scanCode: (((String?) -> Unit) -> Unit)?) {
+private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    var typed by remember { mutableStateOf("") }
-    var problem by remember { mutableStateOf<String?>(null) }
-    fun join(text: String?) {
-        if (text == null) return
-        if (sync.join(text)) { problem = null; scope.launch { sync.sync() } }
-        else problem = "That isn't a Glorp sync code."
-    }
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+    var confirmDelete by remember { mutableStateOf(false) }
+    val nick = sync.nick
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
         Text(
-            "Keeps your theme, name icons, hidden phrases and flairs, alert words, sticky mentions and other-stream setting the same " +
-                "in Glorp on other phones and in the Glorp userscript on a computer. The sync service only ever sees them encrypted, " +
-                "and anyone with your sync code can read and change them.",
+            "Keeps Glorp's own settings the same in Glorp on your other phones and in the Glorp userscript on a computer: " +
+                "your theme, name icons, hidden phrases and flairs, alert words, sticky mentions, link titles and other-stream setting. " +
+                "They go through Glorp's server, tied to your destiny.gg account, and the server can read them.",
             color = Palette.TextDim, fontSize = 14.sp,
         )
-        val code = sync.codeText
-        if (code == null) {
-            androidx.compose.material3.Button(
-                onClick = { sync.start(); scope.launch { sync.sync() } },
-                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
-            ) { Text("Start syncing") }
-            SettingsHeading("Or join a sync you've started")
-            if (scanCode != null) {
-                androidx.compose.material3.OutlinedButton(onClick = { scanCode(::join) }) { Text("Scan the userscript's code", color = Palette.White) }
+        if (nick == null) {
+            if (sync.claiming) {
+                Text("Sign in on destiny.gg in your browser, then come back here.", color = Palette.White, fontSize = 15.sp)
+                androidx.compose.material3.OutlinedButton(onClick = { sync.cancelConnect() }) { Text("Cancel", color = Palette.White) }
+            } else {
+                androidx.compose.material3.Button(
+                    onClick = { sync.connect()?.let { url -> runCatching { uriHandler.openUri(url) }.onFailure { sync.cancelConnect() } } },
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
+                ) { Text("Sync with destiny.gg") }
             }
-            androidx.compose.material3.OutlinedTextField(
-                typed, { typed = it.trim() }, label = { Text("Sync code") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-            )
-            androidx.compose.material3.OutlinedButton(onClick = { join(typed) }, enabled = typed.isNotEmpty()) { Text("Join", color = Palette.White) }
-            problem?.let { Text(it, color = Palette.Orange, fontSize = 14.sp) }
+            sync.status?.let { Text(it, color = Palette.Orange, fontSize = 14.sp) }
         } else {
-            Text(sync.status ?: "Syncing…", color = Palette.White, fontSize = 15.sp)
-            androidx.compose.material3.OutlinedButton(onClick = { scope.launch { sync.sync() } }) { Text("Sync now", color = Palette.White) }
-            SettingsHeading("Add a computer or another phone")
-            Text(
-                "In the Glorp userscript's panel on destiny.gg, paste this under Sync with Glorp. On another phone, paste it in Settings → Sync.",
-                color = Palette.TextDim, fontSize = 14.sp,
-            )
-            androidx.compose.material3.OutlinedButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(code)) }) {
-                Text("Copy the sync code", color = Palette.White)
-            }
-            SettingsHeading("Stop")
-            androidx.compose.material3.OutlinedButton(onClick = { sync.stop() }) { Text("Stop syncing on this phone", color = Palette.Orange) }
+            Text("Syncing as ${nick.ifEmpty { "your destiny.gg account" }}", color = Palette.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (sync.paused) "Paused on this device." else sync.status ?: "Syncing…", color = Palette.TextDim, fontSize = 14.sp)
         }
+    }
+    if (nick != null) {
+        SwitchRow("Pause syncing", "Stops syncing on this device only; it stays connected", sync.paused) { sync.pause(it) }
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+            androidx.compose.material3.OutlinedButton(onClick = { scope.launch { sync.sync() } }, enabled = !sync.paused) { Text("Sync now", color = Palette.White) }
+            androidx.compose.material3.OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete my synced settings", color = Palette.Orange) }
+            androidx.compose.material3.OutlinedButton(onClick = { scope.launch { sync.disconnect() } }) { Text("Disconnect this device", color = Palette.White) }
+        }
+    }
+    if (confirmDelete) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete your synced settings?") },
+            text = {
+                Text(
+                    "They are removed from Glorp's server. This device keeps its own settings and stays connected, with syncing paused so " +
+                        "they aren't sent straight back. Other devices that are still syncing will send theirs again; pause or disconnect them first.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; scope.launch { sync.deleteRemote() } }) { Text("Delete", color = Palette.Orange) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Keep them", color = Palette.White) } },
+            containerColor = Palette.Navy,
+            titleContentColor = Palette.White,
+            textContentColor = Palette.TextDim,
+        )
     }
 }
 

@@ -31,11 +31,15 @@ android {
         // A test version is "Glorp Probe" on the phone, so it's plain which one
         // is installed; its release turns it back into Glorp.
         manifestPlaceholders["appLabel"] = if ("-test." in versionName!!) "Glorp Probe" else "Glorp"
-        // The mentions service (server/), for mention notifications without the
-        // site's login; empty leaves them to the site's own list (cookies only).
-        buildConfigField("String", "MENTIONS_URL", "\"${providers.gradleProperty("glorp.mentionsUrl").orElse("").get()}\"")
-        // Movie-night votes come from the same server in every build: they're read-only and about destiny.gg.
-        buildConfigField("String", "VOTES_URL", "\"${providers.gradleProperty("glorp.mentionsUrl").orElse("").get()}\"")
+        // The Glorp API (server/), set as glorp.apiUrl; empty when there is none.
+        // Movie-night votes and settings sync use it in every build: votes are
+        // read-only and about destiny.gg, and sync's identity comes from
+        // destiny.gg's OAuth even in dev builds, whose chat is the test site.
+        val apiUrl = providers.gradleProperty("glorp.apiUrl").orElse("").get()
+        buildConfigField("String", "API_URL", "\"$apiUrl\"")
+        // Mention notifications without the site's login; empty leaves them to
+        // the site's own list (cookies only).
+        buildConfigField("String", "MENTIONS_API_URL", "\"$apiUrl\"")
     }
 
     // The site dev and debug builds talk to: the test site unless built with
@@ -68,8 +72,8 @@ android {
             buildConfigField("String", "SITE_ORIGIN", "\"$devSite\"")
             buildConfigField("boolean", "DEV_IMPORT", "true")
             buildConfigField("boolean", "SELF_UPDATE", "false")
-            // The mentions service watches destiny.gg, not the test site.
-            buildConfigField("String", "MENTIONS_URL", "\"\"")
+            // The API's mentions watch destiny.gg, not the test site.
+            buildConfigField("String", "MENTIONS_API_URL", "\"\"")
         }
         release {
             isMinifyEnabled = true
@@ -93,7 +97,7 @@ android {
             buildConfigField("String", "SITE_ORIGIN", "\"$devSite\"")
             buildConfigField("boolean", "DEV_IMPORT", "true")
             buildConfigField("boolean", "SELF_UPDATE", "false")
-            buildConfigField("String", "MENTIONS_URL", "\"\"")
+            buildConfigField("String", "MENTIONS_API_URL", "\"\"")
         }
     }
 
@@ -111,6 +115,5 @@ android {
 dependencies {
     implementation(project(":shared"))
     implementation(libs.activity.compose)
-    implementation(libs.code.scanner)
     implementation(libs.fragment)
 }

@@ -107,8 +107,10 @@ fun GlorpApp(
     notify: NotifyControls? = null,
     /** Problem reports and the last crash; null where there are none. */
     diagnostics: Diagnostics? = null,
-    /** Scans a QR code (the userscript's sync code); null where there's no scanner. */
-    scanCode: (((String?) -> Unit) -> Unit)? = null,
+    /** The Glorp API (server/), for settings sync; null where the build has none. */
+    syncServer: String? = null,
+    /** Where settings sync keeps this device's token (encrypted on Android). */
+    syncTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
     /** The photo picker and share sheet, for uploading pictures; null where there are none. */
     pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
 ) {
@@ -149,7 +151,9 @@ fun GlorpApp(
             onStopOrDispose { chat.stopWhenIdle { chat.canNotifyLive() && nativePlaybackPlaying() } }
         }
         // Glorp's own settings kept the same in every Glorp and the userscript (see GlorpSync):
-        // on opening, and while open whenever something changed or a few minutes have passed.
+        // on opening, a few seconds after a change, and every 5 minutes, only while Glorp is
+        // on screen. The check is a comparison of a few settings every 3 s; nothing runs in
+        // the background. While connecting, it asks every 2 s whether the browser's sign-in finished.
         val sync = remember(chat) {
             io.github.strawwaffle.glorp.chat.GlorpSync(
                 prefs, chat.input.options,
@@ -158,14 +162,21 @@ fun GlorpApp(
                     ColorTheme.entries.firstOrNull { it.name == name }?.let { colorTheme = it; Palette.theme = it; prefs.put(COLOR_THEME, it.name) }
                 },
                 client = io.github.strawwaffle.glorp.net.createHttpClient(),
+                server = syncServer,
+                tokens = syncTokens,
             )
         }
         val syncScope = androidx.compose.runtime.rememberCoroutineScope()
         LifecycleStartEffect(sync) {
             val job = syncScope.launch {
                 while (true) {
+                    if (sync.claiming) {
+                        if (sync.claim()) sync.sync()
+                        kotlinx.coroutines.delay(io.github.strawwaffle.glorp.chat.GlorpSync.CLAIM_EVERY_MS)
+                        continue
+                    }
                     if (sync.due()) sync.sync()
-                    kotlinx.coroutines.delay(20_000)
+                    kotlinx.coroutines.delay(3_000)
                 }
             }
             onStopOrDispose { job.cancel() }
@@ -534,7 +545,6 @@ fun GlorpApp(
                             testVersions = testVersions,
                             onTestVersions = { on -> testVersions = on; updates?.testVersions = on },
                             sync = sync.takeIf { it.available },
-                            scanCode = scanCode,
                             uploads = uploadSettings.takeIf { pictures != null },
                             openAt = settingsAt,
                         )

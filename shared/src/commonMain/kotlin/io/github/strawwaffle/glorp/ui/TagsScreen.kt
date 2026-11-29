@@ -52,7 +52,7 @@ import io.github.strawwaffle.glorp.chat.Tags
  * Everyone you've tagged or given an icon, in one list: tap someone to change
  * their tag colour, note or icon, or add someone by name. Tags and notes are
  * the site's (`/tag`), saved with your account when signed in with cookies;
- * icons are Glorp's own and stay on this phone.
+ * icons are Glorp's own, synced by Settings → Sync when it's on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,7 +72,7 @@ fun TagsScreen(tags: Tags, options: LocalOptions, synced: Boolean) {
                 Text(
                     (if (synced) "Tag colours and notes are saved with your destiny.gg account, as on the site. "
                     else "Tag colours and notes are kept on this phone; signed in with destiny.gg's login page, they follow your account. ") +
-                        "Icons are Glorp's own and stay on this phone.",
+                        "Icons are Glorp's own; Settings → Sync keeps them the same on your other devices.",
                     color = Palette.TextDim,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 4.dp),
@@ -242,7 +242,7 @@ internal fun IconRow(icon: String?, onIcon: (String?) -> Unit) {
             color = Palette.White,
             fontSize = 15.sp,
         )
-        Text("Glorp's own tag, kept on this phone", color = Palette.TextDim, fontSize = 12.sp)
+        Text("Glorp's own tag, synced by Settings → Sync", color = Palette.TextDim, fontSize = 12.sp)
         FlowRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             for (choice in QUICK_ICONS) {
                 Box(
