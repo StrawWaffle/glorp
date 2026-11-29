@@ -158,6 +158,8 @@ fun ChatScreen(
     onShowPin: (Boolean) -> Unit = {},
     /** Scrolled up to read back (true), or following the newest again. */
     onReading: (Boolean) -> Unit = {},
+    /** How chat sits with the phone sideways; null for beside the video at the default width. */
+    sideways: SidewaysChat? = null,
 ) {
     // The player and what's beside it are each one piece of UI that moves
     // between the layouts (portrait, landscape, full screen, picture in
@@ -177,7 +179,6 @@ fun ChatScreen(
     val bodySlot = remember { movableContentOf { currentBody() } }
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Black)) {
         val wide = maxWidth > maxHeight && player != null
-        val chatWidth = (maxWidth * 0.38f).coerceIn(280.dp, 420.dp)
         when {
             // Only the video: the floating window, or the whole screen.
             pip || (fullscreen && player != null) -> {
@@ -188,16 +189,13 @@ fun ChatScreen(
                 LaunchedEffect(Unit) { focus.clearFocus() }
                 Box(Modifier.size(0.dp).clipToBounds()) { bodySlot() }
             }
-            // Sideways: the video with its bar under it, as upright, and chat
-            // the whole height beside them.
-            wide -> Row(Modifier.fillMaxSize().safeDrawingPadding()) {
-                // The bar on the bottom edge, level with chat's input; the video centred above it.
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { playerSlot() }
-                    bar()
-                }
-                Box(Modifier.width(chatWidth).fillMaxHeight().imePadding()) { bodySlot() }
-            }
+            // Sideways: chat beside the video or over it (see SidewaysLayout).
+            wide -> SidewaysLayout(
+                sideways ?: SidewaysChat(null, overVideo = false, onLeft = false, shade = 0f, setWidth = {}, setOverVideo = {}),
+                player = { playerSlot() },
+                bar = bar,
+                chat = { bodySlot() },
+            )
             else -> Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
                 playerSlot()
                 bar()

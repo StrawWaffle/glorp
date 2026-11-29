@@ -374,6 +374,7 @@ internal fun ChatText(
     onHold: ((String?) -> Unit)?,
 ) {
     val context = LocalPlatformContext.current
+    val overVideo = LocalOverVideo.current
     // One measurer for the whole chat (LocalChatMeasurer), not one per line.
     val measurer = LocalChatMeasurer.current ?: rememberTextMeasurer(cacheSize = 0)
     val holder = remember { LayoutHolder() }
@@ -433,6 +434,8 @@ internal fun ChatText(
     }
     val drawText = Modifier.drawBehind {
         val layout = holder.layout ?: return@drawBehind
+        // Over video, under everything else, so a rainbow name keeps its colours.
+        if (overVideo) videoEdge(layout)
         val rainbow = prepared.rainbowName?.let { holder.rainbow(layout, it) }
         if (rainbow == null) drawText(layout)
         else {
@@ -870,6 +873,32 @@ private fun DrawScope.comboPiece(measurer: TextMeasurer, text: String, px: Float
         )
     }
 }
+
+/**
+ * Chat drawn over video has no background to stand on: each line gets the
+ * edge the OBS chat overlay calls its strong outline, a soft dark glow and a
+ * 1 dp black outline (four shadows), drawn before the text: five more draws
+ * of the line, in one layer, only for rows that are drawn, only in that layout.
+ */
+private fun DrawScope.videoEdge(layout: androidx.compose.ui.text.TextLayoutResult) {
+    val black = androidx.compose.ui.graphics.Color.Black
+    val o = 1.dp.toPx()
+    val glow = 4.dp.toPx()
+    // Names and links carry their own colours, which a colour given to
+    // drawText doesn't override: the copies go in a layer that turns every
+    // pixel black, keeping only its shape.
+    drawIntoCanvas { it.saveLayer(androidx.compose.ui.geometry.Rect(-2 * glow, -2 * glow, size.width + 2 * glow, size.height + 2 * glow), edgePaint) }
+    drawText(layout, shadow = androidx.compose.ui.graphics.Shadow(black, Offset.Zero, glow))
+    for ((dx, dy) in listOf(-o to -o, o to -o, -o to o, o to o)) drawText(layout, topLeft = Offset(dx, dy))
+    drawIntoCanvas { it.restore() }
+}
+
+private val edgePaint = androidx.compose.ui.graphics.Paint().apply {
+    colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(androidx.compose.ui.graphics.Color.Black, BlendMode.SrcIn)
+}
+
+/** Chat drawn over the video (sideways, chat over video): lines get [videoEdge]. */
+val LocalOverVideo = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Text with chat-gui's 1px black outline (four shadows). */
 private fun DrawScope.outlined(layout: androidx.compose.ui.text.TextLayoutResult, x: Float, centreY: Float, alpha: Float = 1f, color: androidx.compose.ui.graphics.Color? = null) {

@@ -63,12 +63,15 @@ fun Bigscreen(
     // Video sits on black in every theme; with nothing playing (offline, a
     // note) the area takes the theme's own background.
     val fullBlack = videoOnly
-    Column(Modifier.fillMaxWidth().then(if (fullBlack) Modifier.background(Color.Black) else Modifier)) {
+    Column(
+        Modifier.fillMaxWidth().then(if (fullBlack) Modifier.background(Color.Black) else Modifier),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
         Box(
-            Modifier.fillMaxWidth()
-                // 16:9 in what's left after the bar below: the full width
-                // upright, or as wide as fits beside chat when sideways.
-                .then(if (videoOnly) Modifier.fillMaxSize() else Modifier.weight(1f, fill = false).aspectRatio(16f / 9f))
+            // 16:9 in what's left: the full width upright, as wide as fits
+            // beside chat when sideways, or as tall as fits under chat laid
+            // over a screen wider than 16:9 (so not the full width there).
+            (if (videoOnly) Modifier.fillMaxSize() else Modifier.weight(1f, fill = false).aspectRatio(16f / 9f))
                 .onGloballyPositioned { if (!pip.active) pip.setVideoBounds(it.boundsInWindow()) },
             contentAlignment = Alignment.Center,
         ) {

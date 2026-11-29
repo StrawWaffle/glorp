@@ -104,6 +104,11 @@ fun PlayerBar(
             )
         }
         if (unreadWhispers != null) Badged(unreadWhispers) { BarIcon(GlorpIcons.Mail, "Whispers", onWhispers) }
+        // Sideways only: chat beside the video or over it.
+        LocalSideways.current?.takeIf { embed != null && playerShown }?.let { sideways ->
+            if (sideways.overVideo) BarIcon(GlorpIcons.ChatBeside, "Chat beside the video") { sideways.setOverVideo(false) }
+            else BarIcon(GlorpIcons.ChatOver, "Chat over the video") { sideways.setOverVideo(true) }
+        }
         if (embed != null && playerShown) BarIcon(GlorpIcons.Fullscreen, "Full screen", onFullscreen)
         BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)
     }

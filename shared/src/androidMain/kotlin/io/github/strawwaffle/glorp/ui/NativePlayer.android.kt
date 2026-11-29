@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -44,10 +45,21 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
         }
     }
     var controller by remember { mutableStateOf<ExoController?>(null) }
+    // Pinch zoom, for this stream only, and not in the floating window.
+    val zoom = remember(playable.hlsUrl) { VideoZoom() }
+    val pip = LocalPictureInPicture.current.active
+    LaunchedEffect(pip) { if (pip) zoom.reset() }
+    SideEffect {
+        view.scaleX = zoom.scale
+        view.scaleY = zoom.scale
+        view.translationX = zoom.pan.x
+        view.translationY = zoom.pan.y
+    }
 
-    Box(modifier) {
+    Box(modifier.clipToBounds().then(if (pip) Modifier else Modifier.videoZoom(zoom))) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
         controller?.let { PlayerControls(it, Modifier.fillMaxSize(), retry = { it.restart(); reload() }) }
+        ZoomChip(zoom, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
     }
 
     // Failed: start it again and look the stream up again (its address may

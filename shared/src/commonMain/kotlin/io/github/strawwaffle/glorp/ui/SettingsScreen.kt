@@ -171,6 +171,28 @@ fun SettingsScreen(
             )
         }
         item { Choices("Font", null, AppFont.entries, appFont, label = { it.label }, onPick = onAppFont) }
+        item { SettingsHeading("With the phone sideways") }
+        item {
+            Choices(
+                "Chat",
+                "Drag the line between them to make chat wider or narrower; double-tap it to go back",
+                listOf(false, true),
+                options.chatOverVideo,
+                label = { if (it) "Over the video" else "Beside the video" },
+                onPick = options::putChatOverVideo,
+            )
+        }
+        item { Choices("Chat's side", null, listOf(true, false), options.chatOnLeft, label = { if (it) "Left" else "Right" }, onPick = options::putChatOnLeft) }
+        item {
+            Choices(
+                "Behind chat over the video",
+                "Lines get a dark outline, so they stay readable on any background",
+                overlayShades,
+                overlayShades.minBy { kotlin.math.abs(it.second - options.overlayShade) },
+                label = { it.first },
+                onPick = { options.shadeOverlay(it.second) },
+            )
+        }
 
         }
         if (section == SettingsSection.Chat) {
@@ -440,6 +462,8 @@ internal fun SwitchRow(title: String, detail: String?, on: Boolean, onChange: (B
         )
     }
 }
+
+private val overlayShades = listOf("Clear" to 0f, "Light" to 0.2f, "Medium" to LocalOptions.DEFAULT_OVERLAY_SHADE, "Dark" to 0.55f, "Darker" to 0.75f)
 
 /** One of a few values, all in view. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)

@@ -20,6 +20,7 @@ import io.github.strawwaffle.glorp.site.Embed
 import io.github.strawwaffle.glorp.chat.SocketState
 import io.github.strawwaffle.glorp.ui.Bigscreen
 import io.github.strawwaffle.glorp.ui.ChatScreen
+import io.github.strawwaffle.glorp.ui.SidewaysChat
 import io.github.strawwaffle.glorp.ui.ChatLook
 import io.github.strawwaffle.glorp.ui.LocalChatLook
 import io.github.strawwaffle.glorp.ui.LocalOpenLink
@@ -353,6 +354,10 @@ fun GlorpApp(
             onEmbed = { chat.watch(it); playerShown = true },
             onSignIn = { screen = "signin" },
             onReading = { chat.readingBack = it },
+            sideways = chat.input.options.let { o ->
+                // Over the video only while there's one: not over "No signal".
+                SidewaysChat(o.sidewaysChatWidth, o.chatOverVideo && embed != null, o.chatOnLeft, o.overlayShade, o::keepSidewaysChatWidth, o::putChatOverVideo)
+            },
             userActions = remember(chat) {
                 UserActions(
                     lookUp = chat::lookUp,
