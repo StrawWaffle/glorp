@@ -64,7 +64,15 @@ the way it does in a browser.
   screen off. On Kick it sits about 4 seconds behind live. Other platforms use
   their web player.
 - A link in chat to a stream on linkers.ooo's Linkers Streaming or on Picarto
-  shows whether it's live, and Watch plays it in the same player.
+  shows whether it's live, and Watch plays it in the same player. The streams
+  list offers the one Linkers features while it's live.
+- AngelThump starts on its fastest server and moves on when one keeps
+  stalling, as the Edge Picker userscript does. The player's menu lets you
+  pick a server, and it sticks.
+- Sideways, or on a tablet: drag the line between chat and the stream to
+  resize chat, put chat on either side, or lay it over the stream with
+  outlined lines and a background from clear to dark. Cinema mode hides the
+  bar and the message box. Pinch to zoom the stream.
 - Notifications tell you when Destiny goes live, when someone mentions you,
   and when you get a whisper, without chat open. Mentions come from
   polecat.me's chat logs, so ones made while Glorp was closed reach you too.

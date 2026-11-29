@@ -96,8 +96,8 @@ footer ul.thanks li { margin: 2px 0; }
 .feature { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 8px 32px; align-items: start; }
 .feature.flip { grid-template-columns: 320px minmax(0, 1fr); }
 .feature.flip > :last-child { order: -1; }
-.feature .shot, .themes figure, .shot-wide { margin: 0; }
-.feature .shot img, .themes img, .shot-wide img {
+.feature .shot, .themes figure, .shot-wide, .sideways figure { margin: 0; }
+.feature .shot img, .themes img, .shot-wide img, .sideways img {
   display: block;
   width: 100%;
   height: auto;
@@ -114,9 +114,10 @@ footer ul.thanks li { margin: 2px 0; }
   .feature:has(.shot-wide) > .shot { grid-row: 1 / span 2; }
   .feature:has(.shot-wide) > .shot-wide { grid-column: 1; grid-row: 2; max-width: none; justify-self: stretch; margin-top: 14px; }
 }
-.shot-wide figcaption, .themes figcaption { font: 700 18px/1.25 "Gaegu", "Nunito", cursive; text-align: center; margin-top: 8px; }
+.shot-wide figcaption, .themes figcaption, .sideways figcaption { font: 700 18px/1.25 "Gaegu", "Nunito", cursive; text-align: center; margin-top: 8px; }
 
-.themes { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.themes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.sideways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
 
 @media (max-width: 900px) {
   .feature, .feature.flip, .feature.with-pair { grid-template-columns: 1fr; }
@@ -125,4 +126,6 @@ footer ul.thanks li { margin: 2px 0; }
   .feature .shot-pair { max-width: 460px; margin: 10px auto 0; }
   .themes { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 42%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; }
   .themes figure { scroll-snap-align: start; }
+  .sideways { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 85%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; }
+  .sideways figure { scroll-snap-align: start; }
 }
