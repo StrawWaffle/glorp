@@ -7,8 +7,9 @@
   hooks in `.git/hooks` reject them.
 - Use only StrawWaffle's credentials for GitHub. Don't use the `gh` CLI here
   unless it is logged in as StrawWaffle.
-- No links to, or mentions of, other projects or accounts of the owner. That
-  includes where the palette came from.
+- No links to, or mentions of, the owner's projects or accounts outside
+  StrawWaffle. That includes where the palette came from. StrawWaffle's own
+  projects (DGG Radio, strawwaffle.dev) may be named and linked.
 - Glorp is an unofficial community app. Every place that describes it (README,
   About screen, release notes) says it is not affiliated with destiny.gg or
   Destiny. Don't use destiny.gg's logo, or emote art, in the icon or the UI
