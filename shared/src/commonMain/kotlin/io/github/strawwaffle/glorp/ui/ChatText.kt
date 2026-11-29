@@ -257,9 +257,15 @@ internal sealed interface LineTap {
  * waiting for it: a line is only drawn again when something it read changes,
  * so without that a badge missed once stayed a gap until the line went away.
  * Nothing is retried for a picture no line draws any more.
+ *
+ * Short of memory, the least used are let go ([io.github.strawwaffle.glorp.diag.Memory.onTrim]): all but the
+ * [MOST_WHEN_LOW] most used while the app is in front, all of them once it's
+ * in the background. A line still showing one asks for it again, from Coil's
+ * caches or the disk.
  */
 internal object ChatImages {
     private const val MOST = 160
+    private const val MOST_WHEN_LOW = 40
 
     private class Slot : PictureSlot<Painter>()
 
@@ -316,16 +322,34 @@ internal object ChatImages {
         val painter = moving ?: result.image.asPainter(context)
         // The lines that asked read this slot, even if it was pushed out while loading.
         use(url) { slot }
-        val gone = ArrayList<Slot>()
-        while (slots.size > MOST) {
-            val oldest = slots.keys.first()
-            slots.remove(oldest)?.let(gone::add)
-            playing.remove(oldest)
-        }
+        val gone = evict(MOST)
         PictureSlot.publish {
             if (moving != null) playing[url] = true
             slot.painter.value = painter
             gone.forEach { it.painter.value = null }
+        }
+    }
+
+    /** Lets go of the least used pictures down to [most], and returns their slots, for the caller to clear. */
+    private fun evict(most: Int): List<Slot> {
+        val gone = ArrayList<Slot>()
+        while (slots.size > most) {
+            val oldest = slots.keys.first()
+            slots.remove(oldest)?.let(gone::add)
+            playing.remove(oldest)
+        }
+        return gone
+    }
+
+    init {
+        io.github.strawwaffle.glorp.diag.Memory.onTrim { level ->
+            val most = when (level) {
+                io.github.strawwaffle.glorp.diag.Memory.Trim.RunningLow -> MOST_WHEN_LOW
+                io.github.strawwaffle.glorp.diag.Memory.Trim.Hidden -> return@onTrim
+                io.github.strawwaffle.glorp.diag.Memory.Trim.Background -> 0
+            }
+            val gone = evict(most)
+            if (gone.isNotEmpty()) PictureSlot.publish { gone.forEach { it.painter.value = null } }
         }
     }
 

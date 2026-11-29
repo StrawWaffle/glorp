@@ -114,6 +114,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Crashes.install(applicationContext, BuildConfig.VERSION_NAME)
+        // Before anything sizes a cache by it.
+        io.github.strawwaffle.glorp.diag.installMemoryHooks(applicationContext)
         AppLog.note("app", "started" + if (savedInstanceState != null) " again (restored)" else "")
         enableEdgeToEdge()
         val sessions = KeystoreSessionStore(applicationContext)

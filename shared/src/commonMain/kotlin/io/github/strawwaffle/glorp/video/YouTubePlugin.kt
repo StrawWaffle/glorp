@@ -35,8 +35,9 @@ import kotlin.time.Duration.Companion.minutes
  * FUTO publishes them. The script must match the signature in its config;
  * anything else is refused. It's checked for an update at most once a day.
  *
- * The engine (a few tens of MB with the plugin in it) is loaded on the first
- * lookup and closed after a few idle minutes.
+ * The engine (about 50 MB with the plugin in it) is loaded on the first
+ * lookup and closed after a few idle minutes, or at once when the system is
+ * short of memory and no lookup is under way.
  */
 /**
  * The one thread the plugin's JavaScript engine runs on: always the same one
@@ -59,6 +60,20 @@ class YouTubePlugin(
     private var runtime: PluginRuntime? = null
     private var idle: Job? = null
 
+    // Short of memory: the idle engine goes now rather than in a few minutes.
+    // A lookup under way keeps it; the idle timer closes it after.
+    private val stopTrimming = io.github.strawwaffle.glorp.diag.Memory.onTrim {
+        if (runtime != null) scope.launch {
+            if (!mutex.tryLock()) return@launch
+            try {
+                idle?.cancel()
+                withContext(jsThread) { runtime?.close(); runtime = null }
+            } finally {
+                mutex.unlock()
+            }
+        }
+    }
+
     /** What the plugin finds for a video: a live stream's playlist or a recording's files. */
     internal suspend fun details(videoId: String): YtDetails? = mutex.withLock {
         idle?.cancel()
@@ -78,6 +93,7 @@ class YouTubePlugin(
     }
 
     fun close() {
+        stopTrimming()
         idle?.cancel()
         runtime?.close()
         runtime = null

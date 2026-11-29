@@ -81,8 +81,9 @@ import okio.FileSystem
  *   [DISK_BYTES], and decoded sampled down to its box ([PICTURE_HEIGHT] tall,
  *   at most [PICTURE_WIDTH] wide), never at full size: about 1.4 MB for the
  *   biggest box on a 3x screen.
- * - Decoded pictures are held in a memory cache of their own, [MEMORY_BYTES],
- *   apart from the emotes'. A row that leaves the screen (scrolled away, or
+ * - Decoded pictures are held in a memory cache of their own, [MEMORY_BYTES]
+ *   (half that on a device with little memory, and emptied when the system
+ *   asks the app to give memory back), apart from the emotes'. A row that leaves the screen (scrolled away, or
  *   dropped from the fixed-size chat log) lets go of its picture; only the
  *   cache keeps it, and evicts the oldest first.
  * - A GIF plays (decoded at its box's size by the platform) only while drawn:
@@ -155,7 +156,10 @@ private fun chatPictureLoader(context: PlatformContext, http: HttpClient): Image
             add(KtorNetworkFetcherFactory(httpClient = { client }))
             addSampledAnimatedDecoder()
         }
-        .memoryCache { MemoryCache.Builder().maxSizeBytes(InlinePictures.MEMORY_BYTES).build() }
+        .memoryCache {
+            val bytes = if (io.github.strawwaffle.glorp.diag.Memory.small) InlinePictures.MEMORY_BYTES / 2 else InlinePictures.MEMORY_BYTES
+            MemoryCache.Builder().maxSizeBytes(bytes).build()
+        }
         .diskCache {
             DiskCache.Builder()
                 .directory(FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "glorp-chat-pictures")
