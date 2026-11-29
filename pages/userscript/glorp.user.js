@@ -476,6 +476,8 @@
         // Chat's menus (emotes, whispers, settings, Glorp's) start below the bar and
         // embed list that lie over chat's top, so their own tops stay reachable.
         ".chat-menu{top:" + barsBelow() + "px !important}" +
+        // An open whisper's tabs (shown only then) sit at chat's top too.
+        "#chat-windows-select{margin-top:" + barsBelow() + "px}" +
         "html,body,#chat,.chat-lines,.chat-output,.chat-output-frame,#chat-output-frame,.chat-win-main{background:transparent !important}" +
         "body{background:rgba(0,0,0," + shade + ") !important}" +
         ".chat-lines .msg-chat,.chat-lines .msg-chat *{text-shadow:" + OUTLINE + "}" +
