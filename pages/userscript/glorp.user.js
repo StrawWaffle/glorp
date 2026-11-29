@@ -99,8 +99,9 @@
     if (body) headers["content-type"] = "application/json";
     if (token) headers.authorization = "Bearer " + token;
     return new Promise(function (resolve, reject) {
+      // No cookies: Glorp's API signs in with its own token, and nothing else asked here needs one.
       GM.xmlHttpRequest({
-        method: method, url: url, data: body, headers: headers,
+        method: method, url: url, data: body, headers: headers, anonymous: true,
         onload: function (r) { resolve({ status: r.status, text: r.responseText }); },
         onerror: function () { reject(new Error("network")); },
         ontimeout: function () { reject(new Error("timeout")); },
@@ -3697,7 +3698,7 @@
     if (Date.now() < polecatRest) return Promise.reject(new Error("resting"));
     return new Promise(function (resolve, reject) {
       GM.xmlHttpRequest({
-        method: "GET", url: POLECAT + "/api/mentions/" + encodeURIComponent(nick) + "?size=50&offset=" + offset, timeout: 15000,
+        method: "GET", url: POLECAT + "/api/mentions/" + encodeURIComponent(nick) + "?size=50&offset=" + offset, anonymous: true, timeout: 15000,
         onload: function (r) {
           var head = r.responseHeaders || "";
           var left = /ratelimit-remaining:\s*(\d+)/i.exec(head);
