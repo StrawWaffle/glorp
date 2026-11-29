@@ -192,6 +192,9 @@ fun GlorpApp(
         // app; signing in goes back to the menu.
         var screen by rememberSaveable { mutableStateOf("chat") }
         var communityArg by rememberSaveable { mutableStateOf<String?>(null) }
+        // A settings page to open straight to (the picture button's first tap).
+        var settingsAt by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(screen) { if (screen != "settings") settingsAt = null }
         // The site's login page, over everything while it's open; the screen to show once signed in.
         var siteSignIn by rememberSaveable { mutableStateOf<String?>(null) }
         val live by chat.live.collectAsStateWithLifecycle()
@@ -379,8 +382,11 @@ fun GlorpApp(
             LocalFullscreen provides remember(fullscreen) { Fullscreen(fullscreen) { fullscreenWanted = it } },
             LocalLinkTitles provides chat.linkTitles.takeIf { chat.input.options.linkTitles },
             LocalEmoteTap provides chat.input::openEmote,
-            LocalAttachPicture provides if (uploading && pictures != null) {
-                { pictures.pick { picked -> picked?.let(uploader::open) } }
+            // The picture button, until hidden: the photo picker once uploads are on,
+            // their settings until then.
+            LocalAttachPicture provides if (pictures != null && !uploadSettings.buttonHidden) {
+                if (uploading) { { pictures.pick { picked -> picked?.let(uploader::open) } } }
+                else { { settingsAt = "uploads"; screen = "settings" } }
             } else null,
             LocalLinkCard provides { url, text ->
                 val kind = previewKind(url, settings.previewAllImages)
@@ -538,6 +544,7 @@ fun GlorpApp(
                             sync = sync.takeIf { it.available },
                             scanCode = scanCode,
                             uploads = uploadSettings.takeIf { pictures != null },
+                            openAt = settingsAt,
                         )
                     }
                 }

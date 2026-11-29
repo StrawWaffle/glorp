@@ -56,6 +56,18 @@ class UploadSettings(private val prefs: ChatPrefs) {
         private set
     var litterboxTime by mutableStateOf(LitterboxTime.entries.firstOrNull { it.name == prefs.get(LITTERBOX) } ?: LitterboxTime.Hour)
         private set
+    /**
+     * The picture button beside the message box, shown until hidden. While
+     * uploads are off it opens their settings, so it doubles as the way in.
+     */
+    var buttonHidden by mutableStateOf(prefs.get(BUTTON_HIDDEN) == "true")
+        private set
+
+    fun hideButton(hidden: Boolean) {
+        buttonHidden = hidden
+        prefs.put(BUTTON_HIDDEN, hidden.toString())
+    }
+
     /** Glorp in the share sheet for pictures (only while uploads are on). */
     var shareTarget by mutableStateOf(prefs.get(SHARE) == "true")
         private set
@@ -90,6 +102,7 @@ class UploadSettings(private val prefs: ChatPrefs) {
         const val HOST = "upload-host"
         const val LITTERBOX = "upload-litterbox"
         const val SHARE = "upload-share"
+        const val BUTTON_HIDDEN = "upload-button-hidden"
     }
 }
 

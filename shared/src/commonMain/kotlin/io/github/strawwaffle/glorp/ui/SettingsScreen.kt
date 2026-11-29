@@ -108,10 +108,12 @@ fun SettingsScreen(
     scanCode: (((String?) -> Unit) -> Unit)? = null,
     /** Uploading pictures; null where the platform has no photo picker. */
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
+    /** A page to open on: "uploads", from the picture button. */
+    openAt: String? = null,
 ) {
     var choosingFlairs by remember { mutableStateOf(false) }
     // A list of categories, each its own page, as Android's settings are.
-    var section by rememberSaveable { mutableStateOf<SettingsSection?>(null) }
+    var section by rememberSaveable { mutableStateOf(if (openAt == "uploads") SettingsSection.Uploads else null) }
     OnBack(enabled = section != null) { section = null }
     val sections = SettingsSection.entries.filter {
         when (it) {
@@ -908,5 +910,11 @@ private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.Uploa
                 uploads::share,
             )
         }
+        SwitchRow(
+            "Show the picture button",
+            if (uploads.enabled) "Beside the message box; it picks a picture to upload"
+            else "Beside the message box; while uploading is off, it brings you here",
+            !uploads.buttonHidden,
+        ) { on -> uploads.hideButton(!on) }
     }
 }
