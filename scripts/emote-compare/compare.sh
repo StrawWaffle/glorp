@@ -17,6 +17,11 @@
 #    lines are on the screen (app/rows.json).
 # 6. sheets.py puts the two side by side: sheet-NN.png.
 #
+# Pictures that play by themselves (GIF, animated PNG or AVIF) run on a clock of
+# their own, on the site and in Glorp alike, never at a line's moment, so both
+# sides hold them at their first frame: Chrome by its image animation policy,
+# the app while its emote clock is frozen.
+#
 # Any phone or tablet, either way round, with chat on screen (beside the player
 # in landscape). adb is the one on PATH; ANDROID_SERIAL picks the device.
 #

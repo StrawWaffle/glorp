@@ -28,7 +28,11 @@ internal actual fun playingPainter(image: Image, context: PlatformContext): Pain
 /**
  * A GIF shared by every line showing it. It plays while some line draws it,
  * and stops itself once none has for a second (scrolled away, the app in the
- * background), starting again from where it was on the next draw.
+ * background), starting again from where it was on the next draw. With the
+ * emote clock frozen (dev builds' `emote-clock`) it never starts and shows
+ * its first frame, as the comparison's Chrome does (see
+ * `scripts/emote-compare/site.py`): a GIF plays on a clock of its own on the
+ * site as here, so only its first frame is the same moment on both.
  */
 private class PlayingDrawable(private val drawable: Drawable) : Painter(), Drawable.Callback {
     private val handler = Handler(Looper.getMainLooper())
@@ -57,7 +61,7 @@ private class PlayingDrawable(private val drawable: Drawable) : Painter(), Drawa
     override fun DrawScope.onDraw() {
         frame
         drawnAt = SystemClock.uptimeMillis()
-        if (!playing) {
+        if (!playing && ChatRendering.clockAt == null) {
             playing = true
             (drawable as Animatable).start()
         }

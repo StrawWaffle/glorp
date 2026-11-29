@@ -70,7 +70,10 @@ SET_TIMES = '''(() => {
 async def main():
     profile = tempfile.mkdtemp()
     proc = subprocess.Popen([CHROME, '--headless=new', '--remote-debugging-port=9334', f'--user-data-dir={profile}',
-                             '--hide-scrollbars', '--force-device-scale-factor=2.625', 'about:blank'])
+                             '--hide-scrollbars', '--force-device-scale-factor=2.625',
+                             # GIFs at their first frame, as the app draws them with its emote clock frozen:
+                             # a GIF plays on a clock of its own, never at a line's moment.
+                             '--blink-settings=imageAnimationPolicy=2', 'about:blank'])
     try:
         for _ in range(50):
             try:

@@ -107,7 +107,8 @@ object ChatRendering {
     /**
      * Dev builds (`--es emote-clock <ms>`): every line drawn as at this moment,
      * standing still, so a line sent [n] ms before it shows its emotes [n] ms
-     * in. For comparing emotes frame by frame with the site's.
+     * in. For comparing emotes frame by frame with the site's. Pictures that
+     * play by themselves (GIF, animated PNG or AVIF) keep to their first frame.
      */
     var clockAt: Long? = null
 
