@@ -2,6 +2,7 @@ package io.github.strawwaffle.glorp.video
 
 import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.grayjay.PluginRuntime
+import io.github.strawwaffle.glorp.grayjay.scriptUrl
 import io.github.strawwaffle.glorp.grayjay.verifyScript
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
@@ -110,9 +111,10 @@ class YouTubePlugin(
         if (usable && now - checkedAt < 24.hours.inWholeMilliseconds) return cachedConfig!! to cachedScript!!
 
         try {
-            val config = get("$BASE/YoutubeConfig.json")
+            val config = get(CONFIG_URL)
             val sameVersion = usable && version(config) == version(cachedConfig!!)
-            val script = if (sameVersion) cachedScript!! else get("$BASE/YoutubeScript.js")
+            // Each version's script has a name of its own (its hash), given in the config.
+            val script = if (sameVersion) cachedScript!! else get(scriptUrl(config, CONFIG_URL))
             check(verifyScript(config, script)) { "The YouTube plugin's signature doesn't match its script" }
             fs.write(configFile) { writeUtf8(config) }
             if (!sameVersion) fs.write(scriptFile) { writeUtf8(script) }
@@ -137,7 +139,7 @@ class YouTubePlugin(
         (Json.parseToJsonElement(config).jsonObject["version"] as? JsonPrimitive)?.content
 
     private companion object {
-        const val BASE = "https://plugins.grayjay.app/Youtube"
+        const val CONFIG_URL = "https://plugins.grayjay.app/Youtube/YoutubeConfig.json"
     }
 }
 

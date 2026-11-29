@@ -31,8 +31,12 @@ class YoutubePluginProbe {
                 install(HttpCookies)
                 install(HttpTimeout) { requestTimeoutMillis = 30_000 }
             }
-            val config = cached(cache, "YoutubeConfig.json") { http.get("https://plugins.grayjay.app/Youtube/YoutubeConfig.json").bodyAsText() }
-            val script = cached(cache, "YoutubeScript.js") { http.get("https://plugins.grayjay.app/Youtube/YoutubeScript.js").bodyAsText() }
+            // The config is always fetched; the script is kept by its name, which changes with each version.
+            val configUrl = "https://plugins.grayjay.app/Youtube/YoutubeConfig.json"
+            val config = http.get(configUrl).bodyAsText()
+            val scriptUrl = scriptUrl(config, configUrl)
+            println("script: $scriptUrl")
+            val script = cached(cache, scriptUrl.substringAfterLast('/')) { http.get(scriptUrl).bodyAsText() }
             println("verified: " + verifyScript(config, script))
             val (runtime, loadTime) = measureTimedValue {
                 PluginRuntime.load(config, script, http, Dispatchers.IO, settings = mapOf("use_native_ump" to "false"), log = log, trace = { if ("youtubei" in it) println("http: $it") })
