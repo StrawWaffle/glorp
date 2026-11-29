@@ -322,6 +322,8 @@
         // something typed, or one of chat's menus (emotes, whispers) is open. Not on focus:
         // the site moves focus into it at a click anywhere in chat. It keeps its space, so
         // the lines above don't jump when it comes back.
+        // No scrollbar while chat is at the newest line (chat-gui's own "pinned"); scrolled up, it's back.
+        ".chat-output:not(.chat-unpinned) .os-scrollbar-vertical{visibility:hidden !important}" +
         "#chat-input-frame{transition:opacity .25s}" +
         "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active)) #chat-input-frame{opacity:0;pointer-events:none}";
     } else {
