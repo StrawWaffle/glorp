@@ -277,6 +277,7 @@
     var popout = document.querySelector("#chat-controls #popout");
     if (!popout) return !document.getElementById("bigscreen-layout");
     overlayButton = el("button", { type: "button", id: "glorp-overlay", onclick: function () {
+      if (!cinemaOn(document)) return; // the overlay is for the site's cinema mode only
       state.local.overlay = state.local.overlay !== true;
       save();
       apply();
@@ -288,10 +289,28 @@
   }
   function markOverlayButton() {
     if (!overlayButton) return;
+    var cinema = cinemaOn(document);
     var on = state.local.overlay === true;
-    overlayButton.classList.toggle("control--highlight", on);
-    overlayButton.setAttribute("aria-pressed", String(on));
-    overlayButton.title = on ? "Chat beside the stream" : "Chat over the stream";
+    overlayButton.classList.toggle("control--highlight", on && cinema);
+    overlayButton.classList.toggle("glorp-overlay-off", !cinema);
+    overlayButton.setAttribute("aria-pressed", String(on && cinema));
+    overlayButton.setAttribute("aria-disabled", String(!cinema));
+    overlayButton.title = !cinema ? "Chat over the stream (in cinema mode)" : on ? "Chat beside the stream" : "Chat over the stream";
+  }
+  // Chat over the stream only makes sense with the stream filling the page: the
+  // site's cinema mode. [doc] is bigscreen's page (the parent's, from chat's frame).
+  function cinemaOn(doc) {
+    var panel = doc.getElementById("stream-panel");
+    return !!panel && panel.classList.contains("stream-panel--theater");
+  }
+  var cinemaFollow = null;
+  function followCinema(doc) {
+    if (cinemaFollow || typeof MutationObserver === "undefined") return;
+    var panel = doc.getElementById("stream-panel");
+    if (!panel) return;
+    var was = cinemaOn(doc);
+    cinemaFollow = new MutationObserver(function () { var now = cinemaOn(doc); if (now !== was) { was = now; applyOverlay(); } });
+    cinemaFollow.observe(panel, { attributes: true, attributeFilter: ["class"] });
   }
 
 
@@ -325,7 +344,7 @@
   }
   function ambientMode() {
     var m = state.local.ambient;
-    return state.local.overlay === true && (m === "glow" || m === "blur") ? m : null;
+    return state.local.overlay === true && cinemaOn(document) && (m === "glow" || m === "blur") ? m : null;
   }
   function stopAmbient() {
     if (!ambient) return;
@@ -387,16 +406,24 @@
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshAmbient(); });
 
-  // Chat meeting the stream: where the player leaves a bar beside it wide enough
-  // for chat, chat fills that bar exactly, its edge on the picture's edge.
-  var MIN_FIT = 220;
+  // Chat meeting the stream: where the player leaves room beside it wide enough
+  // for chat, chat fills that room exactly, its edge on the picture's edge. In the
+  // site's cinema mode the player is centred, splitting the room into two strips
+  // too narrow for chat on most screens, so it moves to the far side and all the
+  // room is on chat's side. { width, push } or null.
+  var MIN_FIT = 200;
   function fitWidth(layout) {
     if (state.local.overlayFit !== true) return null;
-    var embed = document.getElementById("embed");
-    if (!embed) return null;
-    var e = embed.getBoundingClientRect(), l = layout.getBoundingClientRect();
-    var bar = layout.classList.contains("chat-left") ? e.left - l.left : l.right - e.right;
-    return bar >= MIN_FIT ? Math.floor(bar) : null;
+    var embed = document.getElementById("embed"), wrap = document.getElementById("stream-wrap"), panel = document.getElementById("stream-panel");
+    if (!embed || !wrap) return null;
+    var e = embed.getBoundingClientRect(), l = layout.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    var left = layout.classList.contains("chat-left");
+    if (panel && panel.classList.contains("stream-panel--theater")) {
+      var room = Math.floor(w.width - e.width);
+      return room >= MIN_FIT ? { width: room, push: left ? "right" : "left" } : null;
+    }
+    var bar = left ? e.left - l.left : l.right - e.right;
+    return bar >= MIN_FIT ? { width: Math.floor(bar), push: null } : null;
   }
   var sizeWatch = null;
   function watchSizes(layout) {
@@ -411,6 +438,14 @@
     sizeWatch.observe(layout);
     var embed = document.getElementById("embed");
     if (embed) sizeWatch.observe(embed);
+    // Chat moved to the other side: the player moves too.
+    if (typeof MutationObserver !== "undefined") {
+      var wasLeft = layout.classList.contains("chat-left");
+      new MutationObserver(function () {
+        var now = layout.classList.contains("chat-left");
+        if (now !== wasLeft) { wasLeft = now; if (state.local.overlayFit === true) applyOverlay(); }
+      }).observe(layout, { attributes: true, attributeFilter: ["class"] });
+    }
   }
 
   // In bigscreen's chat frame: how far down chat the page's bar and embed list reach.
@@ -432,15 +467,38 @@
     } catch (e) { return 0; }
   }
 
+  // The event bar's tiles (subscriptions, donations) are painted by chat as a
+  // gradient that shows how long each has left, set on the tile itself and redrawn
+  // as time passes: in the overlay its two greys become see-through, as they're drawn.
+  // A rainbow-bordered tile keeps its own, its rainbow lying under it.
+  var eventGlass = null;
+  function glassTile(t) {
+    var st = t.getAttribute("style") || "";
+    if (!/rgb\((40, 40, 40|21, 21, 21)\)|#282828|#151515/i.test(st) || t.closest(".rainbow-border")) return;
+    t.setAttribute("style", st.replace(/rgb\(40, 40, 40\)|#282828/gi, "rgba(70, 70, 70, 0.6)").replace(/rgb\(21, 21, 21\)|#151515/gi, "rgba(0, 0, 0, 0.5)"));
+  }
+  function glassEvents() {
+    var bar = document.getElementById("chat-event-bar");
+    if (!bar || eventGlass || typeof MutationObserver === "undefined") return;
+    var each = function () { if (overlayStyle.textContent.indexOf("#chat-event-bar{background:transparent") >= 0) bar.querySelectorAll(".event-contents").forEach(glassTile); };
+    eventGlass = new MutationObserver(each);
+    eventGlass.observe(bar, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"] });
+    each();
+  }
   function applyOverlay() {
     var on = state.local.overlay === true;
     var shade = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
     var inFrame = window.top !== window;
+    var bigscreenFrame = inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search);
+    var cinema = false;
+    try { followCinema(inFrame ? window.parent.document : document); cinema = cinemaOn(inFrame ? window.parent.document : document); } catch (e) { cinema = false; }
     markOverlayButton();
-    // The button only where the overlay can be: chat beside the stream.
-    var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}";
+    // The button only where the overlay can be: chat beside the stream. Outside
+    // cinema mode it's there but greyed out.
+    var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}" +
+      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}";
     if (!inFrame) applyAmbient();
-    if (!on) { overlayStyle.textContent = button; return; }
+    if (!on || !cinema) { overlayStyle.textContent = button; return; }
     var layout = document.getElementById("bigscreen-layout");
     if (!inFrame && layout) {
       watchSizes(layout);
@@ -451,7 +509,8 @@
         "#bigscreen-layout{position:relative}" +
         "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
-        (fit ? "#bigscreen-layout>#chat-panel{width:" + fit + "px !important}" : "") +
+        (fit ? "#bigscreen-layout>#chat-panel{width:" + fit.width + "px !important;min-width:0 !important}#chat-wrap,#chat-wrap iframe{min-width:0 !important;max-width:100% !important}" : "") +
+        (fit && fit.push ? "#stream-panel.stream-panel--theater #embed{" + fit.push + ":0 !important;" + (fit.push === "left" ? "right" : "left") + ":auto !important}" : "") +
         // Black around the player, the same black as the video's own letterbox.
         "#stream-panel,#stream-wrap,#stream-panel .stream-panel__backdrop{background-color:#000 !important}" +
         "#stream-panel:not(.stream-panel--theater) #stream-wrap{position:relative}" +
@@ -468,7 +527,9 @@
         "#chat-panel:not(:hover)>:is(#chat-controls,#chat-panel-embeds){opacity:0}" +
         "#chat-panel-embeds{background-color:rgba(0,0,0,.8) !important}" +
         "}" + button;
-    } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
+      placeGlow(); // the player may have moved
+    } else if (bigscreenFrame && parentSideBySide()) {
+      glassEvents();
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
       // gradient clipped to the letters, which a text shadow would paint over: they
       // get a drop shadow on the finished name instead.
@@ -476,8 +537,14 @@
         // Chat's menus (emotes, whispers, settings, Glorp's) start below the bar and
         // embed list that lie over chat's top, so their own tops stay reachable.
         ".chat-menu{top:" + barsBelow() + "px !important}" +
-        // An open whisper's tabs (shown only then) sit at chat's top too.
-        "#chat-windows-select{margin-top:" + barsBelow() + "px}" +
+        // Chat narrower than its usual 300px when it meets the stream's edge.
+        "#chat{min-width:0 !important}" +
+        // An open whisper's tabs (shown only then) sit at chat's top too, and so does
+        // the bar of subscriptions and donations: see-through, its tiles dimmed glass.
+        "#chat-windows-select,#chat-event-bar{margin-top:" + barsBelow() + "px}" +
+        "#chat-event-bar{background:transparent !important}" +
+        ".event-bar-event:not(.rainbow-border) .event-contents{background-color:rgba(0,0,0,.5)}" +
+        ".event-bar-event .user,.event-bar-event .event-info{text-shadow:" + OUTLINE + "}" +
         "html,body,#chat,.chat-lines,.chat-output,.chat-output-frame,#chat-output-frame,.chat-win-main{background:transparent !important}" +
         "body{background:rgba(0,0,0," + shade + ") !important}" +
         ".chat-lines .msg-chat,.chat-lines .msg-chat *{text-shadow:" + OUTLINE + "}" +
@@ -1176,7 +1243,11 @@
     "#glorp-upload .glorp-up-card{background:#1b1b1b;color:#ddd;border:1px solid #333;border-radius:8px;padding:1em;width:min(26em,92vw);max-height:90vh;overflow:auto}" +
     "#glorp-upload h4{margin:0 0 .6em;font-size:1.05em}#glorp-upload p{margin:.35em 0}" +
     "#glorp-upload .glorp-up-img{display:block;max-width:100%;max-height:40vh;margin:0 auto .5em;border-radius:6px;background:repeating-conic-gradient(#2a2a2a 0 25%,#222 0 50%) 0 0/16px 16px}" +
-    "#glorp-upload .glorp-up-buttons{display:flex;justify-content:flex-end;gap:.5em;margin-top:.8em}";
+    "#glorp-upload .glorp-up-buttons{display:flex;justify-content:flex-end;gap:.5em;margin-top:.8em}" +
+    "#glorp-upload .glorp-up-buttons .btn{color:#eee;background:#2b2b2b;border:1px solid #444;border-radius:4px;padding:.35em 1em}" +
+    "#glorp-upload .glorp-up-buttons .btn:hover,#glorp-upload .glorp-up-buttons .btn:focus{color:#fff;background:#3a3a3a}" +
+    "#glorp-upload .glorp-up-buttons .glorp-up-go{background:#1d5fa8;border-color:#2a74c6}#glorp-upload .glorp-up-buttons .glorp-up-go:hover,#glorp-upload .glorp-up-buttons .glorp-up-go:focus{background:#2a74c6}" +
+    "#glorp-upload .glorp-up-buttons .btn:disabled{opacity:.6;cursor:default}";
 
   // ---- Pictures and X posts -----------------------------------------------------
   // What chat-gui shows when a link is hovered (its linkpreview.js), drawn under
