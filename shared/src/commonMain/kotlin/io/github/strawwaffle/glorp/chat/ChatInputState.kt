@@ -84,6 +84,19 @@ class ChatInputState(
         focusRequests++
     }
 
+    /**
+     * Puts an uploaded picture's [link] in the draft at the caret, with a
+     * space either side as needed, and the caret in the input. Nothing is
+     * sent. False when the draft has no room for it.
+     */
+    fun insertLink(link: String): Boolean {
+        val (next, caret) = insertWord(draft.text, draft.selection.end, link)
+        if (next.length > MAX_MESSAGE) return false
+        setDraft(next, caret)
+        focusRequests++
+        return true
+    }
+
     /** Starts a whisper to [nick] in the input. */
     fun whisper(nick: String) {
         setDraft("/w $nick ")

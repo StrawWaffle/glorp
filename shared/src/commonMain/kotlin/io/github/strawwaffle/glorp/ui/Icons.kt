@@ -27,6 +27,8 @@ internal object GlorpIcons {
     val Fullscreen = icon("Full screen", "M7,14H5v5h5v-2H7v-3zM5,10h2V7h3V5H5v5zM17,17h-3v2h5v-5h-2v3zM14,5v2h3v3h2V5h-5z")
     val ExpandLess = icon("Hide the player", "M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z")
     val ExpandMore = icon("Show the player", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z")
+    // Material's "image": the input's upload button.
+    val Picture = icon("Upload a picture", "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z")
     // The main menu's entries.
     val Login = icon("Sign in", "M11,7L9.6,8.4l2.6,2.6H2v2h10.2l-2.6,2.6L11,17l5,-5L11,7zM20,19h-8v2h8c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2h-8v2h8V19z")
     val Logout = icon("Sign out", "M17,7l-1.41,1.41L18.17,11H8v2h10.17l-2.58,2.58L17,17l5,-5L17,7zM4,5h8V3H4C2.9,3 2,3.9 2,5v14c0,1.1 0.9,2 2,2h8v-2H4V5z")

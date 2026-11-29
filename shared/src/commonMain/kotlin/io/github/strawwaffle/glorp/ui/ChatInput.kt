@@ -104,6 +104,8 @@ fun ChatInput(
     onSend: (String) -> Boolean,
     /** The placeholder; chat's own when null. */
     hint: String? = null,
+    /** Opens the photo picker to upload a picture; null hides the button (uploads off). */
+    onAttach: (() -> Unit)? = null,
 ) {
     val draft = state.draft
     var focused by remember { mutableStateOf(false) }
@@ -191,6 +193,7 @@ fun ChatInput(
                     keyboard?.hide()
                 }
             }
+            if (onAttach != null) AttachButton(onAttach)
             BasicTextField(
                 value = draft,
                 onValueChange = { value ->
@@ -318,6 +321,27 @@ internal fun modNotes(watch: ModWatch): List<String> = buildList {
 
 /** The message field's corners: Aerith's round, others nearly square. */
 private fun fieldShape() = RoundedCornerShape(if (Palette.Tile != null) 12.dp else 6.dp)
+
+/**
+ * Chat's upload button, where uploading is on: GlorpApp provides it and
+ * ChatScreen hands it to chat's input (not the whispers').
+ */
+val LocalAttachPicture = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+
+/** Material's "image": opens the photo picker. */
+@Composable
+private fun AttachButton(onClick: () -> Unit) {
+    val tile = Palette.Tile
+    Box(
+        Modifier.size(40.dp)
+            .then(if (tile == null) Modifier else Modifier.padding(3.dp).background(tile, RoundedCornerShape(10.dp)))
+            .clickable(onClickLabel = "Upload a picture", role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Upload a picture" },
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(GlorpIcons.Picture, null, tint = Palette.TextDim, modifier = Modifier.size(22.dp))
+    }
+}
 
 /** A plain drawn face: the button that swaps the keyboard for the emote picker. */
 @Composable

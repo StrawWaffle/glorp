@@ -413,7 +413,7 @@ private fun ChatBody(
         // Cinema mode: no input (the draft stays in ChatInputState).
         if (!LocalChatInputHidden.current) Box(if (reportBottom != null) Modifier.onSizeChanged { reportBottom(it.height) } else Modifier) {
         if (account != null) {
-            ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend)
+            ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend, onAttach = LocalAttachPicture.current)
         } else {
             // Signed out, where the input would be: how to join in.
             Row(

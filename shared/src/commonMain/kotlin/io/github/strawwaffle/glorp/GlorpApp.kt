@@ -85,6 +85,9 @@ import io.github.strawwaffle.glorp.ui.glorpImageLoader
 import io.github.strawwaffle.glorp.ui.ReportScreen
 import io.github.strawwaffle.glorp.ui.CrashPrompt
 import io.github.strawwaffle.glorp.diag.Diagnostics
+import io.github.strawwaffle.glorp.ui.LocalAttachPicture
+import io.github.strawwaffle.glorp.ui.UploadPrompt
+import kotlinx.coroutines.flow.first
 
 /**
  * The app's root. [origin] is the site to talk to: destiny.gg, or its test
@@ -116,6 +119,8 @@ fun GlorpApp(
      * in, so it's on there whatever is passed.
      */
     computerSignIn: Boolean = !siteLoginAvailable,
+    /** The photo picker and share sheet, for uploading pictures; null where there are none. */
+    pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
 ) {
     val offerComputer = computerSignIn || !siteLoginAvailable
     setSingletonImageLoaderFactory { context -> glorpImageLoader(context) }
@@ -245,6 +250,54 @@ fun GlorpApp(
                 io.github.strawwaffle.glorp.community.polecatLinkOf(target) != null -> { communityArg = target; screen = "mentions" }
             }
         }
+        // Uploading pictures: off until turned on in Settings. Asked before every
+        // upload; the link only goes into the message box.
+        val uploadSettings = remember(prefs) { io.github.strawwaffle.glorp.upload.UploadSettings(prefs) }
+        val uploadScope = androidx.compose.runtime.rememberCoroutineScope()
+        val uploader = remember(chat) { io.github.strawwaffle.glorp.upload.PictureUploader(chat.http, uploadSettings, uploadScope) }
+        val uploading = pictures != null && uploadSettings.enabled
+        // In the share sheet only while uploads and sharing are both on (also put right on each start).
+        val shareTarget = uploading && uploadSettings.shareTarget
+        LaunchedEffect(pictures, shareTarget) { pictures?.setShareTarget(shareTarget) }
+        // A picture shared from another app: to chat and the prompt, once signed in.
+        LaunchedEffect(chat, uploader) {
+            io.github.strawwaffle.glorp.upload.SharedPictures.pending.collect { shared ->
+                if (shared == null) return@collect
+                io.github.strawwaffle.glorp.upload.SharedPictures.pending.value = null
+                screen = "chat"
+                fullscreenWanted = false
+                when {
+                    !uploadSettings.enabled -> uploader.fail("Uploading pictures is off. Settings, Uploading pictures turns it on.")
+                    // Just opened: the sign-in is still being checked.
+                    kotlinx.coroutines.withTimeoutOrNull(10_000) { chat.account.first { it != null } } == null ->
+                        uploader.fail("Sign in to upload pictures: the link goes into your message.")
+                    else -> uploader.open(shared)
+                }
+            }
+        }
+        uploader.step?.let { step ->
+            UploadPrompt(
+                step = step,
+                host = uploadSettings.host,
+                time = uploadSettings.litterboxTime,
+                onUpload = {
+                    uploader.upload(
+                        refuse = {
+                            when {
+                                chat.account.value == null -> "Sign in to upload pictures: the link goes into your message."
+                                chat.input.draft.text.length + LINK_ROOM > io.github.strawwaffle.glorp.ui.MAX_MESSAGE ->
+                                    "Your message has no room left for the link. Shorten it, then try again."
+                                else -> null
+                            }
+                        },
+                    ) { link ->
+                        screen = "chat"
+                        if (!chat.input.insertLink(link)) uploader.fail("The link didn't fit in your message: $link")
+                    }
+                },
+                onCancel = uploader::cancel,
+            )
+        }
         // A tapped link with a preview: its card, over whatever is open.
         var linkCard by remember { mutableStateOf<LinkCardRequest?>(null) }
         linkCard?.let { card ->
@@ -326,6 +379,9 @@ fun GlorpApp(
             LocalFullscreen provides remember(fullscreen) { Fullscreen(fullscreen) { fullscreenWanted = it } },
             LocalLinkTitles provides chat.linkTitles.takeIf { chat.input.options.linkTitles },
             LocalEmoteTap provides chat.input::openEmote,
+            LocalAttachPicture provides if (uploading && pictures != null) {
+                { pictures.pick { picked -> picked?.let(uploader::open) } }
+            } else null,
             LocalLinkCard provides { url, text ->
                 val kind = previewKind(url, settings.previewAllImages)
                 if (kind == null) false else { linkCard = LinkCardRequest(url, kind, linkFlag(text)); true }
@@ -481,6 +537,7 @@ fun GlorpApp(
                             onTestVersions = { on -> testVersions = on; updates?.testVersions = on },
                             sync = sync.takeIf { it.available },
                             scanCode = scanCode,
+                            uploads = uploadSettings.takeIf { pictures != null },
                         )
                     }
                 }
@@ -584,6 +641,9 @@ fun GlorpApp(
 }
 
 private class LinkCardRequest(val url: String, val kind: PreviewKind, val flag: LinkFlag?)
+
+/** Room kept in the draft for an uploaded picture's link (they're about 40 characters). */
+private const val LINK_ROOM = 64
 
 private const val BACKGROUND_AUDIO = "background-audio"
 private const val CATCH_UP = "catch-up"

@@ -65,6 +65,26 @@ class MainActivity : ComponentActivity() {
         onPermission = null
     }
 
+    // Android's photo picker: pictures only, and no storage permission.
+    private var onPicture: ((io.github.strawwaffle.glorp.upload.PickedPicture?) -> Unit)? = null
+    private val pickPicture = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val done = onPicture ?: return@registerForActivityResult
+        onPicture = null
+        if (uri == null) return@registerForActivityResult done(null)
+        lifecycleScope.launch {
+            val picked = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { readPicture(applicationContext, uri) }
+            done(picked)
+        }
+    }
+
+    private val pictures = object : io.github.strawwaffle.glorp.upload.PicturePlatform {
+        override fun pick(onPicked: (io.github.strawwaffle.glorp.upload.PickedPicture?) -> Unit) {
+            onPicture = onPicked
+            pickPicture.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }
+        override fun setShareTarget(on: Boolean) = ShareActivity.setShareTarget(applicationContext, on)
+    }
+
     private val notify = object : NotifyControls {
         override val permitted: Boolean get() = Notifier.permitted(applicationContext)
         override fun ask(onResult: (Boolean) -> Unit) {
@@ -153,6 +173,7 @@ class MainActivity : ComponentActivity() {
                 scanCode = ::scanCode,
                 loginKeys = BuildConfig.LOGIN_KEYS,
                 computerSignIn = BuildConfig.COMPUTER_SIGN_IN,
+                pictures = pictures,
             )
         }
     }

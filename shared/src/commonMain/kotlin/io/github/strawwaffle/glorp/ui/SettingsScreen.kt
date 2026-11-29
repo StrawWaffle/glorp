@@ -106,6 +106,8 @@ fun SettingsScreen(
     /** Settings sync with other Glorps and the userscript; null where it isn't available. */
     sync: io.github.strawwaffle.glorp.chat.GlorpSync? = null,
     scanCode: (((String?) -> Unit) -> Unit)? = null,
+    /** Uploading pictures; null where the platform has no photo picker. */
+    uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
 ) {
     var choosingFlairs by remember { mutableStateOf(false) }
     // A list of categories, each its own page, as Android's settings are.
@@ -116,6 +118,7 @@ fun SettingsScreen(
             SettingsSection.Notifications -> notify != null && notifyOptions != null
             SettingsSection.Updates -> testVersions != null
             SettingsSection.Sync -> sync != null
+            SettingsSection.Uploads -> uploads != null
             else -> true
         }
     }
@@ -370,6 +373,10 @@ fun SettingsScreen(
             item { NotificationSettings(notify, notifyOptions, settings, signedInWithCookies, mentionsService, onNotifyChanged) }
         }
 
+        if (section == SettingsSection.Uploads && uploads != null) {
+            item { UploadSettingsPage(uploads) }
+        }
+
         if (section == SettingsSection.Player) {
         item {
             Choices(
@@ -423,6 +430,7 @@ private enum class SettingsSection(val title: String, val summary: String) {
     Highlights("Highlights and tags", "Mentions, highlight words and tagged people"),
     Notifications("Notifications", "Destiny going live, mentions and whispers"),
     Player("Player", "Destiny's platform, sound with the screen off, catching up"),
+    Uploads("Uploading pictures", "Pictures from your phone, as a link in your message"),
     Updates("Updates", "Test versions"),
     Sync("Sync", "The same Glorp settings on your computer and other phones"),
 }
@@ -848,6 +856,57 @@ private fun MutedPage(options: BigscreenOptions, onBack: () -> Unit, onChanged: 
                 Text(channel.name, color = Palette.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { options.unmute(channel.key); list = options.muted; onChanged() }) { Text("Unmute", color = Palette.Blue) }
             }
+        }
+    }
+}
+
+/** Uploading pictures: off until turned on, explained the first time. */
+@Composable
+private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.UploadSettings) {
+    var explaining by remember { mutableStateOf(false) }
+    if (explaining) {
+        UploadExplanation(
+            uploads.host,
+            onTurnOn = { explaining = false; uploads.enable(true) },
+            onDismiss = { explaining = false },
+        )
+    }
+    Column {
+        SwitchRow(
+            "Upload pictures",
+            "A button beside the message box uploads a picture from your phone and puts its link in your message. " +
+                "Hidden details such as the location are removed first. You're asked every time, and nothing is sent until you send it",
+            uploads.enabled,
+        ) { on -> if (on && !uploads.explained) explaining = true else uploads.enable(on) }
+        if (uploads.enabled) {
+            Choices(
+                "Upload to",
+                when (uploads.host) {
+                    io.github.strawwaffle.glorp.upload.PictureHost.FemboyBeauty -> "femboy.beauty keeps pictures; chat shows them"
+                    io.github.strawwaffle.glorp.upload.PictureHost.Catbox -> "catbox.moe keeps pictures for good: an upload can't be deleted. Chat shows them"
+                    io.github.strawwaffle.glorp.upload.PictureHost.Litterbox -> "Litterbox deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
+                },
+                io.github.strawwaffle.glorp.upload.PictureHost.entries,
+                uploads.host,
+                label = { it.label },
+                onPick = uploads::pickHost,
+            )
+            if (uploads.host == io.github.strawwaffle.glorp.upload.PictureHost.Litterbox) {
+                Choices(
+                    "Litterbox keeps them for",
+                    null,
+                    io.github.strawwaffle.glorp.upload.LitterboxTime.entries,
+                    uploads.litterboxTime,
+                    label = { it.label },
+                    onPick = uploads::pickTime,
+                )
+            }
+            SwitchRow(
+                "Upload pictures shared to Glorp",
+                "Puts Glorp in your phone's share menu for pictures. A shared picture opens the same prompt",
+                uploads.shareTarget,
+                uploads::share,
+            )
         }
     }
 }
