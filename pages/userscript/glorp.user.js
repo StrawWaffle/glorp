@@ -1077,26 +1077,13 @@
     if (msg.classList.contains("glorp-hidden") !== hide) msg.classList.toggle("glorp-hidden", hide);
     markRunHead(msg);
   }
-  /**
-   * Runs [change] to chat's lines and keeps chat at the newest line if it was
-   * there: chat-gui follows new lines only while it's at the bottom.
-   */
-  function stayAtBottom(change) {
-    var lines = document.querySelector("#chat-output-frame .chat-lines");
-    var out = lines && lines.closest(".chat-output");
-    var pinned = !!(out && !out.classList.contains("chat-unpinned"));
-    change();
-    if (pinned) lines.scrollTop = lines.scrollHeight;
-  }
   /** Every line in chat again, after the hidden phrases changed. */
   function hideAll() {
     var lines = document.querySelectorAll("#chat-output-frame .chat-lines > .msg-chat");
     if (!lines.length) return;
     if (!trapsOf("hiddenPhrases").length && !document.querySelector("#chat-output-frame .glorp-hidden, #chat-output-frame .glorp-run-head")) return;
-    stayAtBottom(function () {
-      lines.forEach(function (m) { var h = hidesLine(m); if (m.classList.contains("glorp-hidden") !== h) m.classList.toggle("glorp-hidden", h); });
-      lines.forEach(markRunHead);
-    });
+    lines.forEach(function (m) { var h = hidesLine(m); if (m.classList.contains("glorp-hidden") !== h) m.classList.toggle("glorp-hidden", h); });
+    lines.forEach(markRunHead);
   }
   /** Hidden flairs: their icons beside names in chat's lines (chat-gui marks each with data-flair). */
   function hiddenFlairCss() {
@@ -1213,7 +1200,7 @@
     if (!alertBar) { alertBar = el("div", { id: "glorp-alert", role: "status", hidden: "" }); frame.insertBefore(alertBar, frame.firstChild); }
     var text = w ? warningText(w) + (armed === input.value ? " Send again to send it anyway." : " Sending asks again first.") : "";
     if (alertBar.textContent === text && alertBar.hidden === !w) return;
-    stayAtBottom(function () { alertBar.textContent = text; alertBar.hidden = !w; });
+    alertBar.textContent = text; alertBar.hidden = !w;
   }
   function watchDraft() {
     var input = document.getElementById("chat-input-control");
@@ -1243,6 +1230,7 @@
     applyTheme();
     applyOverlay();
     markEye();
+    followChat();
     watchScrolling();
     hideAll();
     inlineAll();
@@ -1307,16 +1295,135 @@
       var connected = lines && Array.prototype.some.call(lines.querySelectorAll(".msg-status, .msg-info"), function (l) { return /Connected as /.test(l.textContent); });
       if (!connected) { if (++tries < 120) setTimeout(wait, 500); return; }
       setTimeout(function () {
-        var bottom = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 30;
         var text = el("span", { "class": "text" }, ["Glorp userscript " + latest + " is out (you have " + installed + "). ", updateLink("Update")]);
         // Highlighted as chat highlights a mention of you, so it stands out.
         lines.appendChild(el("div", { "class": "msg-chat msg-info msg-highlight glorp-update" }, [text]));
-        if (bottom) lines.scrollTop = lines.scrollHeight;
       }, 1500);
     })();
   }
 
 
+
+  // ---- Following the newest line -----------------------------------------------------
+  // chat-gui's scroll plugin decides whether chat follows the newest line only at a
+  // scroll (within 30 px of the bottom), and goes to the bottom only when a new line
+  // arrives. Anything already in chat that grows (a combo's counter, a picture or a
+  // title loading, chat's area getting shorter) opens a gap below the newest line, and
+  // the next scroll of any kind past 30 px stopped chat following, with nobody
+  // touching it. This keeps chat at the bottom while it follows, whatever grows: one
+  // ResizeObserver on chat's lines and on chat itself (each frame something changed
+  // size, after layout and before the scroll events chat-gui reads), and a scroll
+  // listener ahead of chat-gui's. Only your own scrolling stops it following.
+
+  // ---- Following: whose scroll it was
+  var FOLLOW_SLACK = 30; // chat-gui's own: within 30 px of the bottom is following
+  var INPUT_QUIET = 400; // ms after a wheel turn, touch, drag or key that a scroll is still yours
+  /**
+   * Whether chat follows the newest line, as decided by the person reading it. Only
+   * a scroll of theirs up (scrollTop down, further from the bottom) can stop it, and
+   * only one ending more than FOLLOW_SLACK px off the bottom. A scroll is theirs
+   * while a finger or button is down on chat, within INPUT_QUIET ms of a wheel turn,
+   * a scrolling key or a finger lifting, and while a scroll of theirs carries on up
+   * (a flick). Growth never looks like theirs: it moves the bottom, not scrollTop
+   * (and chat-gui dropping old lines moves scrollTop, not the distance to the bottom).
+   * Any scroll that reaches the bottom (theirs, "more messages", Escape) follows again.
+   */
+  function followState(following) {
+    var at = -Infinity, held = false, lastTop = 0, lastDist = 0;
+    return {
+      following: function () { return following; },
+      input: function (now) { at = now; },
+      hold: function (down) { held = down; },
+      yours: function (now) { return held || now - at < INPUT_QUIET; },
+      scrolled: function (now, top, dist) {
+        var up = top < lastTop && dist > lastDist;
+        if (up && this.yours(now)) { at = now; following = dist <= FOLLOW_SLACK; }
+        else if (dist <= FOLLOW_SLACK) following = true;
+        lastTop = top; lastDist = dist;
+        return following;
+      },
+    };
+  }
+  /** A key that scrolls what has focus; arrows, Home, End and Space only outside a text box. */
+  function scrollKey(e) {
+    if (e.key === "PageUp" || e.key === "PageDown") return true;
+    if (["ArrowUp", "ArrowDown", "Home", "End", " "].indexOf(e.key) < 0) return false;
+    var t = e.target;
+    return !(t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)));
+  }
+  // ---- end of Following: whose scroll it was
+
+  var scrollNote = function () {}; // the scrolling log's, while it's on
+  var follower = null;
+  function followChat() {
+    var lines = document.querySelector("#chat-output-frame .chat-lines");
+    var out = lines && lines.closest(".chat-output");
+    if (!lines || !out || (follower && follower.lines === lines) || typeof ResizeObserver === "undefined") return;
+    var fs = followState(!out.classList.contains("chat-unpinned"));
+    follower = { lines: lines, state: fs };
+    function dist() { return lines.scrollHeight - lines.scrollTop - lines.clientHeight; }
+    var later = null;
+    function repin(why) {
+      if (!fs.following()) return;
+      if (fs.yours(Date.now())) {
+        // Your scroll first; once it's settled, back to the bottom if it left chat following.
+        if (!later) later = setTimeout(function () { later = null; repin(why); }, INPUT_QUIET);
+        return;
+      }
+      var d = dist(), lost = out.classList.contains("chat-unpinned");
+      if (d < 1 && !lost) return;
+      lines.scrollTop = lines.scrollHeight;
+      // Already at the bottom, setting it scrolls nothing: chat-gui hears of it as a scroll.
+      if (lost && d < 1) lines.dispatchEvent(new Event("scroll"));
+      if (d >= 2 || lost) scrollNote("re-pinned after " + why + ", d=" + Math.round(d) + (lost ? ", chat had stopped following" : ""));
+    }
+    // Ahead of chat-gui's own listener (the capture phase, on chat around the lines):
+    // a gap that opened without you is closed before chat-gui measures it.
+    out.addEventListener("scroll", function (e) {
+      if (e.target !== lines) return;
+      var now = Date.now(), d = dist();
+      fs.scrolled(now, lines.scrollTop, d);
+      if (d >= 1 && fs.following() && !fs.yours(now)) repin("a scroll");
+    }, true);
+    lines.addEventListener("wheel", function () { fs.input(Date.now()); }, { passive: true });
+    // Touch has its own events (a touch's pointer is cancelled once it scrolls).
+    out.addEventListener("touchstart", function () { fs.hold(true); }, { passive: true });
+    var lift = function () { fs.hold(false); fs.input(Date.now()); };
+    window.addEventListener("touchend", lift, { passive: true });
+    window.addEventListener("touchcancel", lift, { passive: true });
+    // A button down on chat: dragging the scroll bar, selecting text, the middle button.
+    var down = false;
+    out.addEventListener("pointerdown", function (e) { if (e.pointerType !== "touch") { down = true; fs.hold(true); } });
+    var up = function () { if (down) { down = false; fs.hold(false); } };
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("blur", up);
+    window.addEventListener("pointermove", function (e) { if (down && !e.buttons) up(); }, { passive: true });
+    document.addEventListener("keydown", function (e) { if (scrollKey(e)) fs.input(Date.now()); }, true);
+    // Sizes: chat itself (its area) and each of its lines (combos, pictures, titles).
+    var heights = new WeakMap();
+    var ro = new ResizeObserver(function (entries) {
+      if (state.local.scrollLog === true) {
+        entries.forEach(function (e) {
+          var t = e.target, h = Math.round(e.contentRect.height), was = heights.get(t);
+          heights.set(t, h);
+          if (t !== lines && was != null && h > was) {
+            var kind = t.querySelector(".chat-combo") ? "combo " + (t.getAttribute("data-combo") || "") : t.querySelector(".glorp-inline-row") ? "pictures" : t.querySelector(".glorp-yt-title") ? "title" : "text";
+            scrollNote("line grew in place (" + kind + ") +" + (h - was) + "px" + (t === lines.lastElementChild ? ", the newest" : ""));
+          }
+        });
+      }
+      repin("growth");
+    });
+    ro.observe(lines);
+    Array.prototype.forEach.call(lines.children, function (c) { ro.observe(c); });
+    new MutationObserver(function (rs) {
+      rs.forEach(function (r) {
+        r.addedNodes.forEach(function (n) { if (n.nodeType === 1) ro.observe(n); });
+        r.removedNodes.forEach(function (n) { if (n.nodeType === 1) ro.unobserve(n); });
+      });
+    }).observe(lines, { childList: true });
+  }
 
   // ---- Chat scrolling log (opt-in) ---------------------------------------------------
   // For finding out why chat sometimes stops following the newest line: each
@@ -1346,13 +1453,14 @@
       recent.push(((Date.now() - t0) / 1000).toFixed(1) + "s " + kind);
       while (recent.length > 15) recent.shift();
     }
+    scrollNote = note;
     function record(what) {
       if (state.local.scrollLog !== true) return;
       loadScrollLog().then(function (log) {
         log.push({
           at: new Date().toISOString(), what: what, dist: dist(), height: lines.scrollHeight, view: lines.clientHeight,
           overlay: state.local.overlay === true, pictures: state.local.inline === true, titles: get("linkTitles", true) !== false,
-          hidden: document.hidden, before: recent.slice(),
+          hidden: document.hidden, following: follower ? follower.state.following() : null, before: recent.slice(),
         });
         while (log.length > 40) log.shift();
         GM.setValue(SCROLL_LOG_KEY, log);
@@ -2942,16 +3050,15 @@
   function xPost(id) {
     return askTitle(linkMedia("https://x.com/i/status/" + id)).then(function (b) { return (b && b.tweet) || null; });
   }
-  function previewImage(src, href, onLoad) {
+  function previewImage(src, href) {
     var img = el("img", { "class": "glorp-inline-img", src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
     var full = previewOriginal(href, src);
     if (full !== src) img.dataset.glorpFull = full;
-    img.addEventListener("load", onLoad || function () {});
     img.addEventListener("error", function () { var a = img.closest(".glorp-inline"); if (a) a.remove(); });
     return el("a", { "class": "glorp-inline", href: href, target: "_blank", rel: "nofollow noopener" }, [img]);
   }
-  /** The preview for a link, or null; onLoad runs when a picture in it has loaded. */
-  function linkPreview(href, onLoad) {
+  /** The preview for a link, or null. */
+  function linkPreview(href) {
     var id = xPostId(href);
     if (id) {
       var card = el("a", { "class": "glorp-inline glorp-inline-post", href: href, target: "_blank", rel: "nofollow noopener" });
@@ -2963,16 +3070,14 @@
         var src = media && (media.type === "photo" ? media.url : media.thumbnail_url);
         if (src) {
           var img = el("img", { "class": "glorp-inline-img", src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
-          img.addEventListener("load", onLoad || function () {});
           img.addEventListener("error", function () { img.remove(); });
           card.appendChild(img);
         }
-        if (onLoad) onLoad();
       });
       return card;
     }
     var src = imageUrl(href);
-    return src ? previewImage(src, href, onLoad) : null;
+    return src ? previewImage(src, href) : null;
   }
 
   // ---- Previews, large ----------------------------------------------------------------
@@ -3506,8 +3611,8 @@
         a.classList.add("glorp-lt");
         a.appendChild(el("span", { "class": "glorp-lt-mark glorp-lt-" + media.platform, role: "img", "aria-label": LINK_MARKS[media.platform][0] + ": " }));
         parts.forEach(function (part) { if (part.text) a.appendChild(el("span", { "class": part.dim ? "glorp-lt-rest" : "glorp-lt-title", text: part.text })); });
-        if (start) a.appendChild(el("span", { "class": "glorp-lt-rest", text: " \u00b7 from " + clockOf(start) }));
-        keepBottom(msg)();
+        if (start) a.appendChild(el("span", { "class": "glorp-lt-rest", text: " · from " + clockOf(start) }));
+        scrollNote("titles applied");
       });
     });
   }
@@ -3597,20 +3702,10 @@
     var made = [];
     links.forEach(function (a) {
       if (made.length >= INLINE_MAX) return;
-      var p = linkPreview(a.href, keepBottom(msg));
+      var p = linkPreview(a.href);
       if (p) { p._glorpLink = a; made.push(p); }
     });
     if (made.length) msg.appendChild(el("div", { "class": "glorp-inline-row", "data-glorp-key": key }, made));
-  }
-  // A picture arriving makes its line taller; chat keeps to the newest line only
-  // when its window changes size, so this does it when chat was at the bottom.
-  function keepBottom(msg) {
-    return function () {
-      var out = msg.closest(".chat-output");
-      var lines = msg.closest(".chat-lines");
-      if (!out || !lines || out.classList.contains("chat-unpinned")) return;
-      lines.scrollTop = lines.scrollHeight;
-    };
   }
   function inlineAll() { document.querySelectorAll("#chat-output-frame .msg-chat.msg-user").forEach(function (m) { inline(m); titleLinks(m); }); }
 
@@ -5799,6 +5894,7 @@
       if (titlesOn()) lines.querySelectorAll(":scope > .msg-user").forEach(function (m) { m._glorpFresh = true; });
       hideAll();
       decorateAll();
+      followChat();
       watchScrolling();
     };
     watchLines();
