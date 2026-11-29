@@ -79,7 +79,7 @@
   // and AES-GCM ciphertext made from it, never the code (see sync/README.md).
   function hexToBytes(hex) { var b = new Uint8Array(hex.length / 2); for (var i = 0; i < b.length; i++) b[i] = parseInt(hex.substr(i * 2, 2), 16); return b; }
   function bytesToHex(b) { return Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""); }
-  function concat(a, b) { var out = new Uint8Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; }
+  function joinBytes(a, b) { var out = new Uint8Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; }
   function b64(bytes) { var s = ""; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
   function unb64(text) { var s = atob(text); var b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
   var enc = new TextEncoder();
@@ -91,8 +91,8 @@
   function derive(codeHex) {
     var secret = hexToBytes(codeHex);
     return Promise.all([
-      crypto.subtle.digest("SHA-256", concat(enc.encode("glorp-sync-id:"), secret)),
-      crypto.subtle.digest("SHA-256", concat(enc.encode("glorp-sync-key:"), secret)),
+      crypto.subtle.digest("SHA-256", joinBytes(enc.encode("glorp-sync-id:"), secret)),
+      crypto.subtle.digest("SHA-256", joinBytes(enc.encode("glorp-sync-key:"), secret)),
     ]).then(function (d) {
       return crypto.subtle.importKey("raw", d[1], "AES-GCM", false, ["encrypt", "decrypt"]).then(function (key) {
         return { id: bytesToHex(new Uint8Array(d[0])).slice(0, 32), key: key };
@@ -144,7 +144,7 @@
         var iv = crypto.getRandomValues(new Uint8Array(12));
         var plain = enc.encode(JSON.stringify({ v: 1, s: state.settings }));
         return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, k.key, plain).then(function (ct) {
-          return request("PUT", url + k.id, JSON.stringify({ data: b64(concat(iv, new Uint8Array(ct))) }));
+          return request("PUT", url + k.id, JSON.stringify({ data: b64(joinBytes(iv, new Uint8Array(ct))) }));
         });
       }).then(function (r) {
         if (r.status !== 200) throw new Error("server " + r.status);
@@ -527,6 +527,7 @@
       placeGlow(); // the player may have moved
     } else if (bigscreenFrame && parentSideBySide()) {
       glassEvents();
+      var picked = pickedTheme();
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
       // gradient clipped to the letters, which a text shadow would paint over: they
       // get a drop shadow on the finished name instead.
@@ -540,10 +541,15 @@
         "#chat-event-bar{background:transparent !important}" +
         ".event-bar-event:not(.rainbow-border) .event-contents{background-color:rgba(0,0,0,.5)}" +
         ".event-bar-event .user,.event-bar-event .event-info{text-shadow:" + OUTLINE + "}" +
-        "html,body,#chat,.chat-lines,.chat-output,.chat-output-frame,#chat-output-frame,.chat-win-main{background:transparent !important}" +
+        "html,body,#chat,.chat-lines,.chat-output,.chat-output-frame,#chat-output-frame{background:transparent !important}" +
         "body{background:rgba(0,0,0," + shade + ") !important}" +
-        ".chat-lines .msg-chat,.chat-lines .msg-chat *{text-shadow:" + OUTLINE + "}" +
-        ".chat-lines .msg-chat .user:is(.flair42,.flair33){text-shadow:none;filter:drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000)}" +
+        // A whisper conversation stays solid: chat-gui gives some of its lines a background
+        // and leaves others bare (your own old messages), so over the stream it would be
+        // half see-through. Its window (any but the main one, #chat-win-main: chat-gui's
+        // ".chat-win-main" class is never set) on chat's own colour, or the theme's.
+        ".chat-output:not(#chat-win-main),.chat-output:not(#chat-win-main) .chat-lines{background:" + (picked ? picked.bg : "#080808") + " !important}" +
+        "#chat-win-main .msg-chat,#chat-win-main .msg-chat *{text-shadow:" + OUTLINE + "}" +
+        "#chat-win-main .msg-chat .user:is(.flair42,.flair33){text-shadow:none;filter:drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000)}" +
         // The message box fades out of the picture unless the mouse is on chat, there's
         // something typed, or one of chat's menus (emotes, whispers) is open. Not on focus:
         // the site moves focus into it at a click anywhere in chat. It keeps its space, so
@@ -562,11 +568,16 @@
   }
 
   var themeStyle = document.createElement("style");
+  /**
+   * The Glorp theme shown here, or nothing for the site's own look: the site's look
+   * unless a theme was picked in this browser (the app's choice syncs, but only shows
+   * here once you've chosen a Glorp theme here too).
+   */
+  function pickedTheme() {
+    return THEMES[state.local.siteTheme === false ? get("theme", "") : ""];
+  }
   function applyTheme() {
-    // The site's own look unless a theme was picked in this browser: the app's choice
-    // syncs, but only shows here once you've chosen a Glorp theme here too.
-    var name = state.local.siteTheme === false ? get("theme", "") : "";
-    var t = THEMES[name];
+    var t = pickedTheme();
     if (!t) { themeStyle.textContent = ""; return; }
     readThemeRules().then(function (rules) {
       // A button filled with the action colour takes the deeper shade, which white text reads on.
