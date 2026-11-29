@@ -1,14 +1,16 @@
-// Glorp's mentions service: one anonymous connection to destiny.gg chat,
-// the last couple of hours of messages in memory, and an endpoint that says
-// who mentioned a name since a given time. The app asks it in the background
-// for its mention notifications, so phones need neither a chat connection
-// nor the site's login for them.
+// The Glorp API service. One anonymous connection to destiny.gg chat, the
+// last couple of hours of messages in memory, and an endpoint that says who
+// mentioned a name since a given time: the app asks it in the background for
+// its mention notifications, so phones need neither a chat connection nor the
+// site's login for them. It also tells phones about movie-night votes, and
+// keeps Glorp's own settings for settings sync.
 //
 //	GET /mentions?nick=<name>&since=<ms>  →  {"mentions":[{"nick","text","at"}...]}
 //	GET /health                           →  {"connected":true,"messages":n,"since":ms}
 //	GET /votes, GET /votes/live           →  dinkdonk.mov movie-night votes (votes.go)
+//	/sync/...                             →  settings sync, signed in with destiny.gg (sync.go)
 //
-// It keeps nothing about who asks.
+// Mentions and votes keep nothing about who asks.
 package main
 
 import (
@@ -32,6 +34,7 @@ func main() {
 	listen := flag.String("listen", env("LISTEN", ":8080"), "address to serve on")
 	keep := flag.Duration("keep", envDuration("KEEP", 2*time.Hour), "how long messages are kept")
 	chatURL := flag.String("chat", env("CHAT_URL", "wss://chat.destiny.gg/ws"), "destiny.gg chat socket")
+	dataDir := flag.String("data", env("DATA_DIR", "/data"), "folder for settings sync's files")
 	check := flag.Bool("check", false, "ask a running server's /health and exit 0 if chat is connected (for Docker's health check)")
 	flag.Parse()
 	if *check {
@@ -49,15 +52,32 @@ func main() {
 			}
 		},
 	}
+	syncer, err := NewSync(SyncConfig{
+		ClientID:     os.Getenv("GLORP_DGG_CLIENT_ID"),
+		ClientSecret: os.Getenv("GLORP_DGG_CLIENT_SECRET"),
+		PublicURL:    env("GLORP_PUBLIC_URL", "https://glorp-api.strawwaffle.dev"),
+		DggURL:       "https://www.destiny.gg",
+		DataDir:      *dataDir,
+	})
+	if err != nil {
+		// Everything else still runs; /sync answers 503.
+		log.Printf("sync: off (%v)", err)
+	} else {
+		log.Printf("sync: on, %d devices", syncer.store.devices())
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go chat.Run(ctx)
+	if syncer != nil {
+		go syncer.Sweep(ctx.Done())
+	}
 
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           routes(store, chat, votes, newLimiter(60, time.Minute)),
+		Handler:           routes(store, chat, votes, syncer, newLimiter(60, time.Minute)),
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		// A sync sign-in waits on destiny.gg twice (8 s each at most).
+		WriteTimeout: 20 * time.Second,
 	}
 	go func() {
 		<-ctx.Done()
@@ -75,8 +95,9 @@ var nickShape = regexp.MustCompile(`^\w{3,20}$`)
 
 const maxMentions = 50
 
-func routes(store *Store, chat *Chat, votes *Votes, limit *limiter) http.Handler {
+func routes(store *Store, chat *Chat, votes *Votes, syncer *Sync, limit *limiter) http.Handler {
 	mux := http.NewServeMux()
+	syncer.Mount(mux)
 	mux.HandleFunc("GET /votes", func(w http.ResponseWriter, r *http.Request) {
 		if !limit.allow(clientIP(r)) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})

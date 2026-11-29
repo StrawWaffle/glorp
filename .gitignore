@@ -12,3 +12,6 @@ captures/
 # The sync service's packages and Netlify's local state.
 sync/node_modules/
 sync/.netlify/
+
+# The server's settings, secrets included (see .env.example).
+.env

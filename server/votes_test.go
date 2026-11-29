@@ -55,7 +55,7 @@ func TestVotesStateAndNight(t *testing.T) {
 
 func TestLiveSocketTellsOfNewVotes(t *testing.T) {
 	v := NewVotes(func(Vote) string { return "Pilot" })
-	srv := httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, v, newLimiter(60, time.Minute)))
+	srv := httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, v, nil, newLimiter(60, time.Minute)))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

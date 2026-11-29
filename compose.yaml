@@ -1,26 +1,35 @@
-# Glorp's mentions service (server/, see server/README.md). Everything else in
-# this repo is the Android app, which isn't deployed. A deploy runs
-# `docker compose up -d --build` here; settings come from the environment
-# (see .env.example).
+# The Glorp API service (server/, see server/README.md): mentions, movie-night
+# votes and settings sync. Everything else in this repo is the Android app,
+# which isn't deployed. A deploy runs `docker compose up -d --build` here;
+# settings come from the environment (see .env.example).
 services:
-  glorp-mentions:
+  glorp-api:
     build:
       context: ./server
       dockerfile: Dockerfile
-    image: glorp-mentions:latest
+    image: glorp-api:latest
     restart: unless-stopped
     environment:
       KEEP: ${KEEP:-2h}
       CHAT_URL: ${CHAT_URL:-wss://chat.destiny.gg/ws}
+      DATA_DIR: /data
+      GLORP_PUBLIC_URL: ${GLORP_PUBLIC_URL:-https://glorp-api.strawwaffle.dev}
+      # destiny.gg's OAuth app "Glorp sync"; without them /sync answers 503.
+      GLORP_DGG_CLIENT_ID: ${GLORP_DGG_CLIENT_ID:-}
+      GLORP_DGG_CLIENT_SECRET: ${GLORP_DGG_CLIENT_SECRET:-}
     ports:
-      # Plain HTTP: put HTTPS in front of it.
-      - "${GLORP_MENTIONS_PORT:-8087}:8080"
+      # Plain HTTP for the Cloudflare tunnel only: settings sync trusts the
+      # tunnel's CF-Connecting-IP header for its rate limits.
+      - "${GLORP_API_PORT:-8087}:8080"
+    volumes:
+      # Settings sync's device-token hashes and settings (server/README.md).
+      - glorp-api-data:/data
     mem_limit: 128m
     read_only: true
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "/glorp-mentions", "-check"]
+      test: ["CMD", "/glorp-api", "-check"]
       interval: 30s
       timeout: 5s
       start_period: 20s
@@ -30,3 +39,6 @@ services:
       options:
         max-size: "10m"
         max-file: "3"
+
+volumes:
+  glorp-api-data:
