@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.9
+// @version      3.10
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -19,6 +19,7 @@
 // @connect      cdn.destiny.gg
 // @connect      cdn.omniliberal.dev
 // @connect      linkers.ooo
+// @connect      www.reddit.com
 // @require      https://raw.githubusercontent.com/StrawWaffle/glorp/7188e9b8b52cfc8829608c7cc163713e455f6291/pages/signin/qrcode.js#sha256=18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
@@ -657,6 +658,118 @@
     return src ? previewImage(src, href, onLoad) : null;
   }
 
+
+  // ---- YouTube and Reddit ------------------------------------------------------------
+  // YouTube's title and channel, from its oEmbed as chat-gui asks it (chat's page
+  // allows it); Reddit's from its own oEmbed, through the script manager.
+  var YOUTUBE_ID = /(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
+  var oembeds = new Map(); // url -> Promise of { title, author } or null
+  function cachedOembed(key, get) {
+    if (!oembeds.has(key)) {
+      if (oembeds.size > 300) oembeds.delete(oembeds.keys().next().value);
+      oembeds.set(key, get().then(function (o) { return o && o.title ? { title: o.title, author: o.author_name || "" } : null; }).catch(function () { return null; }));
+    }
+    return oembeds.get(key);
+  }
+  function youtubeInfo(id) {
+    return cachedOembed("yt:" + id, function () {
+      return fetch("https://youtube.com/oembed?url=" + encodeURIComponent("https://youtu.be/" + id) + "&format=json").then(function (r) { return r.ok ? r.json() : null; });
+    });
+  }
+  function redditInfo(href) {
+    return cachedOembed("rd:" + href, function () {
+      return request("GET", "https://www.reddit.com/oembed?url=" + encodeURIComponent(href)).then(function (r) { return r.status === 200 ? JSON.parse(r.text) : null; });
+    });
+  }
+  /** Where in the video a link starts, in seconds: t= or start=, as 90, 90s or 1h2m3s. */
+  function youtubeStart(href) {
+    var url; try { url = new URL(href); } catch (e) { return 0; }
+    var t = url.searchParams.get("t") || url.searchParams.get("start") || (/[#&]t=([^&]+)/.exec(url.hash) || [])[1] || "";
+    if (/^\d+s?$/.test(t)) return parseInt(t, 10);
+    var m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(t);
+    return m && t ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
+  }
+  function youtubeId(href) {
+    if (/#youtube\//.test(href)) return null; // bigscreen's own links stay as the site makes them
+    var m = YOUTUBE_ID.exec(href);
+    return m ? m[1] : null;
+  }
+  /** The plain watch address, keeping where it starts. */
+  function youtubeLink(id, start) { return "https://www.youtube.com/watch?v=" + id + (start ? "&t=" + start + "s" : ""); }
+
+  // In chat: a YouTube link reads as its title and channel, and points at the plain
+  // watch address (start time kept). The link it was is in its tooltip.
+  function titleLinks(msg) {
+    msg.querySelectorAll(".text a.externallink[href]").forEach(function (a) {
+      var on = state.local.ytTitles !== false;
+      if (!on) {
+        if (a.dataset.glorpText != null) { a.href = a.dataset.glorpHref; a.textContent = a.dataset.glorpText; a.removeAttribute("title"); delete a.dataset.glorpText; delete a.dataset.glorpHref; }
+        return;
+      }
+      if (a.dataset.glorpText != null || a.dataset.glorpYt === "none") return;
+      var id = youtubeId(a.href);
+      if (!id) { a.dataset.glorpYt = "none"; return; }
+      a.dataset.glorpYt = "asked";
+      var before = a.href;
+      youtubeInfo(id).then(function (info) {
+        if (!info || state.local.ytTitles === false || a.dataset.glorpText != null) return;
+        var start = youtubeStart(before);
+        a.dataset.glorpText = a.textContent;
+        a.dataset.glorpHref = before;
+        a.href = youtubeLink(id, start);
+        a.title = before;
+        a.textContent = "";
+        a.appendChild(el("span", { "class": "glorp-yt-title", text: info.title }));
+        a.appendChild(el("span", { "class": "glorp-yt-channel", text: " · " + info.author + (start ? " · from " + clockOf(start) : "") }));
+        keepBottom(msg)();
+      });
+    });
+  }
+  function clockOf(s) {
+    var h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+    return (h ? h + ":" + ("0" + m).slice(-2) : m) + ":" + ("0" + sec).slice(-2);
+  }
+
+  // In the Links panel: YouTube as a card that becomes YouTube's player when
+  // clicked (one player, only when asked), and Reddit as its title.
+  function youtubeCard(href) {
+    var id = youtubeId(href);
+    if (!id) return null;
+    var start = youtubeStart(href);
+    var thumb = el("div", { "class": "glorp-yt-thumb", style: "background-image:url(https://i.ytimg.com/vi/" + id + "/hqdefault.jpg)" }, [el("span", { "class": "glorp-yt-play" })]);
+    var title = el("div", { "class": "glorp-inline-author" });
+    var card = el("div", { "class": "glorp-inline glorp-inline-post glorp-yt-card", title: "Play here" }, [thumb, title]);
+    youtubeInfo(id).then(function (info) {
+      if (!info) return;
+      title.appendChild(el("strong", { text: info.title }));
+      title.appendChild(el("span", { text: " · " + info.author }));
+    });
+    thumb.addEventListener("click", function () {
+      var frame = el("iframe", {
+        "class": "glorp-yt-frame",
+        src: "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1" + (start ? "&start=" + start : ""),
+        allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "", referrerpolicy: "strict-origin-when-cross-origin",
+      });
+      thumb.replaceWith(frame);
+      card.removeAttribute("title");
+    });
+    return card;
+  }
+  function redditCard(href) {
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (!/(^|\.)reddit\.com$/.test(url.hostname) || !/\/comments\//.test(url.pathname)) return null;
+    var sub = (/^\/r\/([^/]+)/.exec(url.pathname) || [])[1];
+    var card = el("a", { "class": "glorp-inline glorp-inline-post", href: href, target: "_blank", rel: "nofollow noopener" }, [
+      el("div", { "class": "glorp-reddit-sub", text: sub ? "r/" + sub : "Reddit" }),
+    ]);
+    redditInfo(href).then(function (info) {
+      if (!info) return;
+      card.appendChild(el("div", { "class": "glorp-inline-author" }, [el("strong", { text: info.title })]));
+      if (info.author) card.appendChild(el("div", { "class": "glorp-reddit-by", text: "by u/" + info.author }));
+    });
+    return card;
+  }
+
   // In chat: under each message, its pictures and posts (two at most). Links in a
   // message marked NSFW or NSFL only with their own setting; spoilers never.
   var INLINE_MAX = 2;
@@ -689,7 +802,7 @@
       lines.scrollTop = lines.scrollHeight;
     };
   }
-  function inlineAll() { document.querySelectorAll("#chat-output-frame .msg-chat.msg-user").forEach(inline); }
+  function inlineAll() { document.querySelectorAll("#chat-output-frame .msg-chat.msg-user").forEach(function (m) { inline(m); titleLinks(m); }); }
 
   // ---- The site's user menu ------------------------------------------------------
   // Two parts added to the menu a name opens (click or right-click), as Aerith's
@@ -1065,7 +1178,7 @@
     line.title = "";
     line.classList.add("glorp-link-post");
     if (!(l.nsfw && state.local.inlineNsfw !== true)) {
-      var p = linkPreview(l.url);
+      var p = youtubeCard(l.url) || redditCard(l.url) || linkPreview(l.url);
       if (p) line.appendChild(el("div", { "class": "glorp-inline-row" }, [p]));
     }
     var reactions = Object.keys(l.reactions || {}).map(function (k) { return [k, (l.reactions[k] || {}).count || 0]; })
@@ -1230,6 +1343,9 @@
       box.checked = state.local[o[0]] === true;
       form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", {}, [box, " " + o[1]])]));
     });
+    var ytt = el("input", { type: "checkbox", onchange: function () { state.local.ytTitles = ytt.checked; save(); apply(); } });
+    ytt.checked = state.local.ytTitles !== false;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }, [ytt, " YouTube links show their title"])]));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\". The NSFW one also applies to the Links list." }));
 
     form.appendChild(el("h4", { text: "Name icons" }));
@@ -1436,6 +1552,14 @@
       ".glorp-inline-post .glorp-inline-author span{opacity:.7}" +
       ".glorp-inline-text{white-space:pre-wrap;margin:.2em 0;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}" +
       ".glorp-inline-post .glorp-inline-img{margin-top:.3em;max-height:200px}" +
+      ".glorp-yt-channel{opacity:.75}" +
+      ".glorp-yt-card{width:26em;max-width:100%;box-sizing:border-box}" +
+      ".glorp-yt-thumb,.glorp-yt-frame{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:6px;margin-bottom:.35em}" +
+      ".glorp-yt-thumb{background:#000 center/cover no-repeat;cursor:pointer;position:relative}" +
+      ".glorp-yt-play{position:absolute;left:50%;top:50%;width:3.2em;height:2.2em;margin:-1.1em 0 0 -1.6em;border-radius:.6em;background:rgba(0,0,0,.7)}" +
+      ".glorp-yt-play::after{content:\"\";position:absolute;left:1.25em;top:.6em;border-style:solid;border-width:.5em 0 .5em .85em;border-color:transparent transparent transparent #fff}" +
+      ".glorp-yt-thumb:hover .glorp-yt-play{background:#e00}" +
+      ".glorp-reddit-sub{font-size:.85em;opacity:.75}.glorp-reddit-by{font-size:.85em;opacity:.7;margin-top:.15em}" +
       "#glorp-search .glorp-mentions-name{display:flex;gap:.4em;margin:.6em}#glorp-search .glorp-mentions-name input{flex:1;min-width:0;border-radius:.25em;padding:.3em}" +
       "#glorp-search .chat-lines{overflow:visible;height:auto}" +
       "#glorp-search .glorp-mention-line{cursor:pointer;padding:.15em .6em}#glorp-search .glorp-mention-line:hover{background:rgba(127,127,127,.12)}" +
@@ -1523,7 +1647,7 @@
       records.forEach(function (r) {
         r.addedNodes.forEach(function (n) {
           if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
-          if (n.classList.contains("msg-user")) { decorate(n); inline(n); }
+          if (n.classList.contains("msg-user")) { decorate(n); inline(n); titleLinks(n); }
           if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user")) latestMention = n;
         });
       });
