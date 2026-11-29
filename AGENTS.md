@@ -54,6 +54,11 @@
   kept like the login (`KeystoreSecretStore`) and in the userscript's GM
   storage, never the page's. It runs only while Glorp is on screen: on start,
   a few seconds after a change and every 5 minutes.
+  Every version shares one account's settings (dev builds, releases, the
+  userscript), so a synced key keeps its meaning and format for good: a
+  setting that needs a new shape gets a new key. Keys a version doesn't know
+  are kept as they came, and values it can't read are ignored, so a newer
+  build never loses settings to an older one.
 - ControlC uploads (`upload/ControlC.kt`, the userscript's "ControlC" block) use
   the API of ControlC's desktop app (1.2.3), which has no public one. Best
   behaviour, always: every request sends `User-Agent: Glorp/<version>
