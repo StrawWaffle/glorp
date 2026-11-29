@@ -392,7 +392,7 @@ class ChatViewModel(
             withContext(Dispatchers.Default) {
                 chat.run { raw ->
                     val event = parseFrame(raw, now)
-                    events.send(Parsed(event, (event as? ChatEvent.Names)?.let { rosterNicks(it.payload) }))
+                    if (!DevDemo.drops(event)) events.send(Parsed(event, (event as? ChatEvent.Names)?.let { rosterNicks(it.payload) }))
                 }
             }
         }

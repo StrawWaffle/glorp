@@ -61,13 +61,13 @@ class GlorpSync(
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     /** The destiny.gg nick this device syncs as; null when it isn't connected. */
-    var nick by mutableStateOf(if (tokens.load() != null) prefs.get(NICK) ?: "" else null)
+    var nick by mutableStateOf(DevDemo.syncNick ?: if (tokens.load() != null) prefs.get(NICK) ?: "" else null)
         private set
     /** Syncing is paused on this device (it stays connected). */
     var paused by mutableStateOf(prefs.get(PAUSED) == "true")
         private set
     /** What the last sync or step did: null before one, else a sentence for the settings screen. */
-    var status by mutableStateOf<String?>(null)
+    var status by mutableStateOf<String?>(DevDemo.syncNick?.let { "Synced" })
         private set
     /** Waiting for the browser's sign-in on destiny.gg to finish. */
     var claiming by mutableStateOf(false)

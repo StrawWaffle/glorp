@@ -150,6 +150,14 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("upload-list-demo")?.let {
             io.github.strawwaffle.glorp.upload.fillUploadListDemo(applicationContext, uploadDeleteLinks, it)
         }
+        // Dev builds: made-up chat, warnings and sync for screenshots (see DevDemo).
+        if (BuildConfig.DEV_IMPORT) intent?.let { i ->
+            val demo = io.github.strawwaffle.glorp.chat.DevDemo
+            demo.framesOnly = i.getStringExtra("chat-demo") == "1"
+            demo.nukes = i.getStringExtra("demo-nuke")?.let { listOf(io.github.strawwaffle.glorp.chat.Nuke(it, "mute", "10m")) }
+            demo.mutelinks = i.getStringExtra("demo-mutelinks")?.let { io.github.strawwaffle.glorp.chat.Mutelinks("on", null, it) }
+            demo.syncNick = i.getStringExtra("sync-demo")
+        }
         // Dev builds: `--es crash-test 1` crashes a few seconds in, to try the crash report.
         if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("crash-test") != null) {
             android.os.Handler(mainLooper).postDelayed({ error("Crash test from a dev build") }, 4_000)

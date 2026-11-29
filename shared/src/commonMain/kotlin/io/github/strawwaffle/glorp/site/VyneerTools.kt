@@ -31,6 +31,11 @@ class VyneerTools(private val client: HttpClient) {
 
     /** Keeps [watch] up to date until cancelled. */
     suspend fun run(watch: ModWatch) {
+        if (io.github.strawwaffle.glorp.chat.DevDemo.standIn) {
+            watch.nukes = io.github.strawwaffle.glorp.chat.DevDemo.nukes.orEmpty()
+            watch.mutelinks = io.github.strawwaffle.glorp.chat.DevDemo.mutelinks
+            kotlinx.coroutines.awaitCancellation()
+        }
         while (true) {
             val now = fetch("nmptimestamps")?.let(::readStamps)
             if (now != null) {
