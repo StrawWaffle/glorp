@@ -413,9 +413,11 @@
       // The eye's third step (hiding): a slash across its icon.
       "#chat-watching-focus-btn.glorp-hiding .btn-icon{position:relative}" +
       "#chat-watching-focus-btn.glorp-hiding .btn-icon::after{content:\"\";position:absolute;left:50%;top:0;width:2px;height:100%;margin-left:-1px;border-radius:1px;background:#e8e8e8;box-shadow:0 0 0 1px rgba(0,0,0,.55);transform:rotate(-45deg)}\n";
-    // Hide, rather than dim, what the eye button dims: messages from people watching another stream.
+    // Hide, rather than dim, what the eye button dims: messages from people watching
+    // another stream. The same messages chat-gui dims (its user, emote and death
+    // lines), and not while chat is focused on one person, which lifts its dimming.
     if (get("otherStreams", "Show") === "Hide") {
-      css += ".chat.watching-focus .msg-chat.msg-user:not(.watching-same):not(.msg-own):not(.msg-highlight){display:none!important}\n";
+      css += ".watching-focus:not(.focus) :is(.msg-user,.msg-emote,.msg-death):not(.watching-same):not(.msg-highlight):not(.msg-own){display:none!important}\n";
     }
     extraStyle.textContent = css;
   }
