@@ -113,6 +113,13 @@ licence; check it before using one.
 - JDK: Android Studio's bundled runtime, not the system Java 25:
   `export JAVA_HOME="/c/Program Files/Android/Android Studio/jbr"`.
 - `./gradlew :shared:testAndroidHostTest :androidApp:assembleDebug`
+- `:shared:testAndroidHostTest` first compiles the common and iOS metadata
+  (`:shared:compileCommonMainKotlinMetadata`, `:shared:compileIosMainKotlinMetadata`),
+  which fail on JVM- or Android-only APIs in `commonMain` (`@Volatile` from
+  kotlin.jvm, `java.*`, `RegexOption.DOT_MATCHES_ALL`, okio's `FileSystem.SYSTEM`,
+  `WindowInsets.isImeVisible`). That is the iOS check on Windows: use the common
+  equivalent (`kotlin.concurrent.Volatile`, `(?s)` in the pattern) or an
+  `expect`/`actual` seam.
 - Emulators: `Pixel_9a`, `Medium_Phone_API_36.1` (`$LOCALAPPDATA/Android/Sdk/emulator`).
 - adb: use scrcpy's adb (see the folder's AGENTS.md) on its own server port,
   `ANDROID_ADB_SERVER_PORT=5038`. Another, older adb on this machine keeps

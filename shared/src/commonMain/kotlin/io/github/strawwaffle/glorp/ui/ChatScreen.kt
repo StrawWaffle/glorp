@@ -1316,9 +1316,11 @@ internal fun AnnotatedString.Builder.appendMentions(text: String, mentioned: Lis
         val name = m.groups[3]!!
         val tappable = at2.value == "@" || name.value.lowercase() in names
         if (!tappable) continue
-        append(text.substring(at, name.range.first))
+        // The name ends the match (the lookahead takes nothing); MatchGroup.range isn't in common Kotlin.
+        val end = m.range.last + 1
+        append(text.substring(at, end - name.value.length))
         withAnnotation("nick", name.value) { append(name.value) }
-        at = name.range.last + 1
+        at = end
     }
     append(text.substring(at))
 }

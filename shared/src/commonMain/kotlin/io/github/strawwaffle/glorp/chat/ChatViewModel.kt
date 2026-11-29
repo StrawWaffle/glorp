@@ -1178,7 +1178,7 @@ class ChatViewModel(
     }
 
     /** Off screen: chat still reads what arrives (for notifications) but draws nothing. */
-    @Volatile
+    @kotlin.concurrent.Volatile
     private var inBackground = false
 
     /**

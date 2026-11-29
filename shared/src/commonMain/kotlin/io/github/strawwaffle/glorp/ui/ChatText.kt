@@ -268,8 +268,11 @@ internal object ChatImages {
         var failures = 0
     }
 
-    // Kept in order of use, so the emotes drawn most stay and the least used go first.
-    private val slots = LinkedHashMap<String, Slot>(16, 0.75f, true)
+    // Kept in order of use, so the emotes drawn most stay and the least used go first:
+    // each use moves its slot to the end ([use]).
+    private val slots = LinkedHashMap<String, Slot>()
+
+    private fun use(url: String, make: () -> Slot): Slot = (slots.remove(url) ?: make()).also { slots[url] = it }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     /** Pictures that play by themselves (GIF, animated PNG or AVIF): a line drawing one gets a layer of its own. */
@@ -281,7 +284,7 @@ internal object ChatImages {
     internal fun retryDelayMs(failures: Int): Long = (1_000L shl (failures - 1).coerceIn(0, 6)).coerceAtMost(60_000L)
 
     fun get(url: String, context: PlatformContext): Painter? {
-        val slot = slots.getOrPut(url) { Slot() }
+        val slot = use(url) { Slot() }
         slot.painter.value?.let { return it }
         // Read, so this line is drawn (and asks) again when a retry is due.
         slot.retry.intValue
@@ -319,7 +322,7 @@ internal object ChatImages {
         val painter = moving ?: result.image.asPainter(context)
         // The lines that asked read this slot, even if it was pushed out while loading.
         slot.painter.value = painter
-        slots.getOrPut(url) { slot }.painter.value = painter
+        use(url) { slot }.painter.value = painter
         while (slots.size > MOST) {
             val oldest = slots.keys.first()
             slots.remove(oldest)?.painter?.value = null

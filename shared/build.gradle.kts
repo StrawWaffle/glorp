@@ -68,6 +68,13 @@ compose.resources {
     packageOfResClass = "io.github.strawwaffle.glorp.resources"
 }
 
+// The Android build alone doesn't notice JVM- or Android-only APIs in commonMain.
+// Compiling the common and iOS metadata does, on any host (iOS itself builds only on a Mac),
+// so the host tests compile them first.
+tasks.matching { it.name == "testAndroidHostTest" }.configureEach {
+    dependsOn("compileCommonMainKotlinMetadata", "compileIosMainKotlinMetadata")
+}
+
 // The real-stylesheet check runs only when given a saved copy:
 // ./gradlew :shared:testAndroidHostTest -Pglorp.emotes=<dir with emotes.css and emotes.json>
 tasks.withType<Test>().configureEach {

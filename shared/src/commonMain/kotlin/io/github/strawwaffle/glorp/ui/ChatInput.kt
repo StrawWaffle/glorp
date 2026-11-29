@@ -15,10 +15,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -123,7 +121,7 @@ fun ChatInput(
     }
 
     // The picker stands in for the keyboard: it goes when the keyboard comes back.
-    val imeVisible = WindowInsets.isImeVisible
+    val imeVisible = imeShown()
     LaunchedEffect(imeVisible) { if (imeVisible) picker = false }
     // Back closes the picker or a name's actions before it leaves chat.
     OnBack(enabled = picker) { picker = false }
@@ -439,3 +437,7 @@ private fun EmotePicker(emotes: Emotes, account: Account, state: ChatInputState,
         }
     }
 }
+
+/** Whether the on-screen keyboard is up. */
+@Composable
+internal expect fun imeShown(): Boolean

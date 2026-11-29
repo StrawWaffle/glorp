@@ -44,6 +44,9 @@ import kotlin.time.Duration.Companion.minutes
  */
 internal expect val jsThread: kotlinx.coroutines.CoroutineDispatcher
 
+/** The device's file system, where the plugin is cached (okio's `FileSystem.SYSTEM` isn't in its common API). */
+internal expect val pluginFiles: FileSystem
+
 class YouTubePlugin(
     private val download: HttpClient,
     /** A client for the plugin's own requests, with its own cookie jar. */
@@ -94,7 +97,7 @@ class YouTubePlugin(
 
     /** The cached plugin, refreshed when a day old and FUTO has published a new version. */
     private suspend fun fetch(): Pair<String, String> {
-        val fs = FileSystem.SYSTEM
+        val fs = pluginFiles
         fs.createDirectories(dir)
         val configFile = dir / "YoutubeConfig.json"
         val scriptFile = dir / "YoutubeScript.js"

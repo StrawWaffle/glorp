@@ -255,7 +255,7 @@ object DinkDonkParse {
     }
 
     private fun footers(main: String): List<String> =
-        Regex("""section-header__footer">(.*?)</span>""", RegexOption.DOT_MATCHES_ALL).findAll(main).map { text(it.groupValues[1]) }.toList()
+        Regex("""(?s)section-header__footer">(.*?)</span>""").findAll(main).map { text(it.groupValues[1]) }.toList()
 
     private fun endedAt(main: String): Long? =
         Regex("""data-unix-timestamp-unix-value="(\d+)"""").find(main)?.groupValues?.get(1)?.toLongOrNull()

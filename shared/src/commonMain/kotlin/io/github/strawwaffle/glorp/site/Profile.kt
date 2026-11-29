@@ -53,23 +53,22 @@ internal fun parseProfileCard(html: String, origin: String): ProfileCard? {
     val card = html.substring(start)
     fun text(raw: String) = decodeEntities(raw.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim()).takeIf { it.isNotEmpty() }
     fun byClass(cls: String, tag: String = "[a-z0-9]+"): String? =
-        Regex("""<($tag)[^>]*class="[^"]*\b$cls\b[^"]*"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL).find(card)?.groupValues?.get(2)?.let(::text)
+        Regex("""(?s)<($tag)[^>]*class="[^"]*\b$cls\b[^"]*"[^>]*>(.*?)</\1>""").find(card)?.groupValues?.get(2)?.let(::text)
     val name = byClass("id-card__name") ?: return null
     val photo = Regex("""<img[^>]*class="[^"]*\bid-card__photo\b[^"]*"[^>]*src="([^"]+)"""").find(card)?.groupValues?.get(1)
         ?: Regex("""<img[^>]*src="([^"]+)"[^>]*class="[^"]*\bid-card__photo\b""").find(card)?.groupValues?.get(1)
-    val team = Regex("""id-card__team[^"]*"[^>]*>(.*?)</div>""", RegexOption.DOT_MATCHES_ALL).find(card)?.groupValues?.get(1)?.let(::text)
-    val tier = Regex("""id-card__tier[^"]*"[^>]*>(.*?)</span>\s*</span>""", RegexOption.DOT_MATCHES_ALL).find(card)?.groupValues?.get(1)?.let(::text)
+    val team = Regex("""(?s)id-card__team[^"]*"[^>]*>(.*?)</div>""").find(card)?.groupValues?.get(1)?.let(::text)
+    val tier = Regex("""(?s)id-card__tier[^"]*"[^>]*>(.*?)</span>\s*</span>""").find(card)?.groupValues?.get(1)?.let(::text)
     val fields = Regex(
-        """<div class="id-card__field">\s*<span class="id-card__label">(.*?)</span>\s*<span class="([^"]*)">(.*?)</span>""",
-        RegexOption.DOT_MATCHES_ALL,
+        """(?s)<div class="id-card__field">\s*<span class="id-card__label">(.*?)</span>\s*<span class="([^"]*)">(.*?)</span>""",
     ).findAll(card).mapNotNull { m -> text(m.groupValues[1])?.let { label -> text(m.groupValues[3])?.let { label to it } } }.toList()
     val standing = Regex("""id-card__standing--([a-z]+)""").find(card)?.groupValues?.get(1)
-    val sigSvg = Regex("""<svg[^>]*class="[^"]*\bid-card__signature-image\b[^"]*"[^>]*viewBox="0 0 ([\d.]+) ([\d.]+)"[^>]*>(.*?)</svg>""", RegexOption.DOT_MATCHES_ALL).find(card)
+    val sigSvg = Regex("""(?s)<svg[^>]*class="[^"]*\bid-card__signature-image\b[^"]*"[^>]*viewBox="0 0 ([\d.]+) ([\d.]+)"[^>]*>(.*?)</svg>""").find(card)
     val signature = sigSvg?.let { m ->
         val d = Regex("""<path[^>]*\sd="([^"]+)"""").findAll(m.groupValues[3]).joinToString(" ") { it.groupValues[1] }
         if (d.isBlank()) null else Signature(m.groupValues[1].toFloat(), m.groupValues[2].toFloat(), d)
     }
-    val barSvg = Regex("""<svg[^>]*class="[^"]*\bid-card__barcode-bars\b[^"]*"[^>]*viewBox="0 0 (\d+) [\d.]+"[^>]*>(.*?)</svg>""", RegexOption.DOT_MATCHES_ALL).find(card)
+    val barSvg = Regex("""(?s)<svg[^>]*class="[^"]*\bid-card__barcode-bars\b[^"]*"[^>]*viewBox="0 0 (\d+) [\d.]+"[^>]*>(.*?)</svg>""").find(card)
     val bars = barSvg?.let { m ->
         Regex("""<rect x="(\d+)" width="(\d+)"""").findAll(m.groupValues[2]).map { it.groupValues[1].toInt() to it.groupValues[2].toInt() }.toList()
     }.orEmpty()

@@ -163,7 +163,7 @@ internal fun parseSurrounds(body: String): Surrounds {
 internal fun errorOf(body: String): String? =
     runCatching { json.decodeFromString<Envelope<kotlinx.serialization.json.JsonElement>>(body).error }.getOrNull()
 
-private val logLine = Regex("""^\[(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?) UTC] ([^:]+): ?(.*)$""", RegexOption.DOT_MATCHES_ALL)
+private val logLine = Regex("""(?s)^\[(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d(?:\.\d+)?) UTC] ([^:]+): ?(.*)$""")
 
 internal fun parseLogLine(line: String): LogLine? {
     val m = logLine.find(line) ?: return null

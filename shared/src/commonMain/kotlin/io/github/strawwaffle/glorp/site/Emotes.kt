@@ -304,7 +304,7 @@ class Emotes private constructor(
             return assemble(json, baseRules(css), keyframeOffsets(css), motionKeyframes(clean), context)
         }
 
-        private fun withoutComments(css: String) = css.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+        private fun withoutComments(css: String) = css.replace(Regex("""(?s)/\*.*?\*/"""), "")
 
         private fun assemble(
             json: String,
@@ -436,7 +436,7 @@ private fun build(
         repeatX = decls.value("background-repeat")?.trim()?.let { it == "repeat" || it == "repeat-x" || it.startsWith("repeat ") } ?: (decls.value("background")?.contains("no-repeat") != true),
         // A ::before or ::after inherits the emote's custom properties (NoTears' `--t-NoTears`).
         overlays = overlayDecls.mapNotNull { part ->
-            val withVars = HashMap(part).apply { decls.filterKeys { it.startsWith("--") }.forEach { (k, v) -> putIfAbsent(k, v) } }
+            val withVars = HashMap(part).apply { decls.filterKeys { it.startsWith("--") }.forEach { (k, v) -> getOrPut(k) { v } } }
             overlayOf(withVars, moving, url)
         }.let { parts ->
             // Two blocks in the box's flow stack: the ::after starts below the ::before (ARRIVE's combo copies).
@@ -576,7 +576,7 @@ private fun position(word: String, free: Double): Double? = when {
  * value of a property is the one that applies.
  */
 private fun baseRules(css: String): Map<String, Decls> {
-    val clean = css.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+    val clean = css.replace(Regex("""(?s)/\*.*?\*/"""), "")
     val out = HashMap<String, HashMap<String, MutableList<String>>>()
     // The `}` before a rule is looked at, not taken, or a rule straight after
     // another would be missed.
@@ -605,7 +605,7 @@ data class StripKeyframes(val positions: List<String>, val start: String?, val e
 /** For each `@keyframes`, the `background-position` values it moves through. */
 private fun keyframeOffsets(css: String): Map<String, StripKeyframes> {
     val out = HashMap<String, StripKeyframes>()
-    val clean = css.replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), "")
+    val clean = css.replace(Regex("""(?s)/\*.*?\*/"""), "")
     val block = Regex("""@keyframes\s+([\w-]+)\s*\{((?:[^{}]*\{[^{}]*\})*)\s*\}""")
     val step = Regex("""([^{}]+)\{([^{}]*)\}""")
     val position = Regex("""background-position:\s*([^;}\s]+(?:\([^)]*\))?)""")
