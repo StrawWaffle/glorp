@@ -45,6 +45,8 @@ sealed interface PreviewKind {
     data class Stream(val platform: String, val channel: String?) : PreviewKind
     data class Post(val id: String) : PreviewKind
     data class Picture(val url: String) : PreviewKind
+    /** A link with no preview of its own, held in a message: its address, and its title if chat has it already. */
+    data object Link : PreviewKind
 }
 
 /**
@@ -106,6 +108,7 @@ suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String
     PreviewKind.Video -> titles.load(href)?.let { LinkPreview.Video(it, youtubeEmbed(href)) }
     is PreviewKind.Post -> loadXPost(client, kind.id)
     is PreviewKind.Picture -> LinkPreview.Picture(kind.url)
+    PreviewKind.Link -> titles.titleOf(href)?.let { LinkPreview.Video(it.copy(title = linkTitleText(it, href), channel = null), null) }
     is PreviewKind.Stream -> try {
         when (kind.platform) {
             PicartoStream.PLATFORM -> kind.channel?.let { PicartoStream.info(client, it, ChatSocket.USER_AGENT) }?.let(::picartoPreview)
@@ -155,9 +158,11 @@ internal fun picartoPreview(info: PicartoStream.Info): LinkPreview.Video {
     )
 }
 
-/** A YouTube video plays in Glorp's own player. */
-private fun youtubeEmbed(href: String): Embed? =
-    mediaOf(href)?.takeIf { it.platform == "youtube" }?.let { Embed("youtube", it.key.removePrefix("youtube:")) }
+/** A YouTube video plays in Glorp's own player, from where the link starts. */
+internal fun youtubeEmbed(href: String): Embed? =
+    mediaOf(href)?.takeIf { it.platform == "youtube" }?.let {
+        Embed("youtube", it.key.removePrefix("youtube:"), youtubeStart(href).takeIf { s -> s > 0 })
+    }
 
 /** api.fxtwitter.com: `{tweet: {author: {name, screen_name}, text, media: {all: [{type, url, thumbnail_url}]}}}`. */
 internal fun parseXPost(body: String): LinkPreview.Post? = runCatching {

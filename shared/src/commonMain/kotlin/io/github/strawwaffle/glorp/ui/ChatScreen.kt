@@ -111,7 +111,8 @@ import io.github.strawwaffle.glorp.chat.LineFilter
 import io.github.strawwaffle.glorp.chat.EventLine
 import io.github.strawwaffle.glorp.site.LinkTitles
 import io.github.strawwaffle.glorp.site.inlinePreviews
-import io.github.strawwaffle.glorp.site.mediaOf
+import io.github.strawwaffle.glorp.site.linkTitleText
+import io.github.strawwaffle.glorp.site.titledOf
 import io.github.strawwaffle.glorp.chat.OtherStreams
 import io.github.strawwaffle.glorp.chat.fromOtherStream
 import io.github.strawwaffle.glorp.chat.Poll
@@ -637,6 +638,9 @@ val LocalOpenLink = staticCompositionLocalOf<(String) -> Boolean> { { false } }
  */
 val LocalLinkCard = staticCompositionLocalOf<(url: String, messageText: String) -> Boolean> { { _, _ -> false } }
 
+/** A link held in a message: its card, with the address to copy or open (see [LinkCard]). Null: a held link holds the line. */
+val LocalLinkHold = staticCompositionLocalOf<((url: String, messageText: String) -> Unit)?> { null }
+
 /** Opens an emote's card (see [EmoteSheet]) when an emote in a message is tapped. */
 val LocalEmoteTap = staticCompositionLocalOf<(String) -> Unit> { {} }
 
@@ -653,7 +657,7 @@ private fun TappableEmote(prefix: String, content: @Composable () -> Unit) {
     ) { content() }
 }
 
-/** Titles for YouTube and Rumble links; null where they aren't looked up (turned off, or no app around). */
+/** Titles for links (see [LinkTitles]); null where they aren't looked up (turned off, or no app around). */
 val LocalLinkTitles = staticCompositionLocalOf<LinkTitles?> { null }
 
 private val anyUrl = Regex("""https?://\S+""")
@@ -703,13 +707,16 @@ internal fun ChatRow(
     // A muted or banned user's message hides behind <censored> until tapped, as on the site.
     var revealed by remember(line.id) { mutableStateOf(false) }
     val censored = line.moderated && look.censorRemoved && !revealed
-    // YouTube and Rumble links on screen are looked up for their titles;
+    // Links with a title (see LinkTitles) are looked up once the row is placed
+    // on screen with the app in front, not while the list composes ahead;
     // the row is drawn again as each arrives.
     val titles = LocalLinkTitles.current
     val media = remember(line.id, titles) {
-        if (titles == null) emptyList() else anyUrl.findAll(line.text).map { it.value }.filter { mediaOf(it) != null }.toList()
+        if (titles == null) emptyList()
+        else anyUrl.findAll(line.text).mapNotNull { io.github.strawwaffle.glorp.chat.linkFor(it.value) }.filter { titledOf(it) != null }.toList()
     }
-    if (titles != null && media.isNotEmpty()) LaunchedEffect(line.id) { media.forEach(titles::request) }
+    val (onScreen, placed) = if (media.isEmpty()) false to Modifier else rememberOnScreen()
+    if (titles != null && media.isNotEmpty()) LaunchedEffect(line.id, onScreen) { if (onScreen) media.forEach(titles::request) }
     val knownTitles = media.map { titles?.titleOf(it) }
     // The trial: one element per line (see ChatText); a line it can't draw keeps the old way.
     val comboMeasurer = LocalChatMeasurer.current ?: androidx.compose.ui.text.rememberTextMeasurer()
@@ -760,7 +767,7 @@ internal fun ChatRow(
     // frames a second, which looks the same as 60 or 120 for a slow sweep.
     if (prepared != null) {
         val emoteTap = LocalEmoteTap.current
-        val rowLook = Modifier.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
+        val rowLook = placed.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
             .then(if (bar == null) Modifier else Modifier.drawBehind { drawRect(bar, size = Size(TAG_BAR.toPx(), size.height)) })
             .padding(horizontal = 10.dp, vertical = 2.dp)
         // Pictures and X posts under the message, when turned on (see InlinePictures).
@@ -780,7 +787,7 @@ internal fun ChatRow(
         }
         return
     }
-    ChatRowOld(line, renderedOld!!, density, look, faded, background, rowShape, bar, onHold, gate)
+    ChatRowOld(line, renderedOld!!, density, look, faded, background, rowShape, bar, onHold, gate, placed)
 }
 
 /** A row's text in one element (see [ChatText]), and what its taps do. */
@@ -817,6 +824,7 @@ private fun ChatRowText(
                 }
             },
             onHold = onHold?.let { hold -> { nick -> hold(line, nick) } },
+            onHoldLink = LocalLinkHold.current?.let { hold -> { url -> hold(url, line.text) } },
         )
 }
 
@@ -833,6 +841,7 @@ private fun ChatRowOld(
     bar: Color?,
     onHold: ((ChatLine, String?) -> Unit)?,
     gate: HoldGate,
+    placed: Modifier,
 ) {
     val rainbowName = rendered.rainbowName
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -870,7 +879,7 @@ private fun ChatRowOld(
         // Kept only for a rainbow name: saving it redraws the row, which every
         // row would otherwise do twice.
         onTextLayout = if (rainbowName != null) { { layout = it } } else { {} },
-        modifier = Modifier.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
+        modifier = placed.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
             .then(if (bar == null) Modifier else Modifier.drawBehind { drawRect(bar, size = Size(TAG_BAR.toPx(), size.height)) })
             .then(
                 if (onHold == null) Modifier
@@ -1066,7 +1075,7 @@ private fun render(
             for (segment in parts) when (segment) {
                 is Segment.Text -> append(segment.text)
                 is Segment.Link -> withLink(LinkAnnotation.Clickable(segment.url, linkStyle) { onUrl(segment.url) }) {
-                    // A video link with its title: the platform's mark, the title and channel.
+                    // A link with its title: the platform's mark, then the title (see linkTitleText).
                     val title = titleOf(segment.url)
                     if (title == null) append(segment.text)
                     else {
@@ -1075,11 +1084,7 @@ private fun render(
                             InlineTextContent(placeholder(19, 16)) { PlatformIcon(title.platform, 15.dp, Modifier.padding(end = 4.dp)) }
                         }
                         appendInlineContent(id, " ")
-                        append(title.title)
-                        if (title.channel != null) {
-                            append(" · ")
-                            append(title.channel)
-                        }
+                        append(linkTitleText(title, segment.url))
                     }
                 }
                 is Segment.EmbedLink -> withLink(
@@ -1257,8 +1262,7 @@ private fun prepare(
                         if (title == null) append(segment.text)
                         else {
                             picture(InlineItem.PlatformItem(title.platform), " ")
-                            append(title.title)
-                            if (title.channel != null) { append(" · "); append(title.channel) }
+                            append(linkTitleText(title, segment.url))
                         }
                     }
                 }

@@ -404,6 +404,8 @@ internal fun ChatText(
     onTap: (LineTap) -> Unit,
     /** Holding the line; with the name held, when the finger is on one. */
     onHold: ((String?) -> Unit)?,
+    /** Holding a link: its address to copy or open. Null leaves a held link to [onHold]. */
+    onHoldLink: ((String) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
     val overVideo = LocalOverVideo.current
@@ -458,9 +460,13 @@ internal fun ChatText(
         }
         if (actions.isNotEmpty()) customActions = actions
     }
-    val taps = Modifier.pointerInput(prepared, onHold) {
+    val taps = Modifier.pointerInput(prepared, onHold, onHoldLink) {
         detectTapGestures(
-            onLongPress = { at -> onHold?.invoke((holder.hit(prepared, at, this) as? LineTap.Nick)?.nick) },
+            onLongPress = { at ->
+                val hit = holder.hit(prepared, at, this)
+                if (hit is LineTap.Url && onHoldLink != null) onHoldLink(hit.url)
+                else onHold?.invoke((hit as? LineTap.Nick)?.nick)
+            },
             onTap = { at -> holder.hit(prepared, at, this)?.let(onTap) },
         )
     }

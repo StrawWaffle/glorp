@@ -57,7 +57,7 @@ class LocalOptions(private val prefs: ChatPrefs) {
         prefs.putList(HIDDEN_FLAIRS, names.sorted())
     }
 
-    /** Titles and channels for YouTube and Rumble links (on unless turned off). */
+    /** Links show their title (see [io.github.strawwaffle.glorp.site.LinkTitles]); on unless turned off. Synced as `linkTitles`. */
     var linkTitles by mutableStateOf(prefs.get(LINK_TITLES) != "false")
         private set
 

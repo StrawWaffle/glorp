@@ -68,7 +68,7 @@ fun LinkCard(
     @Suppress("DEPRECATION") // The newer clipboard API is suspend-only and platform-typed.
     val clipboard = LocalClipboardManager.current
     // A video's or a stream's title is harmless; pictures and posts wait when the message is flagged.
-    var revealed by remember(url) { mutableStateOf(flag == null || kind == PreviewKind.Video || kind is PreviewKind.Stream) }
+    var revealed by remember(url) { mutableStateOf(flag == null || kind == PreviewKind.Video || kind is PreviewKind.Stream || kind == PreviewKind.Link) }
     var loading by remember(url) { mutableStateOf(true) }
     var preview by remember(url) { mutableStateOf<LinkPreview?>(null) }
     var copied by remember(url) { mutableStateOf(false) }
@@ -99,7 +99,7 @@ fun LinkCard(
                     is LinkPreview.Video -> VideoPreview(p)
                     is LinkPreview.Post -> PostPreview(p)
                     is LinkPreview.Picture -> Picture(p.url, "Picture from $host", 380)
-                    null -> Text("No preview for this link.", color = Palette.TextDim, fontSize = 14.sp)
+                    null -> if (kind != PreviewKind.Link) Text("No preview for this link.", color = Palette.TextDim, fontSize = 14.sp)
                 }
             }
             Text(url, color = Palette.TextDim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

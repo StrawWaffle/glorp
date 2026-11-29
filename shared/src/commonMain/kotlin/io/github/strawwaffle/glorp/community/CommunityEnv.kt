@@ -24,4 +24,6 @@ class CommunityEnv(
     val onOpen: (screen: String, argument: String?) -> Unit,
     /** The argument this screen was opened with, if any. */
     val argument: String? = null,
+    /** Chat's link titles, for the Links panel's Reddit cards (asked only for cards on screen). */
+    val titles: io.github.strawwaffle.glorp.site.LinkTitles? = null,
 )

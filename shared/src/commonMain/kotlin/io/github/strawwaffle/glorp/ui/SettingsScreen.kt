@@ -227,8 +227,10 @@ fun SettingsScreen(
         }
         item {
             SwitchRow(
-                "Titles for YouTube and Rumble links",
-                "The video's title and channel in place of the link. Each one is asked of YouTube or Rumble, which sees your IP address, as when you open it",
+                "Links show their title",
+                "In place of the link, its title, for YouTube (with where it starts), Rumble, Kick videos, Reddit posts, X posts, " +
+                    "SoundCloud, Spotify, Vimeo and TikTok. Hold one to copy or open its address. Only for messages on screen; " +
+                    "each title is asked of its site (api.fxtwitter.com for X), which sees your IP address, as when you open it",
                 options.linkTitles,
                 options::showLinkTitles,
             )

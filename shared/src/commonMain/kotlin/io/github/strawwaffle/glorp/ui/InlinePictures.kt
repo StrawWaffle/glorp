@@ -184,7 +184,7 @@ internal sealed interface Loaded {
  * the screen isn't placed until it shows.
  */
 @Composable
-private fun rememberOnScreen(): Pair<Boolean, Modifier> {
+internal fun rememberOnScreen(): Pair<Boolean, Modifier> {
     var placed by remember { mutableStateOf(false) }
     val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     return (placed && state.isAtLeast(Lifecycle.State.STARTED)) to Modifier.onPlaced { if (!placed) placed = true }
@@ -277,7 +277,7 @@ private fun Failed(text: String, retry: () -> Unit) {
  * the picture opens that large.
  */
 @Composable
-private fun InlinePost(preview: InlinePreview.Post, inline: InlinePictures) {
+internal fun InlinePost(preview: InlinePreview.Post, inline: InlinePictures) {
     val (onScreen, watch) = rememberOnScreen()
     val uri = LocalUriHandler.current
     var post by remember(preview.id) { mutableStateOf(inline.cachedPost(preview.id)) }

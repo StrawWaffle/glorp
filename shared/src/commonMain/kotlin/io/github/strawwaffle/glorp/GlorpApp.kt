@@ -334,7 +334,10 @@ fun GlorpApp(
         val inlineOptions = io.github.strawwaffle.glorp.site.InlineOptions(
             on = chatOptions.inlinePictures, nsfw = chatOptions.inlineNsfw, nsfl = chatOptions.inlineNsfl, anyHost = settings.previewAllImages,
         )
-        androidx.compose.runtime.SideEffect { inlinePictures.options = inlineOptions }
+        androidx.compose.runtime.SideEffect {
+            inlinePictures.options = inlineOptions
+            chat.linkTitles.on = chatOptions.linkTitles
+        }
         inlinePictures.viewing?.let { viewing ->
             io.github.strawwaffle.glorp.ui.PictureViewer(inlinePictures, viewing) { inlinePictures.viewing = null }
         }
@@ -418,6 +421,10 @@ fun GlorpApp(
         CompositionLocalProvider(
             LocalFullscreen provides remember(fullscreen) { Fullscreen(fullscreen) { fullscreenWanted = it } },
             LocalLinkTitles provides chat.linkTitles.takeIf { chat.input.options.linkTitles },
+            // A held link: its card, with the address to copy or open.
+            io.github.strawwaffle.glorp.ui.LocalLinkHold provides { url, text ->
+                linkCard = LinkCardRequest(url, previewKind(url, settings.previewAllImages) ?: PreviewKind.Link, linkFlag(text))
+            },
             LocalEmoteTap provides chat.input::openEmote,
             // The picture button, until hidden: the photo picker once uploads are on,
             // their settings until then.
@@ -639,6 +646,7 @@ fun GlorpApp(
                             onWatch = { chat.watch(it); playerShown = true; screen = "chat" },
                             onOpen = { target, arg -> communityArg = arg; screen = target },
                             argument = communityArg,
+                            titles = chat.linkTitles,
                         ) }
                         when (screen) {
                             // A new link or name starts the search afresh, even with the screen open.

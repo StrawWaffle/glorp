@@ -894,7 +894,7 @@ class ChatViewModel(
         }
     }
 
-    /** Titles for YouTube and Rumble links in chat. */
+    /** Titles for links in chat (see [LinkTitles]). */
     val linkTitles = LinkTitles(client, viewModelScope)
 
     private var lookingBack: Job? = null
