@@ -261,13 +261,7 @@ internal sealed interface LineTap {
 internal object ChatImages {
     private const val MOST = 160
 
-    /** One picture: a line drawing it is redrawn when it loads, or when a failed load may be tried again. */
-    private class Slot {
-        val painter = androidx.compose.runtime.mutableStateOf<Painter?>(null)
-        val retry = androidx.compose.runtime.mutableIntStateOf(0)
-        var loading = false
-        var failures = 0
-    }
+    private class Slot : PictureSlot<Painter>()
 
     // Kept in order of use, so the emotes drawn most stay and the least used go first:
     // each use moves its slot to the end ([use]).
@@ -313,21 +307,25 @@ internal object ChatImages {
             }
             delay(retryDelayMs(slot.failures))
             slot.loading = false
-            slot.retry.intValue++
+            slot.askAgain()
             return
         }
         slot.loading = false
         slot.failures = 0
         val moving = playingPainter(result.image, context)
-        if (moving != null) playing[url] = true
         val painter = moving ?: result.image.asPainter(context)
         // The lines that asked read this slot, even if it was pushed out while loading.
-        slot.painter.value = painter
-        use(url) { slot }.painter.value = painter
+        use(url) { slot }
+        val gone = ArrayList<Slot>()
         while (slots.size > MOST) {
             val oldest = slots.keys.first()
-            slots.remove(oldest)?.painter?.value = null
+            slots.remove(oldest)?.let(gone::add)
             playing.remove(oldest)
+        }
+        PictureSlot.publish {
+            if (moving != null) playing[url] = true
+            slot.painter.value = painter
+            gone.forEach { it.painter.value = null }
         }
     }
 
@@ -335,6 +333,36 @@ internal object ChatImages {
     internal fun cacheKey(url: String): String {
         val name = url.substringBefore('?').substringAfterLast('/')
         return if (url.startsWith("data:") || name.length < 8) url else "pic:$name"
+    }
+}
+
+/**
+ * One picture that lines wait for: they read [painter] while drawing, so they
+ * are drawn again when it arrives, and [retry] when a failed load may be
+ * tried again.
+ *
+ * A slot is made by the first line that asks for its picture, while that line
+ * is drawn, so its states are new in the snapshot of that moment. A write to a
+ * state from the same snapshot it was made in is not reported to anyone
+ * reading it (Compose treats it as still private), so a picture arriving
+ * before anything else in the app changed was never shown by the line that
+ * asked first: it kept the emote's name, while the lines drawn after the
+ * picture came read it straight away. Every write goes through [publish],
+ * which makes it in a snapshot of its own and applies it, so it is always
+ * reported.
+ */
+internal open class PictureSlot<P : Any> {
+    val painter = androidx.compose.runtime.mutableStateOf<P?>(null)
+    val retry = androidx.compose.runtime.mutableIntStateOf(0)
+    var loading = false
+    var failures = 0
+
+    fun deliver(picture: P?) = publish { painter.value = picture }
+
+    fun askAgain() = publish { retry.intValue++ }
+
+    companion object {
+        fun publish(write: () -> Unit) = androidx.compose.runtime.snapshots.Snapshot.withMutableSnapshot(write)
     }
 }
 
