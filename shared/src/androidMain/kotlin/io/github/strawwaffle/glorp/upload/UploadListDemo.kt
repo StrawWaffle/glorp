@@ -3,14 +3,16 @@ package io.github.strawwaffle.glorp.upload
 /**
  * Dev builds only (`--es upload-list-demo 1`): made-up rows in the recent
  * uploads, for screenshots. Nothing is uploaded; the femboy.beauty row's
- * delete link has a key that isn't one.
+ * delete link has a key that isn't one. `--es upload-list-demo clear` empties
+ * the list again.
  */
-fun fillUploadListDemo(context: android.content.Context, deleteLinks: io.github.strawwaffle.glorp.auth.SecretStore) {
+fun fillUploadListDemo(context: android.content.Context, deleteLinks: io.github.strawwaffle.glorp.auth.SecretStore, how: String) {
     val now = System.currentTimeMillis()
     var at = now - 26 * 3_600_000L
     val list = io.github.strawwaffle.glorp.upload.RecentUploads(
         io.github.strawwaffle.glorp.chat.SharedChatPrefs(context), deleteLinks, io.github.strawwaffle.glorp.net.uploadHttpClient(),
     ) { at }
+    if (how == "clear") return list.clear()
     fun swatch(a: Int, b: Int): ByteArray? {
         val bitmap = android.graphics.Bitmap.createBitmap(320, 240, android.graphics.Bitmap.Config.ARGB_8888)
         android.graphics.Canvas(bitmap).drawPaint(android.graphics.Paint().apply {

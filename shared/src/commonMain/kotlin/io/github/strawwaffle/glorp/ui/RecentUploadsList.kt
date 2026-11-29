@@ -28,7 +28,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import io.github.strawwaffle.glorp.community.localDateTime
 import io.github.strawwaffle.glorp.community.localOffsetMillis
 import io.github.strawwaffle.glorp.community.localTime
 import io.github.strawwaffle.glorp.upload.PictureHost
@@ -42,11 +41,29 @@ import kotlin.time.Clock
 /** Where ControlC uploads are managed: Glorp doesn't delete them. */
 const val CONTROLC_MEDIA = "https://controlc.com/dashboard/media"
 
-/** "17:42" today, a date and time otherwise, in the phone's time zone. */
+/** The civil date (year, month 1-12, day) of a day count since 1970-01-01 (Howard Hinnant's civil_from_days). */
+internal fun civil(days: Long): Triple<Long, Int, Int> {
+    val z = days + 719_468
+    val era = z.floorDiv(146_097)
+    val doe = z - era * 146_097
+    val yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val m = (if (mp < 10) mp + 3 else mp - 9).toInt()
+    return Triple(yoe + era * 400 + if (m <= 2) 1 else 0, m, (doy - (153 * mp + 2) / 5 + 1).toInt())
+}
+
+private val MONTHS = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/** "17:42" today, "28 Nov 17:42" otherwise (with the year when it isn't this one), in the phone's time zone; 24-hour, as chat's default timestamps. */
 internal fun uploadTime(at: Long, now: Long): String {
-    val day = 86_400_000L
-    val sameDay = (at + localOffsetMillis(at)).floorDiv(day) == (now + localOffsetMillis(now)).floorDiv(day)
-    return if (sameDay) localTime(at, "HH:mm") else localDateTime(at / 1000)
+    val dayMs = 86_400_000L
+    val day = (at + localOffsetMillis(at)).floorDiv(dayMs)
+    val today = (now + localOffsetMillis(now)).floorDiv(dayMs)
+    val time = localTime(at, "HH:mm")
+    if (day == today) return time
+    val (y, m, d) = civil(day)
+    return "$d ${MONTHS[m - 1]}" + (if (y != civil(today).first) " $y" else "") + " $time"
 }
 
 /** What becomes of [item] at its host, in a line. */

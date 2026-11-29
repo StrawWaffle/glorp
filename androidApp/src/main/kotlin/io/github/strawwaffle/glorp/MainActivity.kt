@@ -147,7 +147,9 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("emote-cdn")?.let { io.github.strawwaffle.glorp.ui.ChatRendering.emoteCdn = it }
         if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("emote-clock")?.toLongOrNull()?.let { io.github.strawwaffle.glorp.ui.ChatRendering.clockAt = it }
         // Dev builds: `--es upload-list-demo 1` fills the recent uploads with made-up rows, for screenshots (nothing is uploaded).
-        if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("upload-list-demo") != null) io.github.strawwaffle.glorp.upload.fillUploadListDemo(applicationContext, uploadDeleteLinks)
+        if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("upload-list-demo")?.let {
+            io.github.strawwaffle.glorp.upload.fillUploadListDemo(applicationContext, uploadDeleteLinks, it)
+        }
         // Dev builds: `--es crash-test 1` crashes a few seconds in, to try the crash report.
         if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("crash-test") != null) {
             android.os.Handler(mainLooper).postDelayed({ error("Crash test from a dev build") }, 4_000)

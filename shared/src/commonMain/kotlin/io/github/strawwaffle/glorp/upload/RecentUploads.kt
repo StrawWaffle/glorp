@@ -91,6 +91,9 @@ class RecentUploads(
     fun canDelete(item: RecentUpload): Boolean =
         item.pictureHost == PictureHost.FemboyBeauty && !item.deleted && links[item.link] != null
 
+    /** Forgets every row and delete link (nothing is deleted at the hosts). */
+    fun clear() = save(emptyList())
+
     /** Drops the rows whose time is up. */
     fun prune() {
         val kept = fresh(list)
