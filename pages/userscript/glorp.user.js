@@ -286,10 +286,31 @@
   };
   var COLOUR_PROPS = ["color", "background-color", "border-color", "border-top-color", "border-bottom-color", "border-left-color", "border-right-color", "outline-color", "fill"];
   var themeRules = null; // [selector, prop, role][], read once from the site's stylesheets
+  // chat-gui's own rules (chat.css) for chat's lines, menus and message box, so a theme
+  // colours chat's text even when the site's stylesheet can't be read. The read rules
+  // come after these, so where they're read these change nothing.
+  var CHAT_RULES = [
+    [".msg-chat", "color", "text"], [".msg-chat .user", "color", "text"], [".msg-chat .time", "color", "faint"],
+    [".msg-chat .greentext", "color", "green"], [".msg-command,.msg-error,.msg-info,.msg-status", "color", "text"],
+    [".chat-combo", "color", "text"], [".chat-combo .combo", "color", "dim"], [".chat-combo .hit", "color", "text"], [".msg-continue .text:before", "color", "faint"],
+    [".msg-highlight", "color", "text"], [".msg-highlight", "background-color", "mention"],
+    [".msg-own", "color", "text"], [".msg-own", "background-color", "surface"],
+    [".chat-output:not(.chat-win-main) .msg-historical", "color", "text"], [".chat-output:not(.chat-win-main) .msg-historical", "background-color", "surface"],
+    ["#chat-input-control", "color", "text"], ["#chat-input-control", "background-color", "bg"], ["#chat-input-control", "border-color", "surface"],
+    ["#chat-input-control::placeholder", "color", "faint"],
+    [".form-control", "color", "text"], [".form-control", "background-color", "bg"], [".form-control:focus", "color", "text"],
+    [".form-control[disabled],.form-control[readonly],.form-control::placeholder", "color", "faint"],
+    [".chat-menu .chat-menu-inner", "background-color", "surface"], [".toolbar h5", "color", "dim"],
+    ["#chat-whisper-users .empty", "color", "dim"], [".conversation .conversation__user", "color", "text"],
+    [".conversation .conversation__time", "color", "dim"], [".conversation .conversation__preview", "color", "dim"],
+    ["#chat-whisper-unread-indicator", "color", "text"], ["#chat", "color", "dim"], ["a", "color", "action"], ["a:hover,a:focus", "color", "action"],
+  ];
+  var themeReads = 0;
 
   function readThemeRules() {
     if (themeRules) return Promise.resolve(themeRules);
-    var out = [];
+    var out = [], failed = false;
+    themeReads++;
     function walk(rules) {
       Array.prototype.forEach.call(rules, function (r) {
         if (r.cssRules && !r.selectorText) { walk(r.cssRules); return; }
@@ -306,11 +327,29 @@
       try { walk(sheet.cssRules); } catch (e) {
         // A stylesheet from another origin: read again through a sheet of our own.
         if (sheet.href) pending.push(request("GET", sheet.href).then(function (r) {
-          var own = new CSSStyleSheet(); own.replaceSync(r.text); walk(own.cssRules);
-        }).catch(function () {}));
+          if (r.status < 200 || r.status >= 300) throw new Error("status " + r.status);
+          walkText(r.text, walk);
+        }).catch(function () { failed = true; }));
       }
     });
-    return Promise.all(pending).then(function () { themeRules = out; return out; });
+    return Promise.all(pending).then(function () {
+      var rules = (/^\/(embed\/)?chat/.test(location.pathname) ? CHAT_RULES : []).concat(out);
+      // Nothing read where a sheet couldn't be: asked for again on the next try (applyTheme).
+      if (out.length || !failed) themeRules = rules;
+      return rules;
+    });
+  }
+  /** Walks the rules of the stylesheet [text] with [walk]. */
+  function walkText(text, walk) {
+    try {
+      var own = new CSSStyleSheet(); own.replaceSync(text); walk(own.cssRules);
+    } catch (e) {
+      // A script manager's sandbox that can't build a sheet: a style element that applies to nothing.
+      var s = document.createElement("style");
+      s.media = "not all"; s.textContent = text;
+      (document.head || document.documentElement).appendChild(s);
+      try { walk(s.sheet.cssRules); } finally { s.remove(); }
+    }
   }
 
   // ---- Chat over the stream (bigscreen) ----------------------------------------
@@ -742,12 +781,14 @@
     var t = pickedTheme();
     if (!t) { themeStyle.textContent = ""; return; }
     readThemeRules().then(function (rules) {
+      // The site's stylesheet couldn't be read: asked for again a little later, a few times.
+      if (!themeRules && themeReads < 3) setTimeout(applyTheme, 15000 * themeReads);
       // A button filled with the action colour takes the deeper shade, which white text reads on.
       var css = rules.map(function (r) {
         var role = r[2] === "action" && r[1] === "background-color" ? "actionFill" : r[2];
         // A name's colour is its flair's (flairs.css): the theme only recolours names with no flair.
         var selector = r[1] === "color" ? nameSafe(r[0]) : r[0];
-        return selector + "{" + r[1] + ":" + colour(t, role) + " !important}";
+        return selector + "{" + r[1] + ":" + (r[1] === "color" ? ink(t, role) : colour(t, role)) + " !important}";
       }).join("\n");
       // Glorp's own menus scroll as chat does: a thin see-through handle, no track.
       css += "\n#glorp-settings .scrollable,#glorp-mentions .scrollable,#glorp-search .scrollable,#glorp-names .scrollable{scrollbar-width:thin;scrollbar-color:" + (t.light ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.4)") + " transparent}";
@@ -755,7 +796,7 @@
       css += "\nheader.header,.navbar{background-color:" + colour(t, "bar") + " !important;color:" + colour(t, "onBar") + " !important" + (t.tile ? ";border-radius:0 0 12px 12px" : "") + "}" +
         "\n#chat-controls,#chat-panel-embeds{background-color:" + t.bg + " !important}";
       css += "\n" + (/^\/embed\/chat/.test(location.pathname) ? "body," : "") + "#chat,.chat-lines{background-color:" + t.bg + " !important}" +
-        "\n.msg-chat a.externallink{color:" + t.action + " !important}";
+        "\n.msg-chat a.externallink{color:" + ink(t, "action") + " !important}";
       // The site's icons are light shapes for a dark page: on a light theme, darkened.
       if (t.light) {
         css += "\n.btn-icon,.chat-menu-close{filter:invert(1) brightness(.45)}" +
@@ -765,11 +806,13 @@
           "\n.chat-combo .hit,.chat-combo .combo,.chat-combo .count,.chat-combo .x{text-shadow:none !important}" +
           // The site's sign-in (or account) button: a dark glass meant for a dark bar.
           "\n.navbar__user{background-color:" + colour(t, "card") + " !important;color:" + t.text + " !important}" +
-          "\n.navbar__user:hover{background-color:" + t.surface + " !important}";
+          "\n.navbar__user:hover{background-color:" + t.surface + " !important}" +
+          // Glorp's filter chips: the theme's text, the chosen one on its grey.
+          "\n.glorp-menu .glorp-chip{color:" + t.text + "}";
       }
       // What the site leaves grey whatever the theme: the pinned message's frame, Glorp's own headings and notes.
       css += "\n.msg-pinned{border-color:" + t.faint + " !important}.msg-pinned:hover{border-color:" + t.dim + " !important}" +
-        "\n#glorp-settings h4,#glorp-settings h5,.glorp-menu .glorp-synced{color:" + t.dim + " !important}#glorp-settings .glorp-fold-head:hover{color:" + t.text + "}.glorp-menu .glorp-note{color:" + t.dim + " !important}" +
+        "\n#glorp-settings h4,#glorp-settings h5,.glorp-menu .glorp-synced{color:" + ink(t, "dim") + " !important}#glorp-settings .glorp-fold-head:hover{color:" + t.text + "}.glorp-menu .glorp-note{color:" + ink(t, "dim") + " !important}" +
         "\n.glorp-menu input[type=checkbox]{accent-color:" + colour(t, "actionFill") + "}" +
         "\n#glorp-stuck{border-bottom-color:" + t.faint + " !important}" +
         // Lists in Glorp's menus sit on the menu, not on chat's own colour.
@@ -800,13 +843,39 @@
     return { page: t.surface, card: t.bg, hover: t.tile || t.surface, actionBg: t.mention, actionFill: t.action, bar: t.surface, onBar: t.text }[role] || t.text;
   }
 
+  /**
+   * A role's colour for text in theme [t]. A light theme's dim, faint, link and green
+   * text are darkened, keeping their hue, until they read as body text (WCAG AA, 4.5:1)
+   * on its surface colour (menus, own lines), the darker of its two; dark themes keep theirs.
+   */
+  function ink(t, role) {
+    var c = colour(t, role);
+    if (!t.light || ["text", "dim", "faint", "action", "green"].indexOf(role) < 0) return c;
+    for (var i = 0; i < 30 && contrast(c, t.surface) < 4.5; i++) c = mixHex(c, "#000000", 0.05);
+    return c;
+  }
+  function hexRgb(hex) { return [1, 3, 5].map(function (i) { return parseInt(hex.substr(i, 2), 16); }); }
+  function contrast(a, b) {
+    function lum(hex) {
+      var v = hexRgb(hex).map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); });
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    }
+    var x = lum(a), y = lum(b);
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  }
+  /** #rrggbb [a] moved [k] of the way to [b]. */
+  function mixHex(a, b, k) {
+    var p = hexRgb(a), q = hexRgb(b);
+    return "#" + p.map(function (x, i) { return ("0" + Math.round(x + (q[i] - x) * k).toString(16)).slice(-2); }).join("");
+  }
+
   /** Aerith's shapes: buttons on round tiles, a round glowing input, rounded rows and menus, dashed lines. */
   function aerithShapes(t) {
     return "\n#chat-tools-wrap .chat-tool-btn{background:" + t.tile + ";border-radius:10px;margin:0 .15em}" +
       "\n#chat-tools-wrap .chat-tool-btn .btn-icon{opacity:.75}" +
       "\n#chat-input-control{background:" + t.field + " !important;color:" + t.text + " !important;border:2px solid " + t.fieldBorder + " !important;border-radius:12px !important}" +
       "\n#chat-input-control:focus{box-shadow:0 0 6px " + t.fieldBorder + " !important}" +
-      "\n#chat-input-control::placeholder{color:" + t.dim + " !important}" +
+      "\n#chat-input-control::placeholder{color:" + ink(t, "dim") + " !important}" +
       "\n.msg-chat.msg-highlight,.msg-chat.msg-tagged{border-radius:0 8px 8px 0}" +
       "\n.chat-menu .chat-menu-inner{border-radius:12px !important}" +
       "\n#chat-user-info .floating-window{border-radius:12px}" +
