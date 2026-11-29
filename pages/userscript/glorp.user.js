@@ -24,6 +24,12 @@
 // @connect      controlc.com
 // @connect      cdn.jsdelivr.net
 // @connect      vyneer.me
+// @connect      soundcloud.com
+// @connect      open.spotify.com
+// @connect      vimeo.com
+// @connect      www.tiktok.com
+// @connect      rumble.com
+// @connect      kick.com
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
 // @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
@@ -1197,9 +1203,9 @@
     applyOverlay();
     markEye();
     watchScrolling();
+    hideAll();
     inlineAll();
     applyExtras();
-    hideAll();
     decorateAll();
     applyMods();
     checkDraft();
@@ -1329,7 +1335,7 @@
           if (n.nodeType !== 1) return;
           if (n.classList.contains("msg-chat")) added++;
           else if (n.classList.contains("glorp-inline-row")) other.push("pictures added");
-          else if (n.classList && n.classList.contains("glorp-yt-title")) other.push("YouTube title");
+          else if (n.classList && n.classList.contains("glorp-lt-mark")) other.push("link title");
         });
         r.removedNodes.forEach(function (n) { if (n.nodeType === 1 && n.classList.contains("msg-chat")) removed++; });
       });
@@ -2876,7 +2882,6 @@
   var IMGUR_HOSTS = ["imgur.com", "www.imgur.com", "m.imgur.com"];
   var SHORT_LINK_HOSTS = ["catbox.moe", "files.catbox.moe", "kappa.lol", "gachi.gay", "femboy.beauty", "segs.lol"];
   var KNOWN_IMAGE_HOSTS = IMGUR_HOSTS.concat(["i.imgur.com"], SHORT_LINK_HOSTS, ["pbs.twimg.com"]);
-  var X_HOSTS = ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"];
   function chatSetting(key) {
     try { var m = new Map(JSON.parse(localStorage.getItem("chat.settings")) || []); return m.get(key); } catch (e) { return undefined; }
   }
@@ -2891,20 +2896,9 @@
     if (chatSetting("previewallimages") !== true && KNOWN_IMAGE_HOSTS.indexOf(url.hostname) < 0) return null;
     return /\.(?:png|jpe?g|gif|webp|avif)$/i.test(url.pathname) ? url.href : null;
   }
-  function xPostId(href) {
-    var url; try { url = new URL(href); } catch (e) { return null; }
-    if (X_HOSTS.indexOf(url.hostname) < 0) return null;
-    var m = /^\/\w{1,15}\/status\/(\d{2,19})/.exec(url.pathname);
-    return m ? m[1] : null;
-  }
-  var posts = new Map(); // id -> Promise of the post, or of null
+  /** An X post from api.fxtwitter.com, shared with its title in chat (askTitle below), or null. */
   function xPost(id) {
-    if (!posts.has(id)) {
-      if (posts.size > 300) posts.delete(posts.keys().next().value);
-      posts.set(id, fetch("https://api.fxtwitter.com/status/" + id).then(function (r) { return r.json(); })
-        .then(function (b) { return (b && b.tweet) || null; }).catch(function () { return null; }));
-    }
-    return posts.get(id);
+    return askTitle(linkMedia("https://x.com/i/status/" + id)).then(function (b) { return (b && b.tweet) || null; });
   }
   function previewImage(src, href, onLoad) {
     var img = el("img", { "class": "glorp-inline-img", src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
@@ -3211,27 +3205,213 @@
 
 
 
-  // ---- YouTube and Reddit ------------------------------------------------------------
-  // YouTube's title and channel, from its oEmbed as chat-gui asks it (chat's page
-  // allows it); Reddit's from its own oEmbed, through the script manager.
+  // ---- Link titles: matching
+  // Which links in chat read as their title, and where each title is asked: a
+  // public answer with no sign-in. YouTube's oEmbed as chat-gui asks it (chat's
+  // page allows it), X posts from api.fxtwitter.com as for the pictures above,
+  // Reddit's, SoundCloud's, Spotify's, Vimeo's and TikTok's oEmbed, Rumble's as
+  // the app asks it (LinkTitles.kt), and Kick VODs from kick.com's own video
+  // lookup, which the app's player uses. Kick clips and Twitch have no such
+  // source in the app, so they stay links.
   var YOUTUBE_ID = /(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
-  var oembeds = new Map(); // url -> Promise of { title, author } or null
-  function cachedOembed(key, get) {
-    if (!oembeds.has(key)) {
-      if (oembeds.size > 300) oembeds.delete(oembeds.keys().next().value);
-      oembeds.set(key, get().then(function (o) { return o && o.title ? { title: o.title, author: o.author_name || "" } : null; }).catch(function () { return null; }));
+  function youtubeId(href) {
+    if (/#youtube\//.test(href)) return null; // bigscreen's own links stay as the site makes them
+    var m = YOUTUBE_ID.exec(href);
+    return m ? m[1] : null;
+  }
+  var X_HOSTS = ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"];
+  function xPostId(href) {
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (X_HOSTS.indexOf(url.hostname) < 0) return null;
+    var m = /^\/\w{1,15}\/status\/(\d{2,19})/.exec(url.pathname);
+    return m ? m[1] : null;
+  }
+  // SoundCloud's own pages, which aren't people, and people's pages, which aren't tracks.
+  var SC_NOT_PEOPLE = ["discover", "search", "stream", "you", "upload", "charts", "settings", "messages", "notifications", "pages", "terms-of-use",
+    "jobs", "imprint", "mobile", "pro", "people", "tags", "stations", "feed", "popular", "signin", "logout", "connect", "artists", "playlists"];
+  var SC_NOT_TRACKS = ["likes", "followers", "following", "tracks", "albums", "sets", "reposts", "comments", "popular-tracks", "spotlight", "recommended"];
+  var UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+  function titleMedia(platform, key, api, extra) {
+    var m = { platform: platform, key: key, api: api, host: new URL(api).hostname };
+    Object.keys(extra || {}).forEach(function (k) { m[k] = extra[k]; });
+    return m;
+  }
+  /**
+   * The link's platform, the key its title is kept under (one per post or
+   * video, however the link is spelled) and where it's asked; null for links
+   * that aren't read as titles. page: asked with the page's own fetch.
+   */
+  function linkMedia(href) {
+    var id = youtubeId(href);
+    if (id) return titleMedia("youtube", "yt:" + id, "https://youtube.com/oembed?url=" + encodeURIComponent("https://youtu.be/" + id) + "&format=json", { id: id, page: true });
+    id = xPostId(href);
+    if (id) return titleMedia("x", "x:" + id, "https://api.fxtwitter.com/status/" + id, { id: id, page: true });
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    var host = url.hostname.toLowerCase(), path = url.pathname, m;
+    if (/^(?:www\.|old\.|new\.|np\.|m\.)?reddit\.com$/.test(host) && (m = /^\/(?:r\/(\w{2,21})\/)?comments\/([a-z0-9]{1,12})(?:\/|$)/i.exec(path))) {
+      var post = "https://www.reddit.com/" + (m[1] ? "r/" + m[1] + "/" : "") + "comments/" + m[2].toLowerCase() + "/";
+      return titleMedia("reddit", "rd:" + m[2].toLowerCase(), "https://www.reddit.com/oembed?url=" + encodeURIComponent(post), { sub: m[1] || "" });
     }
-    return oembeds.get(key);
+    if (/^(?:www\.|m\.)?soundcloud\.com$/.test(host)) {
+      var parts = path.split("/").filter(Boolean), word = /^[\w-]+$/;
+      var isTrack = parts.length >= 2 && parts.every(function (p) { return word.test(p); }) && SC_NOT_PEOPLE.indexOf(parts[0].toLowerCase()) < 0 &&
+        (parts[1].toLowerCase() === "sets" ? parts.length === 3 : parts.length === 2 && SC_NOT_TRACKS.indexOf(parts[1].toLowerCase()) < 0);
+      if (isTrack) return titleMedia("soundcloud", "sc:" + parts.join("/").toLowerCase(),
+        "https://soundcloud.com/oembed?format=json&url=" + encodeURIComponent("https://soundcloud.com/" + parts.join("/")));
+    }
+    if (host === "open.spotify.com" && (m = /^(?:\/intl-[a-z]{2}(?:-[a-z]{2,4})?)?\/(track|album|playlist|episode)\/([A-Za-z0-9]{22})\/?$/i.exec(path))) {
+      var item = m[1].toLowerCase() + "/" + m[2];
+      return titleMedia("spotify", "sp:" + item, "https://open.spotify.com/oembed?url=" + encodeURIComponent("https://open.spotify.com/" + item));
+    }
+    if ((/^(?:www\.)?vimeo\.com$/.test(host) && (m = /^\/(?:channels\/[\w-]+\/|groups\/[\w-]+\/videos\/)?(\d{6,11})(?:\/([0-9a-f]{6,20}))?\/?$/i.exec(path))) ||
+        (host === "player.vimeo.com" && (m = /^\/video\/(\d{6,11})\/?$/.exec(path)))) {
+      var hash = m[2] || (/^[0-9a-f]{6,20}$/i.test(url.searchParams.get("h") || "") ? url.searchParams.get("h") : "");
+      var video = m[1] + (hash ? "/" + hash.toLowerCase() : "");
+      return titleMedia("vimeo", "vm:" + video, "https://vimeo.com/api/oembed.json?url=" + encodeURIComponent("https://vimeo.com/" + video));
+    }
+    if (/^(?:www\.|m\.)?tiktok\.com$/.test(host) && (m = /^\/@([\w.-]{1,40})\/video\/(\d{8,22})\/?$/.exec(path))) {
+      return titleMedia("tiktok", "tt:" + m[2], "https://www.tiktok.com/oembed?url=" + encodeURIComponent("https://www.tiktok.com/@" + m[1] + "/video/" + m[2]));
+    }
+    if (/^(?:www\.)?rumble\.com$/.test(host) && (m = /^\/(v[a-z0-9]+-[^?#\s]*\.html)/i.exec(path))) {
+      return titleMedia("rumble", "rumble:" + m[1].toLowerCase(), "https://rumble.com/api/Media/oembed.json?url=" + encodeURIComponent("https://rumble.com/" + m[1]));
+    }
+    if (/^(?:www\.)?kick\.com$/.test(host) && (m = new RegExp("^/(?:([\\w-]{1,40})/videos|video)/(" + UUID + ")/?$", "i").exec(path))) {
+      return titleMedia("kick", "kick:" + m[2].toLowerCase(), "https://kick.com/api/v1/video/" + m[2].toLowerCase(), { channel: m[1] || "" });
+    }
+    return null;
+  }
+  var ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'", nbsp: " " };
+  /** A title as plain text: one line, and (decode) its HTML entities read, as some of these answers write them. */
+  function titleText(s, decode) {
+    s = typeof s === "string" ? s : "";
+    if (decode) s = s.replace(/&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,6});/gi, function (all, e) {
+      if (e.charAt(0) === "#") { var n = e.charAt(1) === "x" || e.charAt(1) === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all; }
+      return ENTITIES.hasOwnProperty(e.toLowerCase()) ? ENTITIES[e.toLowerCase()] : all;
+    });
+    return s.replace(/\s+/g, " ").trim();
+  }
+  /** [s] cut to about [n] characters, at a space where there's one near. */
+  function shorten(s, n) {
+    var chars = Array.from(s);
+    if (chars.length <= n) return s;
+    var cut = chars.slice(0, n - 1).join(""), space = cut.lastIndexOf(" ");
+    return (space > n / 2 ? cut.slice(0, space) : cut).replace(/[\s.,;:]+$/, "") + "\u2026";
+  }
+  function titleBy(title, by) { return by ? [{ text: title }, { text: " \u00b7 " + by, dim: true }] : [{ text: title }]; }
+  /** What a link reads as, in parts ({ text, dim }), from its source's answer; null when there's nothing to show. */
+  function titleParts(media, answer) {
+    if (!media || !answer || typeof answer !== "object") return null;
+    var p = media.platform;
+    if (p === "x") {
+      var tweet = answer.tweet, handle = tweet && tweet.author && titleText(tweet.author.screen_name);
+      if (!handle) return null;
+      return [{ text: "@" + handle + ": ", dim: true }, { text: shorten(titleText(tweet.text), 80) || "post" }];
+    }
+    if (p === "kick") {
+      var stream = answer.livestream || {}, name = titleText(stream.session_title, true);
+      if (!name) return null;
+      var channel = stream.channel || {};
+      return titleBy(name, titleText(channel.user && channel.user.username) || titleText(channel.slug) || media.channel);
+    }
+    var decode = p !== "youtube", title = titleText(answer.title, decode), author = titleText(answer.author_name, decode);
+    if (p === "tiktok") {
+      author = author || titleText(answer.author_unique_id);
+      return author ? [{ text: author + ": ", dim: true }, { text: shorten(title, 80) || "video" }] : null;
+    }
+    if (!title) return null;
+    if (p === "youtube") return [{ text: title }, { text: " \u00b7 " + author, dim: true }];
+    if (p === "reddit") {
+      var sub = media.sub || (/reddit\.com\/r\/(\w{2,21})\/?/.exec(typeof answer.html === "string" ? answer.html : "") || [])[1];
+      return sub ? [{ text: "r/" + sub + ": ", dim: true }, { text: title }] : [{ text: title }];
+    }
+    if (p === "spotify") return [{ text: title }];
+    // SoundCloud's titles are "Track by Someone": the name once is enough.
+    if (p === "soundcloud" && author && title.length > author.length + 4 && title.toLowerCase().slice(-(author.length + 4)) === " by " + author.toLowerCase()) title = title.slice(0, -(author.length + 4));
+    return titleBy(title, author);
+  }
+  // ---- end of Link titles: matching
+
+  // ---- Link titles: asking
+  // Each link's source is asked once per page (the answers kept for the last 300
+  // links, null ones too), two at a time, with at most 60 waiting. A host that
+  // answers 429 isn't asked again for 10 minutes. Requests through the script
+  // manager carry no cookies (anonymous).
+  var TITLE_KEEP = 300, TITLE_AT_ONCE = 2, TITLE_QUEUE = 60, TITLE_REST = 10 * 60000;
+  var titleAnswers = new Map(); // media key -> Promise of the answer (parsed JSON), or of null
+  var titleWaiting = [], titleRunning = 0, titleRest = {}; // host -> until when it isn't asked
+  var SKIPPED = {};
+  function titleRequest(media) {
+    if (media.page) {
+      return fetch(media.api, { credentials: "omit" }).then(function (r) {
+        return r.ok ? r.json().then(function (j) { return { status: r.status, json: j }; }) : { status: r.status };
+      });
+    }
+    return new Promise(function (resolve) {
+      GM.xmlHttpRequest({
+        method: "GET", url: media.api, anonymous: true, timeout: 15000, headers: { accept: "application/json" },
+        onload: function (r) { var j = null; if (r.status === 200) { try { j = JSON.parse(r.responseText); } catch (e) { /* none */ } } resolve({ status: r.status, json: j }); },
+        onerror: function () { resolve(null); },
+        ontimeout: function () { resolve(null); },
+      });
+    });
+  }
+  function pumpTitles() {
+    while (titleRunning < TITLE_AT_ONCE && titleWaiting.length) {
+      var job = titleWaiting.shift();
+      if (Date.now() < (titleRest[job.media.host] || 0) || (job.still && !job.still())) { job.done(SKIPPED); continue; }
+      titleRunning++;
+      (function (job) {
+        titleRequest(job.media).catch(function () { return null; }).then(function (r) {
+          titleRunning--;
+          if (r && r.status === 429) { titleRest[job.media.host] = Date.now() + TITLE_REST; job.done(SKIPPED); }
+          else job.done(r && r.status === 200 ? r.json : null);
+          pumpTitles();
+        });
+      })(job);
+    }
+  }
+  /** [media]'s answer, asked once, or null. still: whether it's still wanted when its turn comes. */
+  function askTitle(media, still) {
+    if (!media) return Promise.resolve(null);
+    if (titleAnswers.has(media.key)) return titleAnswers.get(media.key);
+    if (Date.now() < (titleRest[media.host] || 0) || titleWaiting.length >= TITLE_QUEUE) return Promise.resolve(null);
+    var answer = new Promise(function (resolve) { titleWaiting.push({ media: media, still: still, done: resolve }); }).then(function (v) {
+      if (v !== SKIPPED) return v;
+      // Not asked after all: a later line may ask again.
+      if (titleAnswers.get(media.key) === answer) titleAnswers.delete(media.key);
+      return null;
+    });
+    titleAnswers.set(media.key, answer);
+    while (titleAnswers.size > TITLE_KEEP) titleAnswers.delete(titleAnswers.keys().next().value);
+    pumpTitles();
+    return answer;
   }
   function youtubeInfo(id) {
-    return cachedOembed("yt:" + id, function () {
-      return fetch("https://youtube.com/oembed?url=" + encodeURIComponent("https://youtu.be/" + id) + "&format=json").then(function (r) { return r.ok ? r.json() : null; });
-    });
+    return askTitle(linkMedia("https://youtu.be/" + id)).then(function (o) { return o && o.title ? { title: o.title, author: o.author_name || "" } : null; });
   }
   function redditInfo(href) {
-    return cachedOembed("rd:" + href, function () {
-      return request("GET", "https://www.reddit.com/oembed?url=" + encodeURIComponent(href)).then(function (r) { return r.status === 200 ? JSON.parse(r.text) : null; });
-    });
+    var media = linkMedia(href);
+    if (!media || media.platform !== "reddit") return Promise.resolve(null);
+    return askTitle(media).then(function (o) { return o && o.title ? { title: titleText(o.title, true), author: titleText(o.author_name, true) } : null; });
+  }
+  // Each platform's mark (Simple Icons, CC0), drawn in its colour before the title.
+  var LINK_MARKS = {
+    youtube: ["YouTube", "#ff0000", "M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"],
+    reddit: ["Reddit", "#ff4500", "M12 0C5.373 0 0 5.373 0 12c0 3.314 1.343 6.314 3.515 8.485l-2.286 2.286C.775 23.225 1.097 24 1.738 24H12c6.627 0 12-5.373 12-12S18.627 0 12 0Zm4.388 3.199c1.104 0 1.999.895 1.999 1.999 0 1.105-.895 2-1.999 2-.946 0-1.739-.657-1.947-1.539v.002c-1.147.162-2.032 1.15-2.032 2.341v.007c1.776.067 3.4.567 4.686 1.363.473-.363 1.064-.58 1.707-.58 1.547 0 2.802 1.254 2.802 2.802 0 1.117-.655 2.081-1.601 2.531-.088 3.256-3.637 5.876-7.997 5.876-4.361 0-7.905-2.617-7.998-5.87-.954-.447-1.614-1.415-1.614-2.538 0-1.548 1.255-2.802 2.803-2.802.645 0 1.239.218 1.712.585 1.275-.79 2.881-1.291 4.64-1.365v-.01c0-1.663 1.263-3.034 2.88-3.207.188-.911.993-1.595 1.959-1.595Zm-8.085 8.376c-.784 0-1.459.78-1.506 1.797-.047 1.016.64 1.429 1.426 1.429.786 0 1.371-.369 1.418-1.385.047-1.017-.553-1.841-1.338-1.841Zm7.406 0c-.786 0-1.385.824-1.338 1.841.047 1.017.634 1.385 1.418 1.385.785 0 1.473-.413 1.426-1.429-.046-1.017-.721-1.797-1.506-1.797Zm-3.703 4.013c-.974 0-1.907.048-2.77.135-.147.015-.241.168-.183.305.483 1.154 1.622 1.964 2.953 1.964 1.33 0 2.47-.81 2.953-1.964.057-.137-.037-.29-.184-.305-.863-.087-1.795-.135-2.769-.135Z"],
+    x: ["X", "currentColor", "M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z"],
+    soundcloud: ["SoundCloud", "#ff5500", "M23.999 14.165c-.052 1.796-1.612 3.169-3.4 3.169h-8.18a.68.68 0 0 1-.675-.683V7.862a.747.747 0 0 1 .452-.724s.75-.513 2.333-.513a5.364 5.364 0 0 1 2.763.755 5.433 5.433 0 0 1 2.57 3.54c.282-.08.574-.121.868-.12.884 0 1.73.358 2.347.992s.948 1.49.922 2.373ZM10.721 8.421c.247 2.98.427 5.697 0 8.672a.264.264 0 0 1-.53 0c-.395-2.946-.22-5.718 0-8.672a.264.264 0 0 1 .53 0ZM9.072 9.448c.285 2.659.37 4.986-.006 7.655a.277.277 0 0 1-.55 0c-.331-2.63-.256-5.02 0-7.655a.277.277 0 0 1 .556 0Zm-1.663-.257c.27 2.726.39 5.171 0 7.904a.266.266 0 0 1-.532 0c-.38-2.69-.257-5.21 0-7.904a.266.266 0 0 1 .532 0Zm-1.647.77a26.108 26.108 0 0 1-.008 7.147.272.272 0 0 1-.542 0 27.955 27.955 0 0 1 0-7.147.275.275 0 0 1 .55 0Zm-1.67 1.769c.421 1.865.228 3.5-.029 5.388a.257.257 0 0 1-.514 0c-.21-1.858-.398-3.549 0-5.389a.272.272 0 0 1 .543 0Zm-1.655-.273c.388 1.897.26 3.508-.01 5.412-.026.28-.514.283-.54 0-.244-1.878-.347-3.54-.01-5.412a.283.283 0 0 1 .56 0Zm-1.668.911c.4 1.268.257 2.292-.026 3.572a.257.257 0 0 1-.514 0c-.241-1.262-.354-2.312-.023-3.572a.283.283 0 0 1 .563 0Z"],
+    spotify: ["Spotify", "#1ed760", "M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z"],
+    vimeo: ["Vimeo", "#1ab7ea", "M23.9765 6.4168c-.105 2.338-1.739 5.5429-4.894 9.6088-3.2679 4.247-6.0258 6.3699-8.2898 6.3699-1.409 0-2.578-1.294-3.553-3.881l-1.9179-7.1138c-.719-2.584-1.488-3.878-2.312-3.878-.179 0-.806.378-1.8809 1.132l-1.129-1.457a315.06 315.06 0 003.501-3.1279c1.579-1.368 2.765-2.085 3.5539-2.159 1.867-.18 3.016 1.1 3.447 3.838.465 2.953.789 4.789.971 5.5069.5389 2.45 1.1309 3.674 1.7759 3.674.502 0 1.256-.796 2.265-2.385 1.004-1.589 1.54-2.797 1.612-3.628.144-1.371-.395-2.061-1.614-2.061-.574 0-1.167.121-1.777.391 1.186-3.8679 3.434-5.7568 6.7619-5.6368 2.4729.06 3.6279 1.664 3.4929 4.7969z"],
+    tiktok: ["TikTok", "currentColor", "M12.525.02c1.31-.02 2.61-.01 3.91-.02.08 1.53.63 3.09 1.75 4.17 1.12 1.11 2.7 1.62 4.24 1.79v4.03c-1.44-.05-2.89-.35-4.2-.97-.57-.26-1.1-.59-1.62-.93-.01 2.92.01 5.84-.02 8.75-.08 1.4-.54 2.79-1.35 3.94-1.31 1.92-3.58 3.17-5.91 3.21-1.43.08-2.86-.31-4.08-1.03-2.02-1.19-3.44-3.37-3.65-5.71-.02-.5-.03-1-.01-1.49.18-1.9 1.12-3.72 2.58-4.96 1.66-1.44 3.98-2.13 6.15-1.72.02 1.48-.04 2.96-.04 4.44-.99-.32-2.15-.23-3.02.37-.63.41-1.11 1.04-1.36 1.75-.21.51-.15 1.07-.14 1.61.24 1.64 1.82 3.02 3.5 2.87 1.12-.01 2.19-.66 2.77-1.61.19-.33.4-.67.41-1.06.1-1.79.06-3.57.07-5.36.01-4.03-.01-8.05.02-12.07z"],
+    rumble: ["Rumble", "#85c742", "M14.4528 13.5458c.8064-.6542.9297-1.8381.2756-2.6445a1.8802 1.8802 0 0 0-.2756-.2756 21.2127 21.2127 0 0 0-4.3121-2.776c-1.066-.51-2.256.2-2.4261 1.414a23.5226 23.5226 0 0 0-.14 5.5021c.116 1.23 1.292 1.964 2.372 1.492a19.6285 19.6285 0 0 0 4.5062-2.704v-.008zm6.9322-5.4002c2.0335 2.228 2.0396 5.637.014 7.8723A26.1487 26.1487 0 0 1 8.2946 23.846c-2.6848.6713-5.4168-.914-6.1662-3.5781-1.524-5.2002-1.3-11.0803.17-16.3045.772-2.744 3.3521-4.4661 6.0102-3.832 4.9242 1.174 9.5443 4.196 13.0764 8.0121v.002z"],
+    kick: ["Kick", "#53fc18", "M1.333 0h8v5.333H12V2.667h2.667V0h8v8H20v2.667h-2.667v2.666H20V16h2.667v8h-8v-2.667H12v-2.666H9.333V24h-8Z"]
+  };
+  function linkMarkCss() {
+    return Object.keys(LINK_MARKS).map(function (p) {
+      var svg = "url(\"data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path d='" + LINK_MARKS[p][2] + "'/></svg>") + "\")";
+      return ".glorp-lt-" + p + "{background-color:" + LINK_MARKS[p][1] + ";-webkit-mask-image:" + svg + ";mask-image:" + svg + "}";
+    }).join("");
   }
   /** Where in the video a link starts, in seconds: t= or start=, as 90, 90s or 1h2m3s. */
   function youtubeStart(href) {
@@ -3241,40 +3421,73 @@
     var m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(t);
     return m && t ? (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0) : 0;
   }
-  function youtubeId(href) {
-    if (/#youtube\//.test(href)) return null; // bigscreen's own links stay as the site makes them
-    var m = YOUTUBE_ID.exec(href);
-    return m ? m[1] : null;
-  }
   /** The plain watch address, keeping where it starts. */
   function youtubeLink(id, start) { return "https://www.youtube.com/watch?v=" + id + (start ? "&t=" + start + "s" : ""); }
 
-  // In chat: a YouTube link reads as its title and channel, and points at the plain
-  // watch address (start time kept). The link it was is in its tooltip.
+  // In chat: a link reads as its platform's mark and its title ("Links show their
+  // title", synced as linkTitles). It still opens where it went, except that a
+  // YouTube link opens the plain watch address (start time kept). The link it was
+  // is in its tooltip, and copying the line copies it. Titles are asked only for
+  // lines that came in with the setting on and aren't hidden; one already known
+  // shows anywhere.
+  function lineHidden(msg) { return msg.classList.contains("glorp-hidden") || getComputedStyle(msg).display === "none"; }
+  function untitle(a) {
+    a.href = a.dataset.glorpHref;
+    a.textContent = a.dataset.glorpText;
+    a.removeAttribute("title");
+    a.classList.remove("glorp-lt");
+    delete a.dataset.glorpText; delete a.dataset.glorpHref; delete a.dataset.glorpLt;
+  }
+  function titlesOn() { return get("linkTitles", true) !== false; }
   function titleLinks(msg) {
+    var on = titlesOn();
     msg.querySelectorAll(".text a.externallink[href]").forEach(function (a) {
-      var on = get("linkTitles", true) !== false;
-      if (!on) {
-        if (a.dataset.glorpText != null) { a.href = a.dataset.glorpHref; a.textContent = a.dataset.glorpText; a.removeAttribute("title"); delete a.dataset.glorpText; delete a.dataset.glorpHref; }
-        return;
-      }
-      if (a.dataset.glorpText != null || a.dataset.glorpYt === "none") return;
-      var id = youtubeId(a.href);
-      if (!id) { a.dataset.glorpYt = "none"; return; }
-      a.dataset.glorpYt = "asked";
+      if (!on) { if (a.dataset.glorpText != null) untitle(a); return; }
+      if (a.dataset.glorpText != null || a.dataset.glorpLt) return;
+      var media = linkMedia(a.href);
+      if (!media) { a.dataset.glorpLt = "none"; return; }
+      if (!titleAnswers.has(media.key) && (!msg._glorpFresh || lineHidden(msg))) return;
+      a.dataset.glorpLt = "asked";
       var before = a.href;
-      youtubeInfo(id).then(function (info) {
-        if (!info || get("linkTitles", true) === false || a.dataset.glorpText != null) return;
-        var start = youtubeStart(before);
+      askTitle(media, function () { return titlesOn() && msg.isConnected && !lineHidden(msg); }).then(function (answer) {
+        if (a.dataset.glorpLt === "asked") delete a.dataset.glorpLt;
+        var parts = titleParts(media, answer);
+        // A failed one stays a plain link (and isn't asked again while it's remembered).
+        if (!parts) { if (titleAnswers.has(media.key) && a.dataset.glorpText == null) a.dataset.glorpLt = "none"; return; }
+        if (!titlesOn() || a.dataset.glorpText != null || a.href !== before) return;
+        var start = media.platform === "youtube" ? youtubeStart(before) : 0;
         a.dataset.glorpText = a.textContent;
         a.dataset.glorpHref = before;
-        a.href = youtubeLink(id, start);
+        if (media.platform === "youtube") a.href = youtubeLink(media.id, start);
         a.title = before;
         a.textContent = "";
-        a.appendChild(el("span", { "class": "glorp-yt-title", text: info.title }));
-        a.appendChild(el("span", { "class": "glorp-yt-channel", text: " · " + info.author + (start ? " · from " + clockOf(start) : "") }));
+        a.classList.add("glorp-lt");
+        a.appendChild(el("span", { "class": "glorp-lt-mark glorp-lt-" + media.platform, role: "img", "aria-label": LINK_MARKS[media.platform][0] + ": " }));
+        parts.forEach(function (part) { if (part.text) a.appendChild(el("span", { "class": part.dim ? "glorp-lt-rest" : "glorp-lt-title", text: part.text })); });
+        if (start) a.appendChild(el("span", { "class": "glorp-lt-rest", text: " \u00b7 from " + clockOf(start) }));
         keepBottom(msg)();
       });
+    });
+  }
+  /** Copying chat's lines copies a titled link as the link it was. */
+  function watchCopy() {
+    document.addEventListener("copy", function (e) {
+      var sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount || !e.clipboardData) return;
+      var range = sel.getRangeAt(0);
+      var within = range.commonAncestorContainer;
+      within = within.nodeType === 1 ? within : within.parentElement;
+      var one = within && within.closest("a.glorp-lt");
+      if (one) { e.clipboardData.setData("text/plain", one.dataset.glorpHref); e.preventDefault(); return; }
+      var copy = range.cloneContents();
+      var titled = copy.querySelectorAll("a.glorp-lt");
+      if (!titled.length) return;
+      titled.forEach(function (t) { t.replaceWith(document.createTextNode(t.dataset.glorpHref || t.getAttribute("href"))); });
+      copy.querySelectorAll(".glorp-inline-row").forEach(function (n) { n.remove(); });
+      var lines = copy.querySelectorAll(".msg-chat");
+      var text = lines.length ? Array.prototype.map.call(lines, function (l) { return l.textContent.replace(/\s+/g, " ").trim(); }).join("\n") : copy.textContent;
+      e.clipboardData.setData("text/plain", text);
+      e.preventDefault();
     });
   }
   function clockOf(s) {
@@ -3309,7 +3522,8 @@
   }
   function redditCard(href) {
     var url; try { url = new URL(href); } catch (e) { return null; }
-    if (!/(^|\.)reddit\.com$/.test(url.hostname) || !/\/comments\//.test(url.pathname)) return null;
+    var media = linkMedia(href);
+    if (!media || media.platform !== "reddit") return null;
     var sub = (/^\/r\/([^/]+)/.exec(url.pathname) || [])[1];
     var card = el("a", { "class": "glorp-inline glorp-inline-post", href: href, target: "_blank", rel: "nofollow noopener" }, [
       el("div", { "class": "glorp-reddit-sub", text: sub ? "r/" + sub : "Reddit" }),
@@ -4130,9 +4344,10 @@
   function fillChat(form) {
     form.appendChild(checkRow("Keep my latest mention in view", get("stickyMentions", true) !== false, function (v) { set("stickyMentions", v); },
       { synced: true, title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }));
-    // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
-    form.appendChild(checkRow("YouTube links show their title", get("linkTitles", true) !== false, function (v) { set("linkTitles", v); },
-      { synced: true, title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }));
+    // The app's link titles, synced as linkTitles.
+    form.appendChild(checkRow("Links show their title", titlesOn(), function (v) { set("linkTitles", v); },
+      { synced: true, title: "Links in chat read as their title: YouTube, Reddit posts, X posts, SoundCloud, Spotify, Vimeo, TikTok, Rumble and Kick VODs. " +
+        "Each title is asked of that site, which sees your IP address as when you open the link. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), keepLocal("warnings"),
       { title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
@@ -4402,7 +4617,9 @@
       ".glorp-inline-post .glorp-inline-author span{opacity:.7}" +
       ".glorp-inline-text{white-space:pre-wrap;margin:.2em 0;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}" +
       ".glorp-inline-post .glorp-inline-img{margin-top:.3em;max-height:200px}" +
-      ".glorp-yt-channel{opacity:.75}" +
+      ".glorp-lt-rest{opacity:.75}" +
+      ".glorp-lt-mark{display:inline-block;width:1em;height:1em;vertical-align:-.15em;margin-right:.3em;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}" +
+      linkMarkCss() +
       ".glorp-yt-card{width:26em;max-width:100%;box-sizing:border-box}" +
       ".glorp-yt-thumb,.glorp-yt-frame{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:6px;margin-bottom:.35em}" +
       ".glorp-yt-thumb{background:#000 center/cover no-repeat;cursor:pointer;position:relative}" +
@@ -4518,7 +4735,7 @@
         r.addedNodes.forEach(function (n) {
           if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
           hideLine(n);
-          if (n.classList.contains("msg-user")) { decorate(n); inline(n); titleLinks(n); }
+          if (n.classList.contains("msg-user")) { decorate(n); inline(n); if (titlesOn()) n._glorpFresh = true; titleLinks(n); }
           if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user") && !n.classList.contains("glorp-hidden")) latestMention = n;
         });
       });
@@ -4529,6 +4746,8 @@
       if (!lines) return setTimeout(watchLines, 500);
       seen.observe(lines, { childList: true });
       lines.addEventListener("scroll", checkSticky, { passive: true });
+      // Lines already there came in with the setting as it is now.
+      if (titlesOn()) lines.querySelectorAll(":scope > .msg-user").forEach(function (m) { m._glorpFresh = true; });
       hideAll();
       decorateAll();
       watchScrolling();
@@ -4537,6 +4756,7 @@
     watchEye();
     watchPaste();
     watchDraft();
+    watchCopy();
     watchUserInfo();
     watchLinks();
     watchPreviewClicks();
