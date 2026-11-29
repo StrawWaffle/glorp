@@ -73,6 +73,11 @@ the way it does in a browser.
   resize chat, put chat on either side, or lay it over the stream with
   outlined lines and a background from clear to dark. Cinema mode hides the
   bar and the message box. Pinch to zoom the stream.
+- Post a picture, if you turn it on: the picture button or Android's share
+  menu, to femboy.beauty, catbox.moe or Litterbox. Location, camera details
+  and other metadata are removed on the phone first (a picture with any left
+  isn't uploaded), a prompt shows what goes where, and the link goes into
+  your message for you to send.
 - Notifications tell you when Destiny goes live, when someone mentions you,
   and when you get a whisper, without chat open. Mentions come from
   polecat.me's chat logs, so ones made while Glorp was closed reach you too.
@@ -111,7 +116,8 @@ for anyone who wants to try what's next.
 Glorp is a phone app, and the app is where to start. If you also use
 destiny.gg's chat in a browser, the
 [Glorp userscript](https://strawwaffle.dev/glorp/userscript/glorp.user.js)
-brings a few of Glorp's own things there: pictures and X posts shown in
+brings a few of Glorp's own things there: pasting a picture to upload it
+(metadata removed first, the link put in your message), pictures and X posts shown in
 chat (optional; NSFW and NSFL only when turned on), YouTube links shown as
 their title, linkers.ooo's links (YouTube plays in the list), the
 themes, name icons, hiding
