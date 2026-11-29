@@ -21,8 +21,26 @@ import kotlin.math.roundToInt
 
 /** [VideoController] over an ExoPlayer. Call [release] instead of releasing the player. */
 @OptIn(UnstableApi::class)
-class ExoController(private val player: ExoPlayer) : VideoController {
-    private val _state = MutableStateFlow(VideoState())
+class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice? = null) : VideoController {
+    private val _state = MutableStateFlow(VideoState().withServer())
+
+    /** AngelThump's servers and the one in use, when the stream comes from them. */
+    private fun VideoState.withServer(): VideoState {
+        val current = edges?.current ?: return this
+        return copy(servers = AngelThumpEdges.all, server = current, serverPicked = edges.manual)
+    }
+
+    override fun chooseServer(edge: String?) {
+        val choice = edges ?: return
+        if (edge == null) {
+            choice.manual = false
+        } else if (AngelThumpEdges.isEdge(edge)) {
+            choice.current = edge
+            choice.manual = true
+        }
+        AngelThumpEdges.prefer(edge)
+        _state.update { it.withServer() }
+    }
     override val state: StateFlow<VideoState> = _state.asStateFlow()
 
     private val listener = object : Player.Listener {
@@ -183,7 +201,7 @@ class ExoController(private val player: ExoPlayer) : VideoController {
         // For a live stream this is how far back its playlist reaches; for a
         // recording, its length.
         val duration = player.duration.takeIf { it != C.TIME_UNSET && player.isCurrentMediaItemSeekable } ?: 0
-        _state.update { it.copy(atLiveEdge = atEdge, live = live, positionMs = player.currentPosition, durationMs = duration, catchingUp = catchingUp(live)) }
+        _state.update { it.copy(atLiveEdge = atEdge, live = live, positionMs = player.currentPosition, durationMs = duration, catchingUp = catchingUp(live)).withServer() }
     }
 
     private val window = androidx.media3.common.Timeline.Window()

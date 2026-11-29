@@ -310,6 +310,9 @@ class ChatViewModel(
 
     init {
         settings.onChange = ::settingsChanged
+        // The AngelThump server picked in the player, kept here.
+        io.github.strawwaffle.glorp.video.AngelThumpEdges.preferred = input.options.angelThumpServer
+        io.github.strawwaffle.glorp.video.AngelThumpEdges.onPreferred = input.options::pickAngelThumpServer
         // The background notification check runs without this view model:
         // it reads the site and who is signed in from here.
         prefs.put(io.github.strawwaffle.glorp.notify.NotifyOptions.ORIGIN, origin)

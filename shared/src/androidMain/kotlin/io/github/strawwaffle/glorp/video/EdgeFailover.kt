@@ -11,11 +11,13 @@ import java.io.IOException
 /**
  * Which AngelThump edge a stream is coming from. Starts on the one the
  * lookup timed fastest; moves to the nearest backup when that one fails or
- * keeps stalling.
+ * keeps stalling. One picked by hand ([manual]) stays: a request that fails
+ * there is still tried on the nearest others, but the next goes back to it.
  */
-class EdgeChoice(@Volatile var current: String?) {
-    /** Leaves [edge] for its nearest backup, if it's still the current one. */
+class EdgeChoice(@Volatile var current: String?, @Volatile var manual: Boolean = false) {
+    /** Leaves [edge] for its nearest backup, if it's still the current one and wasn't picked by hand. */
     fun leave(edge: String) {
+        if (manual) return
         if (current == edge) current = AngelThumpEdges.backups(edge).firstOrNull() ?: edge
     }
 }
@@ -45,7 +47,7 @@ class EdgeFailoverDataSource(private val upstream: DataSource, private val choic
             try {
                 val length = upstream.open(dataSpec.withUri(dataSpec.uri.onHost(edge)))
                 openedEdge = edge
-                if (edge != first) choice.current = edge
+                if (edge != first && !choice.manual) choice.current = edge
                 return length
             } catch (e: IOException) {
                 failure = e

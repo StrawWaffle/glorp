@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.foundation.layout.Column
@@ -36,7 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.strawwaffle.glorp.video.AngelThumpEdges
 import io.github.strawwaffle.glorp.video.VideoController
+import io.github.strawwaffle.glorp.video.VideoState
 import kotlinx.coroutines.delay
 
 private val LiveRed = Color(0xFFE5322D)
@@ -155,11 +158,12 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
             TextButton(onClick = { touched++; fullscreen.set(!fullscreen.active) }) {
                 Text(if (fullscreen.active) "Exit full screen" else "Full screen", color = Color.White, fontSize = 12.sp)
             }
-            if (state.qualities.isNotEmpty()) {
+            // One button for the stream's quality and, on AngelThump, its server.
+            if (state.qualities.isNotEmpty() || state.servers.isNotEmpty()) {
                 Box {
                     TextButton(onClick = { touched++; menuOpen = true }) {
                         Text(
-                            state.chosen?.label ?: ("Auto" + (state.current?.let { " (${it.label})" } ?: "")),
+                            streamLabel(state),
                             color = Color.White,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -169,15 +173,35 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
                         )
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Auto", fontWeight = if (state.chosen == null) FontWeight.Bold else null) },
-                            onClick = { menuOpen = false; controller.choose(null) },
-                        )
-                        for (quality in state.qualities) {
+                        if (state.qualities.isNotEmpty()) {
+                            if (state.servers.isNotEmpty()) MenuHeading("Quality")
                             DropdownMenuItem(
-                                text = { Text(quality.label, fontWeight = if (state.chosen == quality) FontWeight.Bold else null) },
-                                onClick = { menuOpen = false; controller.choose(quality) },
+                                text = { Text("Auto", fontWeight = if (state.chosen == null) FontWeight.Bold else null) },
+                                onClick = { menuOpen = false; controller.choose(null) },
                             )
+                            for (quality in state.qualities) {
+                                DropdownMenuItem(
+                                    text = { Text(quality.label, fontWeight = if (state.chosen == quality) FontWeight.Bold else null) },
+                                    onClick = { menuOpen = false; controller.choose(quality) },
+                                )
+                            }
+                        }
+                        // AngelThump's servers, as the edge picker userscript offers them:
+                        // Auto (start on the fastest, move on when one keeps failing) or
+                        // one picked by hand, which later AngelThump streams start on too.
+                        if (state.servers.isNotEmpty()) {
+                            if (state.qualities.isNotEmpty()) HorizontalDivider()
+                            MenuHeading("Server")
+                            DropdownMenuItem(
+                                text = { Text("Auto (fastest)", fontWeight = if (!state.serverPicked) FontWeight.Bold else null) },
+                                onClick = { menuOpen = false; controller.chooseServer(null) },
+                            )
+                            for (edge in state.servers) {
+                                DropdownMenuItem(
+                                    text = { Text(AngelThumpEdges.label(edge), fontWeight = if (state.serverPicked && state.server == edge) FontWeight.Bold else null) },
+                                    onClick = { menuOpen = false; controller.chooseServer(edge) },
+                                )
+                            }
                         }
                     }
                 }
@@ -185,6 +209,24 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
         }
     }
 }
+
+/**
+ * "Auto (1080p)" or "720p"; on AngelThump the quality and server, short
+ * enough to fit beside chat ("1080p · fra1"), the menu saying which is picked.
+ */
+private fun streamLabel(state: VideoState): String {
+    val server = state.server?.takeIf { state.servers.isNotEmpty() }?.let(AngelThumpEdges::shortName)
+    val quality = when {
+        state.qualities.isEmpty() -> null
+        server != null -> (state.chosen ?: state.current)?.label ?: "Auto"
+        else -> state.chosen?.label ?: ("Auto" + (state.current?.let { " (${it.label})" } ?: ""))
+    }
+    return listOfNotNull(quality, server).joinToString(" · ")
+}
+
+@Composable
+private fun MenuHeading(text: String) =
+    Text(text, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
 private const val HIDE_AFTER_SECONDS = 4
 private const val REWINDABLE_MS = 10 * 60 * 1000L

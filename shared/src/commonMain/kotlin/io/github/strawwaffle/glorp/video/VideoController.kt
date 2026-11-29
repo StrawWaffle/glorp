@@ -37,6 +37,12 @@ data class VideoState(
      * the stream ended).
      */
     val failed: Boolean = false,
+    /** AngelThump's servers, when the stream comes from them; empty otherwise. */
+    val servers: List<String> = emptyList(),
+    /** The server it's coming from now. */
+    val server: String? = null,
+    /** Whether [server] was picked by hand rather than found fastest. */
+    val serverPicked: Boolean = false,
 )
 
 /** The controls' view of a player, so one set of controls serves every platform's player. */
@@ -53,4 +59,6 @@ interface VideoController {
     fun refresh()
     /** Starts the same stream again, from live, after it [VideoState.failed]. */
     fun restart()
+    /** AngelThump only: the server to use; null goes back to the fastest and failing over by itself. */
+    fun chooseServer(edge: String?) {}
 }

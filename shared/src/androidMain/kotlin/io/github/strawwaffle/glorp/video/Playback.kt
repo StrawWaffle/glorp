@@ -115,7 +115,8 @@ object Playback {
         val app = context.applicationContext
         // AngelThump streams come from one of several edges; requests go to
         // the chosen one and fall over to its neighbours (see EdgeFailover).
-        val edges = EdgeChoice(AngelThumpEdges.hostOf(playable.hlsUrl)?.takeIf(AngelThumpEdges::isEdge))
+        val edge = AngelThumpEdges.hostOf(playable.hlsUrl)?.takeIf(AngelThumpEdges::isEdge)
+        val edges = EdgeChoice(edge, manual = edge != null && edge == AngelThumpEdges.preferred)
         val expiresAt = expireTestMs?.let { android.os.SystemClock.elapsedRealtime() + it }
         expireTestMs = null
         val dataSources = EdgeFailoverDataSource.Factory(DefaultDataSource.Factory(app), edges).let {
@@ -228,7 +229,7 @@ object Playback {
         // the notification play and pause.
         val session = MediaSession.Builder(app, player).setId("glorp").build()
         if (logLive) { ticker.removeCallbacks(logTick); ticker.postDelayed(logTick, 1_000) }
-        return Active(playable.hlsUrl, playable.key, player, ExoController(player), session, edges).also {
+        return Active(playable.hlsUrl, playable.key, player, ExoController(player, edges), session, edges).also {
             active = it
             start(context, background)
         }

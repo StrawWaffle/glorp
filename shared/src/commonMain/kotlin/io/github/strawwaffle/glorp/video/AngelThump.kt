@@ -42,6 +42,31 @@ object AngelThumpEdges {
 
     fun isEdge(host: String) = host in all
 
+    private val places = mapOf("nyc1" to "New York", "sfo1" to "San Francisco", "ams1" to "Amsterdam", "fra1" to "Frankfurt", "sgp1" to "Singapore")
+
+    /** "Amsterdam (ams1)", as the userscript's menu names them. */
+    fun label(edge: String): String = edge.substringBefore('.').let { short -> places[short]?.let { "$it ($short)" } ?: short }
+
+    /** "ams1". */
+    fun shortName(edge: String): String = edge.substringBefore('.')
+
+    /**
+     * The edge picked by hand in the player, kept for later streams as the
+     * userscript keeps its choice; null starts each stream on the fastest.
+     */
+    @kotlin.concurrent.Volatile
+    var preferred: String? = null
+        set(value) { field = value?.takeIf(::isEdge) }
+
+    /** Told when the player's menu changes [preferred], to keep it. */
+    var onPreferred: ((String?) -> Unit)? = null
+
+    /** Sets [preferred] from the player's menu and keeps it. */
+    fun prefer(edge: String?) {
+        preferred = edge
+        onPreferred?.invoke(preferred)
+    }
+
     /** The edges to try after [edge], nearest first. */
     fun backups(edge: String): List<String> = neighbours[edge].orEmpty()
 
@@ -92,7 +117,7 @@ internal suspend fun angelThump(client: HttpClient, channel: String, userAgent: 
     if (!master.status.isSuccess()) return Resolution.Web
     val media = master.bodyAsText().lines().map { it.trim() }.firstOrNull { it.startsWith("https://") && it.endsWith(".m3u8") }
         ?: return Resolution.Web
-    val edge = fastestEdge(client, media, userAgent) ?: AngelThumpEdges.hostOf(media)
+    val edge = AngelThumpEdges.preferred ?: fastestEdge(client, media, userAgent) ?: AngelThumpEdges.hostOf(media)
     val url = if (edge != null) AngelThumpEdges.onEdge(media, edge) else media
     return Resolution.Native(Playable(url, stream.user?.title, live = true))
 }

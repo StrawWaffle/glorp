@@ -66,6 +66,54 @@ class LocalOptions(private val prefs: ChatPrefs) {
         prefs.put(LINK_TITLES, on.toString())
     }
 
+    /**
+     * Sideways: how wide chat is, in dp, as dragged by its edge; null for the
+     * default share of the screen.
+     */
+    var sidewaysChatWidth by mutableStateOf(prefs.get(SIDEWAYS_CHAT_WIDTH)?.toFloatOrNull())
+        private set
+
+    fun keepSidewaysChatWidth(dp: Float?) {
+        sidewaysChatWidth = dp
+        prefs.put(SIDEWAYS_CHAT_WIDTH, dp?.toString())
+    }
+
+    /** Sideways: chat over the video instead of beside it. */
+    var chatOverVideo by mutableStateOf(prefs.get(CHAT_OVER_VIDEO) == "true")
+        private set
+
+    fun putChatOverVideo(on: Boolean) {
+        chatOverVideo = on
+        prefs.put(CHAT_OVER_VIDEO, on.toString())
+    }
+
+    /** Sideways: chat on the left of the video instead of the right. */
+    var chatOnLeft by mutableStateOf(prefs.get(CHAT_ON_LEFT) == "true")
+        private set
+
+    fun putChatOnLeft(on: Boolean) {
+        chatOnLeft = on
+        prefs.put(CHAT_ON_LEFT, on.toString())
+    }
+
+    /** How dark chat's background is over the video, from 0 (clear) to [MAX_OVERLAY_SHADE]. */
+    var overlayShade by mutableStateOf(prefs.get(OVERLAY_SHADE)?.toFloatOrNull()?.coerceIn(0f, MAX_OVERLAY_SHADE) ?: DEFAULT_OVERLAY_SHADE)
+        private set
+
+    fun shadeOverlay(value: Float) {
+        overlayShade = value.coerceIn(0f, MAX_OVERLAY_SHADE)
+        prefs.put(OVERLAY_SHADE, overlayShade.toString())
+    }
+
+    /** The AngelThump server picked by hand in the player, kept for later streams; null for the fastest. */
+    var angelThumpServer by mutableStateOf(prefs.get(ANGELTHUMP_SERVER))
+        private set
+
+    fun pickAngelThumpServer(host: String?) {
+        angelThumpServer = host
+        prefs.put(ANGELTHUMP_SERVER, host)
+    }
+
     fun keepMentions(on: Boolean) {
         stickyMentions = on
         prefs.put(STICKY_MENTIONS, on.toString())
@@ -87,6 +135,13 @@ class LocalOptions(private val prefs: ChatPrefs) {
     }
 
     companion object {
+        const val DEFAULT_OVERLAY_SHADE = 0.35f
+        const val MAX_OVERLAY_SHADE = 0.85f
+        private const val SIDEWAYS_CHAT_WIDTH = "sideways.chat.width"
+        private const val CHAT_OVER_VIDEO = "chat.over.video"
+        private const val CHAT_ON_LEFT = "chat.on.left"
+        private const val OVERLAY_SHADE = "overlay.shade"
+        private const val ANGELTHUMP_SERVER = "angelthump.server"
         private const val HIDDEN_PHRASES = "hide.phrases"
         private const val HIDDEN_FLAIRS = "hide.flairs"
         private const val ALERT_WORDS = "alert.words"
