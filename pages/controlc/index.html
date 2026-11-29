@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'">
+<meta name="robots" content="noindex">
+<title>Glorp and ControlC</title>
+<meta name="description" content="How Glorp, an unofficial destiny.gg chat app, uploads pictures to ControlC, how to recognise its requests, and how to block them.">
+<link rel="icon" href="../glorp.png">
+<link rel="stylesheet" href="../signin/style.css?v=2">
+<link rel="stylesheet" href="../home.css?v=5">
+<script src="../theme.js"></script>
+</head>
+<body>
+<main class="wide">
+  <header class="intro">
+    <img src="../glorp.png" alt="Glorp, a green furry alien with antennae" class="mascot">
+    <div>
+      <h1>Glorp and ControlC</h1>
+      <p class="lede">Hi dancantstream. I'm developing <a href="../">Glorp</a>, a dgg client for Android and a userscript for the browser. I thought uploading pictures to ControlC would be a neat fit for chat, so Glorp can upload to a user's own ControlC account, through the same connect-with-a-code flow ControlC Desktop uses.</p>
+      <ul class="checks">
+        <li>Every request says <code>Glorp/&lt;version&gt; (unofficial ControlC client)</code>.</li>
+        <li>It runs the same nudity check as your desktop app before every upload.</li>
+        <li>It only sends a request when someone taps something.</li>
+        <li>It stops for good at any 401, 403 or 429, so it's easy to block.</li>
+        <li>The browser version got a 403, so it's switched off there.</li>
+      </ul>
+      <p>If you'd rather Glorp didn't use ControlC at all, just say and I'll take it out. If it's fine, I'd love to know whether the browser version can be allowed too, and whether connections could show up as "Glorp" instead of "Linux". The details are below. — StrawWaffle</p>
+      <p class="quiet">Glorp isn't made by ControlC, destiny.gg or Destiny.</p>
+    </div>
+  </header>
+
+  <section class="panel">
+    <h2>How it connects</h2>
+    <p>ControlC has no public API, so Glorp uses the one ControlC Desktop (1.2.3) uses, the same way:</p>
+    <ul class="checks">
+      <li><b>Pairing</b>: <code>POST /api/desktop/pair</code>, then the user types the code on controlc.com and approves, as with the desktop app. Glorp checks <code>GET /api/desktop/me</code> every 3 seconds, only while its connect screen is open, for at most 10 minutes.</li>
+      <li><b>Uploading</b>: <code>/api/media/init</code>, the parts one at a time, <code>/complete</code>, then the status twice, 3 seconds apart. Only when the user picks a picture and taps Upload.</li>
+      <li><b>Disconnecting</b>: <code>POST /api/desktop/logout</code>. Disconnecting on your account page works too.</li>
+      <li>Nothing runs in the background: no polling, no retries, no requests the user didn't start.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>How to recognise it</h2>
+    <p>Every request Glorp sends to ControlC carries:</p>
+    <ul class="checks">
+      <li><code>User-Agent: Glorp/&lt;version&gt; (unofficial ControlC client; +https://strawwaffle.dev/glorp)</code></li>
+      <li><code>X-Client: Glorp/&lt;version&gt;</code></li>
+    </ul>
+    <p>It pairs with <code>platform: "glorp"</code>. Your server turns that down, so it pairs again with the platform it runs on (<code>linux</code> on Android), and those connections show as "Linux" on the account page. If you'd accept a name like "glorp" there, Glorp will send it.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Moderation</h2>
+    <p>The desktop app checks each picture for nudity before it uploads, and sends <code>scanChecksum</code> only for pictures that pass. Glorp does the same check, with the same files and the same rule: nsfwjs 2.4.2's quantized MobileNetV2 model at 224 px, the picture first drawn at most 512 px on its longer side, Porn + Hentai at 0.60 or more refused, and GIFs checked one frame per second. In tests its scores match the desktop app's. <code>scanChecksum</code> is only ever made from a picture that passed. If the check can't run, Glorp doesn't upload.</p>
+    <p>Before that, Glorp removes the picture's hidden details (location, camera, dates and the like), as it does for every host.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Blocking it</h2>
+    <p>Glorp stops the moment ControlC answers <b>401, 403 or 429</b>. It shows the user "ControlC turned Glorp away" and doesn't try again. So any of these works:</p>
+    <ul class="checks">
+      <li>refuse requests whose User-Agent or X-Client starts with <code>Glorp/</code>;</li>
+      <li>disconnect its devices on the account pages;</li>
+      <li>or just tell me, and Glorp drops ControlC in its next version.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>The browser userscript</h2>
+    <p>From the browser, ControlC answers <code>403 "Use the ControlC website to access this feature"</code>, so the userscript has ControlC turned off, and it stays off unless you say otherwise. If you're happy for it to work there too, it would send the same headers through the userscript manager, so you wouldn't need CORS headers.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Questions for you</h2>
+    <ul class="checks">
+      <li>Is Glorp OK to use this API in the app, as described here?</li>
+      <li>Should the userscript be allowed too, or kept off?</li>
+      <li>Would you accept a device name such as "glorp", so its connections are easy to spot on account pages?</li>
+      <li>Are there rate limits, or anything else, you'd like Glorp to keep to?</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>Contact</h2>
+    <p>Whisper <b>StrawWaffle</b> in destiny.gg chat, or open an issue on <a href="https://github.com/StrawWaffle/glorp/issues">GitHub</a>. The code that talks to ControlC is open: <a href="https://github.com/StrawWaffle/glorp/blob/main/shared/src/commonMain/kotlin/io/github/strawwaffle/glorp/upload/ControlC.kt">ControlC.kt</a> in the app, and the "ControlC" part of the <a href="https://github.com/StrawWaffle/glorp/blob/main/pages/userscript/glorp.user.js">userscript</a>.</p>
+  </section>
+</main>
+</body>
+</html>
