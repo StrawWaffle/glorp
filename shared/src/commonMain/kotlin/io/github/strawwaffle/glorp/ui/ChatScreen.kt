@@ -191,7 +191,7 @@ fun ChatScreen(
             }
             // Sideways: chat beside the video or over it (see SidewaysLayout).
             wide -> SidewaysLayout(
-                sideways ?: SidewaysChat(null, overVideo = false, onLeft = false, shade = 0f, setWidth = {}, setOverVideo = {}),
+                sideways ?: SidewaysChat(null, overVideo = false, onLeft = false, shade = 0f, setWidth = {}, setOverVideo = {}, setShade = {}),
                 player = { playerSlot() },
                 bar = bar,
                 chat = { bodySlot() },
@@ -408,6 +408,9 @@ private fun ChatBody(
                 ) { Text("Newest messages", color = Palette.White, fontSize = 13.sp) }
             }
         } }
+        // Sideways, the player bar beside chat takes this row's height (see SidewaysLayout).
+        val reportBottom = LocalChatBottom.current
+        Box(if (reportBottom != null) Modifier.onSizeChanged { reportBottom(it.height) } else Modifier) {
         if (account != null) {
             ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend)
         } else {
@@ -420,6 +423,7 @@ private fun ChatBody(
                 Text("Sign in to chat", color = Palette.Blue, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Text("You're reading as a guest", color = Palette.TextDim, fontSize = 13.sp)
             }
+        }
         }
     }
 }

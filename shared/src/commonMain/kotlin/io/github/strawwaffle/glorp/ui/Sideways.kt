@@ -13,6 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.delay
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,13 +54,18 @@ class SidewaysChat(
     val shade: Float,
     val setWidth: (Float?) -> Unit,
     val setOverVideo: (Boolean) -> Unit,
+    val setShade: (Float) -> Unit,
 )
+
+/** Told chat's bottom row's height (its input, or the sign-in row), sideways only. */
+val LocalChatBottom = staticCompositionLocalOf<((Int) -> Unit)?> { null }
 
 /** The sideways layout's settings, given to the bar under the video there (its switch between beside and over). */
 val LocalSideways = staticCompositionLocalOf<SidewaysChat?> { null }
 
 private val MIN_CHAT = 200.dp
 private val EDGE = 20.dp
+private const val GRIP_SHOWN_MS = 2_500L
 
 /** Chat's share of the screen until it's dragged: as it always was. */
 internal fun defaultChatWidth(screen: Dp): Dp = (screen * 0.38f).coerceIn(280.dp, 420.dp)
@@ -81,6 +95,9 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
     val width = (dragged ?: sideways.widthDp?.dp ?: defaultChatWidth(screen)).coerceIn(MIN_CHAT, widest)
     val over = sideways.overVideo
     val left = sideways.onLeft
+    // The player bar takes the height of chat's input beside it.
+    var chatBottom by remember { mutableIntStateOf(0) }
+    val reportBottom = remember { { height: Int -> chatBottom = height } }
     Layout(
         // Drawn in this order: the edge last, over the line between video and chat.
         contents = listOf(
@@ -88,12 +105,13 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
             { CompositionLocalProvider(LocalSideways provides sideways) { bar() } },
             {
                 Box(Modifier.fillMaxSize().then(if (over) Modifier.background(Color.Black.copy(alpha = sideways.shade)) else Modifier).imePadding()) {
-                    CompositionLocalProvider(LocalOverVideo provides over) { chat() }
+                    CompositionLocalProvider(LocalOverVideo provides over, LocalChatBottom provides reportBottom) { chat() }
                 }
             },
             {
                 ChatEdge(
                     chatOnLeft = left,
+                    layoutKey = over to left,
                     onDrag = { by -> dragged = ((dragged ?: width) + by).coerceIn(MIN_CHAT, widest) },
                     onDone = { dragged?.let { sideways.setWidth(it.value) }; dragged = null },
                     onReset = { dragged = null; sideways.setWidth(null) },
@@ -110,7 +128,7 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
         fun exact(width: Int, height: Int) = Constraints.fixed(width.coerceAtLeast(0), height.coerceAtLeast(0))
         // Chat the whole height on its side in both; the bar along the
         // bottom of the other side, level with chat's input.
-        val barP = barM.first().measure(Constraints(minWidth = sideW, maxWidth = sideW, maxHeight = h))
+        val barP = barM.first().measure(Constraints(minWidth = sideW, maxWidth = sideW, minHeight = chatBottom.coerceAtMost(h / 3), maxHeight = h))
         val chatP = chatM.first().measure(exact(chatW, h))
         val edgeP = edgeM.first().measure(exact(edgeW, h - if (over) barP.height else 0))
         val sideX = if (left) chatW else 0
@@ -134,13 +152,37 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
  * each side of it, see-through apart from the grip.
  */
 @Composable
-private fun ChatEdge(chatOnLeft: Boolean, onDrag: (Dp) -> Unit, onDone: () -> Unit, onReset: () -> Unit) {
+private fun ChatEdge(chatOnLeft: Boolean, layoutKey: Any, onDrag: (Dp) -> Unit, onDone: () -> Unit, onReset: () -> Unit) {
     val density = LocalDensity.current
     val drag by rememberUpdatedState(onDrag)
     val done by rememberUpdatedState(onDone)
     val reset by rememberUpdatedState(onReset)
+    // The grip shows while it's touched and for a moment after, and when the
+    // layout changes; then it fades. Hidden, it can still be dragged.
+    var touches by remember { mutableIntStateOf(0) }
+    var held by remember { mutableStateOf(false) }
+    var shown by remember { mutableStateOf(true) }
+    LaunchedEffect(touches, held, layoutKey) {
+        shown = true
+        if (!held) {
+            delay(GRIP_SHOWN_MS)
+            shown = false
+        }
+    }
+    val alpha by animateFloatAsState(if (shown) 1f else 0f, tween(if (shown) 120 else 400))
     Box(
         Modifier.width(EDGE).fillMaxHeight()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    held = true
+                    touches++
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                    } while (event.changes.any { it.pressed })
+                    held = false
+                }
+            }
             .pointerInput(chatOnLeft) {
                 detectHorizontalDragGestures(onDragEnd = { done() }, onDragCancel = { done() }) { change, dx ->
                     change.consume()
@@ -153,6 +195,6 @@ private fun ChatEdge(chatOnLeft: Boolean, onDrag: (Dp) -> Unit, onDone: () -> Un
             .semantics { contentDescription = "Chat's width: drag to change, double-tap to reset" },
         contentAlignment = Alignment.Center,
     ) {
-        Box(Modifier.size(4.dp, 40.dp).background(Palette.TextDim.copy(alpha = 0.8f), RoundedCornerShape(2.dp)))
+        Box(Modifier.size(4.dp, 40.dp).graphicsLayer { this.alpha = alpha }.background(Palette.TextDim.copy(alpha = 0.8f), RoundedCornerShape(2.dp)))
     }
 }

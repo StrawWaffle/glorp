@@ -356,7 +356,7 @@ fun GlorpApp(
             onReading = { chat.readingBack = it },
             sideways = chat.input.options.let { o ->
                 // Over the video only while there's one: not over "No signal".
-                SidewaysChat(o.sidewaysChatWidth, o.chatOverVideo && embed != null, o.chatOnLeft, o.overlayShade, o::keepSidewaysChatWidth, o::putChatOverVideo)
+                SidewaysChat(o.sidewaysChatWidth, o.chatOverVideo && embed != null, o.chatOnLeft, o.overlayShade, o::keepSidewaysChatWidth, o::putChatOverVideo, o::shadeOverlay)
             },
             userActions = remember(chat) {
                 UserActions(

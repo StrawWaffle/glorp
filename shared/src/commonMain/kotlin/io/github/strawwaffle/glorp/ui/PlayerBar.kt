@@ -49,6 +49,12 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.LaunchedEffect
+import kotlin.math.roundToInt
+import io.github.strawwaffle.glorp.chat.LocalOptions
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 
 /**
  * The bar between the player and chat, there with the player hidden too: the
@@ -80,13 +86,14 @@ fun PlayerBar(
 ) {
     var listOpen by remember { mutableStateOf(false) }
     Row(
-        Modifier.fillMaxWidth().height(48.dp).background(Palette.Bar),
+        // At least 48 dp; sideways, as tall as chat's input beside it.
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Palette.Bar),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BarIcon(if (menuOpen) GlorpIcons.Close else GlorpIcons.Menu, if (menuOpen) "Back to chat" else "Menu", onMenu)
         if (embed != null) PlatformIcon(embed.platform, 18.dp, Modifier.padding(end = 8.dp))
         Column(
-            Modifier.weight(1f).height(48.dp).clickable(onClickLabel = "What chat is watching") { listOpen = true },
+            Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "What chat is watching") { listOpen = true },
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
@@ -106,7 +113,7 @@ fun PlayerBar(
         if (unreadWhispers != null) Badged(unreadWhispers) { BarIcon(GlorpIcons.Mail, "Whispers", onWhispers) }
         // Sideways only: chat beside the video or over it.
         LocalSideways.current?.takeIf { embed != null && playerShown }?.let { sideways ->
-            if (sideways.overVideo) BarIcon(GlorpIcons.ChatBeside, "Chat beside the video") { sideways.setOverVideo(false) }
+            if (sideways.overVideo) OverlayMenu(sideways)
             else BarIcon(GlorpIcons.ChatOver, "Chat over the video") { sideways.setOverVideo(true) }
         }
         if (embed != null && playerShown) BarIcon(GlorpIcons.Fullscreen, "Full screen", onFullscreen)
@@ -140,6 +147,38 @@ private fun Badged(count: Int, content: @Composable () -> Unit) {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).offset(x = (-4).dp, y = 6.dp)
                     .widthIn(min = 16.dp).background(Palette.Orange, CircleShape).padding(horizontal = 4.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Chat over the video: how see-through its background is, from clear to
+ * dark, changed as the slider moves, and the way back to chat beside it.
+ */
+@Composable
+private fun OverlayMenu(sideways: SidewaysChat) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BarIcon(GlorpIcons.ChatOver, "Chat over the video: background and layout") { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(Palette.Navy)) {
+            Text(
+                "Behind chat: " + if (sideways.shade <= 0.01f) "clear" else "${(sideways.shade * 100).roundToInt()}% dark",
+                color = Palette.TextDim,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            Slider(
+                value = sideways.shade,
+                onValueChange = sideways.setShade,
+                valueRange = 0f..LocalOptions.MAX_OVERLAY_SHADE,
+                colors = SliderDefaults.colors(thumbColor = Palette.Glorp, activeTrackColor = Palette.Glorp),
+                modifier = Modifier.width(220.dp).padding(horizontal = 16.dp),
+            )
+            HorizontalDivider(color = Palette.NavyLight)
+            DropdownMenuItem(
+                text = { Text("Chat beside the video", color = Palette.White) },
+                onClick = { open = false; sideways.setOverVideo(false) },
             )
         }
     }
