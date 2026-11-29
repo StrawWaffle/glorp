@@ -13,7 +13,7 @@ const end = src.indexOf("  // ---- end of DGG Radio: requests\n");
 assert(start > 0 && end > start, "the DGG Radio: requests block is in the userscript");
 const R = new Function(src.slice(start, end) +
   "\nreturn { RADIO_API, RADIO_EVERY, RADIO_JITTER, RADIO_MAX_WAIT, RADIO_WAKE_GAP, RADIO_SEARCHES, radioStationUrl, radioRetryAfter," +
-  " radioAnswer, radioErrorText, radioSend, radioSearchWait, radioLink, radioPoller };")();
+  " radioAnswer, radioErrorText, radioSend, radioSearchWait, radioLink, radioPoller, radioProgress, radioFraction, radioSpot };")();
 
 let tests = 0;
 const queue = [];
@@ -99,6 +99,37 @@ test("links to add, words to search", () => {
   assert.strictEqual(R.radioLink("music.youtube.com/watch?v=x"), "https://music.youtube.com/watch?v=x");
   assert.strictEqual(R.radioLink("lofi beats"), null);
   assert.strictEqual(R.radioLink("https://example.com/a b"), null);
+});
+
+test("progress: from the start time and length, corrected by the server's clock", () => {
+  const cur = { startedAt: "2026-11-29T12:00:00.000Z", media: { durationSeconds: 200 } };
+  const start = Date.parse(cur.startedAt);
+  // This clock is 30 s behind the server's: 40 s here since the start is 70 s there.
+  assert.deepStrictEqual(R.radioProgress(cur, 30000, start + 40000), { elapsed: 70, total: 200 });
+  assert.deepStrictEqual(R.radioProgress(cur, 0, start - 5000), { elapsed: 0, total: 200 }, "never before the start");
+  assert.deepStrictEqual(R.radioProgress(cur, 0, start + 999999), { elapsed: 200, total: 200 }, "never past the end");
+  assert.strictEqual(R.radioProgress(null, 0, start), null, "nothing on air");
+  assert.strictEqual(R.radioProgress({ startedAt: null, media: { durationSeconds: 200 } }, 0, start), null, "not started");
+  assert.strictEqual(R.radioProgress({ startedAt: cur.startedAt, media: { durationSeconds: 0 } }, 0, start), null, "no length");
+  assert.strictEqual(R.radioProgress({ startedAt: "soon", media: { durationSeconds: 9 } }, 0, start), null);
+});
+
+test("the card's place: a fraction of the window's room, kept on screen", () => {
+  // A 340×120 card at (630, 380) in a 1000×600 window: the room is 660×480.
+  const f = R.radioFraction(630, 380, 340, 120, 1000, 600);
+  assert(Math.abs(f.x - 630 / 660) < 1e-9 && Math.abs(f.y - 380 / 480) < 1e-9);
+  assert.deepStrictEqual(R.radioSpot(f, 340, 120, 1000, 600, null), { x: 630, y: 380 }, "back where it was");
+  // The window grows: the same fraction of the new room, so a card in the corner stays in it.
+  const corner = R.radioFraction(660, 480, 340, 120, 1000, 600);
+  assert.deepStrictEqual(corner, { x: 1, y: 1 });
+  assert.deepStrictEqual(R.radioSpot(corner, 340, 120, 1600, 900, null), { x: 1260, y: 780 });
+  // Shrunk smaller than the card: pinned to the top left, never off screen.
+  assert.deepStrictEqual(R.radioSpot(corner, 340, 120, 300, 100, null), { x: 0, y: 0 });
+  // Nothing kept: the fallback (chat's corner), clamped into the window.
+  assert.deepStrictEqual(R.radioSpot(undefined, 340, 120, 1000, 600, { x: 900, y: -40 }), { x: 660, y: 0 });
+  assert.deepStrictEqual(R.radioSpot({ x: NaN, y: 0 }, 340, 120, 1000, 600, { x: 10, y: 20 }), { x: 10, y: 20 });
+  assert.deepStrictEqual(R.radioFraction(-50, 9999, 340, 120, 1000, 600), { x: 0, y: 1 }, "dragged past the edge");
+  assert.deepStrictEqual(R.radioFraction(0, 0, 340, 120, 300, 100), { x: 0, y: 0 }, "no room at all");
 });
 
 // ---- The poller, on a fake clock.

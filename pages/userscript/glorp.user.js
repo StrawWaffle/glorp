@@ -333,9 +333,8 @@
       return sideBySide.matches;
     } catch (e) { return false; }
   }
-  // When chat's message area fades: the mouse is elsewhere, nothing is typed, no menu
-  // (nor the radio bar's playlist picker) is open.
-  var FADED = "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active)):not(:has(.glorp-radio-pick))";
+  // When chat's message area fades: the mouse is elsewhere, nothing is typed, no menu is open.
+  var FADED = "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active))";
   // The OBS chat overlay's "strong outline": four 1px shadows and a soft glow.
   var OUTLINE = "-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 0 4px #000";
   // How far down the stream's side the site's header reaches, followed as it changes
@@ -675,9 +674,7 @@
         // Its parts fade, not the box around them, so the whispers button can stay
         // while it has an unread count (chat-gui writes the count and shows it only
         // then; it's empty before the count is known).
-        "#chat-input-wrap,#chat-tools-wrap .chat-tool-btn,#glorp-radio-bar{transition:opacity .25s}" +
-        // The radio bar sits in the message box's frame, above the box, and fades with it.
-        "#glorp-radio-bar{background:rgba(24,25,27,.85)}" +
+        "#chat-input-wrap,#chat-tools-wrap .chat-tool-btn{transition:opacity .25s}" +
         // Chat's lines run down behind the message box, as they run up behind the bars, to
         // just above the tools row, which stays theirs alone (the whispers count shows there
         // when the rest fades). The box lies over the lines' bottom; while it shows, the lines
@@ -686,7 +683,7 @@
         "#chat-input-frame{position:relative;z-index:2;margin-top:calc(-1 * var(--glorp-box, 0px))}" +
         "#chat-output-frame>.chat-output{transition:transform .25s;transform:translateY(calc(-1 * var(--glorp-box, 0px)))}" +
         FADED + " #chat-output-frame>.chat-output{transform:none}" +
-        FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn,#glorp-radio-bar){opacity:0;pointer-events:none}" +
+        FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn){opacity:0;pointer-events:none}" +
         FADED + " #chat-whisper-btn:has(#chat-whisper-unread-indicator:not(:empty):not([style*=none])){opacity:1;pointer-events:auto}";
     } else {
       overlayStyle.textContent = button;
@@ -3845,8 +3842,7 @@
   var mentionsButton = null;
   /** The menus off chat's bar (Mentions, Log search, Links, Name icons), closed. */
   function closeMentions() {
-    [mentionsPanel, mentionsButton, searchPanel, searchButton, linksPanel, linksButton, namesPanel, namesButton, radio && radio.panel].forEach(function (x) { if (x) x.classList.remove("active"); });
-    if (radio && radio.button) radio.button.classList.remove("is-active");
+    [mentionsPanel, mentionsButton, searchPanel, searchButton, linksPanel, linksButton, namesPanel, namesButton].forEach(function (x) { if (x) x.classList.remove("active"); });
   }
   /** As the site's own menus: one open at a time. Every other menu closes and no other button stays marked. */
   function closeOtherMenus(keep) {
@@ -3857,8 +3853,7 @@
   function watchEscape() {
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      if (radio && radio.pick) { radio.pick = false; renderRadio(); return; }
-      var open = [panel, mentionsPanel, searchPanel, linksPanel, namesPanel, radio && radio.panel].some(function (m) { return m && m.classList.contains("active"); });
+      var open = [panel, mentionsPanel, searchPanel, linksPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
       if (!open) return;
       if (panel) panel.classList.remove("active");
       closeOtherMenus(null);
@@ -4266,8 +4261,9 @@
   function openNames() { if (!namesPanel.classList.contains("active")) toggleNames(); }
 
   // ---- DGG Radio -------------------------------------------------------------------
-  // A bar in chat, just above the message box, showing what DGG Radio's station
-  // plays, with its votes, saving to playlists and a Queue panel. Off by default,
+  // A small card floating over the page (on bigscreen over the stream as well as
+  // chat), dragged anywhere, showing what DGG Radio's station plays and how far in,
+  // with its votes, saving to playlists and a Queue overlay. Off by default,
   // and this browser only (state.local.radio, state.local.radioStation): while it's
   // off, nothing is asked of DGG Radio. destiny.gg's CSP allows neither a frame from
   // the station's site nor its socket, so the bar asks the API through the script
@@ -4422,10 +4418,39 @@
       state: p,
     };
   }
+  /**
+   * How far the track on air is, from the snapshot's start time and duration: [offset] is
+   * the server's clock less this one's when the snapshot came. Null without a start or a length.
+   */
+  function radioProgress(cur, offset, now) {
+    if (!cur || !cur.startedAt || !cur.media || !(cur.media.durationSeconds > 0)) return null;
+    var start = Date.parse(cur.startedAt);
+    if (isNaN(start)) return null;
+    var total = cur.media.durationSeconds;
+    return { elapsed: Math.min(total, Math.max(0, (now + (offset || 0) - start) / 1000)), total: total };
+  }
+  /**
+   * The card's place is kept as a fraction of the room the window leaves it (0 at the
+   * left or top edge, 1 at the right or bottom), so it stays put through resizes and
+   * on screen when the window shrinks.
+   */
+  function radioFraction(x, y, w, h, W, H) {
+    var fx = W > w ? x / (W - w) : 0, fy = H > h ? y / (H - h) : 0;
+    return { x: Math.min(1, Math.max(0, fx)), y: Math.min(1, Math.max(0, fy)) };
+  }
+  /** Where a box [w]×[h] goes in a [W]×[H] window: the kept fraction, else [fallback], always on screen. */
+  function radioSpot(pos, w, h, W, H, fallback) {
+    var x, y;
+    if (pos && typeof pos.x === "number" && typeof pos.y === "number" && isFinite(pos.x) && isFinite(pos.y)) {
+      x = Math.min(1, Math.max(0, pos.x)) * Math.max(0, W - w);
+      y = Math.min(1, Math.max(0, pos.y)) * Math.max(0, H - h);
+    } else { x = fallback.x; y = fallback.y; }
+    return { x: Math.round(Math.min(Math.max(0, x), Math.max(0, W - w))), y: Math.round(Math.min(Math.max(0, y), Math.max(0, H - h))) };
+  }
   // ---- end of DGG Radio: requests
 
   // Lucide's icons (ISC), as DGG Radio draws them: thumbs-up, thumbs-down, heart,
-  // chevron-down, plus, x, list-music and radio-tower.
+  // chevron-down, plus, x, list-music, radio-tower, grip-vertical and minus.
   var RADIO_ICONS = {
     up: '<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"></path><path d="M7 10v12"></path>',
     down: '<path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"></path><path d="M17 14V2"></path>',
@@ -4434,6 +4459,8 @@
     plus: '<path d="M5 12h14"></path><path d="M12 5v14"></path>',
     x: '<path d="M18 6 6 18"></path><path d="m6 6 12 12"></path>',
     queue: '<path d="M16 5H3"></path><path d="M11 12H3"></path><path d="M11 19H3"></path><path d="M21 16V5"></path><circle cx="18" cy="16" r="3"></circle>',
+    grip: '<circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle>',
+    minus: '<path d="M5 12h14"></path>',
     tower: '<path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"></path><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"></path><circle cx="12" cy="9" r="2"></circle><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"></path><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"></path><path d="M9.5 18h5"></path><path d="m8 22 4-11 4 11"></path>',
   };
   function radioIcon(name, filled) {
@@ -4456,10 +4483,24 @@
     "--r-youtube:#ff4057;--r-soundcloud:#ff6a21;" +
     "--r-display:'VT323','Share Tech Mono',ui-monospace,monospace;--r-mono:'Share Tech Mono',ui-monospace,'Cascadia Mono',monospace;" +
     "color:var(--r-text);font-family:var(--r-mono);font-size:14px;line-height:1.25}" +
-    "#glorp-radio-bar{position:relative;container-type:inline-size;border-top:1px solid var(--r-line);background:var(--r-surface)}" +
-    // A narrow chat gives the track's title the room: Queue becomes its icon alone.
-    "@container (max-width:420px){.glorp-radio .glorp-radio-queue{width:30px;padding:0}.glorp-radio-queue .glorp-radio-word{display:none}}" +
-    ".glorp-radio-row{display:flex;align-items:center;gap:6px;min-width:0;padding:6px 8px}" +
+    ".glorp-radio,.glorp-radio *{box-sizing:border-box}" +
+    // The card, over everything: dragged by its grip or its empty space, never its buttons.
+    "#glorp-radio-card{position:fixed;left:-9999px;top:0;z-index:2147483500;width:340px;max-width:calc(100vw - 16px);border:1px solid var(--r-line-strong);border-radius:9px;" +
+    "background:var(--r-surface);box-shadow:0 4px 14px rgba(0,0,0,.5);touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}" +
+    "#glorp-radio-card.is-dragging,#glorp-radio-mini.is-dragging{cursor:grabbing}#glorp-radio-card[hidden],#glorp-radio-mini[hidden],#glorp-radio-queue[hidden]{display:none}" +
+    "html.glorp-radio-dragging iframe{pointer-events:none}" +
+    ".glorp-radio-grip{flex:none;display:flex;align-items:center;justify-content:center;width:12px;height:30px;margin:0 -2px 0 -4px;color:var(--r-faint)}.glorp-radio-grip svg{width:14px;height:14px}" +
+    ".glorp-radio-row{display:flex;align-items:center;gap:6px;min-width:0;padding:8px 8px 6px}" +
+    ".glorp-radio-actions{display:flex;align-items:center;gap:6px;min-width:0;padding:0 8px 8px}.glorp-radio-actions .glorp-radio-gap{flex:1;min-width:0}" +
+    ".glorp-radio-actions>a{font-size:13px;white-space:nowrap}" +
+    // How far the track is, as on the station's player: a thin line and its times.
+    ".glorp-radio-progress{padding:0 10px 8px}.glorp-radio-progress[hidden]{display:none}" +
+    ".glorp-radio-line{height:4px;border-radius:2px;background:var(--r-line-strong);overflow:hidden}.glorp-radio-line>div{width:0;height:100%;background:var(--r-accent)}" +
+    ".glorp-radio-times{display:flex;justify-content:space-between;margin-top:4px;color:var(--r-faint);font-size:12px;font-variant-numeric:tabular-nums}" +
+    "@media (max-width:300px){.glorp-radio-times{display:none}}" +
+    // Minimised: a round button, still dragged; a tap opens the card again.
+    "#glorp-radio-mini{position:fixed;left:-9999px;top:0;z-index:2147483500;width:44px;height:44px;padding:0;border-radius:50%;color:var(--r-accent-soft);box-shadow:0 4px 14px rgba(0,0,0,.5);touch-action:none;cursor:grab}" +
+    "#glorp-radio-mini svg{width:20px;height:20px}" +
     ".glorp-radio-now{flex:1;min-width:0;display:flex;flex-direction:column;color:var(--r-text) !important;text-decoration:none !important}" +
     ".glorp-radio-now strong,.glorp-radio-now span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
     ".glorp-radio-now strong{font-weight:400;font-size:14px}.glorp-radio-now span{color:var(--r-muted);font-size:13px}" +
@@ -4483,16 +4524,15 @@
     ".glorp-radio .glorp-radio-more svg{width:13px;height:13px}.glorp-radio .glorp-radio-more.is-saved{color:var(--r-danger)}" +
     ".glorp-radio .glorp-radio-queue.is-active{border-color:var(--r-accent);color:var(--r-accent-soft)}" +
     ".glorp-radio a{color:var(--r-accent-soft)}" +
-    ".glorp-radio-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 8px 6px;color:var(--r-muted);font-size:13px}" +
-    ".glorp-radio-sub button{height:24px;padding:0 8px}" +
-    ".glorp-radio-notice{display:flex;align-items:flex-start;gap:6px;padding:0 8px 6px;font-size:13px;color:var(--r-danger)}" +
-    ".glorp-radio-notice[hidden],.glorp-radio-sub[hidden],.glorp-radio-pick[hidden]{display:none}" +
+    ".glorp-radio-notice{display:flex;align-items:flex-start;gap:6px;padding:0 8px 8px;font-size:13px;color:var(--r-danger);cursor:default}" +
     ".glorp-radio-notice>span{flex:1;min-width:0}.glorp-radio-notice.is-info{color:var(--r-text)}" +
     ".glorp-radio .glorp-radio-dismiss{width:22px;height:22px;padding:0;border-color:transparent;background:transparent;color:var(--r-muted)}" +
     ".glorp-radio .glorp-radio-dismiss svg{width:13px;height:13px}" +
-    // The playlist picker: DGG Radio's dialog, opened over chat from the bar.
-    ".glorp-radio-pick{position:absolute;left:8px;right:8px;bottom:calc(100% + 6px);z-index:40;max-height:min(24rem,70vh);overflow:auto;box-sizing:border-box;" +
-    "padding:12px;border:1px solid var(--r-line-strong);border-radius:8px;background:var(--r-surface)}" +
+    // The playlist picker: DGG Radio's dialog, small, against the card (above it, or below
+    // when the card is in the window's top half).
+    ".glorp-radio-pick{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);z-index:1;max-height:min(24rem,60vh);overflow:auto;" +
+    "padding:12px;border:1px solid var(--r-line-strong);border-radius:8px;background:var(--r-surface);box-shadow:0 4px 14px rgba(0,0,0,.5);cursor:default;touch-action:auto;user-select:text;-webkit-user-select:text}" +
+    ".glorp-radio-pick.is-below{bottom:auto;top:calc(100% + 6px)}" +
     ".glorp-radio-pick header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:9px;border-bottom:1px solid var(--r-line)}" +
     ".glorp-radio-pick header>div{min-width:0}" +
     ".glorp-radio-pick h2{margin:0;font-family:var(--r-display);font-size:20px;font-weight:400;letter-spacing:.01em;color:var(--r-text)}" +
@@ -4508,12 +4548,15 @@
     ".glorp-radio input[type=text]{flex:1;min-width:0;box-sizing:border-box;height:30px;margin:0;padding:0 8px;border:1px solid var(--r-line-strong);border-radius:6px;background:var(--r-input);color:var(--r-text);font:inherit;font-size:13px}" +
     ".glorp-radio input[type=text]::placeholder{color:var(--r-faint)}" +
     ".glorp-radio-error{margin:9px 0 0;color:var(--r-danger);font-size:13px}" +
-    // The Queue panel: one of chat's menus, as Mentions and Links are.
-    "#glorp-radio .chat-menu-inner{display:flex;flex-direction:column;background:var(--r-surface);border-color:var(--r-line)}" +
-    "#glorp-radio .toolbar h5{display:flex;align-items:center;gap:.5em}#glorp-radio .toolbar h5>span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}" +
-    "#glorp-radio .toolbar .glorp-radio-word{font-size:20px;color:var(--r-text)}#glorp-radio .toolbar small{color:var(--r-muted);font-size:13px;margin-left:.4em}" +
-    "#glorp-radio .scrollable{flex:1;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--r-line-strong) transparent}" +
-    ".glorp-radio-part{padding:8px 10px;border-bottom:1px solid var(--r-line)}.glorp-radio-part:empty{display:none}" +
+    // The Queue: over the whole page, on DGG Radio's dimmed backdrop.
+    "#glorp-radio-queue{position:fixed;inset:0;z-index:2147483550;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.65)}" +
+    ".glorp-radio-dialog{display:flex;flex-direction:column;width:min(30rem,100%);max-height:calc(100vh - 32px);border:1px solid var(--r-line-strong);border-radius:8px;background:var(--r-surface);overflow:hidden}" +
+    ".glorp-radio-dialog>header{display:flex;align-items:center;gap:8px;padding:10px 10px 10px 14px;border-bottom:1px solid var(--r-line)}" +
+    ".glorp-radio-dialog>header h2{flex:1;min-width:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--r-display);font-size:24px;font-weight:400;letter-spacing:.01em;color:var(--r-text)}" +
+    ".glorp-radio-dialog>header h2 small{margin-left:.4em;font-family:var(--r-mono);font-size:13px;color:var(--r-muted)}" +
+    ".glorp-radio-dialog>header button{width:30px;padding:0}" +
+    ".glorp-radio-scroll{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--r-line-strong) transparent}" +
+    ".glorp-radio-part{padding:10px 14px;border-bottom:1px solid var(--r-line)}.glorp-radio-part:empty{display:none}" +
     ".glorp-radio-part h3{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-family:var(--r-display);font-size:19px;font-weight:400;letter-spacing:.01em;color:var(--r-text)}" +
     ".glorp-radio-part h3 small{font-family:var(--r-mono);font-size:12px;color:var(--r-muted)}" +
     ".glorp-radio-part p{margin:4px 0;color:var(--r-muted);font-size:13px}" +
@@ -4530,7 +4573,7 @@
     ".glorp-radio-yt{color:var(--r-youtube)}.glorp-radio-sc{color:var(--r-soundcloud)}" +
     ".glorp-radio .glorp-radio-primary{border-color:var(--r-accent);background:var(--r-accent);color:#fff}" +
     ".glorp-radio .glorp-radio-primary:hover:not(:disabled){border-color:var(--r-accent-hover);background:var(--r-accent-hover)}" +
-    ".glorp-radio-foot{padding:8px 10px;font-size:13px}";
+    ".glorp-radio-foot{padding:10px 14px;font-size:13px}";
 
   var radio = null; // while the bar is on: what it knows (see radioStart)
   var chatMounted = false;
@@ -4538,8 +4581,14 @@
     var s = state.local.radioStation;
     return typeof s === "string" && /^[a-z0-9][a-z0-9-]{1,31}$/.test(s) ? s : "main";
   }
-  // On screen: the tab is shown, and chat isn't folded away (bigscreen hides its frame).
-  function radioVisible() { return document.visibilityState === "visible" && window.innerWidth > 0; }
+  // On screen: the tab is shown. The card floats over the page, so a folded chat still shows it.
+  function radioVisible() { return document.visibilityState === "visible"; }
+  // The top page when it's this site (bigscreen around chat's frame, as the lightbox does it),
+  // else chat's own: /embed/chat alone, the popout.
+  function radioDoc() {
+    try { if (window.top !== window && window.top.document.body && window.top.location.hostname === location.hostname) return window.top.document; } catch (e) { /* another site's page */ }
+    return document;
+  }
   function radioCall(method, path, body) { return radioSend(GM.xmlHttpRequest, method, path, body); }
   function radioPath(slug, rest) { return "/api/stations/" + encodeURIComponent(slug) + (rest || ""); }
   function radioMe() { return radio && radio.snap ? radio.snap.me : null; }
@@ -4558,21 +4607,30 @@
     if (radio) radioStop();
     radioStart(radioSlug());
   }
-  var radioStyle = null;
   function radioStart(slug) {
-    var frame = document.getElementById("chat-input-frame");
-    if (!frame) return;
-    if (!radioStyle) {
-      radioStyle = el("style", { text: RADIO_CSS });
-      document.head.appendChild(radioStyle);
-      if (!document.querySelector('link[href="' + RADIO_FONTS + '"]')) document.head.appendChild(el("link", { rel: "stylesheet", href: RADIO_FONTS }));
+    var doc = radioDoc(), win = doc.defaultView;
+    if (!doc.getElementById("glorp-radio-style")) {
+      var st = doc.createElement("style"); st.id = "glorp-radio-style"; st.textContent = RADIO_CSS;
+      (doc.head || doc.documentElement).appendChild(st);
     }
-    radio = { slug: slug, snap: null, trouble: null, busy: false, notice: null, noticeFor: null, queueNotice: null,
-      lib: null, libFor: null, libError: null, pick: false, pickError: null, signInAt: 0, lastFocus: 0,
-      results: null, searchTimes: [], searchRest: 0, panelMsg: null, panelOk: null, bar: null, panel: null, button: null };
-    radio.bar = el("div", { id: "glorp-radio-bar", "class": "glorp-radio" });
-    frame.insertBefore(radio.bar, frame.firstChild);
+    if (!doc.querySelector('link[href="' + RADIO_FONTS + '"]')) {
+      var fl = doc.createElement("link"); fl.rel = "stylesheet"; fl.href = RADIO_FONTS;
+      (doc.head || doc.documentElement).appendChild(fl);
+    }
+    // Left by a chat frame that reloaded: its listeners are gone with it.
+    ["glorp-radio-card", "glorp-radio-mini", "glorp-radio-queue"].forEach(function (id) { var old = doc.getElementById(id); if (old) old.remove(); });
+    radio = { slug: slug, doc: doc, win: win, snap: null, offset: 0, trouble: null, busy: false, notice: null, queueNotice: null,
+      lib: null, libFor: null, libError: null, pick: false, pickError: null, signInAt: 0, lastFocus: 0, min: false, dragged: 0, tick: null,
+      results: null, searchTimes: [], searchRest: 0, panelMsg: null, panelOk: null, card: null, mini: null, panel: null, button: null, off: [] };
+    radio.card = el("div", { id: "glorp-radio-card", "class": "glorp-radio", role: "region", "aria-label": "DGG Radio" });
+    radio.mini = el("button", { type: "button", id: "glorp-radio-mini", "class": "glorp-radio", title: "DGG Radio", "aria-label": "Open the DGG Radio card",
+      onclick: function () { if (Date.now() - radio.dragged > 400) radioMinimise(false); } }, [radioIcon("tower")]);
+    doc.body.appendChild(radio.card);
+    doc.body.appendChild(radio.mini);
+    radioDraggable(radio.card);
+    radioDraggable(radio.mini);
     buildRadioPanel();
+    radioListen();
     var r = radio;
     radio.poller = radioPoller({
       revision: function () { return radioCall("GET", radioPath(slug, "/revision")); },
@@ -4588,15 +4646,146 @@
       cancel: function (t) { clearTimeout(t); },
       every: function () { return RADIO_EVERY + Math.random() * RADIO_JITTER; },
     });
-    renderRadio();
+    radioShowMini();
     radio.poller.start();
   }
   function radioStop() {
     if (!radio) return;
     radio.poller.stop();
-    if (radio.bar) radio.bar.remove();
-    if (radio.panel) radio.panel.remove();
+    clearTimeout(radio.tick);
+    radio.off.forEach(function (f) { f(); });
+    [radio.card, radio.mini, radio.panel].forEach(function (x) { if (x) x.remove(); });
+    radio.doc.documentElement.classList.remove("glorp-radio-dragging");
     radio = null;
+  }
+  /** Listeners on chat's page and the page the card is on (the same one outside bigscreen), undone at radioStop. */
+  function radioListen() {
+    var r = radio;
+    function on(target, type, f) { target.addEventListener(type, f); r.off.push(function () { target.removeEventListener(type, f); }); }
+    var docs = r.doc === document ? [document] : [document, r.doc];
+    var wins = r.win === window ? [window] : [window, r.win];
+    // Coming back to the page: look again (the revision), and signed out, the whole station,
+    // since signing in happens in another tab and doesn't move the revision.
+    on(document, "visibilitychange", function () { r.poller.wake(); radioTick(); });
+    wins.forEach(function (w) {
+      on(w, "focus", function () {
+        if (r.snap && !r.snap.me && Date.now() - r.lastFocus > RADIO_WAKE_GAP) { r.lastFocus = Date.now(); r.poller.refresh(); }
+        else r.poller.wake();
+      });
+    });
+    on(r.win, "resize", function () { radioPlace(); });
+    // Placed again when it changes size (its fonts arriving, a notice) or chat's message box moves.
+    var RO = r.win.ResizeObserver;
+    if (RO) {
+      var sizes = new RO(function () { radioPlace(); });
+      [r.card, r.mini, document.getElementById("chat-input-frame"), document.getElementById("chat")].forEach(function (x) { if (x) sizes.observe(x); });
+      r.off.push(function () { sizes.disconnect(); });
+    }
+    // The chat frame going away takes the card with it (a new one draws its own).
+    on(window, "pagehide", function () { if (radio === r) radioStop(); });
+    docs.forEach(function (d) {
+      on(d, "keydown", function (e) {
+        if (e.key !== "Escape" || e.defaultPrevented) return;
+        if (!r.panel.hidden) { e.preventDefault(); closeRadioQueue(); }
+        else if (r.pick) { e.preventDefault(); r.pick = false; renderRadio(); }
+      });
+      // A click elsewhere closes the playlist picker.
+      on(d, "click", function (e) {
+        if (r.pick && !(e.target.closest && e.target.closest(".glorp-radio-pick"))) { r.pick = false; renderRadio(); }
+      });
+    });
+  }
+
+  // ---- DGG Radio: the card's place
+  /** The card's default spot: chat's bottom right, above its message box (in the top page's terms on bigscreen). */
+  function radioDefaultSpot(w, h, W, H) {
+    var f = document.getElementById("chat-input-frame");
+    var b = f && f.getBoundingClientRect();
+    if (!b || !b.width) return { x: W - w - 12, y: H - h - 12 };
+    var dx = 0, dy = 0;
+    if (radio.doc !== document) { try { var fr = window.frameElement.getBoundingClientRect(); dx = fr.left; dy = fr.top; } catch (e) { /* not reachable */ } }
+    return { x: dx + b.right - w - 8, y: dy + b.top - h - 8 };
+  }
+  /** The card, or the round button when minimised, where it was left (state.local.radioPos), on screen. */
+  function radioPlace() {
+    if (!radio) return;
+    var box = radio.min ? radio.mini : radio.card, W = radio.win.innerWidth, H = radio.win.innerHeight;
+    var w = box.offsetWidth, h = box.offsetHeight;
+    if (!w) return;
+    var at = radioSpot(state.local.radioPos, w, h, W, H, radioDefaultSpot(w, h, W, H));
+    box.style.left = at.x + "px";
+    box.style.top = at.y + "px";
+    var below = at.y + h / 2 < H / 2;
+    if (below !== radio.pickBelow) { radio.pickBelow = below; var pick = radio.card.querySelector(".glorp-radio-pick"); if (pick) pick.classList.toggle("is-below", below); }
+  }
+  /** Dragged with a mouse, a pen or a finger; from the card's grip or empty space, never its controls. */
+  function radioDraggable(box) {
+    box.addEventListener("dragstart", function (e) { if (!e.target.closest || !e.target.closest("a,input")) e.preventDefault(); });
+    box.addEventListener("pointerdown", function (e) {
+      if (!radio || (e.pointerType === "mouse" && e.button !== 0)) return;
+      if (box === radio.card && e.target.closest("button,a,input,label,select,textarea,.glorp-radio-pick")) return;
+      var r = radio, start = box.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, id = e.pointerId, moved = false;
+      var root = r.doc.documentElement;
+      function move(ev) {
+        if (ev.pointerId !== id) return;
+        if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 5) return;
+        if (!moved) { moved = true; box.classList.add("is-dragging"); root.classList.add("glorp-radio-dragging"); }
+        var W = r.win.innerWidth, H = r.win.innerHeight;
+        box.style.left = Math.round(Math.min(Math.max(0, start.left + ev.clientX - sx), Math.max(0, W - start.width))) + "px";
+        box.style.top = Math.round(Math.min(Math.max(0, start.top + ev.clientY - sy), Math.max(0, H - start.height))) + "px";
+        ev.preventDefault();
+      }
+      function end(ev) {
+        if (ev.pointerId !== id) return;
+        box.removeEventListener("pointermove", move); box.removeEventListener("pointerup", end); box.removeEventListener("pointercancel", end);
+        box.classList.remove("is-dragging"); root.classList.remove("glorp-radio-dragging");
+        if (!moved || radio !== r) return;
+        var b = box.getBoundingClientRect();
+        // Kept in this browser, without drawing the panel again.
+        state.local.radioPos = radioFraction(b.left, b.top, b.width, b.height, r.win.innerWidth, r.win.innerHeight);
+        save();
+        r.dragged = Date.now();
+        radioPlace();
+      }
+      // No text selection or native drag from here: either would cancel the pointer mid-drag.
+      e.preventDefault();
+      try { box.setPointerCapture(id); } catch (err) { /* the pointer is already gone */ }
+      box.addEventListener("pointermove", move); box.addEventListener("pointerup", end); box.addEventListener("pointercancel", end);
+    });
+  }
+  function radioMinimise(on) {
+    state.local.radioMin = on;
+    save();
+    radio.pick = false;
+    radioShowMini();
+    if (!on) try { radio.card.querySelector("button,a").focus({ preventScroll: true }); } catch (e) { /* nothing to focus */ }
+  }
+  function radioShowMini() {
+    radio.min = state.local.radioMin === true;
+    radio.card.hidden = radio.min;
+    radio.mini.hidden = !radio.min;
+    renderRadio();
+  }
+  /**
+   * The progress line and its times, from the snapshot alone (no requests), drawn every
+   * second while the card shows and the tab is on screen.
+   */
+  function radioTick() {
+    if (!radio) return;
+    clearTimeout(radio.tick);
+    radio.tick = null;
+    var box = radio.card.querySelector(".glorp-radio-progress");
+    if (!box) return;
+    var snap = radio.snap;
+    var g = snap && snap.onAir ? radioProgress(snap.current, radio.offset, Date.now()) : null;
+    box.hidden = !g;
+    if (!g) return;
+    box.querySelector(".glorp-radio-line>div").style.width = (100 * g.elapsed / g.total).toFixed(2) + "%";
+    box.querySelector(".glorp-radio-elapsed").textContent = radioTime(g.elapsed);
+    box.querySelector(".glorp-radio-total").textContent = radioTime(g.total);
+    box.setAttribute("aria-valuenow", String(Math.round(g.elapsed)));
+    box.setAttribute("aria-valuemax", String(g.total));
+    if (!radio.min && radioVisible() && g.elapsed < g.total) radio.tick = setTimeout(radioTick, 1000);
   }
   function radioTrouble(a) {
     // The station was deleted: back to the main one.
@@ -4613,6 +4802,8 @@
     var before = radio.snap;
     radio.snap = snap;
     radio.trouble = null;
+    var server = Date.parse(snap.serverTime);
+    radio.offset = isNaN(server) ? 0 : server - Date.now();
     // Reading the snapshot cleared it on the server, so it's shown until dismissed.
     if (snap.queueNotice) radio.queueNotice = snap.queueNotice;
     var cur = snap.current;
@@ -4713,26 +4904,37 @@
     });
   }
 
-  /** The bar, drawn again from what's known. */
+  /** The card, drawn again from what's known. */
   function renderRadio() {
-    if (!radio || !radio.bar) return;
-    var bar = radio.bar, snap = radio.snap, me = snap && snap.me, cur = snap && snap.current;
-    var typing = bar.querySelector(".glorp-radio-pick input[type=text]");
+    if (!radio || !radio.card) return;
+    var card = radio.card, snap = radio.snap, me = snap && snap.me, cur = snap && snap.onAir ? snap.current : null;
+    var typing = card.querySelector(".glorp-radio-pick input[type=text]");
     var typed = typing ? typing.value : "";
-    var focused = typing && document.activeElement === typing;
-    bar.textContent = "";
-    var row = el("div", { "class": "glorp-radio-row" });
+    var focused = typing && radio.doc.activeElement === typing;
+    card.textContent = "";
     var stationName = snap ? snap.station.name : state.local.radioStationName || "DGG Radio";
+    var row = el("div", { "class": "glorp-radio-row" }, [el("span", { "class": "glorp-radio-grip", title: "Drag to move" }, [radioIcon("grip")])]);
     if (cur) {
       row.appendChild(el("a", { "class": "glorp-radio-now", href: cur.media.canonicalUrl, target: "_blank", rel: "noopener noreferrer",
-        title: cur.media.title + (cur.media.artist ? " · " + cur.media.artist : "") + (cur.requestedBy ? "\nRequested by " + cur.requestedBy.username : "") },
+        title: cur.media.title + (cur.media.artist ? " \u00b7 " + cur.media.artist : "") + (cur.requestedBy ? "\nRequested by " + cur.requestedBy.username : "") },
         [el("strong", { text: cur.media.title }), el("span", { text: cur.media.artist || stationName })]));
     } else {
       row.appendChild(el("div", { "class": "glorp-radio-now" }, [
         el("strong", { text: !snap ? stationName : !snap.onAir ? "Off air" : "Nothing playing" }),
-        el("span", { text: !snap ? (radio.trouble || "Loading…") : stationName }),
+        el("span", { text: !snap ? (radio.trouble || "Loading\u2026") : stationName }),
       ]));
     }
+    row.appendChild(el("a", { "class": "glorp-radio-btn glorp-radio-icon", href: radioStationUrl(radio.slug), target: "_blank", rel: "noopener",
+      title: radioOpenText(stationName, radio.slug), "aria-label": radioOpenText(stationName, radio.slug) }, [radioIcon("tower")]));
+    row.appendChild(el("button", { type: "button", "class": "glorp-radio-icon glorp-radio-minimise", title: "Minimise", "aria-label": "Minimise the DGG Radio card",
+      onclick: function () { radioMinimise(true); } }, [radioIcon("minus")]));
+    card.appendChild(row);
+    card.appendChild(el("div", { "class": "glorp-radio-progress", role: "progressbar", "aria-label": "Track position", "aria-valuemin": "0", hidden: "" }, [
+      el("div", { "class": "glorp-radio-line" }, [el("div")]),
+      el("div", { "class": "glorp-radio-times" }, [el("span", { "class": "glorp-radio-elapsed" }), el("span", { "class": "glorp-radio-total" })]),
+    ]));
+
+    var actions = el("div", { "class": "glorp-radio-actions" });
     if (cur && me) {
       var own = !!(cur.requestedBy && cur.requestedBy.id === me.id);
       [[1, "up", "Like", cur.upvotes], [-1, "down", "Dislike", cur.downvotes]].forEach(function (v) {
@@ -4741,7 +4943,7 @@
           "aria-label": v[2] + ", " + v[3], title: own ? "Your own request" : on ? "Take the vote back" : v[2],
           onclick: function () { radioVote(v[0]); } }, [radioIcon(v[1], on), String(v[3])]);
         b.disabled = own || radio.busy;
-        row.appendChild(b);
+        actions.appendChild(b);
       });
       var k = radioLiked();
       var heart = el("button", { type: "button", "class": "glorp-radio-heart" + (k.isLiked ? " is-saved" : ""), "aria-pressed": String(k.isLiked),
@@ -4752,37 +4954,37 @@
       var more = el("button", { type: "button", "class": "glorp-radio-more" + (k.held.some(function (id) { return !k.liked || id !== k.liked.id; }) ? " is-saved" : ""),
         "aria-label": "Save " + cur.media.title + " to a playlist", "aria-expanded": String(radio.pick), title: "Save to another playlist",
         onclick: function (e) { e.stopPropagation(); radio.pick = !radio.pick; radio.pickError = null; renderRadio(); } }, [radioIcon("chevron")]);
-      row.appendChild(el("span", { "class": "glorp-radio-save" }, [heart, more]));
+      actions.appendChild(el("span", { "class": "glorp-radio-save" }, [heart, more]));
+    } else if (snap && !me) {
+      actions.appendChild(el("a", { "class": "glorp-radio-signin", href: RADIO_LOGIN, target: "_blank", rel: "noopener", text: "Sign in to DGG Radio",
+        title: "To vote, save and queue", onclick: function () { radio.signInAt = Date.now(); } }));
+      actions.appendChild(el("button", { type: "button", "class": "glorp-radio-refresh", text: "Refresh", title: "Look again, once you've signed in", onclick: function () { radio.poller.refresh(); } }));
     }
-    radio.button = el("button", { type: "button", "class": "glorp-radio-queue" + (radio.panel && radio.panel.classList.contains("active") ? " is-active" : ""),
-      title: "Up next, and your queue", "aria-label": "Queue",
-      onclick: function (e) { e.stopPropagation(); toggleRadioPanel(); } }, [radioIcon("queue"), el("span", { "class": "glorp-radio-word", text: "Queue" })]);
-    row.appendChild(radio.button);
-    row.appendChild(el("a", { "class": "glorp-radio-btn glorp-radio-icon", href: radioStationUrl(radio.slug), target: "_blank", rel: "noopener",
-      title: radioOpenText(stationName, radio.slug), "aria-label": radioOpenText(stationName, radio.slug) }, [radioIcon("tower")]));
-    bar.appendChild(row);
+    actions.appendChild(el("span", { "class": "glorp-radio-gap" }));
+    radio.button = el("button", { type: "button", "class": "glorp-radio-queue" + (radio.panel && !radio.panel.hidden ? " is-active" : ""),
+      title: "Up next, and your queue", "aria-label": "Queue", "aria-haspopup": "dialog",
+      onclick: function (e) { e.stopPropagation(); openRadioQueue(); } }, [radioIcon("queue"), el("span", { "class": "glorp-radio-word", text: "Queue" })]);
+    actions.appendChild(radio.button);
+    card.appendChild(actions);
 
-    if (snap && !me) {
-      bar.appendChild(el("div", { "class": "glorp-radio-sub" }, [
-        el("a", { href: RADIO_LOGIN, target: "_blank", rel: "noopener", text: "Sign in to DGG Radio",
-          onclick: function () { radio.signInAt = Date.now(); } }),
-        el("span", { text: "to vote, save and queue" }),
-        el("button", { type: "button", text: "Refresh", title: "Look again, once you've signed in", onclick: function () { radio.poller.refresh(); } }),
-      ]));
-    }
-    // Something to say: the station's one-time notice first (it's gone once read), then the bar's own.
+    // Something to say: the station's one-time notice first (it's gone once read), then the card's own.
     var say = radio.queueNotice ? { text: radio.queueNotice, keep: true } : radio.notice;
     if (say) {
-      bar.appendChild(el("div", { "class": "glorp-radio-notice" + (say.info ? " is-info" : ""), role: "status" }, [
+      card.appendChild(el("div", { "class": "glorp-radio-notice" + (say.info ? " is-info" : ""), role: "status" }, [
         el("span", { text: say.text }),
         el("button", { type: "button", "class": "glorp-radio-dismiss", title: "Dismiss", "aria-label": "Dismiss",
           onclick: function () { if (say.keep) radio.queueNotice = null; else radio.notice = null; renderRadio(); renderRadioPanel(); } }, [radioIcon("x")]),
       ]));
     }
     if (radio.pick && cur && me) {
-      bar.appendChild(radioPicker(cur, typed));
-      if (focused) { var back = bar.querySelector(".glorp-radio-pick input[type=text]"); if (back) back.focus({ preventScroll: true }); }
+      var pick = radioPicker(cur, typed);
+      if (radio.pickBelow) pick.classList.add("is-below");
+      card.appendChild(pick);
+      if (focused) { var back = card.querySelector(".glorp-radio-pick input[type=text]"); if (back) back.focus({ preventScroll: true }); }
     }
+    // The progress row first: it's part of the card's height, which places it.
+    radioTick();
+    radioPlace();
   }
   /** DGG Radio's "Save to playlist" dialog, small, over chat. */
   function radioPicker(cur, typed) {
@@ -4809,7 +5011,7 @@
       list,
       el("form", { "class": "glorp-radio-form", onsubmit: function (e) {
         e.preventDefault();
-        radioCreate(name.value).then(function (ok) { if (ok && radio) { var n = radio.bar.querySelector("#glorp-radio-new"); if (n) n.value = ""; } });
+        radioCreate(name.value).then(function (ok) { if (ok && radio) { var n = radio.card.querySelector("#glorp-radio-new"); if (n) n.value = ""; } });
       } }, [el("label", { "for": "glorp-radio-new", text: "New playlist" }), el("div", {}, [name, create])]),
       radio.pickError ? el("p", { "class": "glorp-radio-error", role: "status", text: radio.pickError }) : null,
     ]);
@@ -4821,13 +5023,13 @@
     var input = el("input", { type: "text", id: "glorp-radio-add", placeholder: "A YouTube or SoundCloud link, or words to search", spellcheck: "false", autocomplete: "off" });
     var go = el("button", { type: "submit", "class": "glorp-radio-primary" }, [el("span", { "class": "glorp-radio-word", text: "Search" })]);
     input.addEventListener("input", function () { go.firstChild.textContent = radioLink(input.value) ? "Add" : "Search"; });
-    var p = el("div", { id: "glorp-radio", "class": "chat-menu left glorp-menu glorp-radio" }, [
-      el("div", { "class": "chat-menu-inner" }, [
-        el("div", { "class": "toolbar" }, [el("h5", {}, [
-          el("span", {}, [el("span", { "class": "glorp-radio-word", text: "Queue" }), el("small", { "class": "glorp-radio-station-name" })]),
-          el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } }),
-        ])]),
-        el("div", { "class": "scrollable" }, [
+    var p = el("div", { id: "glorp-radio-queue", "class": "glorp-radio", hidden: "", onclick: function (e) { if (e.target === p) closeRadioQueue(); } }, [
+      el("section", { "class": "glorp-radio-dialog", role: "dialog", "aria-modal": "true", "aria-label": "Queue" }, [
+        el("header", {}, [
+          el("h2", {}, ["Queue", el("small", { "class": "glorp-radio-station-name" })]),
+          el("button", { type: "button", "class": "glorp-radio-close", title: "Close (Esc)", "aria-label": "Close", onclick: function () { closeRadioQueue(); } }, [radioIcon("x")]),
+        ]),
+        el("div", { "class": "glorp-radio-scroll" }, [
           el("div", { "class": "glorp-radio-part glorp-radio-notices" }),
           el("div", { "class": "glorp-radio-part glorp-radio-adding" }, [
             el("form", { "class": "glorp-radio-form", onsubmit: function (e) { e.preventDefault(); radioSubmit(input); } }, [el("div", {}, [input, go])]),
@@ -4843,16 +5045,23 @@
     ]);
     p._input = input;
     radio.panel = p;
-    document.getElementById("chat").appendChild(p);
+    radio.doc.body.appendChild(p);
   }
-  function toggleRadioPanel() {
-    if (!radio) return;
-    var open = !radio.panel.classList.contains("active");
-    closeOtherMenus(radio.panel);
-    closeMentions();
-    radio.panel.classList.toggle("active", open);
-    if (open) { radio.poller.refresh(); renderRadioPanel(); }
+  function openRadioQueue() {
+    if (!radio || !radio.panel.hidden) return;
+    radio.pick = false;
+    radio.panel.hidden = false;
+    radio.poller.refresh();
+    renderRadioPanel();
     renderRadio();
+    var first = radio.snap && radio.snap.me ? radio.panel._input : radio.panel.querySelector(".glorp-radio-close");
+    try { first.focus({ preventScroll: true }); } catch (e) { /* not focusable yet */ }
+  }
+  function closeRadioQueue() {
+    if (!radio || radio.panel.hidden) return;
+    radio.panel.hidden = true;
+    renderRadio();
+    try { radio.button.focus({ preventScroll: true }); } catch (e) { /* the card is minimised */ }
   }
   function radioTrackRow(item, extra) {
     var m = item.media || item;
@@ -4877,7 +5086,7 @@
     p.querySelector(".glorp-radio-station-name").textContent = name;
     var site = p.querySelector(".glorp-radio-site");
     site.href = radioStationUrl(radio.slug); site.textContent = radioOpenText(name, radio.slug);
-    if (radio.button) radio.button.classList.toggle("is-active", p.classList.contains("active"));
+    if (radio.button) radio.button.classList.toggle("is-active", !p.hidden);
 
     var notes = p.querySelector(".glorp-radio-notices");
     notes.textContent = "";
@@ -5010,20 +5219,6 @@
     });
   }
 
-  // Coming back to chat: look again (the revision), and signed out, the whole station,
-  // since signing in happens in another tab and doesn't move the revision.
-  function watchRadioScreen() {
-    document.addEventListener("visibilitychange", function () { if (radio) radio.poller.wake(); });
-    window.addEventListener("focus", function () {
-      if (!radio) return;
-      if (radio.snap && !radio.snap.me && Date.now() - radio.lastFocus > RADIO_WAKE_GAP) { radio.lastFocus = Date.now(); radio.poller.refresh(); }
-      else radio.poller.wake();
-    });
-    // A click elsewhere closes the playlist picker.
-    document.addEventListener("click", function (e) {
-      if (radio && radio.pick && !(e.target.closest && e.target.closest(".glorp-radio-pick"))) { radio.pick = false; renderRadio(); }
-    });
-  }
 
   // The station list, for the settings' dropdown: asked only while that's on show, once in five minutes.
   var radioStations = { list: null, at: 0, asking: false };
@@ -5053,7 +5248,7 @@
   function fillRadio(form) {
     var on = state.local.radio === true;
     form.appendChild(checkRow("Show the DGG Radio bar", on, keepLocal("radio"),
-      { title: "What DGG Radio plays, with its votes, saving and a Queue panel, above chat's message box" }));
+      { title: "What DGG Radio plays, with its votes, saving and a Queue, in a small card you can drag anywhere" }));
     var sel = el("select", { "class": "form-control", id: "glorp-radio-station", onfocus: function () { if (state.local.radio === true) radioLoadStations(); }, onchange: function () {
       var s = (radioStations.list || []).filter(function (x) { return x.slug === sel.value; })[0];
       state.local.radioStation = sel.value;
@@ -5062,7 +5257,11 @@
     } });
     sel.disabled = !on;
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-radio-station", text: "Station" }), sel]));
-    form.appendChild(el("p", { "class": "glorp-note", text: "While chat is on screen the bar asks DGG Radio every 15 to 20 seconds whether anything changed. Voting, saving and queueing use your DGG Radio sign-in, made on its site." }));
+    var reset = el("button", { "class": "btn btn-dark", type: "button", text: "Reset the bar's position", title: "Back to chat's bottom right, above the message box",
+      onclick: function () { delete state.local.radioPos; state.local.radioMin = false; save(); if (radio) radioShowMini(); reset.textContent = "Position reset"; } });
+    reset.disabled = !on;
+    form.appendChild(el("div", { "class": "form-group" }, [reset]));
+    form.appendChild(el("p", { "class": "glorp-note", text: "The bar floats over the page; drag it by its empty space. While the page is on screen it asks DGG Radio every 15 to 20 seconds whether anything changed. Voting, saving and queueing use your DGG Radio sign-in, made on its site." }));
     fillRadioStations(sel);
     if (on && sectionOpen("radio") && ccSettingsOpen()) radioLoadStations();
   }
@@ -5571,7 +5770,6 @@
     watchUserInfo();
     watchLinks();
     watchPreviewClicks();
-    watchRadioScreen();
     chatMounted = true;
     apply();
     syncSoon();
