@@ -74,10 +74,13 @@ the way it does in a browser.
   outlined lines and a background from clear to dark. Cinema mode hides the
   bar and the message box. Pinch to zoom the stream.
 - Post a picture, if you turn it on: the picture button or Android's share
-  menu, to femboy.beauty, catbox.moe or Litterbox. Location, camera details
-  and other metadata are removed on the phone first (a picture with any left
-  isn't uploaded), a prompt shows what goes where, and the link goes into
-  your message for you to send.
+  menu, to femboy.beauty, catbox.moe, Litterbox or your ControlC account.
+  Location, camera details and other metadata are removed on the phone first
+  (a picture with any left isn't uploaded), a prompt shows what goes where,
+  and the link goes into your message for you to send. Glorp is an unofficial
+  ControlC client: it connects the way ControlC's desktop app does and runs
+  that app's nudity check on the phone first, and ControlC can see and
+  disconnect it on its account page.
 - Notifications tell you when Destiny goes live, when someone mentions you,
   and when you get a whisper, without chat open. Mentions come from
   polecat.me's chat logs, so ones made while Glorp was closed reach you too.

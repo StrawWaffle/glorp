@@ -239,6 +239,8 @@ private val credits = listOf(
     Thanks("Grayjay, by FUTO", "YouTube playback, through its plugin and code adapted from it (Source First License 1.1)", "https://grayjay.app/"),
     Thanks("Roboto, by Google", "The site's font (Apache 2.0)", null),
     Thanks("Lucide", "The cinema mode icon, as the site's bigscreen has it (ISC; from Feather, MIT)", "https://lucide.dev/"),
+    Thanks("NSFW JS, by Infinite Red", "ControlC's nudity check, its model and code (MIT)", "https://github.com/infinitered/nsfwjs"),
+    Thanks("TensorFlow.js, by Google", "Runs that check, inside NSFW JS (Apache 2.0)", "https://www.tensorflow.org/js"),
 )
 
 @Composable

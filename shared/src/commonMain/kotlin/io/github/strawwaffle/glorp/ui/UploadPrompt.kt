@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import io.github.strawwaffle.glorp.upload.ControlCTime
 import io.github.strawwaffle.glorp.upload.LitterboxTime
 import io.github.strawwaffle.glorp.upload.PictureHost
 import io.github.strawwaffle.glorp.upload.Prepared
@@ -31,6 +32,9 @@ fun UploadPrompt(
     step: UploadStep,
     host: PictureHost,
     time: LitterboxTime,
+    controlcTime: ControlCTime = ControlCTime.default,
+    /** ControlC only: whether an account is connected. */
+    controlcConnected: Boolean = true,
     onUpload: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -56,20 +60,29 @@ fun UploadPrompt(
                     )
                     Line(prepared.sizeLine, Palette.White)
                     Line(prepared.removedLine, Palette.White)
-                    Line("To ${host.label}: ${retention(host, time)}. Anyone with the link can see it.", Palette.TextDim)
-                    if (!host.previewed) Line("Chat doesn't show Litterbox pictures to others; they see the link.", Palette.TextDim)
+                    Line("To ${host.label}: ${retention(host, time, controlcTime)}. Anyone with the link can see it.", Palette.TextDim)
+                    if (!host.previewed) Line("Chat doesn't show ${host.label} pictures to others; they see the link.", Palette.TextDim)
+                    if (host == PictureHost.ControlC) {
+                        Line("Glorp runs ControlC's own nudity check on it first, on your phone; ControlC doesn't take pictures it flags.", Palette.TextDim)
+                        if (!controlcConnected) Line("Connect your ControlC account first: Settings, Uploading pictures.", Palette.Orange)
+                    }
                     Line("The link goes into your message. Nothing is sent until you send it.", Palette.TextDim)
                 }
                 when (step) {
                     UploadStep.Preparing -> Line("Removing hidden details …", Palette.TextDim)
                     is UploadStep.Uploading -> {
-                        LinearProgressIndicator(
-                            progress = { step.progress },
-                            color = Palette.Blue,
-                            trackColor = Palette.NavyLight,
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                        )
-                        Line("Uploading to ${host.label} … ${(step.progress * 100).toInt()}%", Palette.TextDim)
+                        val progress = step.progress
+                        if (progress != null) {
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                color = Palette.Blue,
+                                trackColor = Palette.NavyLight,
+                                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            )
+                        } else {
+                            LinearProgressIndicator(color = Palette.Blue, trackColor = Palette.NavyLight, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                        }
+                        Line((step.what ?: "Uploading to ${host.label} …") + (progress?.let { " ${(it * 100).toInt()}%" } ?: ""), Palette.TextDim)
                     }
                     is UploadStep.Failed -> Line(step.reason, Palette.Orange)
                     is UploadStep.Ready -> Unit

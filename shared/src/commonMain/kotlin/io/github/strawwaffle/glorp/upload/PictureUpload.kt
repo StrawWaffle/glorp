@@ -57,6 +57,8 @@ class UploadSettings(private val prefs: ChatPrefs) {
         private set
     var litterboxTime by mutableStateOf(LitterboxTime.entries.firstOrNull { it.name == prefs.get(LITTERBOX) } ?: LitterboxTime.Hour)
         private set
+    var controlcTime by mutableStateOf(ControlCTime.entries.firstOrNull { it.name == prefs.get(CONTROLC_TIME) } ?: ControlCTime.default)
+        private set
     /**
      * The picture button beside the message box, shown until hidden. While
      * uploads are off it opens their settings, so it doubles as the way in.
@@ -92,6 +94,11 @@ class UploadSettings(private val prefs: ChatPrefs) {
         prefs.put(LITTERBOX, t.name)
     }
 
+    fun pickControlCTime(t: ControlCTime) {
+        controlcTime = t
+        prefs.put(CONTROLC_TIME, t.name)
+    }
+
     fun share(on: Boolean) {
         shareTarget = on
         prefs.put(SHARE, on.toString())
@@ -102,6 +109,7 @@ class UploadSettings(private val prefs: ChatPrefs) {
         const val EXPLAINED = "upload-explained"
         const val HOST = "upload-host"
         const val LITTERBOX = "upload-litterbox"
+        const val CONTROLC_TIME = "upload-controlc-time"
         const val SHARE = "upload-share"
         const val BUTTON_HIDDEN = "upload-button-hidden"
     }
@@ -161,7 +169,8 @@ fun preparePicture(
 sealed interface UploadStep {
     data object Preparing : UploadStep
     class Ready(val prepared: Prepared) : UploadStep
-    class Uploading(val prepared: Prepared, val progress: Float) : UploadStep
+    /** [progress] null while there's nothing to count; [what] says which step when it isn't plain uploading. */
+    class Uploading(val prepared: Prepared, val progress: Float?, val what: String? = null) : UploadStep
     /** [prepared] is there to try again; null when there's nothing to retry. */
     class Failed(val prepared: Prepared?, val reason: String) : UploadStep
 }
@@ -170,7 +179,14 @@ sealed interface UploadStep {
  * The upload prompt's state: a picked or shared picture is prepared, shown,
  * and uploaded only on Upload. The link goes to [onLink]; nothing is posted.
  */
-class PictureUploader(private val http: HttpClient, val settings: UploadSettings, private val scope: CoroutineScope) {
+class PictureUploader(
+    private val http: HttpClient,
+    val settings: UploadSettings,
+    private val scope: CoroutineScope,
+    /** The ControlC account, for uploads there; null where it isn't offered. */
+    val controlc: ControlC? = null,
+    private val check: () -> NudityCheck = ::nudityCheck,
+) {
     var step by mutableStateOf<UploadStep?>(null)
         private set
     private var job: Job? = null
@@ -219,17 +235,25 @@ class PictureUploader(private val http: HttpClient, val settings: UploadSettings
         }
         val host = settings.host
         val time = settings.litterboxTime
+        val controlcTime = settings.controlcTime
         step = UploadStep.Uploading(prepared, 0f)
         job?.cancel()
         job = scope.launch {
             try {
-                val link = uploadPicture(http, host, time, prepared.picture) { p ->
-                    if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p)
+                val link = if (host == PictureHost.ControlC) {
+                    val account = controlc ?: throw UploadFailed("ControlC isn't available here")
+                    account.upload(prepared.picture, controlcTime, check()) { what, p ->
+                        if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p, what)
+                    }
+                } else {
+                    uploadPicture(http, host, time, prepared.picture) { p ->
+                        if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p)
+                    }
                 }
                 step = null
                 onLink(link)
             } catch (e: UploadFailed) {
-                step = UploadStep.Failed(prepared, e.message ?: "The upload failed")
+                step = UploadStep.Failed(prepared.takeUnless { e.final }, e.message ?: "The upload failed")
             }
         }
     }

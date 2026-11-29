@@ -14,13 +14,15 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
- * Where pictures go. All take anonymous uploads; destiny.gg chat previews all but Litterbox.
+ * Where pictures go. All but ControlC take anonymous uploads (ControlC's go through an account, see
+ * [ControlC]); destiny.gg chat previews femboy.beauty's and catbox's.
  * [terms] is the service's terms of service, linked under the host picker (Litterbox is catbox's).
  */
 enum class PictureHost(val label: String, val endpoint: String, val previewed: Boolean, val terms: String) {
     FemboyBeauty("femboy.beauty", "https://femboy.beauty/api/upload", true, "https://femboy.beauty/terms"),
     Catbox("catbox.moe", "https://catbox.moe/user/api.php", true, "https://catbox.moe/legal.php"),
     Litterbox("Litterbox", "https://litterbox.catbox.moe/resources/internals/api.php", false, "https://catbox.moe/legal.php"),
+    ControlC("ControlC", io.github.strawwaffle.glorp.upload.ControlC.SITE, false, io.github.strawwaffle.glorp.upload.ControlC.TERMS),
     ;
 
     /** Whether [host] is this service's own, where its links may point. */
@@ -28,6 +30,7 @@ enum class PictureHost(val label: String, val endpoint: String, val previewed: B
         FemboyBeauty -> host == "femboy.beauty" || host.endsWith(".femboy.beauty")
         Catbox -> host == "files.catbox.moe"
         Litterbox -> host == "litter.catbox.moe"
+        ControlC -> host == "controlc.com"
     }
 }
 
@@ -40,16 +43,18 @@ enum class LitterboxTime(val code: String, val label: String) {
 }
 
 /** "kept on femboy.beauty", as the prompt says it. */
-fun retention(host: PictureHost, time: LitterboxTime): String = when (host) {
+fun retention(host: PictureHost, time: LitterboxTime, controlc: ControlCTime = ControlCTime.default): String = when (host) {
     PictureHost.FemboyBeauty -> "kept on femboy.beauty"
     PictureHost.Catbox -> "kept permanently; it can't be deleted"
     PictureHost.Litterbox -> "deleted after ${time.label}"
+    PictureHost.ControlC -> "deleted after ${controlc.label}"
 }
 
 /** The most Glorp uploads (the hosts take more). */
 const val MAX_UPLOAD = 50L * 1024 * 1024
 
-class UploadFailed(message: String) : Exception(message)
+/** [final]: trying again won't change it (ControlC refused the picture itself). */
+open class UploadFailed(message: String, val final: Boolean = false) : Exception(message)
 
 /**
  * The link out of a host's answer. Only an https link on the host's own
@@ -62,6 +67,7 @@ fun readAnswer(host: PictureHost, status: Int, body: String): String {
             (Json.parseToJsonElement(text) as? JsonObject)?.get("link")?.jsonPrimitive?.contentOrNull
         }.getOrNull()
         PictureHost.Catbox, PictureHost.Litterbox -> text.takeIf { it.lines().size == 1 }
+        PictureHost.ControlC -> null // its own flow, ControlC.upload
     }
     if (status !in 200..299 || link == null) {
         throw UploadFailed(if (status in 200..299) "${host.label} gave no link back" else "${host.label} answered with an error (HTTP $status)")
@@ -102,6 +108,7 @@ suspend fun uploadPicture(
                 append("time", time.code)
                 append("fileToUpload", picture.bytes, file)
             }
+            PictureHost.ControlC -> throw UploadFailed("ControlC uploads go through its own steps")
         }
     }
     val response = try {

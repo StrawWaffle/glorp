@@ -107,6 +107,8 @@ fun SettingsScreen(
     sync: io.github.strawwaffle.glorp.chat.GlorpSync? = null,
     /** Uploading pictures; null where the platform has no photo picker. */
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
+    /** The ControlC account, one of the upload hosts. */
+    controlc: io.github.strawwaffle.glorp.upload.ControlC? = null,
     /** A page to open on: "uploads", from the picture button. */
     openAt: String? = null,
 ) {
@@ -375,7 +377,7 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Uploads && uploads != null) {
-            item { UploadSettingsPage(uploads) }
+            item { UploadSettingsPage(uploads, controlc) }
         }
 
         if (section == SettingsSection.Player) {
@@ -869,9 +871,56 @@ private fun MutedPage(options: BigscreenOptions, onBack: () -> Unit, onChanged: 
     }
 }
 
+/**
+ * Connecting a ControlC account: a code to type on controlc.com, asked about every 3 s while
+ * this is on screen (leaving it, or Cancel, withdraws the request). Nothing is asked otherwise.
+ */
+@Composable
+private fun ControlCAccount(controlc: io.github.strawwaffle.glorp.upload.ControlC) {
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Each tap on Connect starts one pairing; 0 is none. Leaving the page cancels it.
+    var attempt by remember { mutableStateOf(0) }
+    LaunchedEffect(attempt) { if (attempt > 0) { controlc.connect(); attempt = 0 } }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            "Glorp is an unofficial ControlC client. It connects the way ControlC's desktop app does, and ControlC can see and " +
+                "disconnect it on its account page. Before each upload Glorp runs ControlC's own nudity check on the picture, on your phone; " +
+                "ControlC doesn't take pictures it flags",
+            color = Palette.TextDim, fontSize = 12.sp,
+        )
+        val pairing = controlc.pairing
+        when {
+            controlc.connected -> {
+                Text(
+                    "Connected to ControlC" + (controlc.email?.let { " as $it" } ?: ""),
+                    color = Palette.White, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp),
+                )
+                TextButton(onClick = { scope.launch { controlc.disconnect() } }) { Text("Disconnect", color = Palette.Blue) }
+            }
+            pairing != null -> {
+                Text("On controlc.com, type this code:", color = Palette.White, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
+                Text(
+                    pairing.code,
+                    color = Palette.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
+                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, letterSpacing = 2.sp,
+                    modifier = Modifier.padding(vertical = 6.dp),
+                )
+                Row {
+                    TextButton(onClick = { runCatching { uri.openUri(pairing.url) } }) { Text("Open ControlC", color = Palette.Glorp) }
+                    TextButton(onClick = { attempt = 0 }) { Text("Cancel", color = Palette.TextDim) }
+                }
+                Text("Waiting for you to approve on controlc.com …", color = Palette.TextDim, fontSize = 13.sp)
+            }
+            else -> TextButton(onClick = { attempt++ }, enabled = attempt == 0) { Text("Connect your ControlC account", color = Palette.Blue) }
+        }
+        controlc.problem?.let { Text(it, color = Palette.Orange, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
 /** Uploading pictures: off until turned on, explained the first time. */
 @Composable
-private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.UploadSettings) {
+private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.UploadSettings, controlc: io.github.strawwaffle.glorp.upload.ControlC?) {
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
         UploadExplanation(
@@ -894,8 +943,9 @@ private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.Uploa
                     io.github.strawwaffle.glorp.upload.PictureHost.FemboyBeauty -> "femboy.beauty keeps pictures; chat shows them"
                     io.github.strawwaffle.glorp.upload.PictureHost.Catbox -> "catbox.moe keeps pictures for good: an upload can't be deleted. Chat shows them"
                     io.github.strawwaffle.glorp.upload.PictureHost.Litterbox -> "Litterbox deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
+                    io.github.strawwaffle.glorp.upload.PictureHost.ControlC -> "Your ControlC account; ControlC deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
                 },
-                io.github.strawwaffle.glorp.upload.PictureHost.entries,
+                io.github.strawwaffle.glorp.upload.PictureHost.entries.filter { it != io.github.strawwaffle.glorp.upload.PictureHost.ControlC || controlc != null },
                 uploads.host,
                 label = { it.label },
                 onPick = uploads::pickHost,
@@ -922,6 +972,17 @@ private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.Uploa
                     label = { it.label },
                     onPick = uploads::pickTime,
                 )
+            }
+            if (uploads.host == io.github.strawwaffle.glorp.upload.PictureHost.ControlC && controlc != null) {
+                Choices(
+                    "ControlC keeps them for",
+                    null,
+                    io.github.strawwaffle.glorp.upload.ControlCTime.entries,
+                    uploads.controlcTime,
+                    label = { it.label },
+                    onPick = uploads::pickControlCTime,
+                )
+                ControlCAccount(controlc)
             }
             SwitchRow(
                 "Upload pictures shared to Glorp",

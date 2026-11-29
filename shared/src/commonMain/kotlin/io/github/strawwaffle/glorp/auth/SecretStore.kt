@@ -1,6 +1,6 @@
 package io.github.strawwaffle.glorp.auth
 
-/** One secret kept between launches (settings sync's device token). Android encrypts it as it does the login. */
+/** One secret kept between launches (settings sync's device token, ControlC's). Android encrypts it as it does the login. */
 interface SecretStore {
     fun load(): String?
     fun save(value: String?)

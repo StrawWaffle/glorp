@@ -56,7 +56,7 @@ class KeystoreSessionStore(context: Context) : SessionStore {
     }
 }
 
-/** Settings sync's device token, sealed as the login is, under a key of its own. */
+/** A token kept between launches (settings sync's, ControlC's), sealed as the login is, under a key of its own. */
 class KeystoreSecretStore(context: Context, private val name: String) : SecretStore {
     private val prefs = context.getSharedPreferences("secrets", Context.MODE_PRIVATE)
     private val box = KeystoreBox("glorp-$name")
@@ -87,6 +87,6 @@ class KeystoreSecretStore(context: Context, private val name: String) : SecretSt
             return
         }
         runCatching { prefs.edit().putString(name, box.seal(value)).apply() }
-            .onFailure { io.github.strawwaffle.glorp.diag.AppLog.note("sync", "couldn't save the sync token", it) }
+            .onFailure { io.github.strawwaffle.glorp.diag.AppLog.note("secrets", "couldn't save the $name", it) }
     }
 }

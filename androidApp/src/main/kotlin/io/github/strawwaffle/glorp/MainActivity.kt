@@ -119,6 +119,9 @@ class MainActivity : ComponentActivity() {
         val sessions = KeystoreSessionStore(applicationContext)
         // Settings sync's device token, encrypted as the login is.
         val syncTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "sync-token")
+        // The ControlC account's token, the same way; and the context its nudity check's web view needs.
+        val controlcTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "controlc-token")
+        io.github.strawwaffle.glorp.upload.WebViewNudityCheck.context = applicationContext
         if (BuildConfig.DEV_IMPORT) {
             importDevSession(sessions)
             io.github.strawwaffle.glorp.video.Playback.logLive = true
@@ -172,6 +175,8 @@ class MainActivity : ComponentActivity() {
                 syncServer = BuildConfig.API_URL.ifBlank { null },
                 syncTokens = syncTokens,
                 pictures = pictures,
+                controlcTokens = controlcTokens,
+                appVersion = BuildConfig.VERSION_NAME,
             )
         }
     }

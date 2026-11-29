@@ -2,3 +2,6 @@
 *.bat text eol=crlf
 *.jar binary
 *.png binary
+# Vendored as published, byte for byte (their SHA-256 is checked).
+androidApp/src/main/assets/controlc/nsfwjs.min.js binary
+androidApp/src/main/assets/controlc/model/* binary

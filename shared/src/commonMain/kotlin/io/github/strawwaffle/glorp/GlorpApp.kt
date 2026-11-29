@@ -113,6 +113,10 @@ fun GlorpApp(
     syncTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
     /** The photo picker and share sheet, for uploading pictures; null where there are none. */
     pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
+    /** Where the ControlC account's token is kept (encrypted on Android). */
+    controlcTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
+    /** This build's version, for the User-Agent ControlC sees. */
+    appVersion: String = "?",
 ) {
     setSingletonImageLoaderFactory { context -> glorpImageLoader(context) }
     // Keep a stream's sound going with the screen off: on unless turned off in the menu.
@@ -260,7 +264,16 @@ fun GlorpApp(
         // upload; the link only goes into the message box.
         val uploadSettings = remember(prefs) { io.github.strawwaffle.glorp.upload.UploadSettings(prefs) }
         val uploadScope = androidx.compose.runtime.rememberCoroutineScope()
-        val uploader = remember(chat) { io.github.strawwaffle.glorp.upload.PictureUploader(io.github.strawwaffle.glorp.net.uploadHttpClient(), uploadSettings, uploadScope) }
+        // ControlC: through an account, on the desktop app's API (see upload/ControlC.kt). No redirects followed, as that app.
+        val controlc = remember(prefs) {
+            io.github.strawwaffle.glorp.upload.ControlC(
+                io.github.strawwaffle.glorp.net.uploadHttpClient().config { followRedirects = false },
+                controlcTokens, prefs, appVersion,
+            )
+        }
+        val uploader = remember(chat) {
+            io.github.strawwaffle.glorp.upload.PictureUploader(io.github.strawwaffle.glorp.net.uploadHttpClient(), uploadSettings, uploadScope, controlc)
+        }
         val uploading = pictures != null && uploadSettings.enabled
         // In the share sheet only while uploads and sharing are both on (also put right on each start).
         val shareTarget = uploading && uploadSettings.shareTarget
@@ -286,6 +299,8 @@ fun GlorpApp(
                 step = step,
                 host = uploadSettings.host,
                 time = uploadSettings.litterboxTime,
+                controlcTime = uploadSettings.controlcTime,
+                controlcConnected = controlc.connected,
                 onUpload = {
                     uploader.upload(
                         refuse = {
@@ -546,6 +561,7 @@ fun GlorpApp(
                             onTestVersions = { on -> testVersions = on; updates?.testVersions = on },
                             sync = sync.takeIf { it.available },
                             uploads = uploadSettings.takeIf { pictures != null },
+                            controlc = controlc,
                             openAt = settingsAt,
                         )
                     }
