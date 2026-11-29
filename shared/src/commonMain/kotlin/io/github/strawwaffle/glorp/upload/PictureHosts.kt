@@ -1,11 +1,9 @@
 package io.github.strawwaffle.glorp.upload
 
-import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.onUpload
 import io.ktor.client.request.forms.formData
 import io.ktor.client.request.forms.submitFormWithBinaryData
-import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
@@ -105,7 +103,7 @@ suspend fun uploadPicture(
     }
     val response = try {
         http.submitFormWithBinaryData(host.endpoint, form) {
-            header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+            // No User-Agent of Glorp's: the hosts get Ktor's generic one, so an upload doesn't say it came from Glorp.
             onUpload { sent, total -> if (total != null && total > 0) progress((sent.toFloat() / total).coerceIn(0f, 1f)) }
         }
     } catch (e: kotlinx.coroutines.CancellationException) {

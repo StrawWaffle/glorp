@@ -21,13 +21,18 @@ private fun sampleFor(width: Int, height: Int): Int {
     return sample
 }
 
-actual fun uprightJpeg(jpeg: ByteArray, orientation: Int): ByteArray? = runCatching {
+actual fun uprightPicture(picture: ByteArray, orientation: Int): ByteArray? = runCatching {
+    val format = when (pictureFormat(picture)) {
+        PictureFormat.Jpeg -> Bitmap.CompressFormat.JPEG
+        PictureFormat.Png -> Bitmap.CompressFormat.PNG
+        else -> return null
+    }
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+    BitmapFactory.decodeByteArray(picture, 0, picture.size, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
     val options = BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds.outWidth, bounds.outHeight) }
-    // BitmapFactory ignores EXIF orientation: the bitmap is the stored pixels.
-    val stored = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, options) ?: return null
+    // BitmapFactory ignores EXIF orientation (a JPEG's, a PNG's eXIf): the bitmap is the stored pixels.
+    val stored = BitmapFactory.decodeByteArray(picture, 0, picture.size, options) ?: return null
     val matrix = Matrix().apply {
         when (orientation) {
             2 -> postScale(-1f, 1f)
@@ -41,7 +46,7 @@ actual fun uprightJpeg(jpeg: ByteArray, orientation: Int): ByteArray? = runCatch
     }
     val upright = Bitmap.createBitmap(stored, 0, 0, stored.width, stored.height, matrix, true)
     if (upright !== stored) stored.recycle()
-    encode(upright, Bitmap.CompressFormat.JPEG).also { upright.recycle() }
+    encode(upright, format).also { upright.recycle() }
 }.getOrNull()
 
 actual fun convertPicture(bytes: ByteArray): ByteArray? = runCatching {

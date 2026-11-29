@@ -31,6 +31,20 @@ private val cachingClient by lazy {
 
 actual fun createCachingHttpClient(): HttpClient = cachingClient
 
+private val uploadClient by lazy {
+    HttpClient(OkHttp) {
+        engine {
+            config {
+                connectTimeout(15, TimeUnit.SECONDS)
+                writeTimeout(60, TimeUnit.SECONDS)
+                readTimeout(60, TimeUnit.SECONDS)
+            }
+        }
+    }
+}
+
+actual fun uploadHttpClient(): HttpClient = uploadClient
+
 actual fun createPluginHttpClient(): HttpClient = HttpClient(OkHttp) {
     install(io.ktor.client.plugins.cookies.HttpCookies)
     install(io.ktor.client.plugins.HttpTimeout) { requestTimeoutMillis = 30_000 }

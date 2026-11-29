@@ -18,3 +18,10 @@ expect fun createCachingHttpClient(): HttpClient
  * request can't hold the plugin forever.
  */
 expect fun createPluginHttpClient(): HttpClient
+
+/**
+ * A client for picture uploads: no cookies, and time enough to send a big
+ * picture over a slow connection (the usual client gives up after 10 s
+ * without progress). One for the app, made when first asked for.
+ */
+expect fun uploadHttpClient(): HttpClient

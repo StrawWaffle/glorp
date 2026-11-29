@@ -257,7 +257,7 @@ fun GlorpApp(
         // upload; the link only goes into the message box.
         val uploadSettings = remember(prefs) { io.github.strawwaffle.glorp.upload.UploadSettings(prefs) }
         val uploadScope = androidx.compose.runtime.rememberCoroutineScope()
-        val uploader = remember(chat) { io.github.strawwaffle.glorp.upload.PictureUploader(chat.http, uploadSettings, uploadScope) }
+        val uploader = remember(chat) { io.github.strawwaffle.glorp.upload.PictureUploader(io.github.strawwaffle.glorp.net.uploadHttpClient(), uploadSettings, uploadScope) }
         val uploading = pictures != null && uploadSettings.enabled
         // In the share sheet only while uploads and sharing are both on (also put right on each start).
         val shareTarget = uploading && uploadSettings.shareTarget

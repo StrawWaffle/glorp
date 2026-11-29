@@ -406,24 +406,22 @@
   }
   document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshAmbient(); });
 
-  // Chat meeting the stream: where the player leaves room beside it wide enough
-  // for chat, chat fills that room exactly, its edge on the picture's edge. In the
-  // site's cinema mode the player is centred, splitting the room into two strips
-  // too narrow for chat on most screens, so it moves to the far side and all the
-  // room is on chat's side. { width, push } or null.
-  var MIN_FIT = 200;
-  function fitWidth(layout) {
+  // Chat meeting the stream: chat stays on the picture, its outer side on the
+  // player's side rather than the window's, and its top and bottom within the
+  // player's where the player doesn't fill the height. { side, top, bottom } in
+  // px from the layout's edges, or null.
+  function fitBox(layout) {
     if (state.local.overlayFit !== true) return null;
-    var embed = document.getElementById("embed"), wrap = document.getElementById("stream-wrap"), panel = document.getElementById("stream-panel");
-    if (!embed || !wrap) return null;
-    var e = embed.getBoundingClientRect(), l = layout.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    var embed = document.getElementById("embed");
+    if (!embed) return null;
+    var e = embed.getBoundingClientRect(), l = layout.getBoundingClientRect();
+    if (e.width < 2 || e.height < 2) return null;
     var left = layout.classList.contains("chat-left");
-    if (panel && panel.classList.contains("stream-panel--theater")) {
-      var room = Math.floor(w.width - e.width);
-      return room >= MIN_FIT ? { width: room, push: left ? "right" : "left" } : null;
-    }
-    var bar = left ? e.left - l.left : l.right - e.right;
-    return bar >= MIN_FIT ? { width: Math.floor(bar), push: null } : null;
+    return {
+      side: Math.max(0, Math.round(left ? e.left - l.left : l.right - e.right)),
+      top: Math.max(0, Math.round(e.top - l.top)),
+      bottom: Math.max(0, Math.round(l.bottom - e.bottom)),
+    };
   }
   var sizeWatch = null;
   function watchSizes(layout) {
@@ -502,15 +500,14 @@
     var layout = document.getElementById("bigscreen-layout");
     if (!inFrame && layout) {
       watchSizes(layout);
-      var fit = fitWidth(layout);
+      var fit = fitBox(layout);
+      var top = headerBottom(layout);
       // Bigscreen's page: chat lifts out of the row and lies over the stream's side,
       // below the site's header so its buttons stay reachable.
       overlayStyle.textContent = SIDE_BY_SIDE + "{" +
         "#bigscreen-layout{position:relative}" +
-        "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
-        "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
-        (fit ? "#bigscreen-layout>#chat-panel{width:" + fit.width + "px !important;min-width:0 !important}#chat-wrap,#chat-wrap iframe{min-width:0 !important;max-width:100% !important}" : "") +
-        (fit && fit.push ? "#stream-panel.stream-panel--theater #embed{" + fit.push + ":0 !important;" + (fit.push === "left" ? "right" : "left") + ":auto !important}" : "") +
+        "#bigscreen-layout>#chat-panel{position:absolute;top:" + (fit ? Math.max(top, fit.top) : top) + "px;bottom:" + (fit ? fit.bottom : 0) + "px;right:" + (fit ? fit.side : 0) + "px;z-index:20;background:transparent !important}" +
+        "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:" + (fit ? fit.side : 0) + "px}" +
         // Black around the player, the same black as the video's own letterbox.
         "#stream-panel,#stream-wrap,#stream-panel .stream-panel__backdrop{background-color:#000 !important}" +
         "#stream-panel:not(.stream-panel--theater) #stream-wrap{position:relative}" +
@@ -537,8 +534,6 @@
         // Chat's menus (emotes, whispers, settings, Glorp's) start below the bar and
         // embed list that lie over chat's top, so their own tops stay reachable.
         ".chat-menu{top:" + barsBelow() + "px !important}" +
-        // Chat narrower than its usual 300px when it meets the stream's edge.
-        "#chat{min-width:0 !important}" +
         // An open whisper's tabs (shown only then) sit at chat's top too, and so does
         // the bar of subscriptions and donations: see-through, its tiles dimmed glass.
         "#chat-windows-select,#chat-event-bar{margin-top:" + barsBelow() + "px}" +
@@ -908,180 +903,708 @@
 
   // ---- Metadata stripping ----------------------------------------------------------
   // Before a picture leaves the computer: location, camera details, dates, XMP,
-  // IPTC and comments are cut out of the file, without re-encoding it (quality
-  // and GIF animation stay). The result is parsed again and refused if anything
-  // of the kind is left. A JPEG stored sideways with an orientation tag is drawn
-  // upright first, since cutting the tag would leave it sideways.
+  // IPTC, comments and colour profiles' device details are cut out of the file,
+  // without re-encoding it (quality and GIF animation stay). Only what draws the
+  // picture is kept, from an allow-list, each part at the size its format gives
+  // it; colour profiles, GIF graphic controls and the looping extension are
+  // rebuilt in a standard form. The result is stripped again (it must come out
+  // the same) and searched for metadata signatures, and refused if anything is
+  // left. A JPEG or PNG stored sideways with an orientation tag is drawn upright
+  // first, since cutting the tag would leave it sideways. The same rules as the
+  // app's (shared/.../upload/PictureStrip.kt).
+  // Accepted risk: bytes inside the image data itself (after the end of a VP8
+  // or VP8L bitstream, inside GIF's LZW stream) can't be told apart from the
+  // picture without decoding it, so they stay.
   var StripError = function (message) { this.message = message; };
+  function damaged(kind) { return new StripError("This " + kind + " is damaged."); }
   function u16(b, i) { return (b[i] << 8) | b[i + 1]; }
   function u32(b, i) { return ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3]; }
+  function le16(b, i) { return b[i] | (b[i + 1] << 8); }
+  function le24(b, i) { return b[i] | (b[i + 1] << 8) | (b[i + 2] << 16); }
   function le32(b, i) { return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0; }
-  function ascii(b, i, n) { var s = ""; for (var k = 0; k < n && i + k < b.length; k++) s += String.fromCharCode(b[i + k]); return s; }
+  function ascii(b, i, n) { if (i < 0 || i + n > b.length) return ""; var s = ""; for (var k = 0; k < n; k++) s += String.fromCharCode(b[i + k]); return s; }
+  function startsWith(b, at, end, s) { return end - at >= s.length && ascii(b, at, s.length) === s; }
+  function bytes() { return Uint8Array.from(arguments); }
+  function text(s) { var out = new Uint8Array(s.length); for (var k = 0; k < s.length; k++) out[k] = s.charCodeAt(k) & 255; return out; }
+  function be32(v) { return bytes(v >>> 24 & 255, v >>> 16 & 255, v >>> 8 & 255, v & 255); }
+  function le32b(v) { return bytes(v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255); }
   function concat(parts) {
     var n = 0; parts.forEach(function (p) { n += p.length; });
     var out = new Uint8Array(n), o = 0;
     parts.forEach(function (p) { out.set(p, o); o += p.length; });
     return out;
   }
-  function pictureFormat(b) {
-    if (b.length > 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return "JPEG";
-    if (b.length > 8 && ascii(b, 1, 3) === "PNG" && b[0] === 0x89) return "PNG";
-    if (b.length > 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "WebP";
-    if (b.length > 6 && (ascii(b, 0, 6) === "GIF87a" || ascii(b, 0, 6) === "GIF89a")) return "GIF";
-    return null;
-  }
-  // What an EXIF block says that's worth naming: GPS, camera, orientation.
-  function readExif(seg) {
-    // seg starts after "Exif\0\0": a TIFF header.
-    var found = { gps: false, camera: false, orientation: 1 };
-    if (seg.length < 8) return found;
-    var le = seg[0] === 0x49;
-    var r16 = function (i) { return le ? seg[i] | (seg[i + 1] << 8) : (seg[i] << 8) | seg[i + 1]; };
-    var r32 = function (i) { return le ? le32(seg, i) : u32(seg, i); };
-    var ifd = r32(4);
-    if (ifd + 2 > seg.length) return found;
-    var n = r16(ifd);
-    for (var k = 0; k < n; k++) {
-      var e = ifd + 2 + k * 12;
-      if (e + 12 > seg.length) break;
-      var tag = r16(e);
-      if (tag === 0x8825) found.gps = true;
-      if (tag === 0x010F || tag === 0x0110) found.camera = true;
-      if (tag === 0x0112) found.orientation = r16(e + 8);
+  function same(a, b) { if (a.length !== b.length) return false; for (var k = 0; k < a.length; k++) if (a[k] !== b[k]) return false; return true; }
+  function nonZero(b, from) { for (var k = from; k < b.length; k++) if (b[k] !== 0) return true; return false; }
+  function indexOf(b, sig, from, to) {
+    var last = Math.min(to, b.length) - sig.length;
+    outer: for (var i = from; i <= last; i++) {
+      if (b[i] !== sig[0]) continue;
+      for (var k = 1; k < sig.length; k++) if (b[i + k] !== sig[k]) continue outer;
+      return i;
     }
-    return found;
+    return -1;
   }
-  function stripJpeg(b, report) {
-    var parts = [b.subarray(0, 2)];
-    var i = 2;
-    while (i < b.length) {
-      if (b[i] !== 0xFF) throw new StripError("This JPEG is damaged.");
-      var marker = b[i + 1];
-      if (marker === 0xFF) { i++; continue; } // fill byte
-      // The end: whatever follows (a phone's motion-photo video, extra pictures) stays behind.
-      if (marker === 0xD9) { parts.push(b.subarray(i, i + 2)); if (i + 2 < b.length) report.removed.other = true; i += 2; return concat(parts); }
-      if (marker >= 0xD0 && marker <= 0xD7) { parts.push(b.subarray(i, i + 2)); i += 2; continue; }
-      var len = u16(b, i + 2);
-      if (len < 2 || i + 2 + len > b.length) throw new StripError("This JPEG is damaged.");
-      var seg = b.subarray(i, i + 2 + len);
-      if (marker === 0xDA) {
-        // A scan: its header, then the picture data up to the next marker (0xFF
-        // followed by anything but a stuffed 0x00 or a restart marker). Progressive
-        // JPEGs have several scans, with tables (and maybe comments) between them.
-        var j = i + 2 + len;
-        while (j + 1 < b.length && !(b[j] === 0xFF && b[j + 1] !== 0x00 && !(b[j + 1] >= 0xD0 && b[j + 1] <= 0xD7))) j++;
-        if (j + 1 >= b.length) throw new StripError("This JPEG is damaged.");
-        parts.push(b.subarray(i, j));
-        i = j;
-        continue;
-      }
-      var keep = true;
-      if (marker >= 0xE0 && marker <= 0xEF) {
-        var name = ascii(b, i + 4, 12);
-        // Colour (ICC, Adobe) and a plain JFIF header without a thumbnail carry nothing personal.
-        keep = (marker === 0xE2 && name.indexOf("ICC_PROFILE") === 0) || (marker === 0xEE && name.indexOf("Adobe") === 0) ||
-          (marker === 0xE0 && name.indexOf("JFIF ") === 0 && len >= 16 && b[i + 16] === 0 && b[i + 17] === 0);
-        if (!keep) {
-          if (marker === 0xE1 && name.indexOf("Exif") === 0) {
-            var ex = readExif(b.subarray(i + 10, i + 2 + len));
-            if (ex.gps) report.removed.location = true;
-            if (ex.camera) report.removed.camera = true;
-            if (ex.orientation !== 1) report.orientation = ex.orientation;
-          }
-          report.removed.other = true;
-        }
-      } else if (marker === 0xFE) { keep = false; report.removed.other = true; }
-      if (keep) parts.push(seg);
-      i += 2 + len;
+  var CRC_TABLE = (function () {
+    var t = new Int32Array(256);
+    for (var n = 0; n < 256; n++) { var c = n; for (var k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; t[n] = c; }
+    return t;
+  })();
+  function crc32(b) { var c = -1; for (var i = 0; i < b.length; i++) c = CRC_TABLE[(c ^ b[i]) & 255] ^ (c >>> 8); return (c ^ -1) >>> 0; }
+  function adler32(b) {
+    var s1 = 1, s2 = 0;
+    for (var i = 0; i < b.length;) {
+      var n = Math.min(b.length - i, 5552);
+      while (n-- > 0) { s1 += b[i++]; s2 += s1; }
+      s1 %= 65521; s2 %= 65521;
     }
-    throw new StripError("This JPEG is damaged.");
+    return ((s2 << 16) | s1) >>> 0;
   }
-  var PNG_KEEP = ["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"];
-  function stripPng(b, report) {
-    var parts = [b.subarray(0, 8)];
-    var i = 8, ended = false;
-    while (i + 8 <= b.length) {
-      var len = u32(b, i), type = ascii(b, i + 4, 4);
-      var end = i + 12 + len;
-      if (end > b.length) throw new StripError("This PNG is damaged.");
-      if (PNG_KEEP.indexOf(type) >= 0) parts.push(b.subarray(i, end));
-      else report.removed.other = true;
-      i = end;
-      if (type === "IEND") { ended = true; break; }
-    }
-    if (!ended) throw new StripError("This PNG is damaged.");
+  /** [data] as a zlib stream of stored (uncompressed) deflate blocks. */
+  function zlibStored(data) {
+    var parts = [bytes(0x78, 0x01)], i = 0;
+    do {
+      var n = Math.min(65535, data.length - i);
+      parts.push(bytes(i + n >= data.length ? 1 : 0, n & 255, n >> 8, ~n & 255, (~n >> 8) & 255), data.subarray(i, i + n));
+      i += n;
+    } while (i < data.length);
+    parts.push(be32(adler32(data)));
     return concat(parts);
   }
-  function stripWebp(b, report) {
-    var parts = [], i = 12;
-    while (i + 8 <= b.length) {
-      var type = ascii(b, i, 4), len = le32(b, i + 4);
-      var end = i + 8 + len + (len & 1);
-      if (i + 8 + len > b.length) throw new StripError("This WebP is damaged.");
-      if (type === "EXIF" || type === "XMP ") {
-        report.removed.other = true;
-        if (type === "EXIF") { var off = ascii(b, i + 8, 4) === "Exif" ? i + 14 : i + 8; var ex = readExif(b.subarray(off, i + 8 + len)); if (ex.gps) report.removed.location = true; if (ex.camera) report.removed.camera = true; }
-      } else {
-        var chunk = b.slice(i, Math.min(end, b.length));
-        if (type === "VP8X") chunk[8] &= ~(0x08 | 0x04); // the EXIF and XMP flags
-        parts.push(chunk);
+  /**
+   * Inflates the zlib stream made of [parts] (in order, as a PNG's IDAT chunks
+   * hold it): { size, bytes } (bytes only when [keep]), or null unless it is one
+   * whole stream, ending exactly at the end of the last part, of at most [limit] bytes.
+   */
+  function inflate(parts, limit, keep) {
+    if (typeof DecompressionStream !== "function") return Promise.reject(new StripError("This browser can't check PNG pictures."));
+    var ds = new DecompressionStream("deflate"), writer = ds.writable.getWriter(), reader = ds.readable.getReader();
+    var noop = function () {};
+    parts.forEach(function (p) { if (p.length) writer.write(p).catch(noop); });
+    writer.close().catch(noop);
+    var total = 0, kept = keep ? [] : null;
+    function next() {
+      return reader.read().then(function (r) {
+        if (r.done) return { size: total, bytes: kept && concat(kept) };
+        total += r.value.length;
+        if (total > limit) { reader.cancel().catch(noop); return null; }
+        if (kept) kept.push(r.value);
+        return next();
+      });
+    }
+    return next().catch(function () { return null; });
+  }
+  function finding() { return { dropped: [], location: false, camera: false, other: false, orientation: 1, sawExif: false, width: 0, height: 0, frames: 0, pixels: [] }; }
+  function drop(f, name, hidden) { f.dropped.push(name); if (hidden !== false) f.other = true; }
+  function pixels(f, from, to) { if (to > from) f.pixels.push([from, to]); }
+  function pictureFormat(b) {
+    if (b.length >= 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return "JPEG";
+    if (b.length >= 8 && b[0] === 0x89 && ascii(b, 1, 7) === "PNG\r\n\x1a\n") return "PNG";
+    if (b.length >= 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "WebP";
+    if (b.length >= 6 && (ascii(b, 0, 6) === "GIF87a" || ascii(b, 0, 6) === "GIF89a")) return "GIF";
+    return null;
+  }
+  // What an EXIF block (a TIFF structure in [start, end)) says that's worth naming:
+  // a GPS directory, camera details (make, model, lens, serial numbers, maker
+  // notes) and, for the first block of a JPEG or PNG, the orientation (browsers
+  // don't turn a WebP by its EXIF).
+  function readExif(b, start, end, f, noOrientation) {
+    var first = !f.sawExif && !noOrientation;
+    if (!noOrientation) f.sawExif = true;
+    if (end - start < 8) return;
+    var order = ascii(b, start, 2);
+    if (order !== "II" && order !== "MM") return;
+    var little = order === "II";
+    var r16 = function (at) { return at < start || at + 2 > end ? -1 : little ? le16(b, at) : u16(b, at); };
+    var r32 = function (at) { return at < start || at + 4 > end ? -1 : little ? le32(b, at) : u32(b, at); };
+    var seen = {};
+    function ifd(offset, visit) {
+      if (offset < 8 || offset >= end - start || seen[offset]) return;
+      seen[offset] = true;
+      var at = start + offset, count = r16(at);
+      for (var k = 0; k < count; k++) {
+        var e = at + 2 + k * 12;
+        if (e + 12 > end) return;
+        visit(r16(e), e);
       }
-      i = end;
     }
-    var body = concat(parts);
-    var head = new Uint8Array(12);
-    head.set(b.subarray(0, 12));
-    var size = body.length + 4;
-    head[4] = size & 255; head[5] = (size >> 8) & 255; head[6] = (size >> 16) & 255; head[7] = (size >>> 24) & 255;
-    return concat([head, body]);
+    ifd(r32(start + 4), function (tag, e) {
+      if (tag === 0x0112 && first) { var o = r16(e + 8); if (o >= 1 && o <= 8) f.orientation = o; }
+      if ((tag === 0x010F || tag === 0x0110) && r32(e + 4) > 1) f.camera = true;
+      if (tag === 0x8825) f.location = true;
+      if (tag === 0x8769) ifd(r32(e + 8), function (t, x) {
+        if ([0xA431, 0xA433, 0xA434, 0xA435, 0x927C].indexOf(t) >= 0 && r32(x + 4) > 1) f.camera = true;
+      });
+    });
   }
-  function stripGif(b, report) {
-    var parts = [], i = 13;
-    var flags = b[10];
-    if (flags & 0x80) i += 3 * (1 << ((flags & 7) + 1));
-    if (i > b.length) throw new StripError("This GIF is damaged.");
-    parts.push(b.subarray(0, i));
-    function subBlocks(from) { var j = from; while (j < b.length && b[j] !== 0) j += b[j] + 1; if (j >= b.length) throw new StripError("This GIF is damaged."); return j + 1; }
-    while (i < b.length) {
-      var t = b[i];
-      if (t === 0x3B) { parts.push(b.subarray(i, i + 1)); return concat(parts); }
-      if (t === 0x21) {
-        var label = b[i + 1];
-        var end = subBlocks(i + 2);
-        var keep = true;
-        if (label === 0xFE) keep = false;
-        if (label === 0xFF) { var app = ascii(b, i + 3, 11); keep = app === "NETSCAPE2.0" || app === "ANIMEXTS1.0"; }
-        if (keep) parts.push(b.subarray(i, end)); else report.removed.other = true;
-        i = end;
-      } else if (t === 0x2C) {
-        var j = i + 10, f = b[i + 9];
-        if (f & 0x80) j += 3 * (1 << ((f & 7) + 1));
-        j = subBlocks(j + 1); // after the LZW minimum code size
-        parts.push(b.subarray(i, j));
+
+  // ICC colour profiles: rebuilt with only what turns numbers into colours (the
+  // header without its device, date and creator; white and black point,
+  // primaries, curves, adaptation, chromaticities, CMYK lookup tables, each in a
+  // type that suits it at its exact size) and a new description. Null when it
+  // can't be read; it's then dropped.
+  var ICC_XYZ = ["XYZ "], ICC_CURVE = ["curv", "para"], ICC_LUT = ["mft1", "mft2", "mAB ", "mBA "];
+  var ICC_TAGS = {
+    wtpt: ICC_XYZ, bkpt: ICC_XYZ, rXYZ: ICC_XYZ, gXYZ: ICC_XYZ, bXYZ: ICC_XYZ,
+    rTRC: ICC_CURVE, gTRC: ICC_CURVE, bTRC: ICC_CURVE, kTRC: ICC_CURVE, chad: ["sf32"], chrm: ["chrm"],
+    A2B0: ICC_LUT, A2B1: ICC_LUT, A2B2: ICC_LUT, B2A0: ICC_LUT, B2A1: ICC_LUT, B2A2: ICC_LUT, gamt: ICC_LUT,
+  };
+  var ICC_ZEROED = [[4, 7], [10, 11], [24, 35], [40, 63], [80, 127]];
+  function iccTagFits(p, at, size, type) {
+    switch (type) {
+      case "XYZ ": return size > 8 && (size - 8) % 12 === 0;
+      case "sf32": return size > 8 && (size - 8) % 4 === 0;
+      case "curv": return size >= 12 && size === 12 + 2 * u32(p, at + 8);
+      case "para": var n = [1, 3, 4, 5, 7][u16(p, at + 8)]; return size >= 12 && n !== undefined && size === 12 + 4 * n;
+      case "chrm": return size >= 12 && size === 12 + 8 * u16(p, at + 8);
+      case "mft1": case "mft2":
+        if (size < 48) return false;
+        var inputs = p[at + 8], outputs = p[at + 9], grid = p[at + 10], points = 1;
+        if (inputs < 1 || inputs > 15 || outputs < 1 || outputs > 15) return false;
+        for (var k = 0; k < inputs; k++) { points *= grid; if (points > 1 << 30) return false; }
+        if (type === "mft1") return size === 48 + 256 * inputs + points * outputs + 256 * outputs;
+        if (size < 52) return false;
+        var inEntries = u16(p, at + 48), outEntries = u16(p, at + 50);
+        if (inEntries < 2 || inEntries > 4096 || outEntries < 2 || outEntries > 4096) return false;
+        return size === 52 + 2 * inputs * inEntries + 2 * points * outputs + 2 * outputs * outEntries;
+      case "mAB ": case "mBA ": return size >= 32;
+    }
+    return false;
+  }
+  var ICC_DESCRIPTION = "Colour profile";
+  function iccDescription(v4) {
+    var s = ICC_DESCRIPTION, k;
+    if (v4) {
+      var m = new Uint8Array(28 + 2 * s.length);
+      m.set(text("mluc"), 0); m.set(be32(1), 8); m.set(be32(12), 12); m.set(text("enUS"), 16); m.set(be32(2 * s.length), 20); m.set(be32(28), 24);
+      for (k = 0; k < s.length; k++) m[29 + 2 * k] = s.charCodeAt(k);
+      return m;
+    }
+    var d = new Uint8Array(12 + s.length + 1 + 8 + 3 + 67);
+    d.set(text("desc"), 0); d.set(be32(s.length + 1), 8); d.set(text(s), 12);
+    return d;
+  }
+  function cleanIcc(p) {
+    if (p.length < 132 || u32(p, 0) !== p.length || ascii(p, 36, 4) !== "acsp") return null;
+    var major = p[8];
+    if (major < 2 || major > 4) return null;
+    var count = u32(p, 128);
+    if (count > 1000 || 132 + 12 * count > p.length) return null;
+    var kept = [], seen = {};
+    for (var k = 0; k < count; k++) {
+      var at = 132 + 12 * k, sig = ascii(p, at, 4), offset = u32(p, at + 4), size = u32(p, at + 8);
+      if (offset < 132 + 12 * count || size < 8 || offset + size > p.length) return null;
+      if (seen[sig]) continue;
+      seen[sig] = true;
+      var allowed = ICC_TAGS.hasOwnProperty(sig) ? ICC_TAGS[sig] : null, type = ascii(p, offset, 4);
+      if (!allowed || allowed.indexOf(type) < 0 || !iccTagFits(p, offset, size, type)) continue;
+      kept.push({ sig: sig, offset: offset, size: size, type: type });
+    }
+    var desc = iccDescription(major >= 4);
+    kept.push({ sig: "desc", offset: -1, size: desc.length, data: desc });
+    var tableEnd = 132 + 12 * kept.length, length = tableEnd, placed = {};
+    kept.forEach(function (t) {
+      var key = t.offset + ":" + t.size;
+      if (placed.hasOwnProperty(key)) { t.at = placed[key]; return; }
+      length = (length + 3) & ~3;
+      t.at = placed[key] = length;
+      t.first = true;
+      length += t.size;
+    });
+    length = (length + 3) & ~3;
+    var out = new Uint8Array(length);
+    out.set(p.subarray(0, 128), 0);
+    ICC_ZEROED.forEach(function (r) { for (var i = r[0]; i <= r[1]; i++) out[i] = 0; });
+    if (u32(p, 64) > 3) out.fill(0, 64, 68);
+    out.set(be32(length), 0);
+    out.set(be32(kept.length), 128);
+    kept.forEach(function (t, n) {
+      var e = 132 + 12 * n;
+      out.set(text(t.sig), e); out.set(be32(t.at), e + 4); out.set(be32(t.size), e + 8);
+      if (!t.first) return;
+      out.set(t.data || p.subarray(t.offset, t.offset + t.size), t.at);
+      // The reserved bytes of the tag's type, zeroed.
+      out.fill(0, t.at + 4, t.at + 8);
+      if (t.type === "para") out.fill(0, t.at + 10, t.at + 12);
+      if (t.type === "mft1" || t.type === "mft2") out[t.at + 11] = 0;
+    });
+    return out;
+  }
+  /** The cleaned version of a profile, noting in [f] when cleaning changed it or it had to go. */
+  function icc(profile, f) {
+    var clean = cleanIcc(profile);
+    if (!clean) drop(f, "colour profile"); else if (!same(clean, profile)) f.other = true;
+    return clean;
+  }
+
+  // JPEG: an allow-list of markers, each at its exact length: frames, tables,
+  // scans, restart intervals, the colour profile (APP2, cleaned) and Adobe's
+  // colour transform (APP14). Everything else goes, JFIF included, and anything
+  // after EOI (a motion photo's video, extra pictures, a gain map).
+  var SOF_MARKERS = [0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF];
+  var ICC_NAME = "ICC_PROFILE\0", ICC_PIECE = 65519;
+  function readJpeg(b) {
+    var parts = [], i = 2;
+    for (;;) {
+      if (i >= b.length) throw new StripError("This JPEG ends early.");
+      if (b[i] !== 0xFF) throw damaged("JPEG");
+      while (i < b.length && b[i] === 0xFF) i++;
+      if (i >= b.length) throw new StripError("This JPEG ends early.");
+      var m = b[i++];
+      if (m === 0xD9) { parts.push({ mark: m }); return { parts: parts, after: i }; }
+      if (m === 0x01 || (m >= 0xD0 && m <= 0xD7)) { parts.push({ mark: m }); continue; }
+      if (m === 0xD8 || m === 0x00) throw damaged("JPEG");
+      if (i + 2 > b.length) throw new StripError("This JPEG ends early.");
+      var len = u16(b, i);
+      if (len < 2 || i + len > b.length) throw damaged("JPEG");
+      parts.push({ marker: m, p: i + 2, end: i + len });
+      i += len;
+      if (m === 0xDA) {
+        // The entropy-coded data, up to the next marker that isn't a stuffed byte or a restart.
+        var j = i;
+        for (;;) {
+          if (j + 1 >= b.length) throw new StripError("This JPEG ends early.");
+          if (b[j] === 0xFF) {
+            var n = b[j + 1];
+            if (n === 0x00 || (n >= 0xD0 && n <= 0xD7)) { j += 2; continue; }
+            if (n === 0xFF) { j++; continue; }
+            break;
+          }
+          j++;
+        }
+        parts.push({ from: i, to: j });
         i = j;
-      } else throw new StripError("This GIF is damaged.");
+      }
     }
-    throw new StripError("This GIF is damaged.");
   }
-  /** Whether a stripped file still holds anything of the removed kinds. */
+  function huffmanTablesFit(b, q, end) {
+    if (q >= end) return false;
+    while (q < end) {
+      var id = b[q];
+      if (id >> 4 > 1 || (id & 15) > 3 || q + 17 > end) return false;
+      var values = 0;
+      for (var k = 1; k <= 16; k++) values += b[q + k];
+      if (values > 256) return false;
+      q += 17 + values;
+    }
+    return q === end;
+  }
+  function quantizationTablesFit(b, q, end) {
+    if (q >= end) return false;
+    while (q < end) {
+      var id = b[q];
+      if (id >> 4 > 1 || (id & 15) > 3) return false;
+      q += 1 + 64 * ((id >> 4) + 1);
+    }
+    return q === end;
+  }
+  /** The profile from its numbered APP2 pieces; null unless they are 1 to n, each once. */
+  function iccFromPieces(b, pieces) {
+    if (!pieces.length) return null;
+    var count = pieces[0].end - pieces[0].p >= 14 ? b[pieces[0].p + 13] : 0;
+    if (!count || pieces.length !== count) return null;
+    var bySeq = [];
+    for (var k = 0; k < pieces.length; k++) {
+      var piece = pieces[k], seq = b[piece.p + 12];
+      if (piece.end - piece.p < 14 || b[piece.p + 13] !== count || seq < 1 || seq > count || bySeq[seq - 1]) return null;
+      bySeq[seq - 1] = b.subarray(piece.p + 14, piece.end);
+    }
+    return concat(bySeq);
+  }
+  function iccSegments(profile) {
+    var count = Math.ceil(profile.length / ICC_PIECE), parts = [];
+    if (count > 255) return parts;
+    for (var k = 0; k < count; k++) {
+      var data = profile.subarray(k * ICC_PIECE, Math.min(profile.length, (k + 1) * ICC_PIECE)), len = 2 + 12 + 2 + data.length;
+      parts.push(bytes(0xFF, 0xE2, len >> 8, len & 255), text(ICC_NAME), bytes(k + 1, count), data);
+    }
+    return parts;
+  }
+  function stripJpeg(b, f) {
+    var read = readJpeg(b), out = [bytes(0xFF, 0xD8)];
+    var pieces = read.parts.filter(function (s) { return s.marker === 0xE2 && startsWith(b, s.p, s.end, ICC_NAME); });
+    var profileWritten = false, sawFrame = false, sawScan = false;
+    read.parts.forEach(function (s) {
+      if (s.mark !== undefined) {
+        if (s.mark === 0xD9) {
+          if (!sawScan) throw new StripError("This JPEG has no picture in it.");
+          out.push(bytes(0xFF, 0xD9));
+          if (nonZero(b, read.after)) drop(f, "data after the picture");
+        } else if (s.mark !== 0x01) out.push(bytes(0xFF, s.mark));
+        return;
+      }
+      if (s.from !== undefined) { out.push(b.subarray(s.from, s.to)); pixels(f, s.from, s.to); return; }
+      var m = s.marker, p = s.p, end = s.end, len = end - p + 2;
+      var keep = function () { out.push(b.subarray(p - 4, end)); };
+      if (SOF_MARKERS.indexOf(m) >= 0) {
+        if (sawFrame) return drop(f, "a second frame");
+        if (len < 8 || !b[p + 5] || len !== 8 + 3 * b[p + 5]) throw damaged("JPEG");
+        f.height = u16(b, p + 1); f.width = u16(b, p + 3); f.frames = 1; sawFrame = true;
+        keep();
+      } else if (m === 0xC4) {
+        if (!huffmanTablesFit(b, p, end)) throw damaged("JPEG");
+        keep();
+      } else if (m === 0xDB) {
+        if (!quantizationTablesFit(b, p, end)) throw damaged("JPEG");
+        keep();
+      } else if (m === 0xCC) {
+        if (len >= 4 && len <= 18 && len % 2 === 0) keep(); else drop(f, "arithmetic tables");
+      } else if (m === 0xDD) {
+        if (len !== 4) throw damaged("JPEG");
+        keep();
+      } else if (m === 0xDC) {
+        if (len !== 4) throw damaged("JPEG");
+        if (!f.height) f.height = u16(b, p); // a height of 0 in the frame: this gives it
+        keep();
+      } else if (m === 0xDA) {
+        var ns = b[p];
+        if (!sawFrame || ns < 1 || ns > 4 || len !== 6 + 2 * ns) throw damaged("JPEG");
+        sawScan = true;
+        keep();
+      } else if (m === 0xE2 && startsWith(b, p, end, ICC_NAME)) {
+        // Put together from its pieces in order, cleaned, written where the first was.
+        if (profileWritten) return;
+        profileWritten = true;
+        var whole = iccFromPieces(b, pieces), profile = whole && icc(whole, f);
+        if (profile) out.push.apply(out, iccSegments(profile)); else if (!whole) drop(f, "colour profile");
+      } else if (m === 0xEE && startsWith(b, p, end, "Adobe") && len >= 14) {
+        // Its 12 bytes (name, version, flags, colour transform); anything after goes.
+        out.push(bytes(0xFF, 0xEE, 0, 14), b.subarray(p, p + 12));
+        if (len > 14) drop(f, "APP14 data");
+      } else if (m === 0xE0 && startsWith(b, p, end, "JFIF\0")) {
+        drop(f, "JFIF", false);
+      } else if (m === 0xE1 && startsWith(b, p, end, "Exif\0\0")) {
+        drop(f, "Exif");
+        readExif(b, p + 6, end, f);
+      } else if (m >= 0xE0 && m <= 0xEF) {
+        drop(f, m === 0xED ? "IPTC" : "APP" + (m - 0xE0));
+      } else {
+        drop(f, m === 0xFE ? "comment" : "marker " + m.toString(16));
+      }
+    });
+    return concat(out);
+  }
+
+  // PNG: the chunks that draw the picture, its transparency and colour, and
+  // APNG's animation, each at the length its colour type gives it; nothing else.
+  // The compressed image data must be one whole zlib stream per image that
+  // inflates to exactly the image's size; the colour profile is cleaned and
+  // stored under a fixed name. Every CRC is written again.
+  var PNG_FIXED = { gAMA: 4, cHRM: 32, sRGB: 1, pHYs: 9, cICP: 4, mDCV: 24, cLLI: 8, acTL: 8 };
+  var PNG_ONCE = ["PLTE", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs", "acTL", "cICP", "mDCV", "cLLI", "eXIf"];
+  var MAX_INFLATED = 1 << 30; // 1 GiB of image data at most, checked per picture
+  var ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
+  function pngRawSize(h, w, ht) {
+    var bits = h.channels * h.depth;
+    function plain(pw, ph) { return pw <= 0 || ph <= 0 ? 0 : ph * (1 + Math.floor((pw * bits + 7) / 8)); }
+    if (!h.interlaced) return plain(w, ht);
+    var total = 0;
+    ADAM7.forEach(function (a) { total += plain(Math.floor((w - a[0] + a[2] - 1) / a[2]), Math.floor((ht - a[1] + a[3] - 1) / a[3])); });
+    return total;
+  }
+  function pngChunk(type, data) {
+    var typed = concat([text(type), data]);
+    return concat([be32(data.length), typed, be32(crc32(typed))]);
+  }
+  function stripPng(b, f) {
+    if (pictureFormat(b) !== "PNG") return Promise.reject(damaged("PNG"));
+    // First the chunks, checked; the compressed parts are inflated after; then the file is written.
+    var out = [b.subarray(0, 8)], header = null, palette = 0, seen = {}, idat = [], fdat = [], frameW = 0, frameH = 0;
+    var streams = [], profile = null, i = 8;
+    function endFrame() { if (fdat.length) streams.push({ parts: fdat, w: frameW, h: frameH }); fdat = []; }
+    for (;;) {
+      if (i + 12 > b.length) return Promise.reject(new StripError("This PNG ends early."));
+      var len = u32(b, i), type = ascii(b, i + 4, 4);
+      if (len > b.length - i - 12) return Promise.reject(new StripError("This PNG ends early."));
+      if (!/^[A-Za-z]{4}$/.test(type)) return Promise.reject(damaged("PNG"));
+      var data = i + 8, end = data + len, body = b.subarray(data, end);
+      i = end + 4;
+      if (!header) {
+        if (type !== "IHDR" || len !== 13) return Promise.reject(damaged("PNG"));
+        var w = u32(b, data), ht = u32(b, data + 4), depth = b[data + 8], colour = b[data + 9];
+        var depthOk = { 0: [1, 2, 4, 8, 16], 3: [1, 2, 4, 8], 2: [8, 16], 4: [8, 16], 6: [8, 16] }[colour];
+        if (!depthOk || depthOk.indexOf(depth) < 0 || w < 1 || w > 0x7FFFFFFF || ht < 1 || ht > 0x7FFFFFFF || b[data + 10] || b[data + 11] || b[data + 12] > 1) return Promise.reject(damaged("PNG"));
+        header = { w: w, h: ht, depth: depth, colour: colour, interlaced: b[data + 12] === 1, channels: { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colour] };
+        f.width = w; f.height = ht; f.frames = 1;
+        out.push(pngChunk(type, body));
+        continue;
+      }
+      if (PNG_ONCE.indexOf(type) >= 0) {
+        if (seen[type]) { drop(f, "a second " + type); continue; }
+        seen[type] = true;
+      }
+      var c = header.colour;
+      if (type === "IHDR") return Promise.reject(damaged("PNG"));
+      else if (type === "IDAT") {
+        if (fdat.length) return Promise.reject(damaged("PNG"));
+        idat.push(body); pixels(f, data, end); out.push(pngChunk(type, body));
+      } else if (type === "fdAT") {
+        if (!frameW || len < 4) return Promise.reject(damaged("PNG"));
+        fdat.push(b.subarray(data + 4, end)); pixels(f, data + 4, end); out.push(pngChunk(type, body));
+      } else if (type === "fcTL") {
+        if (len !== 26) return Promise.reject(damaged("PNG"));
+        endFrame();
+        frameW = u32(b, data + 4); frameH = u32(b, data + 8);
+        if (frameW < 1 || frameW > header.w || frameH < 1 || frameH > header.h) return Promise.reject(damaged("PNG"));
+        out.push(pngChunk(type, body));
+      } else if (type === "PLTE") {
+        if (len % 3 || len < 3 || len > 768 || c === 0 || c === 4) drop(f, type);
+        else { palette = len / 3; out.push(pngChunk(type, body)); }
+      } else if (type === "tRNS") {
+        if (c === 0 ? len === 2 : c === 2 ? len === 6 : c === 3 ? len >= 1 && len <= palette : false) out.push(pngChunk(type, body)); else drop(f, type);
+      } else if (type === "sBIT") {
+        if (len === [1, 0, 3, 3, 2, 0, 4][c]) out.push(pngChunk(type, body)); else drop(f, type);
+      } else if (type === "bKGD") {
+        if (len === [2, 0, 6, 1, 2, 0, 6][c]) out.push(pngChunk(type, body)); else drop(f, type);
+      } else if (type === "iCCP") {
+        // A name, a zero, the compression method (0), then the zlib-compressed profile.
+        var z = data;
+        while (z < end && z - data < 80 && b[z] !== 0) z++;
+        profile = { index: out.length, renamed: ascii(b, data, z - data) !== "ICC Profile" };
+        if (z > data && z < end - 1 && b[z + 1] === 0) profile.zlib = b.subarray(z + 2, end);
+        out.push(null); // written once the profile is cleaned
+      } else if (type === "eXIf") {
+        readExif(b, data, end, f);
+        drop(f, type);
+      } else if (type === "IEND") {
+        if (!idat.length) return Promise.reject(new StripError("This PNG has no picture in it."));
+        streams.unshift({ parts: idat, w: header.w, h: header.h });
+        endFrame();
+        out.push(pngChunk(type, body));
+        if (nonZero(b, i)) drop(f, "data after the picture");
+        break;
+      } else if (PNG_FIXED[type] === len) {
+        if (type === "acTL") f.frames = Math.max(1, Math.min(u32(b, data), 0x7FFFFFFF));
+        out.push(pngChunk(type, body));
+      } else drop(f, type);
+    }
+    var budget = MAX_INFLATED;
+    for (var k = 0; k < streams.length; k++) {
+      streams[k].expected = pngRawSize(header, streams[k].w, streams[k].h);
+      budget -= streams[k].expected;
+      if (budget < 0) return Promise.reject(new StripError("This picture is too big to check."));
+    }
+    var checks = streams.map(function (s) {
+      return inflate(s.parts, s.expected, false).then(function (r) { if (!r || r.size !== s.expected) throw damaged("PNG"); });
+    });
+    var cleaning = profile && profile.zlib ? inflate([profile.zlib], 64 << 20, true) : Promise.resolve(null);
+    return Promise.all([cleaning].concat(checks)).then(function (done) {
+      if (profile) {
+        var raw = done[0] && done[0].bytes, clean = raw && icc(raw, f);
+        if (!raw) drop(f, "iCCP");
+        if (clean) {
+          if (profile.renamed) f.other = true; // a name of its own (it can be anything)
+          out[profile.index] = pngChunk("iCCP", concat([text("ICC Profile\0\0"), zlibStored(clean)]));
+        }
+      }
+      return concat(out.filter(function (x) { return x; }));
+    });
+  }
+
+  // WebP: the RIFF chunks that draw the picture, its alpha, colour profile
+  // (cleaned) and animation; VP8X keeps only the flags for what's left, each
+  // animation frame is rebuilt with only its alpha and bitstream.
+  function riffChunks(b, from, to) {
+    var chunks = [], i = from;
+    while (i < to) {
+      if (i + 8 > to) throw damaged("WebP");
+      var len = le32(b, i + 4), padded = len + (len & 1);
+      if (len > to - i - 8 || (padded > to - i - 8 && i + 8 + len !== to)) throw damaged("WebP");
+      chunks.push({ type: ascii(b, i, 4), data: i + 8, size: len });
+      i = Math.min(to, i + 8 + padded);
+    }
+    return chunks;
+  }
+  function riffChunk(type, data) { return concat([text(type), le32b(data.length), data, data.length & 1 ? bytes(0) : bytes()]); }
+  function bitstream(b, c, f) {
+    var d = c.data;
+    if (c.type === "VP8 ") {
+      if (c.size < 10 || b[d + 3] !== 0x9D || b[d + 4] !== 0x01 || b[d + 5] !== 0x2A) throw damaged("WebP");
+      if (!f.width) { f.width = le16(b, d + 6) & 0x3FFF; f.height = le16(b, d + 8) & 0x3FFF; }
+    } else {
+      if (c.size < 5 || b[d] !== 0x2F) throw damaged("WebP");
+      if (!f.width) { var bits = le32(b, d + 1); f.width = (bits & 0x3FFF) + 1; f.height = ((bits >>> 14) & 0x3FFF) + 1; }
+    }
+  }
+  /** The kept alpha and bitstream of a picture (still or one frame); null when it has no bitstream. */
+  function webpImage(b, chunks, f, extended) {
+    var alpha = null, stream = null;
+    chunks.forEach(function (c) {
+      if (c.type === "VP8 " || c.type === "VP8L") { if (!stream) { bitstream(b, c, f); stream = c; } else drop(f, "a second picture"); }
+      else if (c.type === "ALPH") { if (extended && !stream && !alpha) alpha = c; else drop(f, "ALPH"); }
+    });
+    if (!stream) { if (alpha) drop(f, "ALPH"); return null; }
+    // Alpha goes with a lossy picture only; a lossless one carries its own.
+    if (alpha && stream.type !== "VP8 ") { drop(f, "ALPH"); alpha = null; }
+    return alpha ? [alpha, stream] : [stream];
+  }
+  function stripWebp(b, f) {
+    var riff = le32(b, 4);
+    if (riff < 4 || riff + 8 > b.length) throw new StripError("This WebP ends early.");
+    var total = riff + 8;
+    if (nonZero(b, total)) drop(f, "data after the picture");
+    var chunks = riffChunks(b, 12, total), extended = chunks.length && chunks[0].type === "VP8X";
+    if (extended && chunks[0].size !== 10) throw damaged("WebP");
+    var anim = null, profile = null, sawProfile = false, frames = [];
+    chunks.forEach(function (c, n) {
+      if (c.type === "VP8X") {
+        if (n === 0) { f.width = le24(b, c.data + 4) + 1; f.height = le24(b, c.data + 7) + 1; } else drop(f, "VP8X");
+      } else if (c.type === "VP8 " || c.type === "VP8L" || c.type === "ALPH") {
+        // the picture itself, below
+      } else if (c.type === "ANIM") {
+        if (extended && !anim && c.size === 6) anim = c; else drop(f, "ANIM");
+      } else if (c.type === "ANMF") {
+        if (!extended || c.size < 16) return drop(f, "ANMF");
+        var inner = riffChunks(b, c.data + 16, c.data + c.size);
+        inner.forEach(function (x) {
+          if (x.type === "VP8 " || x.type === "VP8L" || x.type === "ALPH") return;
+          if (x.type === "EXIF") readExif(b, x.data, x.data + x.size, f, true);
+          drop(f, x.type.trim());
+        });
+        var img = webpImage(b, inner, f, true);
+        if (!img) throw damaged("WebP");
+        frames.push({ frame: c, img: img });
+      } else if (c.type === "ICCP") {
+        if (extended && !sawProfile) { sawProfile = true; profile = icc(b.slice(c.data, c.data + c.size), f); } else drop(f, "ICCP");
+      } else if (c.type === "EXIF") {
+        var at = startsWith(b, c.data, c.data + c.size, "Exif\0\0") ? c.data + 6 : c.data;
+        readExif(b, at, c.data + c.size, f, true);
+        drop(f, "EXIF");
+      } else drop(f, c.type.trim() || "chunk");
+    });
+    var still = webpImage(b, chunks, f, extended);
+    if (!still && !frames.length) throw new StripError("This WebP has no picture in it.");
+    if (still && frames.length) drop(f, "a second picture");
+    var out = [b.subarray(0, 12)];
+    function addImage(img) { img.forEach(function (c) { out.push(riffChunk(c.type, b.subarray(c.data, c.data + c.size))); pixels(f, c.data, c.data + c.size); }); }
+    if (extended) {
+      var x = chunks[0], flags = (b[x.data] & (0x10 | 0x02)) | (profile ? 0x20 : 0);
+      if (flags !== b[x.data] || b[x.data + 1] || b[x.data + 2] || b[x.data + 3]) drop(f, "VP8X flags", false);
+      var vp8x = new Uint8Array(10);
+      vp8x[0] = flags;
+      vp8x.set(b.subarray(x.data + 4, x.data + 10), 4);
+      out.push(riffChunk("VP8X", vp8x));
+      if (profile) out.push(riffChunk("ICCP", profile));
+      if (anim) out.push(riffChunk("ANIM", b.subarray(anim.data, anim.data + 6)));
+    }
+    if (frames.length) {
+      frames.forEach(function (fr) {
+        var head = b.slice(fr.frame.data, fr.frame.data + 16);
+        // The frame's flags: blending and disposal; the reserved bits zeroed.
+        if (head[15] & ~3) { head[15] &= 3; drop(f, "ANMF flags", false); }
+        var start = out.length;
+        out.push(null, head);
+        addImage(fr.img);
+        var body = concat(out.slice(start + 1));
+        out.splice(start, out.length - start, text("ANMF"), le32b(body.length), body);
+        f.frames++;
+      });
+    } else addImage(still);
+    if (!f.frames) f.frames = 1;
+    var whole = concat(out);
+    whole.set(le32b(whole.length - 8), 4);
+    return whole;
+  }
+
+  // GIF: the screen, colour tables and frames; the graphic controls and the
+  // looping extension (NETSCAPE2.0 / ANIMEXTS1.0) rebuilt in their standard
+  // form. Comments, plain text and every other extension go.
+  function stripGif(b, f) {
+    if (b.length < 13) throw new StripError("This GIF ends early.");
+    f.width = le16(b, 6); f.height = le16(b, 8);
+    var flags = b[10], i = 13 + (flags & 0x80 ? 3 * (1 << ((flags & 7) + 1)) : 0);
+    if (i > b.length) throw new StripError("This GIF ends early.");
+    var out = [b.subarray(0, i)];
+    function subBlocks(j) {
+      for (;;) {
+        if (j >= b.length) throw new StripError("This GIF ends early.");
+        var n = b[j++];
+        if (!n) return j;
+        j += n;
+      }
+    }
+    for (;;) {
+      if (i >= b.length) throw new StripError("This GIF ends early.");
+      var t = b[i];
+      if (t === 0x3B) {
+        if (!f.frames) throw new StripError("This GIF has no picture in it.");
+        out.push(bytes(0x3B));
+        if (nonZero(b, i + 1)) drop(f, "data after the picture");
+        return concat(out);
+      }
+      if (t === 0x2C) {
+        if (i + 10 > b.length) throw new StripError("This GIF ends early.");
+        var p = b[i + 9], code = i + 10 + (p & 0x80 ? 3 * (1 << ((p & 7) + 1)) : 0);
+        if (code >= b.length) throw new StripError("This GIF ends early.");
+        var end = subBlocks(code + 1);
+        out.push(b.subarray(i, end));
+        pixels(f, code, end);
+        f.frames++;
+        i = end;
+      } else if (t === 0x21) {
+        if (i + 2 > b.length) throw new StripError("This GIF ends early.");
+        var label = b[i + 1], stop = subBlocks(i + 2);
+        if (label === 0xF9) {
+          if (b[i + 2] === 4 && i + 8 <= stop) {
+            out.push(bytes(0x21, 0xF9, 4, b[i + 3], b[i + 4], b[i + 5], b[i + 6], 0));
+            if (stop !== i + 8) drop(f, "GIF extension data");
+          } else drop(f, "GIF graphic control");
+        } else if (label === 0xFF) {
+          var id = b[i + 2] === 11 ? ascii(b, i + 3, 11) : "", loop = i + 14;
+          if ((id === "NETSCAPE2.0" || id === "ANIMEXTS1.0") && loop + 5 <= stop && b[loop] === 3 && b[loop + 1] === 1) {
+            out.push(bytes(0x21, 0xFF, 11), b.subarray(i + 3, i + 14), bytes(3, 1, b[loop + 2], b[loop + 3], 0));
+            if (stop !== loop + 5) drop(f, "GIF extension data");
+          } else drop(f, "GIF application extension");
+        } else drop(f, label === 0xFE ? "GIF comment" : label === 0x01 ? "GIF text" : "GIF extension");
+        i = stop;
+      } else throw damaged("GIF");
+    }
+  }
+
+  function stripAny(fmt, b, f) {
+    try {
+      if (fmt === "PNG") return stripPng(b, f);
+      return Promise.resolve(fmt === "JPEG" ? stripJpeg(b, f) : fmt === "WebP" ? stripWebp(b, f) : stripGif(b, f));
+    } catch (e) { return Promise.reject(e); }
+  }
+  // Signatures of metadata blocks: the long ones may be nowhere in a cleaned file,
+  // the short ones nowhere outside the image data (where they could be chance).
+  var SIGNATURES = ["Exif\0\0", "<?xpacket", "<x:xmpmeta", "http://ns.adobe.com/xap", "Photoshop 3.0"].map(text);
+  var SHORT_SIGNATURES = ["MM\0*", "II*\0", "8BIM", "jumb", "c2pa", "ftyp"].map(text);
+  /** What's left in a stripped file that shouldn't be: an empty list when it's clean. */
   function leftovers(b) {
-    var fmt = pictureFormat(b), r = { removed: {} };
-    if (fmt === "JPEG") stripJpeg(b, r);
-    else if (fmt === "PNG") stripPng(b, r);
-    else if (fmt === "WebP") stripWebp(b, r);
-    else if (fmt === "GIF") stripGif(b, r);
-    else return true;
-    return !!(r.removed.other || r.removed.location || r.removed.camera);
+    var f = finding();
+    return stripAny(pictureFormat(b), b, f).then(function (again) {
+      var left = f.dropped.slice();
+      if (!same(again, b)) left.push("changed by a second pass");
+      SIGNATURES.forEach(function (s) { if (indexOf(b, s, 0, b.length) >= 0) left.push("signature"); });
+      var from = 0;
+      function gap(to) { SHORT_SIGNATURES.forEach(function (s) { if (indexOf(b, s, from, to) >= 0) left.push("short signature"); }); }
+      f.pixels.sort(function (x, y) { return x[0] - y[0]; }).forEach(function (r) { if (r[0] > from) gap(r[0]); from = Math.max(from, r[1]); });
+      if (from < b.length) gap(b.length);
+      return left;
+    });
   }
-  /** Strips [bytes] (a Uint8Array); { bytes, format, removed: {location, camera, other}, orientation }. */
+  /**
+   * Strips [bytes] (a Uint8Array) and checks the result: a promise of
+   * { bytes, format, width, height, removed: {location, camera, other}, orientation }.
+   */
   function stripMetadata(bytes) {
     var fmt = pictureFormat(bytes);
-    if (!fmt) throw new StripError("Only JPEG, PNG, WebP and GIF pictures can be uploaded.");
-    var report = { removed: {}, orientation: 1, format: fmt };
-    var out = fmt === "JPEG" ? stripJpeg(bytes, report) : fmt === "PNG" ? stripPng(bytes, report) : fmt === "WebP" ? stripWebp(bytes, report) : stripGif(bytes, report);
-    if (leftovers(out)) throw new StripError("Some hidden details couldn't be removed, so this picture won't be uploaded.");
-    report.bytes = out;
-    return report;
+    if (!fmt) return Promise.reject(new StripError("Only JPEG, PNG, WebP and GIF pictures can be uploaded."));
+    var f = finding();
+    return stripAny(fmt, bytes, f).then(function (out) {
+      if (f.width <= 0 || f.height <= 0) throw new StripError("This picture has no size.");
+      return leftovers(out).then(function (left) {
+        if (left.length) throw new StripError("Some hidden details couldn't be removed, so this picture won't be uploaded.");
+        return { bytes: out, format: fmt, width: f.width, height: f.height, orientation: f.orientation, removed: { location: f.location, camera: f.camera, other: f.other } };
+      });
+    }, function (e) {
+      if (e instanceof StripError) throw e;
+      var d = damaged(fmt);
+      d.cause = e;
+      throw d;
+    });
   }
   // ---- end of metadata stripping
 
@@ -1106,29 +1629,41 @@
     return UPLOAD_HOSTS[host].note;
   }
   function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+  /** "Removed: location, camera details", as the app says it. */
   function removedText(r) {
     var what = [];
     if (r.location) what.push("location");
     if (r.camera) what.push("camera details");
-    if (r.other) what.push(what.length ? "other hidden details" : "hidden details");
+    if (!what.length && r.other) what.push("hidden details");
     return what.length ? "Removed: " + what.join(", ") : "No hidden details found";
   }
-  /** A JPEG stored sideways, drawn upright: the browser applies the orientation tag when decoding. */
-  function upright(blob) {
+  /**
+   * A JPEG or PNG stored sideways ([r] is what stripping it found), drawn upright
+   * and encoded again as the same kind: the browser applies the orientation tag
+   * when decoding. A browser that didn't (the picture's sides not swapped where
+   * they should be) is refused.
+   */
+  function upright(blob, r) {
+    var fail = function () { return new StripError("This picture couldn't be turned upright."); };
     return createImageBitmap(blob, { imageOrientation: "from-image" }).then(function (bmp) {
+      var swapped = r.orientation >= 5;
+      if (bmp.width !== (swapped ? r.height : r.width) || bmp.height !== (swapped ? r.width : r.height)) throw fail();
       var c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
       c.getContext("2d").drawImage(bmp, 0, 0);
-      return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new StripError("This picture couldn't be turned upright.")); }, "image/jpeg", 0.92); });
+      return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(fail()); }, r.format === "PNG" ? "image/png" : "image/jpeg", 0.92); });
     }).then(function (b) { return b.arrayBuffer(); });
   }
   /** The picture ready to upload: { bytes, format, removed }, stripped and checked. */
   function preparePicture(file) {
     if (file.size > UPLOAD_MAX) return Promise.reject(new StripError("That picture is over 50 MB."));
     return file.arrayBuffer().then(function (buf) {
-      var r = stripMetadata(new Uint8Array(buf));
+      return stripMetadata(new Uint8Array(buf));
+    }).then(function (r) {
       if (r.orientation === 1) return r;
-      return upright(file).then(function (ub) {
-        var again = stripMetadata(new Uint8Array(ub));
+      return upright(file, r).then(function (ub) {
+        return stripMetadata(new Uint8Array(ub));
+      }).then(function (again) {
+        if (again.format !== r.format) throw new StripError("This picture couldn't be turned upright.");
         again.removed = r.removed;
         return again;
       });
@@ -2078,7 +2613,7 @@
     form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
     var fitBox = el("input", { type: "checkbox", onchange: function () { state.local.overlayFit = fitBox.checked; save(); apply(); } });
     fitBox.checked = state.local.overlayFit === true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Where the stream leaves a bar beside it wide enough for chat, chat fills it, its edge on the picture's edge" }, [fitBox, " Chat meets the stream's edge"])]));
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Chat stays on the picture: its side lines up with the stream's edge, not the window's" }, [fitBox, " Chat meets the stream's edge"])]));
     var amb = el("select", { "class": "form-control", id: "glorp-ambient-mode", onchange: function () { state.local.ambient = amb.value; save(); apply(); } });
     [["", "Black"], ["glow", "A glow of the stream's colours (experimental)"], ["blur", "The stream's picture, blurred (experimental)"]].forEach(function (o) {
       var opt = el("option", { value: o[0], text: o[1] }); if ((state.local.ambient || "") === o[0]) opt.selected = true; amb.appendChild(opt);

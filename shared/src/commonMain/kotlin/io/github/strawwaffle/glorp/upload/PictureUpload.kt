@@ -33,10 +33,11 @@ object SharedPictures {
 }
 
 /**
- * Turns [jpeg] upright by its EXIF [orientation] (2 to 8), decoding and
- * encoding it again; the result carries no metadata. Null where it can't.
+ * Turns a JPEG or PNG upright by its EXIF [orientation] (2 to 8), decoding
+ * and encoding it again as the same kind; the result is stripped like any
+ * picture. Null where it can't.
  */
-expect fun uprightJpeg(jpeg: ByteArray, orientation: Int): ByteArray?
+expect fun uprightPicture(picture: ByteArray, orientation: Int): ByteArray?
 
 /**
  * Decodes a picture of another kind (HEIC, AVIF …) and encodes it as JPEG,
@@ -127,12 +128,12 @@ class Prepared(
 
 /**
  * Gets [raw] ready to upload: another kind of picture is made a JPEG or PNG,
- * a JPEG that's turned by its EXIF is made upright, then everything is
+ * a JPEG or PNG that's turned by its EXIF is made upright, then everything is
  * stripped and checked. Throws [BadPicture] when it can't be.
  */
 fun preparePicture(
     raw: ByteArray,
-    upright: (ByteArray, Int) -> ByteArray? = ::uprightJpeg,
+    upright: (ByteArray, Int) -> ByteArray? = ::uprightPicture,
     convert: (ByteArray) -> ByteArray? = ::convertPicture,
 ): Prepared {
     var bytes = raw
@@ -144,10 +145,11 @@ fun preparePicture(
         converted = true
     }
     // What the original carried, for the prompt, before it's turned upright.
-    var removed = PictureStrip.strip(bytes).removed
-    val orientation = PictureStrip.orientation(bytes)
-    if (orientation != 1) {
-        bytes = upright(bytes, orientation) ?: throw BadPicture("The picture couldn't be turned upright")
+    val first = PictureStrip.strip(bytes)
+    var removed = first.removed
+    if (first.orientation != 1) {
+        bytes = upright(bytes, first.orientation) ?: throw BadPicture("The picture couldn't be turned upright")
+        if (pictureFormat(bytes) != first.format) throw BadPicture("The picture couldn't be turned upright")
     }
     val clean = PictureStrip.clean(bytes)
     removed += clean.removed
