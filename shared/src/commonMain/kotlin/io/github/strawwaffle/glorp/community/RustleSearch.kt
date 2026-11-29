@@ -115,7 +115,14 @@ fun RustleSearchScreen(env: CommunityEnv) {
     // Opened for someone (a name in chat) or from a link: straight away.
     LaunchedEffect(Unit) {
         when (link) {
-            is RustleLink.Around -> search.openAround(link.message)
+            // When the exact message can't be found, the form shows the day searched instead.
+            is RustleLink.Around -> search.openAround(link.message) { day ->
+                username = day.username
+                words = ""
+                channel = day.channel
+                start = day.startDate
+                end = day.endDate
+            }
             else -> if (!env.argument.isNullOrBlank()) send()
         }
     }
@@ -216,6 +223,36 @@ internal const val MAX_KEPT = 5 * RustleApi.PAGE
 /** Below this many requests left, the screen says how many. */
 private const val LOW_QUOTA = 20
 
+/** How far a time known only to the second may be from rustlesearch's own for the same message. */
+internal const val NEAR_MS = 3_000L
+
+/** Whether [ts] is exact to the millisecond, as rustlesearch writes it (`…:21.266Z`); a whole second is not. */
+internal fun exactTime(ts: String): Boolean {
+    val fraction = Regex("""\.(\d+)""").find(ts)?.groupValues?.get(1) ?: return false
+    return fraction.any { it != '0' }
+}
+
+/** The search that finds [message]: its sender, on the UTC days within [NEAR_MS] of it (both, near midnight). */
+internal fun lookupQuery(message: LogMessage): RustleQuery = RustleQuery(
+    username = message.username,
+    channel = message.channel,
+    startDate = Instant.fromEpochMilliseconds(message.at - NEAR_MS).toString().take(10),
+    endDate = Instant.fromEpochMilliseconds(message.at + NEAR_MS).toString().take(10),
+)
+
+/** Of [logged], the one that is [wanted]: same sender and text (when known), within [NEAR_MS]; the nearest wins. */
+internal fun matchLogged(logged: List<LogMessage>, wanted: LogMessage): LogMessage? {
+    val text = plain(wanted.text)
+    return logged.filter {
+        kotlin.math.abs(it.at - wanted.at) <= NEAR_MS &&
+            it.username.equals(wanted.username, ignoreCase = true) &&
+            (text.isEmpty() || plain(it.text) == text)
+    }.minByOrNull { kotlin.math.abs(it.at - wanted.at) }
+}
+
+private val spaces = Regex("""\s+""")
+private fun plain(text: String) = text.trim().replace(spaces, " ").lowercase()
+
 internal class SearchState(
     private val api: RustleSource,
     private val scope: CoroutineScope,
@@ -299,31 +336,62 @@ internal class SearchState(
         if (blocked()) return
         val state = ContextState(message)
         context = state
-        scope.launch {
-            val reply = api.surrounds(message)
-            noteQuota(reply)
-            when (reply) {
-                is RustleReply.Ok -> state.surrounds = reply.value
-                is RustleReply.Failed -> state.error = reply.message
-                is RustleReply.Limited -> state.error = limitText()
-            }
+        scope.launch { surroundsInto(state) }
+    }
+
+    private suspend fun surroundsInto(state: ContextState) {
+        val reply = api.surrounds(state.message)
+        noteQuota(reply)
+        when (reply) {
+            is RustleReply.Ok -> state.surrounds = reply.value
+            is RustleReply.Failed -> state.error = reply.message
+            is RustleReply.Limited -> state.error = limitText()
         }
     }
 
     /**
-     * The chat around [message], which may be known only to the second (the
-     * site's mentions, for one): rustlesearch wants the exact millisecond, so
-     * its messages up to the end of that second are looked up first.
+     * The chat around [message], whose time may be known only to the second
+     * (polecat's and the site's mentions): rustlesearch's surrounds wants its
+     * own millisecond, so one search of the sender's messages that day, from
+     * just after the time back, finds it first ([matchLogged]). When it isn't
+     * there, or the search fails, the results show that search instead, and
+     * [onDay] gets it for the form.
      */
-    fun openAround(message: LogMessage) {
-        if ('.' in message.ts || blocked()) return open(message)
-        scope.launch {
-            val second = message.at / 1000
-            val reply = api.search(RustleQuery(message.username, "", message.channel), searchAfter = (second + 1) * 1000)
-            noteQuota(reply)
-            val found = (reply as? RustleReply.Ok)?.value?.firstOrNull { it.at / 1000 == second }
-            open(found ?: message)
+    fun openAround(message: LogMessage, onDay: (RustleQuery) -> Unit = {}) {
+        if (exactTime(message.ts)) return open(message)
+        val day = lookupQuery(message)
+        if (blocked()) {
+            showDay(day, emptyList(), null)
+            onDay(day)
+            return
         }
+        val state = ContextState(message)
+        context = state
+        scope.launch {
+            val reply = api.search(day, searchAfter = message.at + NEAR_MS + 1)
+            noteQuota(reply)
+            val found = (reply as? RustleReply.Ok)?.value?.let { matchLogged(it, message) }
+            if (found != null) {
+                state.message = found
+                surroundsInto(state)
+                return@launch
+            }
+            if (context === state) context = null
+            when (reply) {
+                is RustleReply.Ok -> showDay(day, reply.value, "That message wasn't found in the log; here are ${message.username}'s messages from then.")
+                is RustleReply.Failed -> showDay(day, emptyList(), reply.message)
+                is RustleReply.Limited -> showDay(day, emptyList(), null)
+            }
+            onDay(day)
+        }
+    }
+
+    private fun showDay(day: RustleQuery, page: List<LogMessage>, note: String?) {
+        query = day
+        results = page
+        hasMore = page.size >= RustleApi.PAGE
+        error = note
+        generation++
     }
 
     fun closeContext() {
@@ -368,7 +436,9 @@ internal class SearchState(
     }
 }
 
-internal class ContextState(val message: LogMessage) {
+internal class ContextState(message: LogMessage) {
+    /** The message as rustlesearch logged it, once looked up. */
+    var message by mutableStateOf(message)
     var surrounds by mutableStateOf<Surrounds?>(null)
     var error by mutableStateOf<String?>(null)
 }

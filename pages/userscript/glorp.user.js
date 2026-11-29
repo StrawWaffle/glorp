@@ -2194,10 +2194,47 @@
     ]);
     line.addEventListener("click", function (e) {
       if (e.target.closest("a[href]")) return; // a link in the message opens itself
-      var u = "https://rustlesearch.dev/surrounds?channel=Destinygg&date=" + encodeURIComponent(new Date(l.date).toISOString()) + "&username=" + encodeURIComponent(l.nick);
-      window.open(u, "_blank", "noopener");
+      openAround(l);
     });
     return line;
+  }
+  // rustlesearch's surrounds wants a message's time to its own millisecond.
+  // polecat's (and any other whole second) is looked up first: one search of
+  // the sender's messages on that UTC day (both days, near midnight), from
+  // just after the time back, asked only when a line is clicked.
+  var NEAR_MS = 3000;
+  function surroundsUrl(ts, nick) {
+    return "https://rustlesearch.dev/surrounds?channel=Destinygg&date=" + encodeURIComponent(ts) + "&username=" + encodeURIComponent(nick);
+  }
+  function utcDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
+  function plainText(t) { return String(t || "").trim().replace(/\s+/g, " ").toLowerCase(); }
+  /** Of rustlesearch's [logged] messages, the one [l] is: same sender and text (when known), within NEAR_MS; the nearest wins. */
+  function matchLogged(logged, l) {
+    var text = plainText(l.text), best = null, bestOff = Infinity;
+    (logged || []).forEach(function (m) {
+      var off = Math.abs(Date.parse(m.ts) - l.date);
+      if (!(off <= NEAR_MS) || String(m.username).toLowerCase() !== String(l.nick).toLowerCase()) return;
+      if (text && plainText(m.text) !== text) return;
+      if (off < bestOff) { best = m; bestOff = off; }
+    });
+    return best;
+  }
+  function openAround(l) {
+    // rustlesearch's own lines (the log search), and times with milliseconds, open as they are.
+    if (l.ts || l.date % 1000) { window.open(surroundsUrl(l.ts || new Date(l.date).toISOString(), l.nick), "_blank", "noopener"); return; }
+    // Opened now, while it's a click, so popup blockers allow it; pointed at the chat once found.
+    var tab = window.open("about:blank", "_blank");
+    if (!tab) return;
+    try { tab.opener = null; } catch (e) { /* kept */ }
+    var start = utcDay(l.date - NEAR_MS), end = utcDay(l.date + NEAR_MS);
+    var range = "&username=" + encodeURIComponent(l.nick) + "&start_date=" + start + "&end_date=" + end + "&channel=Destinygg";
+    // Not found, or rustlesearch failed or is out of requests: the sender's messages that day.
+    var day = "https://rustlesearch.dev/?" + range.slice(1);
+    request("GET", RUSTLE + "/anon/search?" + range.slice(1) + "&search_after=" + (l.date + NEAR_MS + 1)).then(function (r) {
+      var body = r.status === 200 ? JSON.parse(r.text) : null;
+      var found = body && !body.error ? matchLogged((body.data || {}).messages, l) : null;
+      tab.location.href = found ? surroundsUrl(found.ts, l.nick) : day;
+    }).catch(function () { tab.location.href = day; });
   }
   function renderMentions() {
     var box = mentionsPanel && mentionsPanel.querySelector("#glorp-mentions-list");

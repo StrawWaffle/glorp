@@ -27,6 +27,14 @@ class RustleLinksTest {
     }
 
     @Test
+    fun aTimeToTheSecondCarriesTheText() {
+        val message = LogMessage("Destinygg", "REE I just got woken up", "2026-11-29T12:33:21Z", "RoShamPoe", 1795955601000)
+        val link = message.siteLink()
+        assertEquals("https://rustlesearch.dev/surrounds?channel=Destinygg&date=2026-11-29T12%3A33%3A21Z&username=RoShamPoe&text=REE+I+just+got+woken+up", link)
+        assertEquals(message, (rustleLinkOf(link) as RustleLink.Around).message)
+    }
+
+    @Test
     fun otherLinksAreNot() {
         assertNull(rustleLinkOf("https://example.com/?username=a"))
         assertNull(rustleLinkOf("https://rustlesearch.dev/removals"))

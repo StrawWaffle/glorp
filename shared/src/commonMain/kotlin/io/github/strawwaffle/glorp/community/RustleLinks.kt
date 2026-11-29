@@ -9,7 +9,11 @@ sealed interface RustleLink {
     /** `/?username=…&text=…&channel=…&start_date=…&end_date=…` */
     data class Search(val query: RustleQuery) : RustleLink
 
-    /** `/surrounds?channel=…&date=…&username=…`: the chat around one message. */
+    /**
+     * `/surrounds?channel=…&date=…&username=…`: the chat around one message.
+     * Glorp's own links to a time known only to the second add `text=…`, which
+     * the site ignores, so the app can find the message ([matchLogged]).
+     */
     data class Around(val message: LogMessage) : RustleLink
 }
 
@@ -35,7 +39,7 @@ fun rustleLinkOf(link: String): RustleLink? {
         "surrounds" -> {
             val date = value("date") ?: return null
             val at = runCatching { Instant.parse(date).toEpochMilliseconds() }.getOrNull() ?: return null
-            RustleLink.Around(LogMessage(value("channel") ?: "Destinygg", "", date, value("username") ?: return null, at))
+            RustleLink.Around(LogMessage(value("channel") ?: "Destinygg", value("text").orEmpty(), date, value("username") ?: return null, at))
         }
         else -> null
     }
@@ -50,11 +54,15 @@ fun RustleQuery.siteLink(): String = URLBuilder("https://$SITE_HOST/").apply {
     parameters.append("channel", channel)
 }.buildString()
 
-/** The chat around [this] on rustlesearch.dev. */
+/**
+ * The chat around [this] on rustlesearch.dev. A time known only to the second
+ * also carries the text, for the app to look the message up by.
+ */
 fun LogMessage.siteLink(): String = URLBuilder("https://$SITE_HOST/surrounds").apply {
     parameters.append("channel", channel)
     parameters.append("date", ts)
     parameters.append("username", username)
+    if (!exactTime(ts) && text.isNotBlank()) parameters.append("text", text)
 }.buildString()
 
 /** The site's quick ranges: today, the last month, the last year (UTC days, as its search takes them). */
