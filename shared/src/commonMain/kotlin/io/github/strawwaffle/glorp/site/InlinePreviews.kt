@@ -1,0 +1,77 @@
+package io.github.strawwaffle.glorp.site
+
+import io.ktor.http.Url
+
+/**
+ * Pictures and X posts shown under the message that links them, as the
+ * userscript's "Show pictures and X posts in chat" does (its `inline`): off
+ * unless turned on, and kept on this device. Links in a message marked NSFW
+ * or NSFL are previewed only with their own setting; spoilers never.
+ */
+data class InlineOptions(
+    val on: Boolean = false,
+    val nsfw: Boolean = false,
+    val nsfl: Boolean = false,
+    /** The site's own "preview images from any site" (`previewallimages`). */
+    val anyHost: Boolean = false,
+)
+
+/** One preview under a message, for the link [link]. */
+sealed interface InlinePreview {
+    val link: String
+
+    /**
+     * A picture: [url] is what shows under the message (an Imgur page's
+     * thumbnail), [full] what opens large (that thumbnail's original).
+     */
+    data class Picture(override val link: String, val url: String, val full: String) : InlinePreview
+
+    /** An X post, shown as a small card once api.fxtwitter.com has it. */
+    data class Post(override val link: String, val id: String) : InlinePreview
+}
+
+/** At most this many previews under one message, as the userscript's `INLINE_MAX`. */
+const val INLINE_MAX = 2
+
+/**
+ * What to show under a message saying [messageText], whose links are
+ * [links] in order, with [options]. Nothing at all while the feature is off,
+ * so nothing is looked up.
+ */
+fun inlinePreviews(messageText: String, links: List<String>, options: InlineOptions): List<InlinePreview> {
+    if (!options.on || links.isEmpty()) return emptyList()
+    when (linkFlag(messageText)) {
+        LinkFlag.Spoilers -> return emptyList()
+        LinkFlag.Nsfl -> if (!options.nsfl) return emptyList()
+        LinkFlag.Nsfw -> if (!options.nsfw) return emptyList()
+        null -> {}
+    }
+    val out = ArrayList<InlinePreview>(INLINE_MAX)
+    for (link in links) {
+        if (out.size >= INLINE_MAX) break
+        val id = xPostId(link)
+        if (id != null) {
+            out += InlinePreview.Post(link, id)
+            continue
+        }
+        val url = picturePreviewUrl(link, options.anyHost) ?: continue
+        out += InlinePreview.Picture(link, url, pictureOriginal(link, url))
+    }
+    return out
+}
+
+/**
+ * The userscript's `previewOriginal`: an Imgur page previewed by its
+ * thumbnail opens as its original picture; anything else as it showed.
+ * Imgur's .gifv and .mp4 are videos, which this doesn't play, so those
+ * open as their thumbnail.
+ */
+internal fun pictureOriginal(link: String, shown: String): String {
+    val url = runCatching { Url(link) }.getOrNull() ?: return shown
+    val host = url.host.lowercase()
+    if (host == "imgur.com" || host == "www.imgur.com" || host == "m.imgur.com" || host == "i.imgur.com") {
+        val m = Regex("""^/(\w{5,8})(?:\.(gifv|mp4))?$""").find(url.encodedPath) ?: return shown
+        if (m.groupValues[2].isEmpty()) return "https://i.imgur.com/${m.groupValues[1]}.jpg"
+    }
+    return shown
+}

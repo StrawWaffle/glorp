@@ -327,6 +327,17 @@ fun GlorpApp(
                 onCancel = uploader::cancel,
             )
         }
+        // Pictures and X posts under messages (Settings → Chat), and the one opened large.
+        val platformContext = coil3.compose.LocalPlatformContext.current
+        val inlinePictures = remember(chat) { io.github.strawwaffle.glorp.ui.InlinePictures(chat.http, platformContext) }
+        val chatOptions = chat.input.options
+        val inlineOptions = io.github.strawwaffle.glorp.site.InlineOptions(
+            on = chatOptions.inlinePictures, nsfw = chatOptions.inlineNsfw, nsfl = chatOptions.inlineNsfl, anyHost = settings.previewAllImages,
+        )
+        androidx.compose.runtime.SideEffect { inlinePictures.options = inlineOptions }
+        inlinePictures.viewing?.let { viewing ->
+            io.github.strawwaffle.glorp.ui.PictureViewer(inlinePictures, viewing) { inlinePictures.viewing = null }
+        }
         // A tapped link with a preview: its card, over whatever is open.
         var linkCard by remember { mutableStateOf<LinkCardRequest?>(null) }
         linkCard?.let { card ->
@@ -414,6 +425,7 @@ fun GlorpApp(
                 if (uploading) { { pictures.pick { picked -> picked?.let(uploader::open) } } }
                 else { { settingsAt = "uploads"; screen = "settings" } }
             } else null,
+            io.github.strawwaffle.glorp.ui.LocalInlinePictures provides inlinePictures,
             LocalLinkCard provides { url, text ->
                 val kind = previewKind(url, settings.previewAllImages)
                 if (kind == null) false else { linkCard = LinkCardRequest(url, kind, linkFlag(text)); true }

@@ -67,6 +67,34 @@ class LocalOptions(private val prefs: ChatPrefs) {
     }
 
     /**
+     * Pictures and X posts linked in chat, under their message (the
+     * userscript's "Show pictures and X posts in chat"). Off unless turned on;
+     * NSFW and NSFL messages' links only with their own settings, each off
+     * unless turned on. Kept on this device, as in the userscript.
+     */
+    var inlinePictures by mutableStateOf(prefs.get(INLINE_PICTURES) == "true")
+        private set
+    var inlineNsfw by mutableStateOf(prefs.get(INLINE_NSFW) == "true")
+        private set
+    var inlineNsfl by mutableStateOf(prefs.get(INLINE_NSFL) == "true")
+        private set
+
+    fun showInlinePictures(on: Boolean) {
+        inlinePictures = on
+        prefs.put(INLINE_PICTURES, on.toString())
+    }
+
+    fun showInlineNsfw(on: Boolean) {
+        inlineNsfw = on
+        prefs.put(INLINE_NSFW, on.toString())
+    }
+
+    fun showInlineNsfl(on: Boolean) {
+        inlineNsfl = on
+        prefs.put(INLINE_NSFL, on.toString())
+    }
+
+    /**
      * Sideways: how wide chat is, in dp, as dragged by its edge; null for the
      * default share of the screen.
      */
@@ -149,6 +177,9 @@ class LocalOptions(private val prefs: ChatPrefs) {
         private const val OTHER_STREAMS = "other.streams"
         private const val NAME_ICONS = "name.icons"
         private const val LINK_TITLES = "link.titles"
+        private const val INLINE_PICTURES = "inline.pictures"
+        private const val INLINE_NSFW = "inline.nsfw"
+        private const val INLINE_NSFL = "inline.nsfl"
 
         /** Room for one emoji made of several code points (a family, a flag with a modifier). */
         const val MAX_ICON = 12

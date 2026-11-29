@@ -104,14 +104,7 @@ fun previewKind(href: String, anyHost: Boolean): PreviewKind? {
 /** Loads the preview for [href] (see [previewKind]); null when there's nothing to show. */
 suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String, kind: PreviewKind): LinkPreview? = when (kind) {
     PreviewKind.Video -> titles.load(href)?.let { LinkPreview.Video(it, youtubeEmbed(href)) }
-    is PreviewKind.Post -> try {
-        val response = client.get("https://api.fxtwitter.com/status/${kind.id}") { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
-        if (response.status.isSuccess()) parseXPost(response.bodyAsText()) else null
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        null
-    }
+    is PreviewKind.Post -> loadXPost(client, kind.id)
     is PreviewKind.Picture -> LinkPreview.Picture(kind.url)
     is PreviewKind.Stream -> try {
         when (kind.platform) {
@@ -123,6 +116,16 @@ suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String
     } catch (_: Exception) {
         null
     }
+}
+
+/** An X post from api.fxtwitter.com, as chat-gui asks it; null when it can't be had. */
+suspend fun loadXPost(client: HttpClient, id: String): LinkPreview.Post? = try {
+    val response = client.get("https://api.fxtwitter.com/status/$id") { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
+    if (response.status.isSuccess()) parseXPost(response.bodyAsText()) else null
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    null
 }
 
 /** A Linkers channel's card: what it's called, whether it's on, and Watch while it is. */

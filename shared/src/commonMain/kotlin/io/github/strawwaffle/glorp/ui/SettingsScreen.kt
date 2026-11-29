@@ -34,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -231,6 +232,22 @@ fun SettingsScreen(
                 options.linkTitles,
                 options::showLinkTitles,
             )
+        }
+        item {
+            SwitchRow(
+                "Show pictures and X posts in chat",
+                "A small picture under a message that links one, and X posts as cards. Pictures come from imgur, catbox and the like, " +
+                    "or any site with \"Preview pictures from any site\" below. Only for messages on screen; the picture's site, " +
+                    "or api.fxtwitter.com for a post, sees your IP address. Kept on this phone. Spoilers stay hidden",
+                options.inlinePictures,
+                options::showInlinePictures,
+            )
+        }
+        item {
+            SwitchRow("Show NSFW", "Pictures in messages marked NSFW too", options.inlineNsfw, enabled = options.inlinePictures, sub = true, options::showInlineNsfw)
+        }
+        item {
+            SwitchRow("Show NSFL", "Pictures in messages marked NSFL too", options.inlineNsfl, enabled = options.inlinePictures, sub = true, options::showInlineNsfl)
         }
         item {
             SwitchRow(
@@ -456,12 +473,21 @@ internal fun SettingsHeading(text: String) {
 
 /** A setting that's on or off: the whole row toggles it. */
 @Composable
-internal fun SwitchRow(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, detail: String?, on: Boolean, onChange: (Boolean) -> Unit) =
+    SwitchRow(title, detail, on, enabled = true, sub = false, onChange)
+
+/**
+ * A switch; [enabled] off greys it out and leaves it as it is (a setting under
+ * another that's off), [sub] sets it in under the setting above it.
+ */
+@Composable
+internal fun SwitchRow(title: String, detail: String?, on: Boolean, enabled: Boolean, sub: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         // A switch to TalkBack, saying whether it's on.
         Modifier.fillMaxWidth().heightIn(min = 56.dp)
-            .toggleable(value = on, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .toggleable(value = on, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+            .padding(start = if (sub) 32.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
+            .then(if (enabled) Modifier else Modifier.alpha(0.4f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
@@ -471,6 +497,7 @@ internal fun SwitchRow(title: String, detail: String?, on: Boolean, onChange: (B
         Switch(
             checked = on,
             onCheckedChange = null,
+            enabled = enabled,
             colors = SwitchDefaults.colors(checkedTrackColor = Palette.Blue, uncheckedTrackColor = Palette.Navy),
         )
     }

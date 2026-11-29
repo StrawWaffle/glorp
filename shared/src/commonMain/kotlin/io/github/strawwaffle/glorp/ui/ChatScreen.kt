@@ -110,6 +110,7 @@ import io.github.strawwaffle.glorp.chat.Highlighter
 import io.github.strawwaffle.glorp.chat.LineFilter
 import io.github.strawwaffle.glorp.chat.EventLine
 import io.github.strawwaffle.glorp.site.LinkTitles
+import io.github.strawwaffle.glorp.site.inlinePreviews
 import io.github.strawwaffle.glorp.site.mediaOf
 import io.github.strawwaffle.glorp.chat.OtherStreams
 import io.github.strawwaffle.glorp.chat.fromOtherStream
@@ -759,29 +760,80 @@ internal fun ChatRow(
     // frames a second, which looks the same as 60 or 120 for a slow sweep.
     if (prepared != null) {
         val emoteTap = LocalEmoteTap.current
+        val rowLook = Modifier.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
+            .then(if (bar == null) Modifier else Modifier.drawBehind { drawRect(bar, size = Size(TAG_BAR.toPx(), size.height)) })
+            .padding(horizontal = 10.dp, vertical = 2.dp)
+        // Pictures and X posts under the message, when turned on (see InlinePictures).
+        val inline = LocalInlinePictures.current
+        val inlineOptions = inline?.options
+        val previews = if (inline == null || inlineOptions == null || !inlineOptions.on || line.kind != ChatLine.Kind.User || censored) emptyList()
+        else remember(line.id, line.text, inlineOptions, emotes) {
+            inlinePreviews(line.text, segments(line, emotes).mapNotNull { (it as? io.github.strawwaffle.glorp.chat.Segment.Link)?.url }, inlineOptions)
+        }
+        if (inline == null || previews.isEmpty()) {
+            ChatRowText(prepared, density, rowLook, look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold) { revealed = true }
+        } else {
+            Column(rowLook) {
+                ChatRowText(prepared, density, Modifier.fillMaxWidth(), look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold) { revealed = true }
+                InlinePreviewRow(previews, inline)
+            }
+        }
+        return
+    }
+    ChatRowOld(line, renderedOld!!, density, look, faded, background, rowShape, bar, onHold, gate)
+}
+
+/** A row's text in one element (see [ChatText]), and what its taps do. */
+@Composable
+private fun ChatRowText(
+    prepared: PreparedLine,
+    density: Density,
+    modifier: Modifier,
+    animate: Boolean,
+    line: ChatLine,
+    onNick: (String) -> Unit,
+    onEmbed: (Embed) -> Unit,
+    emoteTap: (String) -> Unit,
+    uri: androidx.compose.ui.platform.UriHandler,
+    openLink: (String) -> Boolean,
+    linkCard: (String, String) -> Boolean,
+    onHold: ((ChatLine, String?) -> Unit)?,
+    reveal: () -> Unit,
+) {
         ChatText(
             prepared,
             // As Text would: the app's text style (its font, how lines are spaced) under chat's own.
             LocalTextStyle.current.merge(TextStyle(color = Palette.White, fontSize = 14.sp, lineHeight = LINE_HEIGHT)),
             density,
-            Modifier.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
-                .then(if (bar == null) Modifier else Modifier.drawBehind { drawRect(bar, size = Size(TAG_BAR.toPx(), size.height)) })
-                .padding(horizontal = 10.dp, vertical = 2.dp),
-            animate = look.animations,
+            modifier,
+            animate = animate,
             onTap = { tap ->
                 when (tap) {
                     is LineTap.Nick -> onNick(tap.nick)
                     is LineTap.Url -> if (!openLink(tap.url) && !linkCard(tap.url, line.text)) runCatching { uri.openUri(tap.url) }
                     is LineTap.EmbedTap -> onEmbed(tap.embed)
-                    LineTap.Reveal -> revealed = true
+                    LineTap.Reveal -> reveal()
                     is LineTap.EmoteTap -> emoteTap(tap.prefix)
                 }
             },
             onHold = onHold?.let { hold -> { nick -> hold(line, nick) } },
         )
-        return
-    }
-    val rendered = renderedOld!!
+}
+
+/** A row the way before [ChatText] (see [ChatRendering.singleNode]). */
+@Composable
+private fun ChatRowOld(
+    line: ChatLine,
+    rendered: RenderedLine,
+    density: Density,
+    look: ChatLook,
+    faded: Boolean,
+    background: Color,
+    rowShape: androidx.compose.ui.graphics.Shape,
+    bar: Color?,
+    onHold: ((ChatLine, String?) -> Unit)?,
+    gate: HoldGate,
+) {
     val rainbowName = rendered.rainbowName
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val outline = remember(layout, rainbowName) {
