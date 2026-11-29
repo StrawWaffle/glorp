@@ -543,7 +543,7 @@ private fun NotificationSettings(
             onChanged()
         }
     }
-    val signedOutNote = if (cookies) null else "Needs Sign in with destiny.gg (not a login key), because the site only shows whispers to its own login"
+    val signedOutNote = if (cookies) null else "Needs Sign in with destiny.gg, because the site only shows whispers to its own login"
     val bigscreen = options.bigscreen
     // The two lists are pages of their own; Back returns here.
     var page by remember { mutableStateOf<String?>(null) }

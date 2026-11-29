@@ -67,8 +67,11 @@ the way it does in a browser.
   it's live, and Watch plays it in the same player.
 - Notifications tell you when Destiny goes live, when someone mentions you,
   and when you get a whisper, without chat open. Mentions come from
-  polecat.me's chat logs, so they work with any sign-in, as often as every
-  5 minutes.
+  polecat.me's chat logs, so ones made while Glorp was closed reach you too.
+  Glorp checks as often as every 5 minutes.
+- If you want them, notifications for bigscreen (Destiny hosting someone, a
+  channel you follow on chat's embeds list, chat piling onto something) and
+  for dinkdonk.mov's movie-night votes.
 - Before you send, Glorp warns you if the message would hit a nuke, mutelinks
   or a banned phrase. While a nuke or mutelinks is on, a warning triangle
   sits at the top left of chat; tap it to see what. The lists come from
@@ -85,7 +88,8 @@ the way it does in a browser.
 
 ### Glorp's own
 
-Five themes: Glorp's green in dark and light, destiny.gg's own, and Aerith's
+Six themes: Glorp's green in dark and light, destiny.gg's own today and from a
+few years back, and Aerith's
 light and dark with her round buttons and glowing input. Emoji name icons that
 only you see. Chat from other streams dimmed or hidden. Your choice of text
 size and font. Your latest mention stays at the top until you close it, and
