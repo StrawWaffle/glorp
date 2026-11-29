@@ -307,6 +307,12 @@ class ControlC(
     private fun detail(a: Answer) = "HTTP ${a.status}" + (errorOf(a.body)?.let { ": $it" } ?: "")
 
     companion object {
+        /**
+         * Off until ControlC's owner agrees: its terms (§15) want his consent before
+         * any software uses the site, and the browser was refused. Shown, not offered.
+         */
+        const val OPEN = false
+        const val CLOSED_NOTE = "ControlC doesn't allow Glorp yet"
         const val SITE = "https://controlc.com"
         const val TERMS = "https://controlc.com/terms"
         const val POLL_MS = 3_000

@@ -53,7 +53,9 @@ class UploadSettings(private val prefs: ChatPrefs) {
     /** The explanation shown on turning uploads on, once. */
     var explained by mutableStateOf(prefs.get(EXPLAINED) == "true")
         private set
-    var host by mutableStateOf(PictureHost.entries.firstOrNull { it.name == prefs.get(HOST) } ?: PictureHost.FemboyBeauty)
+    var host by mutableStateOf(
+        PictureHost.entries.firstOrNull { it.name == prefs.get(HOST) && (it != PictureHost.ControlC || ControlC.OPEN) } ?: PictureHost.FemboyBeauty,
+    )
         private set
     var litterboxTime by mutableStateOf(LitterboxTime.entries.firstOrNull { it.name == prefs.get(LITTERBOX) } ?: LitterboxTime.Hour)
         private set
@@ -85,6 +87,7 @@ class UploadSettings(private val prefs: ChatPrefs) {
     }
 
     fun pickHost(h: PictureHost) {
+        if (h == PictureHost.ControlC && !ControlC.OPEN) return
         host = h
         prefs.put(HOST, h.name)
     }

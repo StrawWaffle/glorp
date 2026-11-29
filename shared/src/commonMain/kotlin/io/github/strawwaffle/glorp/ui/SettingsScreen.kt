@@ -952,11 +952,14 @@ private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.Uploa
                     io.github.strawwaffle.glorp.upload.PictureHost.Litterbox -> "Litterbox deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
                     io.github.strawwaffle.glorp.upload.PictureHost.ControlC -> "Your ControlC account; ControlC deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
                 },
-                io.github.strawwaffle.glorp.upload.PictureHost.entries.filter { it != io.github.strawwaffle.glorp.upload.PictureHost.ControlC || controlc != null },
+                io.github.strawwaffle.glorp.upload.PictureHost.entries.filter { it != io.github.strawwaffle.glorp.upload.PictureHost.ControlC || (controlc != null && io.github.strawwaffle.glorp.upload.ControlC.OPEN) },
                 uploads.host,
                 label = { it.label },
                 onPick = uploads::pickHost,
             )
+            if (!io.github.strawwaffle.glorp.upload.ControlC.OPEN) {
+                Text(io.github.strawwaffle.glorp.upload.ControlC.CLOSED_NOTE, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            }
             // The picked host's terms, in the browser as other links out.
             val uri = androidx.compose.ui.platform.LocalUriHandler.current
             val terms = uploads.host.terms

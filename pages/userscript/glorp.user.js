@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.19
+// @version      3.20
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1963,7 +1963,7 @@
   // ControlC answers the userscript with 403 "Use the ControlC website to access this
   // feature": it's shown but can't be picked until its owner lets Glorp in.
   var CONTROLC_OPEN = false;
-  var CONTROLC_CLOSED = "ControlC doesn't let Glorp upload from the browser yet. DinkDonk dancantstream to fix this.";
+  var CONTROLC_CLOSED = "ControlC doesn't allow Glorp yet.";
   function uploadHostId() { var h = state.local.uploadHost; return UPLOAD_HOSTS[h] && (h !== "controlc" || CONTROLC_OPEN) ? h : "femboy"; }
   function litterTime() { var t = state.local.uploadExpiry; return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
   function retention(host) {
