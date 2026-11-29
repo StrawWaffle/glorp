@@ -49,15 +49,20 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
     val zoom = remember(playable.hlsUrl) { VideoZoom() }
     val pip = LocalPictureInPicture.current.active
     LaunchedEffect(pip) { if (pip) zoom.reset() }
-    SideEffect {
-        view.scaleX = zoom.scale
-        view.scaleY = zoom.scale
-        view.translationX = zoom.pan.x
-        view.translationY = zoom.pan.y
-    }
 
     Box(modifier.clipToBounds().then(if (pip) Modifier else Modifier.videoZoom(zoom))) {
-        AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+        // The update block runs again whenever the zoom it reads changes,
+        // without the rest of the player being composed again.
+        AndroidView(
+            factory = { view },
+            modifier = Modifier.fillMaxSize(),
+            update = {
+                it.scaleX = zoom.scale
+                it.scaleY = zoom.scale
+                it.translationX = zoom.pan.x
+                it.translationY = zoom.pan.y
+            },
+        )
         controller?.let { PlayerControls(it, Modifier.fillMaxSize(), retry = { it.restart(); reload() }) }
         ZoomChip(zoom, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
     }
