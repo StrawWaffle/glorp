@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @connect      netlify.app
+// @connect      glorp-api.strawwaffle.dev
 // @connect      strawwaffle.dev
 // @connect      polecat.me
 // @connect      rustlesearch.dev
@@ -21,7 +21,6 @@
 // @connect      femboy.beauty
 // @connect      catbox.moe
 // @connect      litterbox.catbox.moe
-// @require      https://raw.githubusercontent.com/StrawWaffle/glorp/7188e9b8b52cfc8829608c7cc163713e455f6291/pages/signin/qrcode.js#sha256=18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
 // @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
@@ -41,17 +40,18 @@
 
   var site = location.hostname.replace(/^www\./, "");
   var ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAuCAYAAABu3ppsAAAG+UlEQVR42uWaW4xdZRXH/2ufM1NahqG0tAak0SJQaCBgjVbB2wsqpF5eCgQbfDAgJMqLKbxoDGoID16IaaIkig8MmjQxGhs0YuUBL8glQCgXEyvXdqS0ZbAtnXbmnP3zwf+XfGz2nLPPOVNj4k6+7Nl7f99a31rfuvzXOiP9P15A/K/QjSEYtCR1vbaQ1I0IRtx4y3+WpklElIutnWKxT6TXul78Bj4BoIiIEjhb0vWSzpE0L+kRSXdFxCwQg5xEPh/YIulTkk6W9KKkeyLi8cR3UTQPXArs4e3XH4DJQU8CKIBx4Kc1NN8ENo/sb0B4rAZ2m/jTwE3A7cBhv/ux57UGsXngq17fBX4EfAn4s98dAs4dxJx6MdpsogeAtdn3rWb+CrAmCdxQ+0uBR4ES2JZ9Wwk8Z35b/a69EK2ioY+c7ggxHREvABMW7remUUhaYpuOBrZfet6kX//OQk1GxEFJu83vzLRsWAHSwn967jrgQxFxJCK6kq4woyOSZqz9no6cOfpx05WkTRFRRsQh4CxJ681v76IkF2AJ8IiPdRr4LjBl8wG4sxLPm5rmjZnj7gC+B7zk5yPAeSP5QB4FgIsy20xXacanNLX/TCkFMGbn7VTo7gc2jbz5GiFWArvMsAPsBc4YhlFGswX8yafZAV4E1jel2SzbReCkclDSHsOJlqTlktZ4MzGkYlbYWRNMeV3SSzYzFkUAC1Ga4WG/6khaJumCYXDVf0gGktZ6pIzbNRbqNiFSDJH6j/rVMd83+n1pu255FB6R2XwLaFu7SeCN1vTxLDrNNd1XMQRy/Zfvuy3E54DT0ilFRNej9MAjfetYu9jGrzHt50x3NiI6TQNCewgBXvf9jwZ075d0ZUTc67B3gU1iuaRTbWbHJc047k87vj8haYOki22WD0l6n0+ysTm2BwB0Y0Ap6c3sJH5iAe4AvijpImftftespF3OxCdLulfSY/72hoPGWPKHkQQAWj7yY35eZYdbagGuk3SppLPM8HFJz0s66NHxJiclrZS0RtL5kj5gFgckfdsnIUkTwFhEzOdQfmgBIqLr9P5pb/a99p1p2+oWSTdJelnSTkl7IuJID4VMOHRukHSJpF9GxN+Ad3nKJyQ9CeyQNBURTyeTalxv5FkVuNloM79+AZzWp6JKEaedRZ5ec1vAHRU+bwC3DFz5ZUXMtzJiT7kOeHeNsG8Lm33qi7eE28qcdcAXgPsy3j+wEopBNn8eMO8U//0UKk90Z6LC45YMMH62rjbo5QOrsu/PRMQMsCQlmVE7EX3gxZhD9D+yXHVG30SWig1LeatDWClp3oQ7KTGdKK2bdsePM1mGvhY4KSI6TXD65Zn9fa0OGVactDUMGq2hETWmfB0w573cWjWjhUxoXVaRnWLCRQa4VAe2zLTvCWWxvRdgS8FgWWp2OVG+pcRsL1BCPmjIsELSGmfGMgE6YKmkKyVdKGnCEHtnRDwzQI/pdEkfdVIL2/vOiDiQx31go2H2vKSppqXeFcBx92c+ksfqLDdUr2PAbe71FHVRKjOLq4CXa2jck3Ut0tzz3Q0pgRt6lq5Z8rrbBH+VEYzsfglw0HPmsnALcPtCPuP7x62YtHYuE+DzlblJiG3+/vvkKz3DOPCYF3zFk9s1WtwIPFijxaOGHvncJHy7Zk3p/tDmGhSQEuTHrKDngXfktNvVgsVYZZX94VCy/2plFhEPA5dL+rBh8ApJ464TZswg0j3rPn9H0l9t0/uNSh+KiKN1/VXz6zi0rjYo3NdL+2OWFGOg9QuYRLHICazVo5HwpPczC7yn9gSyU5gH7pL0DUPktZKerda8WY1cV9AjaZMRZ0qGz0raURM6WaAGTk2y5VndPSVpz4INtGSr/vsvtru73ceMAVolE8CrNf6xoenpZcDvNvvJXmC8Lw7LvDzvmn2yaectU8CXMyfFbfSlTRpgGY1zHRTy7l/Rt6i3I836cZ+kF/o1WSumVUTENklbXQdPSboxImYbAkEs5GtZqXm4rxVUTOjXlvzrozgtcOYwEDyFbtcGuHsXfUtKa7CVhdK/p7lAKrKbotEiIqYzZ6eBEJF16Tquq+VaekzSXM+fs7Js+3NLfj+wYtRfeYZcuwzY7n38pu4UowfYukzSA05OuyT9TNKj7jjsdyKKVC9k9NrZeySVyS8qPldmVpBC7ZhPfq2R5xZJH/S8qyNie7VLEX0Q42ck3WmCypz6QLY+tVzwBhL0nfe30mPc3yP7LptKEmBZ1uxN16uSvhkRP6xrsUQD2Lta0lWSLjNkONtMT+S1V9JTku6XtD35UZ3dR8PCIz1P2pneKekkO1lpgcat/Vam+fzqVk5lide0XGcnU9wn6RVJM4n3SL8XV9Go/rv/k9HqFwD+DYPx3wQbEJJ3AAAAAElFTkSuQmCC";
-  var DEFAULT_SERVER = "https://glorp-sync.netlify.app";
   var SCRIPT_URL = "https://strawwaffle.dev/glorp/userscript/glorp.user.js";
 
   // ---- Stored state -------------------------------------------------------
   // settings: what syncs, each as { v: value, t: when it was last changed }.
-  // local: this browser only (the sync code and server).
+  // local: this browser only (settings sync's token and nick in local.sync).
   var state = { settings: {}, local: {} };
 
   function load() {
     return GM.getValue("glorp", null).then(function (saved) {
       if (saved && typeof saved === "object") state = { settings: saved.settings || {}, local: saved.local || {} };
+      // Left by older versions: the sync code and its server, and the YouTube titles switch (now the synced linkTitles).
+      delete state.local.code; delete state.local.server; delete state.local.ytTitles;
     });
   }
   function save() { return GM.setValue("glorp", state); }
@@ -68,34 +68,31 @@
   }
 
   // ---- Sync ---------------------------------------------------------------
-  // A sync code is 16 random bytes (glorp-sync:1:<hex>). The server sees an ID
-  // and AES-GCM ciphertext made from it, never the code (see sync/README.md).
-  function hexToBytes(hex) { var b = new Uint8Array(hex.length / 2); for (var i = 0; i < b.length; i++) b[i] = parseInt(hex.substr(i * 2, 2), 16); return b; }
-  function bytesToHex(b) { return Array.prototype.map.call(b, function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""); }
-  function joinBytes(a, b) { var out = new Uint8Array(a.length + b.length); out.set(a); out.set(b, a.length); return out; }
-  function b64(bytes) { var s = ""; for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
-  function unb64(text) { var s = atob(text); var b = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i); return b; }
-  var enc = new TextEncoder();
-
-  function readCode(text) {
-    var m = /^glorp-sync:1:([0-9a-f]{32})$/i.exec((text || "").trim());
-    return m ? m[1].toLowerCase() : null;
-  }
-  function derive(codeHex) {
-    var secret = hexToBytes(codeHex);
-    return Promise.all([
-      crypto.subtle.digest("SHA-256", joinBytes(enc.encode("glorp-sync-id:"), secret)),
-      crypto.subtle.digest("SHA-256", joinBytes(enc.encode("glorp-sync-key:"), secret)),
-    ]).then(function (d) {
-      return crypto.subtle.importKey("raw", d[1], "AES-GCM", false, ["encrypt", "decrypt"]).then(function (key) {
-        return { id: bytesToHex(new Uint8Array(d[0])).slice(0, 32), key: key };
-      });
-    });
-  }
-  function request(method, url, body) {
+  // Settings sync through the Glorp API (server/README.md), tied to a destiny.gg
+  // account, as in the app. "Sync with destiny.gg" opens destiny.gg's sign-in in
+  // a new tab with the hash of a secret made here, then asks the server every 2 s
+  // for this browser's token. The token is kept in the script's own storage
+  // (state.local.sync, GM storage), never in the page's. The settings go as plain
+  // JSON over HTTPS; the server can read them.
+  var API = "https://glorp-api.strawwaffle.dev";
+  var SYNC_EVERY = 5 * 60000;
+  var CLAIM_EVERY = 2000;
+  var CLAIM_FOR = 10 * 60000;
+  var DISCONNECTED = "this browser was disconnected; sync with destiny.gg to connect it again";
+  var syncTimer = null;
+  var lastSync = null; // what the last step did: { ok, at, error, deleted }
+  var lastSyncRun = 0;
+  var nextLogin = null; // { secret, url }, made ahead so the click opens the tab at once
+  var claiming = null; // { secret, until, started }
+  function syncInfo() { return state.local.sync && state.local.sync.token ? state.local.sync : null; }
+  function toHex(buf) { return Array.prototype.map.call(new Uint8Array(buf), function (x) { return ("0" + x.toString(16)).slice(-2); }).join(""); }
+  function request(method, url, body, token) {
+    var headers = {};
+    if (body) headers["content-type"] = "application/json";
+    if (token) headers.authorization = "Bearer " + token;
     return new Promise(function (resolve, reject) {
       GM.xmlHttpRequest({
-        method: method, url: url, data: body, headers: body ? { "content-type": "application/json" } : {},
+        method: method, url: url, data: body, headers: headers,
         onload: function (r) { resolve({ status: r.status, text: r.responseText }); },
         onerror: function () { reject(new Error("network")); },
         ontimeout: function () { reject(new Error("timeout")); },
@@ -110,44 +107,141 @@
     Object.keys(theirs || {}).forEach(function (k) { if (!out[k] || (theirs[k].t || 0) > (out[k].t || 0)) out[k] = theirs[k]; });
     return out;
   }
-  var syncTimer = null;
-  var lastSync = null;
+  /** The same settings read the same, whatever order their keys came in. */
+  function canon(x) {
+    if (Array.isArray(x)) return "[" + x.map(canon).join(",") + "]";
+    if (x && typeof x === "object") return "{" + Object.keys(x).sort().map(function (k) { return JSON.stringify(k) + ":" + canon(x[k]); }).join(",") + "}";
+    return JSON.stringify(x);
+  }
+  function prepareLogin() {
+    if (nextLogin) return Promise.resolve(nextLogin);
+    var secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
+    return crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret)).then(function (d) {
+      nextLogin = nextLogin || { secret: secret, url: API + "/sync/login?claim=" + toHex(d) };
+      return nextLogin;
+    });
+  }
+  /** On the button's click, so the browser lets the tab open. */
+  function startLogin() {
+    if (!nextLogin) return false;
+    var login = nextLogin;
+    nextLogin = null;
+    window.open(login.url, "_blank");
+    claiming = { secret: login.secret, until: Date.now() + CLAIM_FOR, started: false };
+    lastSync = null;
+    renderSync();
+    setTimeout(pollClaim, CLAIM_EVERY);
+    return true;
+  }
+  function cancelLogin() { claiming = null; renderSync(); }
+  function pollClaim() {
+    var c = claiming;
+    if (!c) return Promise.resolve();
+    var stop = function (why) { claiming = null; lastSync = { ok: false, at: Date.now(), error: why }; renderSync(); };
+    if (Date.now() > c.until) { stop("the sign-in took too long; try again"); return Promise.resolve(); }
+    return request("POST", API + "/sync/claim", JSON.stringify({ claim: c.secret })).then(function (r) {
+      if (claiming !== c) return;
+      if (r.status === 200) {
+        var got = JSON.parse(r.text);
+        claiming = null;
+        // Connecting: what's there wins over this browser's settings, which were never synced.
+        Object.keys(state.settings).forEach(function (k) { state.settings[k] = { v: state.settings[k].v, t: 0 }; });
+        state.local.sync = { token: got.token, nick: got.nick || "", paused: false };
+        save();
+        renderSync();
+        return syncNow();
+      }
+      if (r.status === 202) c.started = true;
+      // Before the tab reached the server there is nothing yet; after, the sign-in ended without a token.
+      else if (r.status === 404 && c.started) return stop("the sign-in didn't finish; try again");
+      setTimeout(pollClaim, CLAIM_EVERY);
+    }, function () { if (claiming === c) setTimeout(pollClaim, CLAIM_EVERY); });
+  }
+  function forgetSync(why) {
+    state.local.sync = null;
+    save();
+    lastSync = why ? { ok: false, at: Date.now(), error: why } : null;
+    renderSync();
+  }
   function syncSoon() {
-    if (!state.local.code) return;
+    var s = syncInfo();
+    if (!s || s.paused) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(syncNow, 1500);
   }
+  /** Fetches, keeps the newer of each setting, and sends the result back if it differs; once more after a 409. */
   function syncNow() {
-    var code = state.local.code;
-    if (!code) return Promise.resolve();
-    var url = (state.local.server || DEFAULT_SERVER) + "/api/sync/";
-    return derive(code).then(function (k) {
-      return request("GET", url + k.id).then(function (r) {
-        if (r.status === 404) return {};
+    var s = syncInfo();
+    if (!s || s.paused) return Promise.resolve();
+    lastSyncRun = Date.now();
+    var gone = new Error("disconnected");
+    var settle = function (got, attempt) {
+      var theirs = (got && got.data) || {};
+      var merged = merge(state.settings, theirs);
+      state.settings = merged;
+      save();
+      apply();
+      if (canon(merged) === canon(theirs)) return Promise.resolve();
+      return request("PUT", API + "/sync", JSON.stringify({ data: merged, version: got.version || 0 }), s.token).then(function (r) {
+        if (r.status === 409 && attempt === 0) return settle(JSON.parse(r.text), 1);
+        if (r.status === 409) throw new Error("another device was saving at the same time; trying again soon");
+        if (r.status === 401) throw gone;
         if (r.status !== 200) throw new Error("server " + r.status);
-        var blob = unb64(JSON.parse(r.text).data);
-        return crypto.subtle.decrypt({ name: "AES-GCM", iv: blob.slice(0, 12) }, k.key, blob.slice(12)).then(function (plain) {
-          var doc = JSON.parse(new TextDecoder().decode(plain));
-          return doc && doc.s ? doc.s : {};
-        });
-      }).then(function (theirs) {
-        state.settings = merge(state.settings, theirs);
-        save();
-        apply();
-        var iv = crypto.getRandomValues(new Uint8Array(12));
-        var plain = enc.encode(JSON.stringify({ v: 1, s: state.settings }));
-        return crypto.subtle.encrypt({ name: "AES-GCM", iv: iv }, k.key, plain).then(function (ct) {
-          return request("PUT", url + k.id, JSON.stringify({ data: b64(joinBytes(iv, new Uint8Array(ct))) }));
-        });
-      }).then(function (r) {
-        if (r.status !== 200) throw new Error("server " + r.status);
-        lastSync = { ok: true, at: Date.now() };
-        renderSync();
       });
+    };
+    return request("GET", API + "/sync", null, s.token).then(function (r) {
+      if (r.status === 401) throw gone;
+      if (r.status !== 200) throw new Error("server " + r.status);
+      return settle(JSON.parse(r.text), 0);
+    }).then(function () {
+      lastSync = { ok: true, at: Date.now() };
+      renderSync();
     }).catch(function (e) {
+      if (e === gone) return forgetSync(DISCONNECTED);
       lastSync = { ok: false, at: Date.now(), error: String(e.message || e) };
+      // Again in a minute rather than in five.
+      lastSyncRun = Date.now() - SYNC_EVERY + 60000;
       renderSync();
     });
+  }
+  /** Pausing stops syncing in this browser only; it stays connected. */
+  function pauseSync(on) {
+    var s = syncInfo();
+    if (!s) return Promise.resolve();
+    s.paused = on;
+    save();
+    renderSync();
+    return on ? Promise.resolve() : syncNow();
+  }
+  /** Deletes the account's settings on the server, and pauses here so they aren't sent straight back. */
+  function deleteSynced() {
+    var s = syncInfo();
+    if (!s) return Promise.resolve();
+    return request("DELETE", API + "/sync/data", null, s.token).then(function (r) {
+      if (r.status === 401) return forgetSync(DISCONNECTED);
+      if (r.status !== 200) throw new Error("server " + r.status);
+      var now = syncInfo();
+      if (now) { now.paused = true; save(); }
+      lastSync = { ok: true, at: Date.now(), deleted: true };
+      renderSync();
+    }).catch(function (e) {
+      lastSync = { ok: false, at: Date.now(), error: "couldn't delete them (" + (e.message || e) + ")" };
+      renderSync();
+    });
+  }
+  /** The server forgets this browser's token; the settings here stay as they are. */
+  function disconnectSync() {
+    var s = syncInfo();
+    if (!s) return Promise.resolve();
+    forgetSync(null);
+    // Offline, the token is forgotten here anyway, and the server drops it after 180 days unused.
+    return request("POST", API + "/sync/logout", null, s.token).then(function () {}, function () {});
+  }
+  /** While the tab shows: a pull every 5 minutes, and on coming back to it after longer. Nothing while hidden. */
+  function keepSyncing() {
+    var due = function () { if (!document.hidden && Date.now() - lastSyncRun >= SYNC_EVERY) syncNow(); };
+    setInterval(due, 30000);
+    document.addEventListener("visibilitychange", due);
   }
 
   // ---- Themes ---------------------------------------------------------------
@@ -847,7 +941,7 @@
       loadScrollLog().then(function (log) {
         log.push({
           at: new Date().toISOString(), what: what, dist: dist(), height: lines.scrollHeight, view: lines.clientHeight,
-          overlay: state.local.overlay === true, pictures: state.local.inline === true, titles: state.local.ytTitles !== false,
+          overlay: state.local.overlay === true, pictures: state.local.inline === true, titles: get("linkTitles", true) !== false,
           hidden: document.hidden, before: recent.slice(),
         });
         while (log.length > 40) log.shift();
@@ -1901,7 +1995,7 @@
   // watch address (start time kept). The link it was is in its tooltip.
   function titleLinks(msg) {
     msg.querySelectorAll(".text a.externallink[href]").forEach(function (a) {
-      var on = state.local.ytTitles !== false;
+      var on = get("linkTitles", true) !== false;
       if (!on) {
         if (a.dataset.glorpText != null) { a.href = a.dataset.glorpHref; a.textContent = a.dataset.glorpText; a.removeAttribute("title"); delete a.dataset.glorpText; delete a.dataset.glorpHref; }
         return;
@@ -1912,7 +2006,7 @@
       a.dataset.glorpYt = "asked";
       var before = a.href;
       youtubeInfo(id).then(function (info) {
-        if (!info || state.local.ytTitles === false || a.dataset.glorpText != null) return;
+        if (!info || get("linkTitles", true) === false || a.dataset.glorpText != null) return;
         var start = youtubeStart(before);
         a.dataset.glorpText = a.textContent;
         a.dataset.glorpHref = before;
@@ -2676,8 +2770,9 @@
       box.checked = state.local[o[0]] === true;
       form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", {}, [box, " " + o[1]])]));
     });
-    var ytt = el("input", { type: "checkbox", onchange: function () { state.local.ytTitles = ytt.checked; save(); apply(); } });
-    ytt.checked = state.local.ytTitles !== false;
+    // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
+    var ytt = el("input", { type: "checkbox", onchange: function () { set("linkTitles", ytt.checked); } });
+    ytt.checked = get("linkTitles", true) !== false;
     form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }, [ytt, " YouTube links show their title"])]));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
 
@@ -2728,7 +2823,7 @@
     } })]));
     form.appendChild(addProblem);
 
-    form.appendChild(el("h4", { text: "Sync with Glorp" }));
+    form.appendChild(el("h4", { text: "Sync" }));
     form.appendChild(el("div", { id: "glorp-sync" }));
     renderSync();
 
@@ -2747,36 +2842,40 @@
     var box = panel && panel.querySelector("#glorp-sync");
     if (!box) return;
     box.textContent = "";
-    var code = state.local.code;
-    if (!code) {
-      box.appendChild(el("p", { "class": "glorp-note", text: "Keeps these settings, and Glorp's own, the same here and in the app." }));
-      box.appendChild(el("button", { "class": "btn btn-dark", text: "Start syncing", onclick: function () {
-        state.local.code = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
-        save(); syncNow(); renderSync();
-      } }));
-      var codeIn = el("input", { "class": "form-control", placeholder: "Or paste a sync code from the app", spellcheck: "false" });
-      box.appendChild(el("div", { "class": "form-group" }, [codeIn, el("button", { "class": "btn btn-dark", text: "Join", onclick: function () {
-        var c = readCode(codeIn.value);
-        if (!c) { codeIn.value = ""; codeIn.placeholder = "That isn't a Glorp sync code"; return; }
-        state.local.code = c; save(); syncNow(); renderSync();
-      } })]));
+    box.appendChild(el("p", { "class": "glorp-note", text: "Keeps the theme, name icons, the eye button's step, sticky mentions and YouTube titles the same here and in the Glorp app, " +
+      "with the app's hidden words, flairs and alert words, which this script keeps as they come. They go through Glorp's server, tied to your " +
+      "destiny.gg account, and the server can read them. The rest of this panel stays in this browser." }));
+    var s = syncInfo();
+    var problem = lastSync && !lastSync.ok ? "Couldn't sync: " + lastSync.error + "." : null;
+    if (!s) {
+      if (claiming) {
+        box.appendChild(el("p", { "class": "glorp-note", text: "Sign in on destiny.gg in the tab that opened, then come back here." }));
+        box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Cancel", onclick: cancelLogin })]));
+      } else {
+        var go = el("button", { "class": "btn btn-dark", type: "button", text: "Sync with destiny.gg", onclick: function () { startLogin(); } });
+        go.disabled = !nextLogin;
+        prepareLogin().then(function () { go.disabled = false; });
+        box.appendChild(el("div", { "class": "form-group" }, [go]));
+      }
+      if (problem) box.appendChild(el("p", { "class": "glorp-note", text: problem }));
       return;
     }
-    var text = "glorp-sync:1:" + code;
-    var status = lastSync ? (lastSync.ok ? "Synced at " + new Date(lastSync.at).toLocaleTimeString() + "." : "Couldn't sync (" + lastSync.error + ").") : "Syncing…";
+    box.appendChild(el("p", {}, [el("strong", { text: "Syncing as " + (s.nick || "your destiny.gg account") })]));
+    var status = lastSync && lastSync.deleted ? "Deleted from Glorp's server. Syncing is paused here; turn it back on to send this browser's settings again."
+      : s.paused ? "Paused in this browser."
+      : problem || (lastSync ? "Synced at " + new Date(lastSync.at).toLocaleTimeString() + "." : "Syncing…");
     box.appendChild(el("p", { "class": "glorp-note", text: status }));
-    box.appendChild(el("p", { "class": "glorp-note", text: "In Glorp, Settings → Sync → Join, then scan this. Anyone with the code can see and change your Glorp settings." }));
-    var qrBox = el("div", { "class": "glorp-qr", hidden: "" });
-    var show = el("button", { "class": "btn btn-dark", text: "Show the code", onclick: function () {
-      if (!qrBox.hidden) { qrBox.hidden = true; qrBox.textContent = ""; show.textContent = "Show the code"; return; }
-      var q = qrcode(0, "M"); q.addData(text); q.make();
-      qrBox.innerHTML = q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
-      qrBox.appendChild(el("code", { text: text }));
-      qrBox.hidden = false; show.textContent = "Hide the code";
-    } });
-    box.appendChild(el("div", { "class": "form-group" }, [show, el("button", { "class": "btn btn-dark", text: "Sync now", onclick: syncNow }),
-      el("button", { "class": "btn btn-dark", text: "Stop syncing here", onclick: function () { state.local.code = null; lastSync = null; save(); renderSync(); } })]));
-    box.appendChild(qrBox);
+    var pause = el("input", { type: "checkbox", onchange: function () { pauseSync(pause.checked); } });
+    pause.checked = s.paused === true;
+    box.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Stops syncing in this browser only; it stays connected" }, [pause, " Pause syncing"])]));
+    var now = el("button", { "class": "btn btn-dark", type: "button", text: "Sync now", onclick: function () { syncNow(); } });
+    now.disabled = s.paused === true;
+    box.appendChild(el("div", { "class": "form-group" }, [now,
+      el("button", { "class": "btn btn-dark", type: "button", text: "Delete my synced settings", onclick: function () {
+        if (confirm("Delete your synced settings from Glorp's server?\n\nThis browser keeps its own settings and stays connected, with syncing paused so they " +
+          "aren't sent straight back. Other devices that are still syncing will send theirs again; pause or disconnect them first.")) deleteSynced();
+      } }),
+      el("button", { "class": "btn btn-dark", type: "button", text: "Disconnect this browser", onclick: function () { disconnectSync(); } })]));
   }
 
   // ---- Into the chat --------------------------------------------------------------------
@@ -2859,8 +2958,6 @@
       "#glorp-settings .glorp-row{display:flex;justify-content:space-between;gap:1em}" +
       "#glorp-settings .glorp-add{display:flex;gap:.4em}#glorp-settings .glorp-add input{min-width:0;flex:1}#glorp-settings .glorp-add input+input{flex:0 0 5em}" +
       "#glorp-settings .btn{margin:.2em .4em .2em 0}" +
-      "#glorp-settings .glorp-qr{background:#fff;padding:6px;border-radius:6px;max-width:220px}#glorp-settings .glorp-qr svg{display:block;width:100%;height:auto}" +
-      "#glorp-settings .glorp-qr code{display:block;color:#111;font-size:10px;word-break:break-all;margin-top:4px}" +
       "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333;display:flex;align-items:flex-start}#glorp-stuck[hidden]{display:none}" +
       "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}";
     document.head.appendChild(style);
@@ -2931,6 +3028,7 @@
     watchLinks();
     apply();
     syncSoon();
+    keepSyncing();
     checkUpdate().then(function (isNewer) { if (isNewer) tellChat(); }).catch(function () {});
     return true;
   }
