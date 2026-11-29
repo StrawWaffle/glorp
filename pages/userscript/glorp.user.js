@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.12
+// @version      3.13
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -673,6 +673,7 @@
     applyTheme();
     applyOverlay();
     markEye();
+    watchScrolling();
     inlineAll();
     applyExtras();
     decorateAll();
@@ -740,6 +741,98 @@
     })();
   }
 
+
+
+  // ---- Chat scrolling log (opt-in) ---------------------------------------------------
+  // For finding out why chat sometimes stops following the newest line: each
+  // time chat stops (chat-gui's "chat-unpinned", or off the bottom while it
+  // still thinks it's at it), what happened just before. Numbers and kinds of
+  // change only, never message text. Kept in the script's own storage, the last
+  // 40 stops, so it survives a reload; "Copy scroll log" in the panel copies it.
+  var SCROLL_LOG_KEY = "glorp-scroll-log";
+  var scrollLog = null; // loaded on first use
+  var scrollWatching = false;
+  function loadScrollLog() {
+    if (scrollLog) return Promise.resolve(scrollLog);
+    return GM.getValue(SCROLL_LOG_KEY, []).then(function (v) { scrollLog = Array.isArray(v) ? v : []; return scrollLog; });
+  }
+  function watchScrolling() {
+    if (scrollWatching || state.local.scrollLog !== true) return;
+    var lines = document.querySelector("#chat-output-frame .chat-lines");
+    var out = lines && lines.closest(".chat-output");
+    if (!lines || !out) return;
+    scrollWatching = true;
+    loadScrollLog();
+    var recent = [];
+    var t0 = Date.now();
+    function dist() { return Math.round(lines.scrollHeight - lines.scrollTop - lines.clientHeight); }
+    function note(kind) {
+      if (state.local.scrollLog !== true) return;
+      recent.push(((Date.now() - t0) / 1000).toFixed(1) + "s " + kind);
+      while (recent.length > 15) recent.shift();
+    }
+    function record(what) {
+      if (state.local.scrollLog !== true) return;
+      loadScrollLog().then(function (log) {
+        log.push({
+          at: new Date().toISOString(), what: what, dist: dist(), height: lines.scrollHeight, view: lines.clientHeight,
+          overlay: state.local.overlay === true, pictures: state.local.inline === true, titles: state.local.ytTitles !== false,
+          hidden: document.hidden, before: recent.slice(),
+        });
+        while (log.length > 40) log.shift();
+        GM.setValue(SCROLL_LOG_KEY, log);
+      });
+    }
+    var unpinned = out.classList.contains("chat-unpinned");
+    lines.addEventListener("scroll", function () {
+      var now = out.classList.contains("chat-unpinned");
+      note("scroll d=" + dist());
+      if (now && !unpinned) record("chat stopped following");
+      if (!now && unpinned) note("following again");
+      unpinned = now;
+    }, { passive: true });
+    // What a person does, so their own scrolling can be told from the rest.
+    ["wheel", "touchmove", "keydown", "pointerdown"].forEach(function (type) {
+      lines.addEventListener(type, function (e) { note("you: " + type + (e.key ? " " + e.key : "")); }, { passive: true });
+    });
+    new MutationObserver(function (rs) {
+      var added = 0, removed = 0, other = [];
+      rs.forEach(function (r) {
+        r.addedNodes.forEach(function (n) {
+          if (n.nodeType !== 1) return;
+          if (n.classList.contains("msg-chat")) added++;
+          else if (n.classList.contains("glorp-inline-row")) other.push("pictures added");
+          else if (n.classList && n.classList.contains("glorp-yt-title")) other.push("YouTube title");
+        });
+        r.removedNodes.forEach(function (n) { if (n.nodeType === 1 && n.classList.contains("msg-chat")) removed++; });
+      });
+      if (added) note(added + " line(s) in");
+      if (removed) note(removed + " old line(s) out");
+      other.forEach(note);
+    }).observe(lines, { childList: true, subtree: true });
+    lines.addEventListener("load", function (e) { if (e.target.tagName === "IMG") note("picture loaded " + e.target.height + "px, d=" + dist()); }, true);
+    if (typeof ResizeObserver !== "undefined") {
+      var lastView = lines.clientHeight;
+      new ResizeObserver(function () { if (lines.clientHeight !== lastView) { note("chat resized " + lastView + "→" + lines.clientHeight + "px"); lastView = lines.clientHeight; } }).observe(lines);
+    }
+    document.addEventListener("visibilitychange", function () { note(document.hidden ? "tab hidden" : "tab shown"); });
+    setInterval(function () {
+      if (state.local.scrollLog === true && dist() > 40 && !out.classList.contains("chat-unpinned") && !document.hidden) record("off the bottom, still following");
+    }, 5000);
+  }
+  function copyScrollLog(button) {
+    loadScrollLog().then(function (log) {
+      var text = "Glorp userscript " + installed + " scroll log, " + navigator.userAgent + "\n" + JSON.stringify(log, null, 1);
+      var done = function () { button.textContent = "Copied (" + log.length + ")"; };
+      var fallback = function () {
+        var area = el("textarea", { style: "position:fixed;left:-9999px" });
+        area.value = text; document.body.appendChild(area); area.select();
+        try { document.execCommand("copy"); done(); } catch (e) { button.textContent = "Couldn't copy"; }
+        area.remove();
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+    });
+  }
 
   // ---- Pictures and X posts -----------------------------------------------------
   // What chat-gui shows when a link is hovered (its linkpreview.js), drawn under
@@ -1630,6 +1723,12 @@
     form.appendChild(el("h4", { text: "This userscript" }));
     form.appendChild(el("div", { id: "glorp-update" }));
     renderUpdate();
+    var logBox = el("input", { type: "checkbox", onchange: function () { state.local.scrollLog = logBox.checked; save(); apply(); } });
+    logBox.checked = state.local.scrollLog === true;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Notes each time chat stops following the newest line, and what happened just before. No message text." }, [logBox, " Log chat scrolling"])]));
+    var copyBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Copy scroll log", onclick: function () { copyScrollLog(copyBtn); } });
+    var clearBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Clear it", onclick: function () { scrollLog = []; GM.setValue(SCROLL_LOG_KEY, []); clearBtn.textContent = "Cleared"; } });
+    form.appendChild(el("div", { "class": "form-group" }, [copyBtn, clearBtn]));
   }
 
   function renderSync() {
@@ -1915,6 +2014,7 @@
       seen.observe(lines, { childList: true });
       lines.addEventListener("scroll", checkSticky, { passive: true });
       decorateAll();
+      watchScrolling();
     };
     watchLines();
     watchEye();
