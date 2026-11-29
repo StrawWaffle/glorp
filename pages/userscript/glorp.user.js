@@ -249,11 +249,40 @@
     return Math.max(0, Math.round(head.getBoundingClientRect().bottom - layout.getBoundingClientRect().top));
   }
 
+  // Lucide's picture-in-picture-2 (ISC), drawn as the bar's own icons are.
+  var OVERLAY_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide"><path d="M21 9V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10c0 1.1.9 2 2 2h4"></path><rect width="10" height="7" x="12" y="13" rx="2"></rect></svg>';
+  var overlayButton = null;
+  function mountOverlayButton() {
+    if (window.top !== window) return true;
+    if (overlayButton) return true;
+    var popout = document.querySelector("#chat-controls #popout");
+    if (!popout) return !document.getElementById("bigscreen-layout");
+    overlayButton = el("button", { type: "button", id: "glorp-overlay", onclick: function () {
+      state.local.overlay = state.local.overlay !== true;
+      save();
+      apply();
+    } });
+    overlayButton.innerHTML = OVERLAY_ICON;
+    popout.parentNode.insertBefore(overlayButton, popout.nextSibling);
+    markOverlayButton();
+    return true;
+  }
+  function markOverlayButton() {
+    if (!overlayButton) return;
+    var on = state.local.overlay === true;
+    overlayButton.classList.toggle("control--highlight", on);
+    overlayButton.setAttribute("aria-pressed", String(on));
+    overlayButton.title = on ? "Chat beside the stream" : "Chat over the stream";
+  }
+
   function applyOverlay() {
     var on = state.local.overlay === true;
     var shade = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
-    if (!on) { overlayStyle.textContent = ""; return; }
     var inFrame = window.top !== window;
+    markOverlayButton();
+    // The button only where the overlay can be: chat beside the stream.
+    var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}";
+    if (!on) { overlayStyle.textContent = button; return; }
     var layout = document.getElementById("bigscreen-layout");
     if (!inFrame && layout) {
       // Bigscreen's page: chat lifts out of the row and lies over the stream's side,
@@ -264,7 +293,7 @@
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
         "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
         "#chat-controls,#chat-panel-embeds{background-color:rgba(0,0,0,.55) !important}" +
-        "}";
+        "}" + button;
     } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
       // gradient clipped to the letters, which a text shadow would paint over: they
@@ -275,7 +304,7 @@
         ".chat-lines .msg-chat,.chat-lines .msg-chat *{text-shadow:" + OUTLINE + "}" +
         ".chat-lines .msg-chat .user:is(.flair42,.flair33){text-shadow:none;filter:drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000)}";
     } else {
-      overlayStyle.textContent = "";
+      overlayStyle.textContent = button;
     }
   }
 
@@ -380,12 +409,53 @@
   // ---- Other streams and sticky mentions -----------------------------------------
   var extraStyle = document.createElement("style");
   function applyExtras() {
-    var css = ".glorp-icon{margin-left:.3em;margin-right:-.15em}\n";
+    var css = ".glorp-icon{margin-left:.3em;margin-right:-.15em}\n" +
+      // The eye's third step (hiding): a slash across its icon.
+      "#chat-watching-focus-btn.glorp-hiding .btn-icon{position:relative}" +
+      "#chat-watching-focus-btn.glorp-hiding .btn-icon::after{content:\"\";position:absolute;left:50%;top:0;width:2px;height:100%;margin-left:-1px;border-radius:1px;background:#e8e8e8;box-shadow:0 0 0 1px rgba(0,0,0,.55);transform:rotate(-45deg)}\n";
     // Hide, rather than dim, what the eye button dims: messages from people watching another stream.
     if (get("otherStreams", "Show") === "Hide") {
       css += ".chat.watching-focus .msg-chat.msg-user:not(.watching-same):not(.msg-own):not(.msg-highlight){display:none!important}\n";
     }
     extraStyle.textContent = css;
+  }
+
+  // Chat's eye button in three steps, as the app's Show, Dim and Hide: off
+  // (everyone), on (other streams' chat dimmed, the site's own), on again
+  // (hidden). The step syncs with the app. The site keeps the eye's on and
+  // off itself; this only adds the hiding in between.
+  var EYE_TIPS = {
+    Show: "Dim chat from people watching another stream",
+    Dim: "Hide chat from people watching another stream",
+    Hide: "Show everyone's chat again",
+  };
+  function eyeOn() { return !!document.querySelector(".chat.watching-focus"); }
+  function eyeStep() { return !eyeOn() ? "Show" : get("otherStreams", "Show") === "Hide" ? "Hide" : "Dim"; }
+  function markEye() {
+    var eye = document.getElementById("chat-watching-focus-btn");
+    if (!eye) return;
+    var step = eyeStep();
+    eye.classList.toggle("glorp-hiding", step === "Hide");
+    eye.setAttribute("aria-label", EYE_TIPS[step]);
+    if (eye._tippy) eye._tippy.setContent(EYE_TIPS[step]);
+    else eye.setAttribute("data-tippy-content", EYE_TIPS[step]);
+  }
+  function watchEye() {
+    // Before the site's own handler: dimmed goes on to hidden without the site
+    // turning the eye off; the other steps are the site's own toggle.
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest || !e.target.closest("#chat-watching-focus-btn")) return;
+      var step = eyeStep();
+      if (step === "Dim") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        set("otherStreams", "Hide");
+      } else {
+        set("otherStreams", step === "Show" ? "Dim" : "Show");
+      }
+      setTimeout(markEye, 0);
+    }, true);
+    markEye();
   }
 
   var stuck = null;
@@ -414,6 +484,7 @@
   function apply() {
     applyTheme();
     applyOverlay();
+    markEye();
     applyExtras();
     decorateAll();
     checkSticky();
@@ -889,9 +960,6 @@
     THEME_LABELS.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (o[0] === shown) opt.selected = true; select.appendChild(opt); });
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme", text: "Theme" }), select]));
     form.appendChild(el("p", { "class": "glorp-note", text: "A theme picked here is the app's theme too, once you sync. \"Leave the site as it is\" only changes this browser." }));
-    var over = el("input", { type: "checkbox", onchange: function () { state.local.overlay = over.checked; save(); apply(); } });
-    over.checked = state.local.overlay === true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "On bigscreen, the stream takes the whole width and chat lies over its side, as in the app sideways. The site's own swap and resize still work." }, [over, " Chat over the stream on bigscreen"])]));
     var shadeNow = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
     var shadeLabel = el("label", { "for": "glorp-shade", text: "Behind chat: " + shadeText(shadeNow) });
     var shade = el("input", { type: "range", id: "glorp-shade", min: "0", max: "85", step: "5", value: String(Math.round(shadeNow * 100)), style: "width:100%",
@@ -902,14 +970,10 @@
       },
       // Settled: the panel is drawn again with the rest.
       onchange: function () { apply(); } });
-    var shadeRow = el("div", { "class": "form-group" }, [shadeLabel, shade]);
-    shadeRow.hidden = !over.checked;
-    form.appendChild(shadeRow);
+    form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
+    form.appendChild(el("p", { "class": "glorp-note", text: "For chat over the stream: the button beside Popout above bigscreen's chat." }));
 
     form.appendChild(el("h4", { text: "Chat" }));
-    var hide = el("input", { type: "checkbox", onchange: function () { set("otherStreams", hide.checked ? "Hide" : "Dim"); } });
-    hide.checked = get("otherStreams", "Show") === "Hide";
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "With the eye button on, messages from people watching another stream are hidden instead of dimmed" }, [hide, " Hide other streams' chat, not just dim it"])]));
     var sticky = el("input", { type: "checkbox", onchange: function () { set("stickyMentions", sticky.checked); } });
     sticky.checked = get("stickyMentions", true) !== false;
     form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }, [sticky, " Keep my latest mention in view"])]));
@@ -1200,6 +1264,7 @@
       decorateAll();
     };
     watchLines();
+    watchEye();
     watchUserInfo();
     watchLinks();
     apply();
@@ -1237,6 +1302,12 @@
       var main = document.querySelector("main") || document.body;
       main.insertBefore(link, main.firstChild);
     }
+    // Bigscreen's bar is drawn by the site's own script, a moment after load.
+    var barTries = 0;
+    (function tryBar() {
+      if (mountOverlayButton() || ++barTries > 60) return;
+      setTimeout(tryBar, 500);
+    })();
     // The chat (on its own page, or in bigscreen's frame) is ready a little after load.
     var tries = 0;
     (function tryMount() {
