@@ -115,6 +115,7 @@ fun PlayerBar(
         LocalSideways.current?.takeIf { embed != null && playerShown }?.let { sideways ->
             if (sideways.overVideo) OverlayMenu(sideways)
             else BarIcon(GlorpIcons.ChatOver, "Chat over the video") { sideways.setOverVideo(true) }
+            BarIcon(GlorpIcons.Cinema, "Cinema mode: hide this bar and chat's input") { sideways.setCinema(true) }
         }
         if (embed != null && playerShown) BarIcon(GlorpIcons.Fullscreen, "Full screen", onFullscreen)
         BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)

@@ -410,7 +410,8 @@ private fun ChatBody(
         } }
         // Sideways, the player bar beside chat takes this row's height (see SidewaysLayout).
         val reportBottom = LocalChatBottom.current
-        Box(if (reportBottom != null) Modifier.onSizeChanged { reportBottom(it.height) } else Modifier) {
+        // Cinema mode: no input (the draft stays in ChatInputState).
+        if (!LocalChatInputHidden.current) Box(if (reportBottom != null) Modifier.onSizeChanged { reportBottom(it.height) } else Modifier) {
         if (account != null) {
             ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend)
         } else {

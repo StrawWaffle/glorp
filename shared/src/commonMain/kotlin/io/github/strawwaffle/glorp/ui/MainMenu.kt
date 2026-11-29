@@ -238,6 +238,7 @@ private val credits = listOf(
     Thanks("vyneer.me, by vyneer", "Nuke, mutelinks and banned phrase warnings", "https://vyneer.me/"),
     Thanks("Grayjay, by FUTO", "YouTube playback, through its plugin and code adapted from it (Source First License 1.1)", "https://grayjay.app/"),
     Thanks("Roboto, by Google", "The site's font (Apache 2.0)", null),
+    Thanks("Lucide", "The cinema mode icon, as the site's bigscreen has it (ISC; from Feather, MIT)", "https://lucide.dev/"),
 )
 
 @Composable

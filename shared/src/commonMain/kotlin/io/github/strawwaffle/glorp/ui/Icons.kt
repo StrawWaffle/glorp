@@ -2,13 +2,16 @@ package io.github.strawwaffle.glorp.ui
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
 
 /**
  * The few icons Glorp draws, from Google's Material icons (Apache 2.0), as
- * path data rather than a library of thousands.
+ * path data rather than a library of thousands; [Cinema] is Lucide's (ISC,
+ * from Feather, MIT: docs/licenses/Lucide-LICENSE.txt).
  */
 internal object GlorpIcons {
     val Menu = icon("Menu", "M3,18h18v-2H3v2zM3,13h18v-2H3v2zM3,6v2h18V6H3z")
@@ -42,6 +45,28 @@ internal object GlorpIcons {
         "Mentions",
         "M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10h5v-2h-5c-4.34,0 -8,-3.66 -8,-8s3.66,-8 8,-8 8,3.66 8,8v1.43c0,0.79 -0.71,1.57 -1.5,1.57s-1.5,-0.78 -1.5,-1.57V12c0,-2.76 -2.24,-5 -5,-5s-5,2.24 -5,5 2.24,5 5,5c1.38,0 2.64,-0.56 3.54,-1.47 0.65,0.89 1.77,1.47 2.96,1.47 1.97,0 3.5,-1.6 3.5,-3.57V12c0,-5.52 -4.48,-10 -10,-10zM12,15c-1.66,0 -3,-1.34 -3,-3s1.34,-3 3,-3 3,1.34 3,3 -1.34,3 -3,3z",
     )
+
+    // Lucide's "tv", which destiny.gg's bigscreen uses for its cinema mode: drawn as outlines, as Lucide's are.
+    val Cinema = outline("Cinema mode", "M17,2l-5,5l-5,-5", "M4,7h16a2,2 0 0 1 2,2v11a2,2 0 0 1 -2,2H4a2,2 0 0 1 -2,-2V9a2,2 0 0 1 2,-2z")
+
+    private fun outline(name: String, vararg paths: String) = ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        for (path in paths) {
+            addPath(
+                addPathNodes(path),
+                fill = null,
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }
+    }.build()
 
     private fun icon(name: String, path: String) = ImageVector.Builder(
         name = name,

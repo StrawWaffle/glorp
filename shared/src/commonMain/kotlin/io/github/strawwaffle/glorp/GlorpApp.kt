@@ -204,6 +204,8 @@ fun GlorpApp(
         }
         var playerShown by rememberSaveable { mutableStateOf(true) }
         val embed = picked ?: live.defaultEmbed(chat.preferredPlatform)
+        // Sideways cinema mode: video and chat without the bottom row.
+        var cinema by rememberSaveable { mutableStateOf(false) }
         // Leaving the app shrinks it to the video only while there is one.
         val canShrink = playerShown && embed != null
         LaunchedEffect(canShrink) { pictureInPicture.setAvailable(canShrink) }
@@ -356,7 +358,12 @@ fun GlorpApp(
             onReading = { chat.readingBack = it },
             sideways = chat.input.options.let { o ->
                 // Over the video only while there's one: not over "No signal".
-                SidewaysChat(o.sidewaysChatWidth, o.chatOverVideo && embed != null, o.chatOnLeft, o.overlayShade, o::keepSidewaysChatWidth, o::putChatOverVideo, o::shadeOverlay)
+                SidewaysChat(
+                    o.sidewaysChatWidth, o.chatOverVideo && embed != null, o.chatOnLeft, o.overlayShade,
+                    o::keepSidewaysChatWidth, o::putChatOverVideo, o::shadeOverlay,
+                    // Only with something to watch; not kept past this run of the app.
+                    cinema = cinema && embed != null, setCinema = { cinema = it },
+                )
             },
             userActions = remember(chat) {
                 UserActions(

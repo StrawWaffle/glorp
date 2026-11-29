@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.delay
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.graphics.graphicsLayer
@@ -55,7 +59,13 @@ class SidewaysChat(
     val setWidth: (Float?) -> Unit,
     val setOverVideo: (Boolean) -> Unit,
     val setShade: (Float) -> Unit,
+    /** Cinema mode: no bottom row (the player bar, chat's input), only video and chat. */
+    val cinema: Boolean = false,
+    val setCinema: (Boolean) -> Unit = {},
 )
+
+/** Chat's input left out (cinema mode); chat's lines run to the bottom. */
+val LocalChatInputHidden = staticCompositionLocalOf { false }
 
 /** Told chat's bottom row's height (its input, or the sign-in row), sideways only. */
 val LocalChatBottom = staticCompositionLocalOf<((Int) -> Unit)?> { null }
@@ -77,7 +87,10 @@ internal fun defaultChatWidth(screen: Dp): Dp = (screen * 0.38f).coerceIn(280.dp
  * whole width above the bar, chat over its side on a see-through
  * background, its lines outlined (see [LocalOverVideo]).
  *
- * Both are one layout with the same four pieces in the same order, only
+ * Cinema mode leaves out the bottom row; a see-through button over the
+ * video brings it back.
+ *
+ * Both are one layout with the same pieces in the same order, only
  * placed differently: the video surface has to stay where it is in the
  * tree, or it keeps its old size and place when the layout changes.
  */
@@ -105,7 +118,11 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
             { CompositionLocalProvider(LocalSideways provides sideways) { bar() } },
             {
                 Box(Modifier.fillMaxSize().then(if (over) Modifier.background(Color.Black.copy(alpha = sideways.shade)) else Modifier).imePadding()) {
-                    CompositionLocalProvider(LocalOverVideo provides over, LocalChatBottom provides reportBottom) { chat() }
+                    CompositionLocalProvider(
+                        LocalOverVideo provides over,
+                        LocalChatBottom provides reportBottom,
+                        LocalChatInputHidden provides sideways.cinema,
+                    ) { chat() }
                 }
             },
             {
@@ -117,9 +134,10 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
                     onReset = { dragged = null; sideways.setWidth(null) },
                 )
             },
+            { CinemaExit { sideways.setCinema(false) } },
         ),
         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
-    ) { (videoM, barM, chatM, edgeM), constraints ->
+    ) { (videoM, barM, chatM, edgeM, exitM), constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
         val chatW = width.roundToPx().coerceAtMost(w)
@@ -129,20 +147,47 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
         // Chat the whole height on its side in both; the bar along the
         // bottom of the other side, level with chat's input.
         val barP = barM.first().measure(Constraints(minWidth = sideW, maxWidth = sideW, minHeight = chatBottom.coerceAtMost(h / 3), maxHeight = h))
+        // Cinema mode: the bar is kept (so it isn't built again) but not shown.
+        val barH = if (sideways.cinema) 0 else barP.height
+        val exitP = exitM.first().measure(Constraints())
         val chatP = chatM.first().measure(exact(chatW, h))
-        val edgeP = edgeM.first().measure(exact(edgeW, h - if (over) barP.height else 0))
+        val edgeP = edgeM.first().measure(exact(edgeW, h - if (over) barH else 0))
         val sideX = if (left) chatW else 0
         val chatX = if (left) 0 else sideW
         // Beside: the video only on its side. Over: the whole width, under chat.
-        val videoP = videoM.first().measure(if (over) exact(w, h - barP.height) else exact(sideW, h - barP.height))
+        val videoP = videoM.first().measure(if (over) exact(w, h - barH) else exact(sideW, h - barH))
         // The edge sits on the line between video and chat, taking no room of its own.
         val line = if (left) chatW else sideW
         layout(w, h) {
             videoP.place(if (over) 0 else sideX, 0)
-            barP.place(sideX, h - barP.height)
+            if (!sideways.cinema) barP.place(sideX, h - barP.height)
             chatP.place(chatX, 0)
             edgeP.place(line - edgeW / 2, 0)
+            // In the video's top corner away from chat.
+            if (sideways.cinema) {
+                val margin = 8.dp.roundToPx()
+                exitP.place(if (left) w - exitP.width - margin else margin, margin)
+            }
         }
+    }
+}
+
+/**
+ * Leaves cinema mode: the same icon as the bar's button, on a see-through
+ * round tile over the video, solid while pressed.
+ */
+@Composable
+private fun CinemaExit(onClick: () -> Unit) {
+    val press = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by press.collectIsPressedAsState()
+    Box(
+        Modifier.size(40.dp)
+            .graphicsLayer { alpha = if (pressed) 1f else 0.45f }
+            .background(Color.Black.copy(alpha = 0.6f), CircleShape)
+            .clickable(interactionSource = press, indication = null, onClickLabel = "Leave cinema mode", onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(GlorpIcons.Cinema, contentDescription = "Leave cinema mode", tint = Color.White, modifier = Modifier.size(22.dp))
     }
 }
 
