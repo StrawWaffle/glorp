@@ -1713,10 +1713,11 @@
   // press Enter. Hosts that take uploads without an account; chat previews links
   // from femboy.beauty and catbox for everyone, Litterbox's only for whoever has
   // "Preview images from any site" on.
+  // terms: the service's terms of service, linked under the host picker (Litterbox is catbox's).
   var UPLOAD_HOSTS = {
-    femboy: { label: "femboy.beauty", note: "kept on femboy.beauty" },
-    catbox: { label: "catbox.moe", note: "kept permanently; it can't be deleted" },
-    litterbox: { label: "Litterbox (catbox.moe, temporary)", note: null },
+    femboy: { label: "femboy.beauty", note: "kept on femboy.beauty", terms: "https://femboy.beauty/terms" },
+    catbox: { label: "catbox.moe", note: "kept permanently; it can't be deleted", terms: "https://catbox.moe/legal.php" },
+    litterbox: { label: "Litterbox (catbox.moe, temporary)", note: null, terms: "https://catbox.moe/legal.php" },
   };
   var LITTER_TIMES = [["1h", "1 hour"], ["12h", "12 hours"], ["24h", "1 day"], ["72h", "3 days"]];
   var UPLOAD_MAX = 50 * 1024 * 1024;
@@ -3072,6 +3073,7 @@
     var hostSel = el("select", { "class": "form-control", id: "glorp-upload-host", onchange: function () { state.local.uploadHost = hostSel.value; save(); apply(); } });
     Object.keys(UPLOAD_HOSTS).forEach(function (h) { var o = el("option", { value: h, text: UPLOAD_HOSTS[h].label }); if (h === uploadHostId()) o.selected = true; hostSel.appendChild(o); });
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-host", text: "Upload to" }), hostSel]));
+    form.appendChild(el("p", { "class": "glorp-note" }, [el("a", { href: UPLOAD_HOSTS[uploadHostId()].terms, target: "_blank", rel: "noopener noreferrer", text: "Terms of service", title: UPLOAD_HOSTS[uploadHostId()].label + "'s terms of service" })]));
     if (uploadHostId() === "litterbox") {
       var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { state.local.uploadExpiry = timeSel.value; save(); apply(); } });
       LITTER_TIMES.forEach(function (t) { var o = el("option", { value: t[0], text: t[1] }); if (t[0] === litterTime()) o.selected = true; timeSel.appendChild(o); });

@@ -13,11 +13,14 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Where pictures go. All take anonymous uploads; destiny.gg chat previews all but Litterbox. */
-enum class PictureHost(val label: String, val endpoint: String, val previewed: Boolean) {
-    FemboyBeauty("femboy.beauty", "https://femboy.beauty/api/upload", true),
-    Catbox("catbox.moe", "https://catbox.moe/user/api.php", true),
-    Litterbox("Litterbox", "https://litterbox.catbox.moe/resources/internals/api.php", false),
+/**
+ * Where pictures go. All take anonymous uploads; destiny.gg chat previews all but Litterbox.
+ * [terms] is the service's terms of service, linked under the host picker (Litterbox is catbox's).
+ */
+enum class PictureHost(val label: String, val endpoint: String, val previewed: Boolean, val terms: String) {
+    FemboyBeauty("femboy.beauty", "https://femboy.beauty/api/upload", true, "https://femboy.beauty/terms"),
+    Catbox("catbox.moe", "https://catbox.moe/user/api.php", true, "https://catbox.moe/legal.php"),
+    Litterbox("Litterbox", "https://litterbox.catbox.moe/resources/internals/api.php", false, "https://catbox.moe/legal.php"),
     ;
 
     /** Whether [host] is this service's own, where its links may point. */

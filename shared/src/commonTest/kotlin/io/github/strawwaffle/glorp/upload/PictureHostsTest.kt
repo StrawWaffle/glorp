@@ -53,6 +53,14 @@ class PictureHostsTest {
     }
 
     @Test
+    fun eachHostLinksItsTerms() {
+        assertEquals("https://femboy.beauty/terms", PictureHost.FemboyBeauty.terms)
+        assertEquals("https://catbox.moe/legal.php", PictureHost.Catbox.terms)
+        // Litterbox is catbox's service, under catbox's terms.
+        assertEquals(PictureHost.Catbox.terms, PictureHost.Litterbox.terms)
+    }
+
+    @Test
     fun sizesReadNaturally() {
         assertEquals("900 bytes", sizeLabel(900))
         assertEquals("380 KB", sizeLabel(380 * 1024))

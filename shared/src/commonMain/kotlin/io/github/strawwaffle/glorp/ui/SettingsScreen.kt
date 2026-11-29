@@ -900,6 +900,19 @@ private fun UploadSettingsPage(uploads: io.github.strawwaffle.glorp.upload.Uploa
                 label = { it.label },
                 onPick = uploads::pickHost,
             )
+            // The picked host's terms, in the browser as other links out.
+            val uri = androidx.compose.ui.platform.LocalUriHandler.current
+            val terms = uploads.host.terms
+            Text(
+                "Terms of service",
+                color = Palette.Blue,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(horizontal = 4.dp)
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open ${uploads.host.label}'s terms of service") {
+                        runCatching { uri.openUri(terms) }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            )
             if (uploads.host == io.github.strawwaffle.glorp.upload.PictureHost.Litterbox) {
                 Choices(
                     "Litterbox keeps them for",
