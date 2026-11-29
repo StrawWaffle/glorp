@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.14
+// @version      3.15
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1155,7 +1155,7 @@
     var own = { femboy: /^https:\/\/femboy\.beauty\/[\w.-]+$/, catbox: /^https:\/\/files\.catbox\.moe\/[\w.-]+$/, litterbox: /^https:\/\/litter\.catbox\.moe\/[\w.-]+$/ }[host];
     return new Promise(function (resolve, reject) {
       GM.xmlHttpRequest({
-        method: "POST", url: url, data: form, timeout: 120000,
+        method: "POST", url: url, data: form, timeout: 120000, anonymous: true, // no cookies: an upload isn't tied to an account on the host
         onload: function (r) {
           var link = null;
           try { link = r.status >= 200 && r.status < 300 ? read(r.responseText) : null; } catch (e) { link = null; }
