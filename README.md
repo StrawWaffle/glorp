@@ -15,11 +15,11 @@ Glorp is a community project. Neither destiny.gg nor Destiny makes it or is
 affiliated with it.
 
 <p>
-<img src="pages/img/chat.webp" alt="Chat with emotes, a subscription, a donation and a combo" width="200">
-<img src="pages/img/stream.webp" alt="A video playing above chat" width="200">
+<img src="pages/img/stream-phone.webp" alt="A video playing above chat" width="200">
+<img src="pages/img/titles-app-on.webp" alt="Chat with links shown as their titles" width="200">
 <img src="pages/img/link-card.webp" alt="A YouTube link's preview card" width="200">
-<img src="pages/img/aerith-light.webp" alt="Chat in Aerith's light theme" width="200">
-<img src="pages/img/user-card.webp" alt="Someone's menu: your icon for them and their membership card" width="200">
+<img src="pages/img/theme-app-aerith-light.webp" alt="Chat in Aerith's light theme" width="200">
+<img src="pages/img/icons-app.webp" alt="Someone's card: mention, whisper, tags and an icon for their name" width="200">
 </p>
 
 ## What it does

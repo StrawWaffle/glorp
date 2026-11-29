@@ -79,55 +79,83 @@ ul.checks li::before {
   align-items: start;
 }
 
+/* The headings that group the features: in both, only in the app, only in the userscript. */
+h2.group { font-size: 34px; margin: 36px 4px 14px; }
+.panel h3 { font: 700 26px/1.1 "Gaegu", "Nunito", cursive; margin: 0 0 4px; }
+.panel h4 { font: 800 17px/1.3 "Nunito", ui-rounded, system-ui, sans-serif; margin: 22px 0 6px; }
+/* Where a feature is: plain text under its heading. */
+.where { color: var(--muted); font-size: 14px; font-weight: 700; margin: 0 0 10px; }
+
 /* The battery test's results. */
 .results { width: 100%; border-collapse: collapse; margin: 14px 0 6px; font-size: 15px; }
 .results th, .results td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--panel-border); }
 .results th { color: var(--muted); font-weight: 700; }
 .results td.num, .results th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.results tr.glorp td { font-weight: 700; }
+
+ol.steps code { overflow-wrap: anywhere; }
 
 footer .thanks-title { margin-bottom: 4px; }
 footer ul.thanks { list-style: none; padding: 0; margin: 0 0 12px; }
 footer ul.thanks li { margin: 2px 0; }
 
-.panel h3 { font: 800 17px/1.3 "Nunito", ui-rounded, system-ui, sans-serif; margin: 22px 0 6px; }
-
-/* A feature's words beside its screenshot, swapping sides down the page. */
+/* A feature's words beside its picture, swapping sides down the page. */
 .feature { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 8px 32px; align-items: start; }
 .feature.flip { grid-template-columns: 320px minmax(0, 1fr); }
 .feature.flip > :last-child { order: -1; }
-.feature .shot, .themes figure, .shot-wide, .sideways figure { margin: 0; }
-.feature .shot img, .themes img, .shot-wide img, .sideways img {
+.feature .shot, figure.switch { margin: 0; }
+
+.feature .shot img, .card .shot img, .switch .stage img {
   display: block;
-  width: 100%;
+  max-width: 100%;
   height: auto;
   border: 2px solid var(--panel-border);
   border-radius: 14px;
   box-shadow: 0 4px 0 var(--panel-shadow);
 }
-.feature .shot-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-.feature.with-pair { grid-template-columns: 614px minmax(0, 1fr); }
-.shot-wide { grid-column: 1 / -1; width: 100%; max-width: 668px; justify-self: center; margin-top: 22px; }
-/* The userscript's picture: the panel's full width, between its paragraphs. */
-#userscript .shot-wide { max-width: none; margin: 16px 0; }
-/* Side by side, a wide shot sits under the text and the tall one runs down
-   beside both, so the text column doesn't leave a gap under its list. */
-@media (min-width: 901px) {
-  .feature:has(.shot-wide) > .shot { grid-row: 1 / span 2; }
-  .feature:has(.shot-wide) > .shot-wide { grid-column: 1; grid-row: 2; max-width: none; justify-self: stretch; margin-top: 14px; }
-}
-.shot-wide figcaption, .themes figcaption, .sideways figcaption { font: 700 18px/1.25 "Gaegu", "Nunito", cursive; text-align: center; margin-top: 8px; }
+.feature .shot img, .card .shot img { width: 100%; }
+/* Two features side by side: the words, then the switches and the picture under them. */
+.card .switch.tall, .card .shot { max-width: 300px; margin: 16px auto 0; }
+.card .switch.tall .opts { justify-content: center; }
+.switch.tall .stage img { width: 100%; }
+.switch.wide { margin-top: 16px; }
+.switch.wide .stage img { width: 100%; }
+.switch figcaption { font: 700 18px/1.25 "Gaegu", "Nunito", cursive; text-align: center; margin-top: 8px; }
 
-.themes { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
-.sideways { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 14px; }
+/* The top picture: phone, tablet or browser, in a box that keeps its height. */
+.switch.hero .stage { height: 460px; display: flex; justify-content: center; align-items: center; }
+.switch.hero .stage img { width: auto; max-height: 100%; }
+
+/* The switches above a picture (home.js shows them; without it they stay hidden). */
+.opts { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 0 0 12px; }
+.opts[hidden] { display: none; }
+.switch.hero .opts { justify-content: center; }
+.opt { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.opt-name { font-size: 14px; font-weight: 700; color: var(--muted); }
+.opt [role="group"] { display: flex; flex-wrap: wrap; gap: 4px; }
+.opt button {
+  font: 700 14px/1.2 "Nunito", ui-rounded, system-ui, sans-serif;
+  padding: 5px 10px;
+  border: 2px solid var(--panel-border);
+  border-radius: 8px;
+  box-shadow: none;
+  background: var(--button);
+  transition: background-color 120ms ease;
+}
+.opt button:active { translate: none; box-shadow: none; }
+.opt button:hover:not(:disabled) { background: var(--field); }
+.opt button[aria-pressed="true"], .opt button[aria-pressed="true"]:hover { background: var(--primary); border-color: var(--primary-shadow); color: var(--primary-text); }
+.opt button:focus-visible { outline: 3px solid var(--primary-shadow); outline-offset: 2px; }
+.opt button:disabled { opacity: 0.4; cursor: default; }
+.switch.loading .stage img { opacity: 0.6; transition: opacity 150ms ease; }
 
 @media (max-width: 900px) {
-  .feature, .feature.flip, .feature.with-pair { grid-template-columns: 1fr; }
+  .feature, .feature.flip { grid-template-columns: 1fr; }
   .feature.flip > :last-child { order: 0; }
-  .feature .shot { max-width: 280px; margin: 10px auto 0; }
-  .feature .shot-pair { max-width: 460px; margin: 10px auto 0; }
-  .themes { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 42%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; }
-  .themes figure { scroll-snap-align: start; }
-  .sideways { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 85%; overflow-x: auto; scroll-snap-type: x mandatory; padding-bottom: 8px; }
-  .sideways figure { scroll-snap-align: start; }
+  .feature .shot, .switch.tall { max-width: 320px; width: 100%; margin: 10px auto 0; }
+  .switch.hero .stage { height: 440px; }
+}
+
+@media (max-width: 520px) {
+  .switch.hero .stage { height: 380px; }
+  h2.group { font-size: 30px; }
 }
