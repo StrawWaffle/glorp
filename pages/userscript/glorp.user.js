@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.5
+// @version      3.6
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -233,9 +233,21 @@
   }
   // The OBS chat overlay's "strong outline": four 1px shadows and a soft glow.
   var OUTLINE = "-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 0 4px #000";
-  // How far down the stream's side the site's header reaches, followed as it changes size.
+  // How far down the stream's side the site's header reaches, followed as it changes
+  // size. In the site's cinema mode the stream covers the header, so chat starts at the top.
   var headerWatch = null;
+  var cinemaWatch = null;
   function headerBottom(layout) {
+    var panel = layout.querySelector("#stream-panel");
+    if (panel && !cinemaWatch && typeof MutationObserver !== "undefined") {
+      var wasCinema = panel.classList.contains("stream-panel--theater");
+      cinemaWatch = new MutationObserver(function () {
+        var now = panel.classList.contains("stream-panel--theater");
+        if (now !== wasCinema) { wasCinema = now; applyOverlay(); }
+      });
+      cinemaWatch.observe(panel, { attributes: true, attributeFilter: ["class"] });
+    }
+    if (panel && panel.classList.contains("stream-panel--theater")) return 0;
     var head = layout.querySelector("#stream-panel .header, #stream-panel header");
     if (!head) return 0;
     if (!headerWatch && typeof ResizeObserver !== "undefined") {
@@ -292,7 +304,10 @@
         "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
         "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
-        "#chat-controls,#chat-panel-embeds{background-color:rgba(0,0,0,.55) !important}" +
+        // The bar lighter over the picture, darker while the mouse is on chat; no embed list.
+        "#chat-controls{background-color:rgba(0,0,0,.2) !important;border-bottom-color:transparent !important;transition:background-color .2s}" +
+        "#chat-panel:hover #chat-controls{background-color:rgba(0,0,0,.55) !important}" +
+        "#chat-panel-embeds{display:none !important}" +
         "}" + button;
     } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
@@ -302,7 +317,13 @@
         "html,body,#chat,.chat-lines,.chat-output,.chat-output-frame,#chat-output-frame,.chat-win-main{background:transparent !important}" +
         "body{background:rgba(0,0,0," + shade + ") !important}" +
         ".chat-lines .msg-chat,.chat-lines .msg-chat *{text-shadow:" + OUTLINE + "}" +
-        ".chat-lines .msg-chat .user:is(.flair42,.flair33){text-shadow:none;filter:drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000)}";
+        ".chat-lines .msg-chat .user:is(.flair42,.flair33){text-shadow:none;filter:drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000)}" +
+        // The message box fades out of the picture unless the mouse is on chat, there's
+        // something typed, or one of chat's menus (emotes, whispers) is open. Not on focus:
+        // the site moves focus into it at a click anywhere in chat. It keeps its space, so
+        // the lines above don't jump when it comes back.
+        "#chat-input-frame{transition:opacity .25s}" +
+        "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active)) #chat-input-frame{opacity:0;pointer-events:none}";
     } else {
       overlayStyle.textContent = button;
     }
