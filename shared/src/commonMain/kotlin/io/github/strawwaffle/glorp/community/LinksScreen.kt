@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyListState
@@ -45,13 +46,25 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.strawwaffle.glorp.chat.ChatLine
 import io.github.strawwaffle.glorp.site.Embed
+import io.github.strawwaffle.glorp.site.InlinePreview
+import io.github.strawwaffle.glorp.site.LinkTitles
+import io.github.strawwaffle.glorp.site.clockOf
 import io.github.strawwaffle.glorp.site.mediaOf
+import io.github.strawwaffle.glorp.site.titledOf
+import io.github.strawwaffle.glorp.site.xPostId
+import io.github.strawwaffle.glorp.site.youtubeStart
+import io.github.strawwaffle.glorp.ui.InlinePost
+import io.github.strawwaffle.glorp.ui.LocalInlinePictures
+import io.github.strawwaffle.glorp.ui.PlatformIcon
+import io.github.strawwaffle.glorp.ui.rememberOnScreen
 import io.github.strawwaffle.glorp.ui.EmoteImage
 import io.github.strawwaffle.glorp.ui.LocalLinkCard
 import io.github.strawwaffle.glorp.ui.Palette
@@ -93,8 +106,11 @@ private val timeframes = listOf("6h" to "6 hours", "12h" to "12 hours", "1d" to 
 
 /**
  * The links and pictures posted in chat, newest first or most reacted to,
- * from Pizza's linkers.ooo: pictures shown, YouTube ready to play here, and
- * the replies and emotes each got. Tapping a name shows only their posts.
+ * from Pizza's linkers.ooo: pictures shown, YouTube ready to play here,
+ * Reddit and X posts as cards, and the replies and emotes each got. Tapping
+ * a name shows only their posts. A card's title or post is asked for only
+ * once the card is placed on screen, and kept with chat's own (see
+ * [LinkTitles], [io.github.strawwaffle.glorp.ui.InlinePictures]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -238,18 +254,27 @@ private fun Post(
     }
 }
 
-/** A picture as posted, or a YouTube video's thumbnail to play here; other kinds are the link in the message. */
+/**
+ * A picture as posted, a YouTube video's thumbnail to play here (from where
+ * the link starts), or a Reddit or X post as a card; other kinds are the
+ * link in the message. Posts marked NSFW wait for a tap.
+ */
 @Composable
 private fun Media(env: CommunityEnv, post: LinkPost, open: () -> Unit) {
     var shown by remember(post.id) { mutableStateOf(!post.nsfw) }
     var failed by remember(post.id) { mutableStateOf(false) }
     val youtube = remember(post.url) { mediaOf(post.url)?.takeIf { it.platform == "youtube" }?.key?.removePrefix("youtube:") }
+    val xPost = remember(post.url) { if (youtube == null) xPostId(post.url) else null }
+    val reddit = remember(post.url) { youtube == null && xPost == null && titledOf(post.url)?.platform == "reddit" }
+    val inline = LocalInlinePictures.current
+    val titles = env.titles
     val picture = when {
         post.kind == "image" -> post.url
         youtube != null -> "https://i.ytimg.com/vi/$youtube/hqdefault.jpg"
         else -> null
-    } ?: return
-    if (failed) return
+    }
+    val card = (xPost != null && inline != null) || (reddit && titles != null)
+    if ((picture == null && !card) || failed) return
     val box = Modifier.padding(start = TEXT_START, end = 12.dp, top = 4.dp).clip(RoundedCornerShape(8.dp))
     if (!shown) {
         Text(
@@ -260,22 +285,86 @@ private fun Media(env: CommunityEnv, post: LinkPost, open: () -> Unit) {
         )
         return
     }
-    Box(box.clickable { if (youtube != null) env.onWatch(Embed("youtube", youtube)) else open() }) {
-        AsyncImage(
-            picture,
-            contentDescription = if (youtube != null) "YouTube video" else "Picture posted by ${post.nick}",
-            contentScale = if (youtube != null) ContentScale.Crop else ContentScale.Fit,
-            onError = { failed = true },
-            modifier = if (youtube != null) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxWidth().heightIn(max = 300.dp),
-        )
-        if (youtube != null) {
-            Text(
-                "▶",
-                color = Palette.White,
-                fontSize = 22.sp,
-                modifier = Modifier.align(Alignment.Center).background(Palette.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+    if (xPost != null && inline != null) {
+        Box(Modifier.padding(start = TEXT_START, end = 12.dp, top = 4.dp)) { InlinePost(InlinePreview.Post(post.url, xPost), inline) }
+        return
+    }
+    if (reddit && titles != null) {
+        RedditCard(titles, post.url, box, open)
+        return
+    }
+    if (picture == null) return
+    val start = remember(post.url) { if (youtube != null) youtubeStart(post.url) else 0 }
+    Column(box) {
+        Box(Modifier.clickable { if (youtube != null) env.onWatch(Embed("youtube", youtube, start.takeIf { it > 0 })) else open() }) {
+            AsyncImage(
+                picture,
+                contentDescription = if (youtube != null) "YouTube video" else "Picture posted by ${post.nick}",
+                contentScale = if (youtube != null) ContentScale.Crop else ContentScale.Fit,
+                onError = { failed = true },
+                modifier = if (youtube != null) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxWidth().heightIn(max = 300.dp),
             )
+            if (youtube != null) {
+                Text(
+                    if (start > 0) "▶ ${clockOf(start)}" else "▶",
+                    color = Palette.White,
+                    fontSize = 22.sp,
+                    modifier = Modifier.align(Alignment.Center).background(Palette.Black.copy(alpha = 0.6f), RoundedCornerShape(50))
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+            }
+        }
+        if (youtube != null && titles != null) VideoTitle(titles, post.url)
+    }
+}
+
+/** A YouTube card's title and channel under its picture, as the userscript's, once the card is on screen. */
+@Composable
+private fun VideoTitle(titles: LinkTitles, url: String) {
+    val (onScreen, watch) = rememberOnScreen()
+    var title by remember(url) { mutableStateOf(titles.titleOf(url)) }
+    LaunchedEffect(url, onScreen) { if (onScreen && title == null) title = titles.load(url) }
+    val t = title
+    Box(watch.fillMaxWidth().background(Palette.Navy).padding(horizontal = 10.dp, vertical = 6.dp)) {
+        if (t != null) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Palette.White, fontWeight = FontWeight.Bold)) { append(t.title) }
+                    t.channel?.let { withStyle(SpanStyle(color = Palette.TextDim)) { append(" · $it") } }
+                },
+                fontSize = 13.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * A Reddit post as a card, as the userscript's `redditCard`: its subreddit
+ * from the link, then its title and poster from reddit.com's oEmbed once the
+ * card is on screen. One that can't be had stays the subreddit alone.
+ * Tapping it opens the post.
+ */
+@Composable
+private fun RedditCard(titles: LinkTitles, url: String, box: Modifier, open: () -> Unit) {
+    val (onScreen, watch) = rememberOnScreen()
+    var title by remember(url) { mutableStateOf(titles.titleOf(url)) }
+    LaunchedEffect(url, onScreen) { if (onScreen && title == null) title = titles.load(url) }
+    val sub = remember(url) { Regex("""/r/(\w+)""").find(url)?.groupValues?.get(1)?.let { "r/$it" } }
+    val t = title
+    Column(
+        watch.then(box).widthIn(max = 420.dp).fillMaxWidth().background(Palette.Navy)
+            .clickable(onClickLabel = "Open the post", onClick = open).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PlatformIcon("reddit", 14.dp, Modifier.padding(end = 6.dp))
+            Text(t?.channel ?: sub ?: "Reddit", color = Palette.TextDim, fontSize = 12.sp, maxLines = 1)
+        }
+        if (t != null) {
+            Text(t.title, color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            t.by?.let { Text("by $it", color = Palette.TextDim, fontSize = 12.sp, maxLines = 1) }
         }
     }
 }
