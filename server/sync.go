@@ -286,18 +286,20 @@ func (s *Sync) identify(code, verifier string) (user, nick string, err error) {
 	var tok struct {
 		AccessToken string `json:"access_token"`
 		Error       string `json:"error"`
+		Message     string `json:"message"`
 	}
 	if err := s.getJSON(s.cfg.DggURL+"/oauth/token?"+q.Encode(), &tok); err != nil {
 		return "", "", fmt.Errorf("token exchange: %w", err)
 	}
 	if tok.AccessToken == "" {
-		return "", "", fmt.Errorf("token exchange: no token (%q)", tok.Error)
+		return "", "", fmt.Errorf("token exchange: no token (%q: %q)", tok.Error, short(tok.Message))
 	}
 	var info struct {
 		UserID   json.RawMessage `json:"userId"`
 		Nick     string          `json:"nick"`
 		Username string          `json:"username"`
 		Error    string          `json:"error"`
+		Message  string          `json:"message"`
 	}
 	if err := s.getJSON(s.cfg.DggURL+"/api/userinfo?"+url.Values{"token": {tok.AccessToken}}.Encode(), &info); err != nil {
 		return "", "", fmt.Errorf("user info: %w", err)
@@ -309,9 +311,17 @@ func (s *Sync) identify(code, verifier string) (user, nick string, err error) {
 		nick = info.Username
 	}
 	if !userShape.MatchString(user) || nick == "" || len(nick) > 64 {
-		return "", "", fmt.Errorf("user info: no user (%q)", info.Error)
+		return "", "", fmt.Errorf("user info: no user (%q: %q)", info.Error, short(info.Message))
 	}
 	return user, nick, nil
+}
+
+// short keeps destiny.gg's error message to a log-sized line (it names what was wrong, never a value).
+func short(s string) string {
+	if len(s) > 120 {
+		return s[:120]
+	}
+	return s
 }
 
 func (s *Sync) getJSON(u string, into any) error {
