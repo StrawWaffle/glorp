@@ -408,7 +408,7 @@ internal fun ChatText(
     onHoldLink: ((String) -> Unit)? = null,
 ) {
     val context = LocalPlatformContext.current
-    val overVideo = LocalOverVideo.current
+    val overVideo = LocalChatLook.current.overVideo
     // One measurer for the whole chat (LocalChatMeasurer), not one per line.
     val measurer = LocalChatMeasurer.current ?: rememberTextMeasurer(cacheSize = 0)
     val holder = remember { LayoutHolder() }
@@ -935,7 +935,10 @@ private val edgePaint = androidx.compose.ui.graphics.Paint().apply {
     colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(androidx.compose.ui.graphics.Color.Black, BlendMode.SrcIn)
 }
 
-/** Chat drawn over the video (sideways, chat over video): lines get [videoEdge]. */
+/**
+ * Chat sits over the video (sideways, chat over video). Its own lines take
+ * it as [ChatLook.overVideo]: light colours with [videoEdge].
+ */
 val LocalOverVideo = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /** Text with chat-gui's 1px black outline (four shadows). */

@@ -158,6 +158,17 @@ enum class ColorTheme(
         field = Color(0xFF1A2332), fieldBorder = Color(0xFF6FB4EC),
         tile = Color(0xFF243040), barTile = Color(0xFF2B3444), onBarTile = Color(0xFFF3EEDC),
     ),
+    ;
+
+    /**
+     * Chat's lines drawn straight over the video: light inside their dark
+     * outline, so a light theme lends them its dark sibling's colours.
+     */
+    val overVideo: ColorTheme get() = when (this) {
+        GlorpLight -> Glorp
+        AerithLight -> AerithDark
+        else -> this
+    }
 }
 
 private fun ColorTheme.scheme() = if (light) {

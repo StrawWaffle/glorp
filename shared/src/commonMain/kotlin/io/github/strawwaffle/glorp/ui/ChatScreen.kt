@@ -252,15 +252,18 @@ private fun ChatBody(
         val highlightNicks = input.highlighted.nicks
         val words = input.settings.list("customhighlight")
         val highlighter = remember(me, highlightNicks, words) { Highlighter(me, self = false, highlightNicks, words) }
+        // Chat's own lines over the video are drawn in light colours with an
+        // outline (see ChatLook.overVideo); the cards and sheets above them
+        // keep the theme's, on their own backgrounds.
+        val look = LocalChatLook.current.let { if (LocalOverVideo.current) it.copy(overVideo = true) else it }
         // Hiding other streams' chat keeps what mentions or highlights you, as the site's dimming does.
-        val look = LocalChatLook.current
         val hideOthers = look.otherStreams == OtherStreams.Hide && look.playing != null
         // What rows are prepared and measured with ahead of the screen (see RowPrefetch): as ChatRow and ChatText do it.
         val outerDensity = LocalDensity.current
         val rowDensity = remember(outerDensity, look.textScale) {
             if (look.textScale == 1f) outerDensity else Density(outerDensity.density, outerDensity.fontScale * look.textScale)
         }
-        val rowStyle = LocalTextStyle.current.merge(TextStyle(color = Palette.White, fontSize = 14.sp, lineHeight = LINE_HEIGHT))
+        val rowStyle = LocalTextStyle.current.merge(TextStyle(color = look.ink.text, fontSize = 14.sp, lineHeight = LINE_HEIGHT))
         val fontResolver = androidx.compose.ui.platform.LocalFontFamilyResolver.current
         val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
         val aheadMeasurer = remember(fontResolver, rowDensity, direction) { androidx.compose.ui.text.TextMeasurer(fontResolver, rowDensity, direction, cacheSize = 0) }
@@ -360,7 +363,7 @@ private fun ChatBody(
                     )
                 }
             }
-            CompositionLocalProvider(LocalChatFocus provides focus) {
+            CompositionLocalProvider(LocalChatFocus provides focus, LocalChatLook provides look) {
             LazyColumn(Modifier.fillMaxSize().onSizeChanged { listWidth = it.width }, state = list, reverseLayout = true) {
                 items(displayed, key = { it.line.id }, contentType = { it.line.kind }) { shown ->
                     val marked = remember(shown.line, highlighter) {
@@ -575,7 +578,12 @@ data class ChatLook(
     val theme: ColorTheme = ColorTheme.Glorp,
     /** Off with chat-gui's "disable animations": emotes don't move and rainbow names stay still. */
     val animations: Boolean = true,
-)
+    /** Chat's lines drawn straight over the video (sideways, chat over it): outlined, in [ink]. */
+    val overVideo: Boolean = false,
+) {
+    /** The colours lines are drawn in: the theme's, or over the video its light ones (see [ColorTheme.overVideo]). */
+    val ink: ColorTheme get() = if (overVideo) theme.overVideo else theme
+}
 
 /** An event card's colour: its bar, its tint and its mark. */
 internal fun eventColor(kind: EventLine.Kind): Color = when (kind) {
@@ -746,18 +754,20 @@ internal fun ChatRow(
     val mentionsMe = prepared?.mentionsMe ?: renderedOld!!.mentionsMe
     val singled = (mentionsMe && look.highlightSelf) || highlighted
     val event = line.event?.kind
+    val ink = look.ink
+    // Over the video a marked line gets only a faint tint, never a solid box.
     val background = when {
         event != null -> eventColor(event).copy(alpha = 0.12f)
-        line.spotlightedBy != null -> Palette.Orange.copy(alpha = 0.12f)
-        line.kind == ChatLine.Kind.Whisper -> Palette.Blue.copy(alpha = 0.12f)
-        singled -> Palette.Mention
-        tag != null && look.taggedVisibility -> Palette.Tagged
+        line.spotlightedBy != null -> ink.attention.copy(alpha = 0.12f)
+        line.kind == ChatLine.Kind.Whisper -> ink.action.copy(alpha = 0.12f)
+        singled -> if (look.overVideo) (ink.mentionBar ?: ink.action).copy(alpha = 0.16f) else ink.mention
+        tag != null && look.taggedVisibility -> if (look.overVideo) tagColor(tag).copy(alpha = 0.12f) else ink.tagged
         else -> Color.Transparent
     }
     // The tag's colour down the left, as chat-gui draws it; otherwise the
     // theme's mention bar, where it has one (Aerith's teal).
-    val bar = event?.let(::eventColor) ?: Palette.Orange.takeIf { line.spotlightedBy != null }
-        ?: tag?.let(::tagColor) ?: Palette.MentionBar?.takeIf { singled }
+    val bar = event?.let(::eventColor) ?: ink.attention.takeIf { line.spotlightedBy != null }
+        ?: tag?.let(::tagColor) ?: ink.mentionBar?.takeIf { singled }
     // Aerith's rows: a marked line's background rounded off on the right.
     val rowShape = if (Palette.Tile != null && background != Color.Transparent) RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp) else androidx.compose.ui.graphics.RectangleShape
     // From someone watching another stream: faded as the site's eye button does.
@@ -813,7 +823,7 @@ private fun ChatRowText(
         ChatText(
             prepared,
             // As Text would: the app's text style (its font, how lines are spaced) under chat's own.
-            LocalTextStyle.current.merge(TextStyle(color = Palette.White, fontSize = 14.sp, lineHeight = LINE_HEIGHT)),
+            LocalTextStyle.current.merge(TextStyle(color = LocalChatLook.current.ink.text, fontSize = 14.sp, lineHeight = LINE_HEIGHT)),
             density,
             modifier,
             animate = animate,
@@ -895,13 +905,13 @@ private fun ChatRowOld(
             )
             .padding(horizontal = 10.dp, vertical = 2.dp)
             .then(rainbowLayer),
-        color = Palette.White,
+        color = look.ink.text,
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ) }
 }
 
-private val linkStyle get() = TextLinkStyles(SpanStyle(color = Palette.Blue, textDecoration = TextDecoration.Underline))
+private fun linkStyle(ink: ColorTheme) = TextLinkStyles(SpanStyle(color = ink.action, textDecoration = TextDecoration.Underline))
 
 // A name is tappable but looks like a name, not a link.
 private val nickStyle = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.None))
@@ -933,6 +943,7 @@ private fun render(
     onNick: (String) -> Unit,
     onUrl: (String) -> Unit,
 ): RenderedLine {
+    val ink = look.ink
     val inline = HashMap<String, InlineTextContent>()
     fun placeholder(widthDp: Int, heightDp: Int) = with(density) {
         Placeholder(widthDp.dp.toSp(), heightDp.dp.toSp(), PlaceholderVerticalAlign.Center)
@@ -943,23 +954,23 @@ private fun render(
     val text = buildAnnotatedString {
         // A spotlighted message says so above it, as chat-gui's frame does.
         line.spotlightedBy?.let { by ->
-            withStyle(SpanStyle(color = Palette.Orange, fontWeight = FontWeight.Bold, fontSize = 12.sp)) {
+            withStyle(SpanStyle(color = ink.attention, fontWeight = FontWeight.Bold, fontSize = 12.sp)) {
                 append(if (by.isBlank()) "★ Spotlighted" else "★ Spotlighted by $by")
             }
             append('\n')
         }
         // The time first, as chat-gui puts it, for everything but a combo.
         if (look.showTime && line.kind != ChatLine.Kind.Combo && line.at > 0) {
-            withStyle(SpanStyle(color = Palette.TextDim, fontSize = 12.sp)) { append(localTime(line.at, look.timeFormat)) }
+            withStyle(SpanStyle(color = ink.textDim, fontSize = 12.sp)) { append(localTime(line.at, look.timeFormat)) }
             append(' ')
         }
         when (line.kind) {
             ChatLine.Kind.Broadcast -> {
-                withStyle(SpanStyle(color = Palette.Orange, fontWeight = FontWeight.Bold)) { append(line.text) }
+                withStyle(SpanStyle(color = ink.attention, fontWeight = FontWeight.Bold)) { append(line.text) }
                 return@buildAnnotatedString
             }
             ChatLine.Kind.Info -> {
-                withStyle(SpanStyle(color = Palette.TextDim, fontStyle = FontStyle.Italic)) { append(line.text) }
+                withStyle(SpanStyle(color = ink.textDim, fontStyle = FontStyle.Italic)) { append(line.text) }
                 return@buildAnnotatedString
             }
             ChatLine.Kind.Combo -> {
@@ -989,17 +1000,17 @@ private fun render(
                     n >= 5 -> 16.sp
                     else -> 14.sp
                 }
-                withStyle(SpanStyle(color = Palette.White, fontWeight = FontWeight.Bold, fontSize = size)) { append("$n") }
-                withStyle(SpanStyle(color = Palette.TextDim, fontSize = 12.sp, fontStyle = FontStyle.Italic)) {
+                withStyle(SpanStyle(color = ink.text, fontWeight = FontWeight.Bold, fontSize = size)) { append("$n") }
+                withStyle(SpanStyle(color = ink.textDim, fontSize = 12.sp, fontStyle = FontStyle.Italic)) {
                     append(" X Hits ")
                 }
-                withStyle(SpanStyle(color = Palette.Orange, fontWeight = FontWeight.Bold, fontSize = 12.sp)) { append("C-C-C-COMBO") }
+                withStyle(SpanStyle(color = ink.attention, fontWeight = FontWeight.Bold, fontSize = 12.sp)) { append("C-C-C-COMBO") }
                 return@buildAnnotatedString
             }
             ChatLine.Kind.Whisper -> {
-                withStyle(SpanStyle(color = Palette.Blue)) { append("Whisper from ") }
+                withStyle(SpanStyle(color = ink.action)) { append("Whisper from ") }
                 withLink(LinkAnnotation.Clickable("nick", nickStyle) { onNick(line.nick!!) }) {
-                    withStyle(SpanStyle(color = Palette.White, fontWeight = FontWeight.Bold)) { append(line.nick) }
+                    withStyle(SpanStyle(color = ink.text, fontWeight = FontWeight.Bold)) { append(line.nick) }
                 }
                 append(": ")
                 append(line.text)
@@ -1010,7 +1021,7 @@ private fun render(
                 val event = line.event!!
                 withStyle(SpanStyle(color = eventColor(event.kind), fontWeight = FontWeight.Bold)) { append(eventMark(event.kind)); append(' ') }
                 line.nick?.let { nick ->
-                    val color = flairs.nameColor(line.features)?.let { Color(it) } ?: Palette.White
+                    val color = flairs.nameColor(line.features)?.let { Color(it) } ?: ink.text
                     withLink(LinkAnnotation.Clickable("nick", nickStyle) { onNick(nick) }) {
                         withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(nick) }
                     }
@@ -1019,7 +1030,7 @@ private fun render(
                 withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(event.header) }
                 event.link?.let { url ->
                     append("  ")
-                    withLink(LinkAnnotation.Clickable(url, linkStyle) { onUrl(url) }) { append("Open") }
+                    withLink(LinkAnnotation.Clickable(url, linkStyle(ink)) { onUrl(url) }) { append("Open") }
                 }
                 if (line.text.isBlank()) return@buildAnnotatedString
                 append('\n')
@@ -1027,12 +1038,12 @@ private fun render(
             ChatLine.Kind.User -> Unit
         }
         mentionsMe = mention != null && !line.nick.equals(me, ignoreCase = true) && mention.containsMatchIn(line.text)
-        val nameColor = flairs.nameColor(line.features)?.let { Color(it) } ?: Palette.White
+        val nameColor = flairs.nameColor(line.features)?.let { Color(it) } ?: ink.text
         if (line.kind == ChatLine.Kind.Event) {
             // The name is in the event's header.
         } else if (continued) {
             // The rest of a run: no badges or name, a dim marker instead.
-            withStyle(SpanStyle(color = Palette.TextDim)) { append("> ") }
+            withStyle(SpanStyle(color = ink.textDim)) { append("> ") }
         } else {
             for (badge in if (look.hideFlairIcons) emptyList() else flairs.badges(line.features).filter { it.name !in look.hiddenFlairs }) {
                 val id = "badge:${badge.name}"
@@ -1053,7 +1064,7 @@ private fun render(
             append(if (line.action) " " else ": ")
         }
         if (censored) {
-            withLink(LinkAnnotation.Clickable("censored", TextLinkStyles(SpanStyle(color = Palette.Blue))) { onReveal() }) {
+            withLink(LinkAnnotation.Clickable("censored", TextLinkStyles(SpanStyle(color = ink.action))) { onReveal() }) {
                 append("<censored>")
             }
             return@buildAnnotatedString
@@ -1062,7 +1073,7 @@ private fun render(
         val style = when {
             // Italic only: chat-gui doesn't colour `/me` messages.
             line.action -> SpanStyle(fontStyle = FontStyle.Italic)
-            line.green -> SpanStyle(color = Palette.Greentext)
+            line.green -> SpanStyle(color = ink.greentext)
             else -> SpanStyle()
         }
         val parts = segments(line, emotes)
@@ -1077,7 +1088,7 @@ private fun render(
         withStyle(style) {
             for (segment in parts) when (segment) {
                 is Segment.Text -> append(segment.text)
-                is Segment.Link -> withLink(LinkAnnotation.Clickable(segment.url, linkStyle) { onUrl(segment.url) }) {
+                is Segment.Link -> withLink(LinkAnnotation.Clickable(segment.url, linkStyle(ink)) { onUrl(segment.url) }) {
                     // A link with its title: the platform's mark, then the title (see linkTitleText).
                     val title = titleOf(segment.url)
                     if (title == null) append(segment.text)
@@ -1091,7 +1102,7 @@ private fun render(
                     }
                 }
                 is Segment.EmbedLink -> withLink(
-                    LinkAnnotation.Clickable(segment.embed.key, linkStyle) { onEmbed(segment.embed) },
+                    LinkAnnotation.Clickable(segment.embed.key, linkStyle(ink)) { onEmbed(segment.embed) },
                 ) {
                     // The platform's mark first, so the link says where it goes.
                     val platform = segment.embed.platform
@@ -1137,6 +1148,7 @@ private fun prepare(
     /** A combo's tail width at rest, in dp. */
     comboWidth: (count: Int, ended: Boolean) -> Int = { _, _ -> 120 },
 ): PreparedLine {
+    val ink = look.ink
     val placeholders = ArrayList<AnnotatedString.Range<Placeholder>>()
     val items = ArrayList<InlineItem>()
     val embeds = HashMap<String, Embed>()
@@ -1157,24 +1169,24 @@ private fun prepare(
         picture(InlineItem.EmoteItem(emote, sentAt), emote.prefix)
     }
     val nickLook = SpanStyle(textDecoration = TextDecoration.None)
-    val linkLook = SpanStyle(color = Palette.Blue, textDecoration = TextDecoration.Underline)
+    val linkLook = SpanStyle(color = ink.action, textDecoration = TextDecoration.Underline)
 
     val text = buildAnnotatedString {
         line.spotlightedBy?.let { by ->
-            withStyle(SpanStyle(color = Palette.Orange, fontWeight = FontWeight.Bold, fontSize = 12.sp)) {
+            withStyle(SpanStyle(color = ink.attention, fontWeight = FontWeight.Bold, fontSize = 12.sp)) {
                 append(if (by.isBlank()) "★ Spotlighted" else "★ Spotlighted by $by")
             }
             append('\n')
         }
         if (look.showTime && line.kind != ChatLine.Kind.Combo && line.at > 0) {
-            withStyle(SpanStyle(color = Palette.TextDim, fontSize = 12.sp)) { append(localTime(line.at, look.timeFormat)) }
+            withStyle(SpanStyle(color = ink.textDim, fontSize = 12.sp)) { append(localTime(line.at, look.timeFormat)) }
             append(' ')
         }
         when (line.kind) {
             // Formatted as a message is (links, embeds, emotes), as chat-gui does, in the announcement's colour.
             ChatLine.Kind.Broadcast -> Unit
             ChatLine.Kind.Info -> {
-                withStyle(SpanStyle(color = Palette.TextDim, fontStyle = FontStyle.Italic)) { append(line.text) }
+                withStyle(SpanStyle(color = ink.textDim, fontStyle = FontStyle.Italic)) { append(line.text) }
                 return@buildAnnotatedString
             }
             ChatLine.Kind.Combo -> {
@@ -1191,9 +1203,9 @@ private fun prepare(
                 return@buildAnnotatedString
             }
             ChatLine.Kind.Whisper -> {
-                withStyle(SpanStyle(color = Palette.Blue)) { append("Whisper from ") }
+                withStyle(SpanStyle(color = ink.action)) { append("Whisper from ") }
                 withAnnotation("nick", line.nick!!) {
-                    withStyle(SpanStyle(color = Palette.White, fontWeight = FontWeight.Bold)) { append(line.nick) }
+                    withStyle(SpanStyle(color = ink.text, fontWeight = FontWeight.Bold)) { append(line.nick) }
                 }
                 append(": ")
                 append(line.text)
@@ -1203,7 +1215,7 @@ private fun prepare(
                 val event = line.event!!
                 withStyle(SpanStyle(color = eventColor(event.kind), fontWeight = FontWeight.Bold)) { append(eventMark(event.kind)); append(' ') }
                 line.nick?.let { nick ->
-                    val color = flairs.nameColor(line.features)?.let { Color(it) } ?: Palette.White
+                    val color = flairs.nameColor(line.features)?.let { Color(it) } ?: ink.text
                     withAnnotation("nick", nick) {
                         withStyle(SpanStyle(color = color, fontWeight = FontWeight.Bold)) { append(nick) }
                     }
@@ -1220,11 +1232,11 @@ private fun prepare(
             ChatLine.Kind.User -> Unit
         }
         mentionsMe = mention != null && !line.nick.equals(me, ignoreCase = true) && mention.containsMatchIn(line.text)
-        val nameColor = flairs.nameColor(line.features)?.let { Color(it) } ?: Palette.White
+        val nameColor = flairs.nameColor(line.features)?.let { Color(it) } ?: ink.text
         if (line.kind == ChatLine.Kind.Event || line.kind == ChatLine.Kind.Broadcast) {
             // The name is in the event's header; an announcement has none.
         } else if (continued) {
-            withStyle(SpanStyle(color = Palette.TextDim)) { append("> ") }
+            withStyle(SpanStyle(color = ink.textDim)) { append("> ") }
         } else {
             for (badge in if (look.hideFlairIcons) emptyList() else flairs.badges(line.features).filter { it.name !in look.hiddenFlairs }) {
                 picture(InlineItem.BadgeItem(badge.url, badge.label, badge.width, badge.height), badge.label)
@@ -1239,13 +1251,13 @@ private fun prepare(
             append(if (line.action) " " else ": ")
         }
         if (censored) {
-            withAnnotation("reveal", "") { withStyle(SpanStyle(color = Palette.Blue)) { append("<censored>") } }
+            withAnnotation("reveal", "") { withStyle(SpanStyle(color = ink.action)) { append("<censored>") } }
             return@buildAnnotatedString
         }
         val style = when {
-            line.kind == ChatLine.Kind.Broadcast -> SpanStyle(color = Palette.Orange, fontWeight = FontWeight.Bold)
+            line.kind == ChatLine.Kind.Broadcast -> SpanStyle(color = ink.attention, fontWeight = FontWeight.Bold)
             line.action -> SpanStyle(fontStyle = FontStyle.Italic)
-            line.green -> SpanStyle(color = Palette.Greentext)
+            line.green -> SpanStyle(color = ink.greentext)
             else -> SpanStyle()
         }
         val parts = segments(line, emotes)
