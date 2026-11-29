@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.6
+// @version      3.7
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -304,10 +304,11 @@
         "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
         "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
-        // The bar lighter over the picture, darker while the mouse is on chat; no embed list.
-        "#chat-controls{background-color:rgba(0,0,0,.2) !important;border-bottom-color:transparent !important;transition:background-color .2s}" +
-        "#chat-panel:hover #chat-controls{background-color:rgba(0,0,0,.55) !important}" +
-        "#chat-panel-embeds{display:none !important}" +
+        // The bar over chat shows only while the mouse is on chat; the embed list under
+        // it is left out unless the panel says to keep it.
+        "#chat-controls{background-color:rgba(0,0,0,.55) !important;border-bottom-color:transparent !important;transition:opacity .2s}" +
+        "#chat-panel:not(:hover) #chat-controls{opacity:0}" +
+        (state.local.overlayEmbeds === true ? "#chat-panel-embeds{background-color:rgba(0,0,0,.55) !important}" : "#chat-panel-embeds{display:none !important}") +
         "}" + button;
     } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
@@ -996,6 +997,9 @@
       // Settled: the panel is drawn again with the rest.
       onchange: function () { apply(); } });
     form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
+    var embeds = el("input", { type: "checkbox", onchange: function () { state.local.overlayEmbeds = !embeds.checked; save(); apply(); } });
+    embeds.checked = state.local.overlayEmbeds !== true;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "The row of embeds chat is watching, under the bar above bigscreen's chat" }, [embeds, " Hide the embed list"])]));
     form.appendChild(el("p", { "class": "glorp-note", text: "For chat over the stream: the button beside Popout above bigscreen's chat." }));
 
     form.appendChild(el("h4", { text: "Chat" }));
