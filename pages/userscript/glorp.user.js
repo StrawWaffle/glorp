@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.8
+// @version      3.9
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -18,6 +18,7 @@
 // @connect      rustlesearch.dev
 // @connect      cdn.destiny.gg
 // @connect      cdn.omniliberal.dev
+// @connect      linkers.ooo
 // @require      https://raw.githubusercontent.com/StrawWaffle/glorp/7188e9b8b52cfc8829608c7cc163713e455f6291/pages/signin/qrcode.js#sha256=18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
@@ -518,6 +519,7 @@
     applyTheme();
     applyOverlay();
     markEye();
+    inlineAll();
     applyExtras();
     decorateAll();
     checkSticky();
@@ -583,6 +585,111 @@
       }, 1500);
     })();
   }
+
+
+  // ---- Pictures and X posts -----------------------------------------------------
+  // What chat-gui shows when a link is hovered (its linkpreview.js), drawn under
+  // the message instead, and in the Links panel: pictures from the hosts chat-gui
+  // trusts (any host with chat's own "Preview images from any site"), Imgur
+  // pages by their thumbnail, and X posts from api.fxtwitter.com, as chat-gui
+  // asks it. destiny.gg keeps no preview of its own; links are looked up here.
+  var IMGUR_HOSTS = ["imgur.com", "www.imgur.com", "m.imgur.com"];
+  var SHORT_LINK_HOSTS = ["catbox.moe", "files.catbox.moe", "kappa.lol", "gachi.gay", "femboy.beauty", "segs.lol"];
+  var KNOWN_IMAGE_HOSTS = IMGUR_HOSTS.concat(["i.imgur.com"], SHORT_LINK_HOSTS, ["pbs.twimg.com"]);
+  var X_HOSTS = ["x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com"];
+  function chatSetting(key) {
+    try { var m = new Map(JSON.parse(localStorage.getItem("chat.settings")) || []); return m.get(key); } catch (e) { return undefined; }
+  }
+  function imageUrl(href) {
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (url.protocol !== "https:") return null;
+    if (IMGUR_HOSTS.indexOf(url.hostname) >= 0 || url.hostname === "i.imgur.com") {
+      var m = /^\/(\w{5,8})(?:\.(?:gifv|mp4))?$/.exec(url.pathname);
+      if (m) return "https://i.imgur.com/" + m[1] + "m.jpg";
+    }
+    if (SHORT_LINK_HOSTS.indexOf(url.hostname) >= 0 && /^\/\w+$/.test(url.pathname)) return url.href;
+    if (chatSetting("previewallimages") !== true && KNOWN_IMAGE_HOSTS.indexOf(url.hostname) < 0) return null;
+    return /\.(?:png|jpe?g|gif|webp|avif)$/i.test(url.pathname) ? url.href : null;
+  }
+  function xPostId(href) {
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (X_HOSTS.indexOf(url.hostname) < 0) return null;
+    var m = /^\/\w{1,15}\/status\/(\d{2,19})/.exec(url.pathname);
+    return m ? m[1] : null;
+  }
+  var posts = new Map(); // id -> Promise of the post, or of null
+  function xPost(id) {
+    if (!posts.has(id)) {
+      if (posts.size > 300) posts.delete(posts.keys().next().value);
+      posts.set(id, fetch("https://api.fxtwitter.com/status/" + id).then(function (r) { return r.json(); })
+        .then(function (b) { return (b && b.tweet) || null; }).catch(function () { return null; }));
+    }
+    return posts.get(id);
+  }
+  function previewImage(src, href, onLoad) {
+    var img = el("img", { "class": "glorp-inline-img", src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+    img.addEventListener("load", onLoad || function () {});
+    img.addEventListener("error", function () { var a = img.closest(".glorp-inline"); if (a) a.remove(); });
+    return el("a", { "class": "glorp-inline", href: href, target: "_blank", rel: "nofollow noopener" }, [img]);
+  }
+  /** The preview for a link, or null; onLoad runs when a picture in it has loaded. */
+  function linkPreview(href, onLoad) {
+    var id = xPostId(href);
+    if (id) {
+      var card = el("a", { "class": "glorp-inline glorp-inline-post", href: href, target: "_blank", rel: "nofollow noopener" });
+      xPost(id).then(function (post) {
+        if (!post || !post.author) { card.remove(); return; }
+        card.appendChild(el("div", { "class": "glorp-inline-author" }, [el("strong", { text: post.author.name }), el("span", { text: " @" + post.author.screen_name })]));
+        if (post.text) card.appendChild(el("div", { "class": "glorp-inline-text", text: post.text }));
+        var media = post.media && post.media.all && post.media.all[0];
+        var src = media && (media.type === "photo" ? media.url : media.thumbnail_url);
+        if (src) {
+          var img = el("img", { "class": "glorp-inline-img", src: src, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+          img.addEventListener("load", onLoad || function () {});
+          img.addEventListener("error", function () { img.remove(); });
+          card.appendChild(img);
+        }
+        if (onLoad) onLoad();
+      });
+      return card;
+    }
+    var src = imageUrl(href);
+    return src ? previewImage(src, href, onLoad) : null;
+  }
+
+  // In chat: under each message, its pictures and posts (two at most). Links in a
+  // message marked NSFW or NSFL only with their own setting; spoilers never.
+  var INLINE_MAX = 2;
+  function inlineAllowed(a) {
+    if (a.classList.contains("spoilers-link")) return false;
+    if (a.classList.contains("nsfl-link")) return state.local.inlineNsfl === true;
+    if (a.classList.contains("nsfw-link")) return state.local.inlineNsfw === true;
+    return true;
+  }
+  function inline(msg) {
+    var old = msg.querySelectorAll(":scope > .glorp-inline-row");
+    if (state.local.inline !== true) { old.forEach(function (n) { n.remove(); }); return; }
+    if (old.length) return;
+    var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
+    var made = [];
+    links.forEach(function (a) {
+      if (made.length >= INLINE_MAX) return;
+      var p = linkPreview(a.href, keepBottom(msg));
+      if (p) made.push(p);
+    });
+    if (made.length) msg.appendChild(el("div", { "class": "glorp-inline-row" }, made));
+  }
+  // A picture arriving makes its line taller; chat keeps to the newest line only
+  // when its window changes size, so this does it when chat was at the bottom.
+  function keepBottom(msg) {
+    return function () {
+      var out = msg.closest(".chat-output");
+      var lines = msg.closest(".chat-lines");
+      if (!out || !lines || out.classList.contains("chat-unpinned")) return;
+      lines.scrollTop = lines.scrollHeight;
+    };
+  }
+  function inlineAll() { document.querySelectorAll("#chat-output-frame .msg-chat.msg-user").forEach(inline); }
 
   // ---- The site's user menu ------------------------------------------------------
   // Two parts added to the menu a name opens (click or right-click), as Aerith's
@@ -817,6 +924,8 @@
     if (mentionsButton) mentionsButton.classList.remove("active");
     if (searchPanel) searchPanel.classList.remove("active");
     if (searchButton) searchButton.classList.remove("active");
+    if (linksPanel) linksPanel.classList.remove("active");
+    if (linksButton) linksButton.classList.remove("active");
   }
   function toggleMentions() {
     var open = !mentionsPanel.classList.contains("active");
@@ -918,6 +1027,101 @@
     if (open) { var f = searchPanel.querySelector("input"); if (f) f.focus(); }
   }
 
+
+  // ---- Links -------------------------------------------------------------------------
+  // linkers.ooo, Pizza's log of the links and pictures posted in chat and the
+  // reactions to them, as the app's Links screen: newest or most reacted to today,
+  // a page of 20 at a time. It allows 60 requests a minute and says when to wait.
+  var LINKERS = "https://linkers.ooo";
+  var links = { sort: "newest", posts: [], offset: 0, more: true, loading: false, failed: null, waitUntil: 0 };
+  var linksPanel = null, linksButton = null;
+  function moreLinks() {
+    var q = links;
+    if (q.loading || !q.more || Date.now() < q.waitUntil) return;
+    q.loading = true; q.failed = null; renderLinks();
+    var url = LINKERS + "/api/media-links?limit=20&offset=" + q.offset + "&sort=" + q.sort +
+      (q.sort === "reactions" ? "&timeframe=1d" : "") + "&nsfw=" + (state.local.inlineNsfw === true ? "include" : "exclude");
+    Promise.all([request("GET", url), loadEmoteNames()]).then(function (got) {
+      if (q !== links) return;
+      var r = got[0];
+      if (r.status === 429) { q.waitUntil = Date.now() + 60000; q.failed = "linkers.ooo asked to wait a minute."; return; }
+      if (r.status !== 200) { q.failed = "linkers.ooo answered " + r.status + "."; return; }
+      var body = JSON.parse(r.text);
+      (body.links || []).forEach(function (l) { if (l && l.url) q.posts.push(l); });
+      q.offset = typeof body.offset === "number" ? body.offset : q.offset + 20;
+      q.more = body.hasMore === true;
+    }).catch(function () { if (q === links) q.failed = "Couldn't reach linkers.ooo."; }).then(function () {
+      if (q !== links) return;
+      q.loading = false; renderLinks();
+    });
+  }
+  function sortLinks(sort) {
+    links = { sort: sort, posts: [], offset: 0, more: true, loading: false, failed: null, waitUntil: links.waitUntil };
+    var box = linksPanel && linksPanel.querySelector(".scrollable"); if (box) box.scrollTop = 0;
+    moreLinks();
+  }
+  function linkPost(l) {
+    var line = mentionLine({ date: Date.parse(l.timestamp), nick: l.user, text: l.message, flairs: (l.user_flairs || []).join(",") });
+    line.title = "";
+    line.classList.add("glorp-link-post");
+    if (!(l.nsfw && state.local.inlineNsfw !== true)) {
+      var p = linkPreview(l.url);
+      if (p) line.appendChild(el("div", { "class": "glorp-inline-row" }, [p]));
+    }
+    var reactions = Object.keys(l.reactions || {}).map(function (k) { return [k, (l.reactions[k] || {}).count || 0]; })
+      .filter(function (r) { return r[1] > 0; }).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5);
+    if (reactions.length) {
+      line.appendChild(el("div", { "class": "glorp-reactions" }, reactions.map(function (r) {
+        var face = r[0] === "@" ? el("span", { text: "replies" }) : emoteNames && emoteNames.has(r[0]) ? el("div", { "class": "emote " + r[0], title: r[0], text: r[0] }) : el("span", { text: r[0] });
+        return el("span", { "class": "glorp-reaction" }, [face, el("span", { text: " " + r[1] })]);
+      })));
+    }
+    return line;
+  }
+  function renderLinks() {
+    var box = linksPanel && linksPanel.querySelector("#glorp-links-list");
+    if (!box) return;
+    box.textContent = "";
+    var day = null;
+    links.posts.forEach(function (l) {
+      var d = new Date(l.timestamp).toDateString();
+      if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
+      box.appendChild(linkPost(l));
+    });
+    var end = links.loading ? "Loading…" : links.failed ? links.failed + " Scroll again to retry."
+      : !links.more ? (links.posts.length ? "That's all." : "Nothing here.") : "";
+    if (end) box.appendChild(el("p", { "class": "glorp-note", text: end }));
+  }
+  function buildLinks() {
+    var sort = el("select", { "class": "form-control", onchange: function () { sortLinks(sort.value); } }, [
+      el("option", { value: "newest", text: "Newest" }), el("option", { value: "reactions", text: "Most reacted to today" }),
+    ]);
+    linksPanel = el("div", { id: "glorp-links", "class": "chat-menu left glorp-menu glorp-logs" }, [
+      el("div", { "class": "chat-menu-inner" }, [
+        el("div", { "class": "toolbar" }, [el("h5", {}, [el("span", { text: "Links" }), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
+        el("div", { "class": "glorp-mentions-name" }, [sort]),
+        el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-links-list", "class": "chat-lines" })]),
+        el("p", { "class": "glorp-note glorp-credit" }, ["From Pizza's ", el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: "linkers.ooo" })]),
+      ]),
+    ]);
+    var scroller = linksPanel.querySelector(".scrollable");
+    scroller.addEventListener("scroll", function () {
+      if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) {
+        if (links.failed && Date.now() >= links.waitUntil) links.failed = null;
+        moreLinks();
+      }
+    }, { passive: true });
+    document.getElementById("chat").appendChild(linksPanel);
+  }
+  function toggleLinks() {
+    var open = !linksPanel.classList.contains("active");
+    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== linksPanel) m.classList.remove("active"); });
+    [mentionsButton, searchButton, document.getElementById("chat-glorp-btn")].forEach(function (b) { if (b) b.classList.remove("active"); });
+    linksPanel.classList.toggle("active", open);
+    linksButton.classList.toggle("active", open);
+    if (open && !links.posts.length && !links.loading) moreLinks();
+  }
+
   // ---- Links that open here ------------------------------------------------------------
   // As in the app: a rustlesearch.dev search linked in chat opens the log
   // search on it, and a polecat.me mentions link the mentions list, instead
@@ -1016,6 +1220,17 @@
     var sticky = el("input", { type: "checkbox", onchange: function () { set("stickyMentions", sticky.checked); } });
     sticky.checked = get("stickyMentions", true) !== false;
     form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }, [sticky, " Keep my latest mention in view"])]));
+
+    form.appendChild(el("h4", { text: "Pictures and posts" }));
+    var inl = el("input", { type: "checkbox", onchange: function () { state.local.inline = inl.checked; save(); apply(); } });
+    inl.checked = state.local.inline === true;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Pictures and X posts linked in chat, under their message, as chat shows them when a link is hovered" }, [inl, " Show pictures and X posts in chat"])]));
+    [["inlineNsfw", "In messages marked NSFW"], ["inlineNsfl", "In messages marked NSFL"]].forEach(function (o) {
+      var box = el("input", { type: "checkbox", onchange: function () { state.local[o[0]] = box.checked; save(); apply(); if (o[0] === "inlineNsfw" && linksPanel) sortLinks(links.sort); } });
+      box.checked = state.local[o[0]] === true;
+      form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", {}, [box, " " + o[1]])]));
+    });
+    form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\". The NSFW one also applies to the Links list." }));
 
     form.appendChild(el("h4", { text: "Name icons" }));
     form.appendChild(el("p", { "class": "glorp-note", text: "An emoji before someone's name, that only you see." }));
@@ -1205,7 +1420,22 @@
       "#chat-glorp-mentions-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       // A magnifying glass, as the site's icons are drawn.
       "#chat-glorp-search-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E\") center/contain no-repeat}" +
-      "#glorp-search .chat-menu-inner{display:flex;flex-direction:column}" +
+      "#glorp-search .chat-menu-inner,#glorp-links .chat-menu-inner{display:flex;flex-direction:column}" +
+      // Lucide's link (ISC), white strokes as the site's own icons.
+      "#chat-glorp-links-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E\") center/contain no-repeat}" +
+      "#glorp-links .glorp-mentions-name select{flex:1;border-radius:.25em;padding:.3em;background:rgba(127,127,127,.15);color:inherit;border:1px solid rgba(127,127,127,.35)}" +
+      "#glorp-links .glorp-mentions-name option{background:#1b1b1b;color:#ddd}#glorp-links .chat-lines{overflow:visible;height:auto}" +
+      "#glorp-links .glorp-link-post{padding:.3em .6em}" +
+      ".glorp-reactions{display:flex;flex-wrap:wrap;gap:.35em;margin-top:.3em;font-size:.9em}" +
+      ".glorp-reaction{display:inline-flex;align-items:center;gap:.25em;padding:.1em .45em;border-radius:999px;background:rgba(127,127,127,.15)}" +
+      // Pictures and posts under a message: no wider than chat, no taller than a few lines.
+      ".glorp-inline-row{display:flex;flex-wrap:wrap;gap:.4em;margin:.3em 0 .15em}" +
+      ".glorp-inline{display:block;max-width:100%;text-decoration:none !important;color:inherit !important}" +
+      ".glorp-inline-img{display:block;max-width:100%;max-height:220px;border-radius:6px}" +
+      ".glorp-inline-post{padding:.45em .6em;border-radius:6px;background:rgba(127,127,127,.15);max-width:26em}" +
+      ".glorp-inline-post .glorp-inline-author span{opacity:.7}" +
+      ".glorp-inline-text{white-space:pre-wrap;margin:.2em 0;display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}" +
+      ".glorp-inline-post .glorp-inline-img{margin-top:.3em;max-height:200px}" +
       "#glorp-search .glorp-mentions-name{display:flex;gap:.4em;margin:.6em}#glorp-search .glorp-mentions-name input{flex:1;min-width:0;border-radius:.25em;padding:.3em}" +
       "#glorp-search .chat-lines{overflow:visible;height:auto}" +
       "#glorp-search .glorp-mention-line{cursor:pointer;padding:.15em .6em}#glorp-search .glorp-mention-line:hover{background:rgba(127,127,127,.12)}" +
@@ -1261,6 +1491,10 @@
     groups[0].insertBefore(searchButton, mentionsButton.nextSibling);
     buildSearch();
     searchButton.addEventListener("click", function (e) { e.stopPropagation(); toggleSearch(); });
+    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", title: "Links (linkers.ooo)", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
+    groups[0].insertBefore(linksButton, searchButton.nextSibling);
+    buildLinks();
+    linksButton.addEventListener("click", function (e) { e.stopPropagation(); toggleLinks(); });
     button.addEventListener("click", function (e) {
       e.stopPropagation();
       // As the site's own menus: one open at a time.
@@ -1289,7 +1523,7 @@
       records.forEach(function (r) {
         r.addedNodes.forEach(function (n) {
           if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
-          if (n.classList.contains("msg-user")) decorate(n);
+          if (n.classList.contains("msg-user")) { decorate(n); inline(n); }
           if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user")) latestMention = n;
         });
       });

@@ -111,7 +111,9 @@ for anyone who wants to try what's next.
 Glorp is a phone app, and the app is where to start. If you also use
 destiny.gg's chat in a browser, the
 [Glorp userscript](https://strawwaffle.dev/glorp/userscript/glorp.user.js)
-brings a few of Glorp's own things there: the themes, name icons, hiding
+brings a few of Glorp's own things there: pictures and X posts shown in
+chat (optional; NSFW and NSFL only when turned on), linkers.ooo's links, the
+themes, name icons, hiding
 other streams' chat, your latest mention kept in view, polecat.me's mentions,
 rustlesearch.dev's log search, your icon and chat's tag in each name's
 menu, and chat over the stream on bigscreen, outlined as in the app. It does
