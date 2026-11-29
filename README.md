@@ -107,8 +107,8 @@ light and dark with her round buttons and glowing input. Emoji name icons that
 only you see. Chat from other streams dimmed or hidden. Your choice of text
 size and font. Your latest mention stays at the top until you close it, and
 your own alert words warn you before sending. You pick which platform plays
-Destiny when he's live on several. Settings → Sync keeps all of this the same
-on your other phones. Test versions, which install as *Glorp Probe*, are there
+Destiny when he's live on several. Settings → Sync keeps all of this, and
+link titles, the same on your other phones. Test versions, which install as *Glorp Probe*, are there
 for anyone who wants to try what's next.
 
 ### On a computer, if you want it
@@ -130,9 +130,11 @@ came to Glorp from the d.gg utilities userscript, so on a computer that
 script does them.
 
 Settings → Sync keeps Glorp's own settings the same in the app, on other
-phones and in the userscript. The sync service only stores them encrypted
-with a key made from your sync code, which never leaves your devices. Its
-code is in [`sync`](sync).
+phones and in the userscript, tied to your destiny.gg account: "Sync with
+destiny.gg" signs in on destiny.gg in the browser (Glorp only learns your
+nick and user ID). The settings are kept on Glorp's server as plain JSON,
+which the server can read; "Delete my synced settings" removes them. What
+it keeps is in [server/README.md](server/README.md).
 
 What's still to come is in [docs/PLAN.md](docs/PLAN.md).
 
@@ -194,6 +196,7 @@ Open Font License.
   Multiplatform.
 - `pages/` holds the website.
   `.github/workflows/pages.yml` publishes it to GitHub Pages.
-- `server/` and `compose.yaml` run a small service that watches destiny.gg
-  chat, so the app can notify mentions without the site's login. See
+- `server/` and `compose.yaml` run the Glorp API service: it watches
+  destiny.gg chat, so the app can notify mentions and movie-night votes
+  without the site's login, and keeps synced settings. See
   [server/README.md](server/README.md) and `.env.example`.

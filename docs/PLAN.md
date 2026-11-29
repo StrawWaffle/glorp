@@ -315,7 +315,8 @@ The first look only takes note, so turning it on brings up nothing old.
 Each kind is its own Android channel (sound, vibration, silence set there).
 Nothing is shown while the app is on screen.
 
-**Mentions service** (`server/`, Go, Docker): one anonymous connection to
+**Glorp API service** (`server/`, Go, Docker), which began as the mentions
+service: one anonymous connection to
 chat with chat-gui's backoff, two hours of messages in memory, and
 `GET /mentions?nick=&since=` (exact times, any sign-in, no login held,
 nothing stored about who asks). Runs on a VPS through Komodo, rebuilt from
@@ -323,8 +324,8 @@ nothing stored about who asks). Runs on a VPS through Komodo, rebuilt from
 first from polecat.me's chat logger (`community/Polecat.kt`,
 `/api/mentions/<nick>?size&offset`, 60 requests a minute, followed by its
 `RateLimit-*` headers), which also feeds the Mentions screen and the
-userscript's mentions list. The app falls back on the service when
-`glorp.mentionsUrl` is set in gradle.properties, else the site's list with
+userscript's mentions list. Release builds fall back on the service when
+`glorp.apiUrl` is set in gradle.properties, else the site's list with
 cookies. Checks can run every 5 or 10 minutes as chained one-off jobs, since
 Android repeats jobs no more often than every 15. Pull, not push: no
 Google push service, and no list of users anywhere.
@@ -343,6 +344,21 @@ and the background check (`bigscreen.seen`); something that leaves its range
 and returns within 30 minutes stays quiet. Following and muting happen by
 long-pressing a row in "What chat is watching" or from the notification's
 buttons (`AlertActionReceiver`); Settings lists both.
+
+**Settings sync** (`chat/GlorpSync.kt`, `server/sync.go`, the userscript's
+Sync section). Glorp's own settings (theme, name icons, hidden phrases and
+flairs, alert words, sticky mentions, link titles, other streams) the same
+on every device, tied to a destiny.gg account through destiny.gg's OAuth
+(scope `identify`). The device opens `/sync/login` in the browser with the
+hash of a secret it keeps and claims its token every 2 s; the server keeps
+only the token's hash. Settings go up as plain JSON, `{key: {v, t}}`, with a
+version: a stale version gets 409 and the current copy, which is merged and
+sent once more. Each setting's time is found by comparing with what the last
+sync left, and the newer wins; on connecting, what's on the server wins.
+Pause (this device only), delete (the server's copy; pauses here) and
+disconnect. Only while Glorp is on screen: on start, a few seconds after a
+change, every 5 minutes. It replaced end-to-end encrypted sync codes, which
+needed a code carried from device to device by QR.
 
 **Movie-night votes** (`notify/MovieNight.kt`, `MovieNightAndroid.kt`,
 `server/votes.go`). dinkdonk.mov opens each poll and rating with a chat

@@ -88,7 +88,7 @@ class NotifyOptions(private val prefs: ChatPrefs, private val settings: ChatSett
         const val ORIGIN = "notify.origin"
         const val NICK = "notify.nick"
 
-        /** The mentions service's base URL (server/), when the build has one. */
+        /** The Glorp API's base URL (server/) for mentions, when the build has one. */
         const val SERVER = "notify.server"
         private const val LIVE = "notify.live"
         private const val INTERVAL = "notify.interval"
@@ -109,7 +109,7 @@ class AlertCheck(
     private val cookies: Session.Cookies?,
     /** The signed-in name, for mentions. */
     private val nick: String?,
-    /** Glorp's mentions service (server/), which needs no login; null to use the site's list. */
+    /** The Glorp API's mentions (server/), which need no login; null to use the site's list. */
     private val server: String? = null,
     /** One look at the site's live socket (what's hosted, chat's embeds), for bigscreen notifications. */
     private val liveSnapshot: (suspend () -> io.github.strawwaffle.glorp.site.LiveState?)? = null,
@@ -227,7 +227,7 @@ class AlertCheck(
     private suspend fun get(url: String, more: io.ktor.client.request.HttpRequestBuilder.() -> Unit = {}): String? = try {
         val response = client.get(url) {
             header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-            // The login goes to destiny.gg only, never to the mentions service.
+            // The login goes to destiny.gg only, never to the Glorp API.
             if (url.startsWith(site.origin + "/")) cookies?.let { header(HttpHeaders.Cookie, it.cookieHeader) }
             more()
         }
@@ -287,7 +287,7 @@ internal fun parseMentions(body: String): List<Mention>? = runCatching {
     }
 }.getOrNull()
 
-/** `{"mentions":[{"nick","text","at"}]}` from the mentions service, as log messages (exact times). */
+/** `{"mentions":[{"nick","text","at"}]}` from the Glorp API's mentions, as log messages (exact times). */
 internal fun parseServerMentions(body: String): List<LogMessage>? = runCatching {
     chatJson.parseToJsonElement(body).jsonObject["mentions"]!!.jsonArray.mapNotNull { item ->
         val o = item as? JsonObject ?: return@mapNotNull null

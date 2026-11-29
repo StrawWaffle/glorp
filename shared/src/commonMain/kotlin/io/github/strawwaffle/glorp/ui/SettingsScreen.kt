@@ -85,7 +85,7 @@ fun SettingsScreen(
     onNotifyChanged: () -> Unit = {},
     /** Signed in: mentions and whispers are read with the site's cookies. */
     signedInWithCookies: Boolean = false,
-    /** Glorp's mentions service is there: mentions work with any sign-in. */
+    /** The Glorp API's mentions are there: mentions work with any sign-in. */
     mentionsService: Boolean = false,
     warnings: Boolean,
     onWarnings: (Boolean) -> Unit,

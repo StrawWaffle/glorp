@@ -29,13 +29,13 @@ import kotlinx.serialization.json.longOrNull
  * chat-gui's `/stalk` (someone's last messages) and `/mentions` (the last
  * messages naming someone). The site answers both only with its cookies;
  * signed out, they come from rustlesearch's logs instead, and
- * mentions first from Glorp's mentions service, which keeps the last hours.
+ * mentions first from the Glorp API, which keeps the last hours.
  */
 class LookBack(
     private val client: HttpClient,
     private val site: Site,
     private val cookies: Session.Cookies?,
-    /** Glorp's mentions service, when this build has one. */
+    /** The Glorp API's mentions, when this build has them. */
     private val mentionsServer: String?,
 ) {
     sealed interface Result {
@@ -130,7 +130,7 @@ internal fun parseSiteMentions(body: String): List<LogLine>? = runCatching {
     }
 }.getOrNull()
 
-/** Glorp's mentions service: `{mentions: [{nick, text, at (ms)}]}`, oldest first. */
+/** The Glorp API's mentions: `{mentions: [{nick, text, at (ms)}]}`, oldest first. */
 internal fun parseServiceMentions(body: String): List<LogLine>? = runCatching {
     chatJson.parseToJsonElement(body).jsonObject["mentions"]!!.jsonArray.mapNotNull { item ->
         val o = item as? JsonObject ?: return@mapNotNull null

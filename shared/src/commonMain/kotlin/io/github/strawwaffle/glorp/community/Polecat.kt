@@ -31,7 +31,7 @@ data class PolecatLine(val id: Long, val at: Long, val nick: String, val flairs:
  * December 2025, with no sign-in. It allows 60 requests a minute and says so
  * in `RateLimit-*` headers; when it's used up (or answers 429) nothing more
  * is asked of it until it says it has refilled, and callers fall back on
- * Glorp's own mentions service.
+ * the Glorp API's mentions (server/).
  */
 class Polecat(private val client: HttpClient) {
     /** A page of mentions of [nick], newest first; null when polecat can't be asked or didn't answer. */

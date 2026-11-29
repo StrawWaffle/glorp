@@ -41,6 +41,19 @@
   `-Pglorp.devSite=https://www.destiny.gg` points a dev build at the real site,
   for testing sign-in providers. Anything it writes then hits the real site, so
   use it with care. Only `https://` origins are accepted.
+- The Glorp API service (`server/`, `compose.yaml`; `glorp.apiUrl` in
+  `gradle.properties`) serves mentions, movie-night votes and settings sync.
+  Every build uses it for votes and sync (sync signs in with destiny.gg's
+  OAuth even in dev builds); only releases use its mentions. A push to `main`
+  rebuilds and deploys it on the VPS, so test `server/` first
+  (server/README.md). Its OAuth app's ID and secret come from the VPS's
+  `.env`, never the repo.
+- Settings sync (`chat/GlorpSync.kt`, the userscript's Sync section): Glorp's
+  own settings as plain JSON on the API, tied to a destiny.gg account; each
+  setting carries the time it changed and the newer wins. The device token is
+  kept like the login (`KeystoreSecretStore`) and in the userscript's GM
+  storage, never the page's. It runs only while Glorp is on screen: on start,
+  a few seconds after a change and every 5 minutes.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is
@@ -79,9 +92,7 @@
   only way in; where there's no sign-in web view (`siteLoginAvailable`
   false: iOS, for now) the sign-in screen says signing in isn't available
   yet, and chat works signed out. `pages/signin/` itself only redirects to
-  the home page, and `pages/index.html` uses its `style.css`. The
-  userscript's `@require` pins `pages/signin/qrcode.js` by commit (its sync
-  code's QR), so leave that file where it is. Sign-in steps are logged as
+  the home page, and `pages/index.html` uses its `style.css`. Sign-in steps are logged as
   `signin:` lines (method, provider, hosts and paths without queries, errors,
   cookies present yes/no, the result), never values.
   Passkeys can't work there: WebView's WebAuthn (`setWebAuthenticationSupport`)
