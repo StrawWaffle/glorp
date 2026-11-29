@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.4
+// @version      3.5
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -211,6 +211,74 @@
     return Promise.all(pending).then(function () { themeRules = out; return out; });
   }
 
+  // ---- Chat over the stream (bigscreen) ----------------------------------------
+  // As the app does it sideways: the stream the whole width, chat over its
+  // side (the site's own side and width), the lines outlined so they read on
+  // any picture, and a background from clear to dark. Only where bigscreen
+  // puts chat beside the stream; stacked (narrow or upright) it's left alone.
+  // This browser only (state.local), like the app, where it doesn't sync either.
+  var overlayStyle = document.createElement("style");
+  var SIDE_BY_SIDE_QUERY = "(orientation: landscape) and (min-width: 40.0625rem)";
+  var SIDE_BY_SIDE = "@media " + SIDE_BY_SIDE_QUERY;
+  // The chat frame's own media queries measure the frame (a narrow column), so it
+  // asks bigscreen's page, which is the same site, and follows it as it's resized.
+  var sideBySide = null;
+  function parentSideBySide() {
+    if (sideBySide) return sideBySide.matches;
+    try {
+      sideBySide = window.parent.matchMedia(SIDE_BY_SIDE_QUERY);
+      sideBySide.addEventListener("change", applyOverlay);
+      return sideBySide.matches;
+    } catch (e) { return false; }
+  }
+  // The OBS chat overlay's "strong outline": four 1px shadows and a soft glow.
+  var OUTLINE = "-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 0 4px #000";
+  // How far down the stream's side the site's header reaches, followed as it changes size.
+  var headerWatch = null;
+  function headerBottom(layout) {
+    var head = layout.querySelector("#stream-panel .header, #stream-panel header");
+    if (!head) return 0;
+    if (!headerWatch && typeof ResizeObserver !== "undefined") {
+      var last = -1;
+      headerWatch = new ResizeObserver(function () {
+        var now = head.offsetHeight;
+        if (now !== last) { last = now; applyOverlay(); }
+      });
+      headerWatch.observe(head);
+    }
+    return Math.max(0, Math.round(head.getBoundingClientRect().bottom - layout.getBoundingClientRect().top));
+  }
+
+  function applyOverlay() {
+    var on = state.local.overlay === true;
+    var shade = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
+    if (!on) { overlayStyle.textContent = ""; return; }
+    var inFrame = window.top !== window;
+    var layout = document.getElementById("bigscreen-layout");
+    if (!inFrame && layout) {
+      // Bigscreen's page: chat lifts out of the row and lies over the stream's side,
+      // below the site's header so its buttons stay reachable.
+      overlayStyle.textContent = SIDE_BY_SIDE + "{" +
+        "#bigscreen-layout{position:relative}" +
+        "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
+        "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
+        "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
+        "#chat-controls,#chat-panel-embeds{background-color:rgba(0,0,0,.55) !important}" +
+        "}";
+    } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
+      // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
+      // gradient clipped to the letters, which a text shadow would paint over: they
+      // get a drop shadow on the finished name instead.
+      overlayStyle.textContent =
+        "html,body,#chat,.chat-lines,.chat-output,.chat-output-frame,#chat-output-frame,.chat-win-main{background:transparent !important}" +
+        "body{background:rgba(0,0,0," + shade + ") !important}" +
+        ".chat-lines .msg-chat,.chat-lines .msg-chat *{text-shadow:" + OUTLINE + "}" +
+        ".chat-lines .msg-chat .user:is(.flair42,.flair33){text-shadow:none;filter:drop-shadow(0 0 2px #000) drop-shadow(0 1px 1px #000)}";
+    } else {
+      overlayStyle.textContent = "";
+    }
+  }
+
   var themeStyle = document.createElement("style");
   function applyTheme() {
     // The site's own look unless a theme was picked in this browser: the app's choice
@@ -345,6 +413,7 @@
   // ---- Applying everything ---------------------------------------------------------
   function apply() {
     applyTheme();
+    applyOverlay();
     applyExtras();
     decorateAll();
     checkSticky();
@@ -804,6 +873,8 @@
     renderSettings();
   }
 
+  function shadeText(v) { return v <= 0.01 ? "clear" : Math.round(v * 100) + "% dark"; }
+
   function renderSettings() {
     var form = panel && panel.querySelector("#glorp-settings-form");
     if (!form) return;
@@ -818,6 +889,22 @@
     THEME_LABELS.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (o[0] === shown) opt.selected = true; select.appendChild(opt); });
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme", text: "Theme" }), select]));
     form.appendChild(el("p", { "class": "glorp-note", text: "A theme picked here is the app's theme too, once you sync. \"Leave the site as it is\" only changes this browser." }));
+    var over = el("input", { type: "checkbox", onchange: function () { state.local.overlay = over.checked; save(); apply(); } });
+    over.checked = state.local.overlay === true;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "On bigscreen, the stream takes the whole width and chat lies over its side, as in the app sideways. The site's own swap and resize still work." }, [over, " Chat over the stream on bigscreen"])]));
+    var shadeNow = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
+    var shadeLabel = el("label", { "for": "glorp-shade", text: "Behind chat: " + shadeText(shadeNow) });
+    var shade = el("input", { type: "range", id: "glorp-shade", min: "0", max: "85", step: "5", value: String(Math.round(shadeNow * 100)), style: "width:100%",
+      oninput: function () {
+        state.local.overlayShade = Number(shade.value) / 100;
+        shadeLabel.textContent = "Behind chat: " + shadeText(state.local.overlayShade);
+        save(); applyOverlay();
+      },
+      // Settled: the panel is drawn again with the rest.
+      onchange: function () { apply(); } });
+    var shadeRow = el("div", { "class": "form-group" }, [shadeLabel, shade]);
+    shadeRow.hidden = !over.checked;
+    form.appendChild(shadeRow);
 
     form.appendChild(el("h4", { text: "Chat" }));
     var hide = el("input", { type: "checkbox", onchange: function () { set("otherStreams", hide.checked ? "Hide" : "Dim"); } });
@@ -1124,7 +1211,9 @@
   load().then(function () {
     // The theme on every page of the site (bigscreen's header and chat column too), not only in chat.
     (document.head || document.documentElement).appendChild(themeStyle);
+    (document.head || document.documentElement).appendChild(overlayStyle);
     applyTheme();
+    applyOverlay();
     // A change made in chat's Glorp panel (another frame) or another tab shows here at once.
     if (typeof GM_addValueChangeListener !== "undefined") {
       GM_addValueChangeListener("glorp", function (name, before, after, remote) {

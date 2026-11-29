@@ -113,8 +113,9 @@ destiny.gg's chat in a browser, the
 [Glorp userscript](https://strawwaffle.dev/glorp/userscript/glorp.user.js)
 brings a few of Glorp's own things there: the themes, name icons, hiding
 other streams' chat, your latest mention kept in view, polecat.me's mentions,
-rustlesearch.dev's log search, and your icon and chat's tag in each name's
-menu. It does much less than the
+rustlesearch.dev's log search, your icon and chat's tag in each name's
+menu, and chat over the stream on bigscreen, outlined as in the app. It does
+much less than the
 app and needs Violentmonkey. Hidden phrases, hidden flairs and alert words
 came to Glorp from the d.gg utilities userscript, so on a computer that
 script does them.
