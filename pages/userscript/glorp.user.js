@@ -2018,11 +2018,11 @@
   function uploadPicture(pic, host) {
     var blob = new Blob([pic.bytes], { type: MIME[pic.format] });
     var name = "picture." + EXT[pic.format];
-    var form = new FormData(), url, read;
+    var form = new FormData(), url, read, del = null;
     if (host === "femboy") {
       url = "https://femboy.beauty/api/upload";
       form.append("file", blob, name);
-      read = function (text) { var j = JSON.parse(text); return j && j.link; };
+      read = function (text) { var j = JSON.parse(text); if (j && typeof j["delete"] === "string") del = j["delete"]; return j && j.link; };
     } else {
       url = host === "catbox" ? "https://catbox.moe/user/api.php" : "https://litterbox.catbox.moe/resources/internals/api.php";
       form.append("reqtype", "fileupload");
@@ -2038,7 +2038,7 @@
         onload: function (r) {
           var link = null;
           try { link = r.status >= 200 && r.status < 300 ? read(r.responseText) : null; } catch (e) { link = null; }
-          if (link && own.test(link)) resolve(link);
+          if (link && own.test(link)) resolve({ link: link, del: host === "femboy" && femboyDeleteUrl(del) ? del : null });
           else reject(new Error(UPLOAD_HOSTS[host].label + " didn't take it (" + r.status + ")."));
         },
         onerror: function () { reject(new Error("Couldn't reach " + UPLOAD_HOSTS[host].label + ".")); },
@@ -2046,6 +2046,178 @@
       });
     });
   }
+  // ---- Recent uploads ------------------------------------------------------------------
+  // The last 20 uploads from this browser, newest first, for taking one down later where the
+  // host allows it. Kept in the script manager's storage (RECENT_KEY), never the page's, and
+  // not synced. femboy.beauty's answer to an upload has a delete link (/delete?<key>); on
+  // Delete, asked first, Glorp does what that link's page does: GET /api/delete?key=<key>,
+  // answered {"success":true} or {"error":<code>,"message":"…"}. catbox.moe's uploads can't be
+  // deleted; Litterbox and ControlC delete theirs, and their rows drop off after that time.
+  // The thumbnail is drawn from the bytes that went up; nothing is fetched back. Nothing goes
+  // on the network here but the delete asked for.
+  var RECENT_KEY = "glorp-uploads";
+  var RECENT_MAX = 20;
+  var CONTROLC_MEDIA = "https://controlc.com/dashboard/media";
+  var recentTimer = null;
+  var recentAsk = null; // the link whose Delete is being confirmed
+  var recentBusy = {}; // link: true while its delete runs
+  var recentProblem = {}; // link: why its last delete failed
+  function recentFresh(list, now) {
+    return (Array.isArray(list) ? list : []).filter(function (u) {
+      return u && typeof u.link === "string" && UPLOAD_HOSTS[u.host] && (!u.expires || u.expires > now);
+    }).slice(0, RECENT_MAX);
+  }
+  function loadRecent() { return GM.getValue(RECENT_KEY, []).then(function (v) { return recentFresh(v, Date.now()); }); }
+  function saveRecent(list) { return GM.setValue(RECENT_KEY, list); }
+  /** The call a femboy.beauty delete link stands for (as its own page makes it), or null for anything else. */
+  function femboyDeleteUrl(link) {
+    var m = /^https:\/\/((?:[a-z0-9-]+\.)*femboy\.beauty)\/delete\/?\?([A-Za-z0-9._~-]+)$/.exec(String(link || ""));
+    return m ? "https://" + m[1] + "/api/delete?key=" + m[2] : null;
+  }
+  /** femboy.beauty's answer to a delete: null when it's gone, otherwise why not (as the app says it). */
+  function readDeleteAnswer(status, text) {
+    var j = null;
+    try { j = JSON.parse(String(text || "").trim()); } catch (e) { j = null; }
+    if (j && typeof j !== "object") j = null;
+    if (status >= 200 && status < 300 && j && j.success === true) return null;
+    var message = j && typeof j.message === "string" ? j.message.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 200) : "";
+    if (status === 503) return "femboy.beauty is down for maintenance. Try again later";
+    if (message) return "femboy.beauty didn't delete it: " + message + (status >= 200 && status < 300 ? "" : " (HTTP " + status + ")");
+    if (status >= 200 && status < 300) return "femboy.beauty didn't say it was deleted";
+    return "femboy.beauty answered with an error (HTTP " + status + ")";
+  }
+  /** "1 hour", "12 hours", "3 days": how long a host keeps an upload. */
+  function keptFor(ms) {
+    var minutes = Math.round(ms / 60000);
+    var plural = function (n, one) { return n === 1 ? "1 " + one : n + " " + one + "s"; };
+    if (minutes >= 1440 && minutes % 1440 === 0) return plural(minutes / 1440, "day");
+    if (minutes >= 60 && minutes % 60 === 0) return plural(minutes / 60, "hour");
+    return plural(minutes, "minute");
+  }
+  /** "17:42" today, a date and time otherwise. */
+  function recentTime(at, now) {
+    var d = new Date(at), n = new Date(now);
+    var time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return d.toDateString() === n.toDateString() ? time : d.toLocaleDateString([], { day: "numeric", month: "short" }) + " " + time;
+  }
+  /** A small JPEG of the picture that went up, as a data: URL; null where it can't be drawn. */
+  function makeThumb(pic) {
+    var SIZE = 96;
+    return createImageBitmap(new Blob([pic.bytes], { type: MIME[pic.format] })).then(function (bmp) {
+      var scale = Math.min(1, SIZE / Math.max(bmp.width, bmp.height));
+      var c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale));
+      var g = c.getContext("2d");
+      g.fillStyle = "#3a3a44"; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      if (bmp.close) bmp.close();
+      return c.toDataURL("image/jpeg", 0.7);
+    }).catch(function () { return null; });
+  }
+  /** Lists an upload; [keptMs] is how long the host keeps it (null: for good). */
+  function addRecent(host, up, keptMs, pic) {
+    return makeThumb(pic).then(function (thumb) {
+      return loadRecent().then(function (list) {
+        var at = Date.now();
+        var row = { host: host, link: up.link, at: at, expires: keptMs ? at + keptMs : null, thumb: thumb };
+        if (host === "femboy" && femboyDeleteUrl(up.del)) row.del = up.del;
+        return saveRecent([row].concat(list.filter(function (u) { return u.link !== up.link; })).slice(0, RECENT_MAX));
+      });
+    }).then(renderRecent, function () { /* the upload itself went fine */ });
+  }
+  function deleteRecent(link) {
+    recentBusy[link] = true;
+    delete recentProblem[link];
+    renderRecent();
+    loadRecent().then(function (list) {
+      var row = list.filter(function (u) { return u.link === link; })[0];
+      var api = row && row.host === "femboy" && femboyDeleteUrl(row.del);
+      if (!api) throw new Error("Glorp has no delete link for this picture");
+      return new Promise(function (resolve) {
+        GM.xmlHttpRequest({
+          method: "GET", url: api, anonymous: true, timeout: 30000,
+          onload: function (r) { resolve(readDeleteAnswer(r.status, r.responseText)); },
+          onerror: function () { resolve("Couldn't reach femboy.beauty. Check your connection and try again"); },
+          ontimeout: function () { resolve("femboy.beauty took too long to answer. Try again"); },
+        });
+      }).then(function (why) {
+        if (why) { recentProblem[link] = why; return; }
+        return loadRecent().then(function (again) {
+          again.forEach(function (u) { if (u.link === link) { u.deleted = true; delete u.del; } });
+          return saveRecent(again);
+        });
+      });
+    }).catch(function (e) { recentProblem[link] = (e && e.message) || "The delete failed"; }).then(function () {
+      delete recentBusy[link];
+      renderRecent();
+    });
+  }
+  function recentButton(text, onclick, o) {
+    o = o || {};
+    var b = el("button", { type: "button", "class": "btn btn-dark btn-xs" + (o.warn ? " glorp-recent-warn" : ""), text: text, onclick: onclick });
+    if (o.disabled) b.disabled = true;
+    return b;
+  }
+  function renderRecent() {
+    var box = panel && panel.querySelector("#glorp-recent");
+    if (!box) return Promise.resolve();
+    return GM.getValue(RECENT_KEY, []).then(function (raw) {
+      var now = Date.now();
+      var list = recentFresh(raw, now);
+      if (Array.isArray(raw) && list.length !== raw.length) saveRecent(list);
+      box.textContent = "";
+      if (!list.length) {
+        box.appendChild(el("p", { "class": "glorp-note", text: "Nothing uploaded from this browser yet. The last " + RECENT_MAX + " uploads show here, kept in this browser only." }));
+      } else {
+        box.appendChild(el("p", { "class": "glorp-note", text: "The last " + RECENT_MAX + " uploads, kept in this browser only. Only femboy.beauty's can be deleted from here." }));
+      }
+      list.forEach(function (u) {
+        var label = u.host === "litterbox" ? "Litterbox" : u.host === "controlc" ? "ControlC" : UPLOAD_HOSTS[u.host].label;
+        var fate = null;
+        if (u.host === "femboy" && u.deleted) fate = "Deleted from femboy.beauty";
+        else if (u.host === "femboy" && !femboyDeleteUrl(u.del)) fate = "No delete link was kept for it";
+        else if (u.host === "catbox") fate = "Can't be deleted";
+        else if (u.expires) fate = "Deleted after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
+        var actions = el("div", { "class": "glorp-recent-actions" });
+        if (!u.deleted) {
+          actions.appendChild(recentButton("Copy link", function (e) {
+            var b = e.currentTarget;
+            navigator.clipboard.writeText(u.link).then(function () { b.textContent = "Copied"; }, function () { b.textContent = "Couldn't copy"; });
+          }));
+        }
+        var canDelete = u.host === "femboy" && !u.deleted && femboyDeleteUrl(u.del);
+        if (canDelete && recentAsk === u.link && !recentBusy[u.link]) {
+          actions.appendChild(el("span", { "class": "glorp-recent-ask", text: "Delete it for everyone? The link stops working, also in messages already sent." }));
+          actions.appendChild(recentButton("Delete", function () { recentAsk = null; deleteRecent(u.link); }, { warn: true }));
+          actions.appendChild(recentButton("Cancel", function () { recentAsk = null; renderRecent(); }));
+        } else if (canDelete) {
+          actions.appendChild(recentButton(recentBusy[u.link] ? "Deleting…" : "Delete", function () { recentAsk = u.link; renderRecent(); },
+            { warn: true, disabled: !!recentBusy[u.link] }));
+        }
+        if (u.host === "controlc") {
+          actions.appendChild(el("a", { href: CONTROLC_MEDIA, target: "_blank", rel: "noopener noreferrer", text: "Manage on ControlC" }));
+        }
+        var thumb = typeof u.thumb === "string" && u.thumb.indexOf("data:image/jpeg;base64,") === 0
+          ? el("img", { "class": "glorp-recent-thumb", src: u.thumb, alt: "" }) : el("span", { "class": "glorp-recent-thumb" });
+        box.appendChild(el("div", { "class": "glorp-recent-row" + (u.deleted ? " glorp-recent-deleted" : ""), "data-link": u.link }, [
+          thumb,
+          el("div", { "class": "glorp-recent-main" }, [
+            u.deleted ? el("span", { "class": "glorp-recent-link", text: u.link })
+              : el("a", { "class": "glorp-recent-link", href: u.link, target: "_blank", rel: "noopener noreferrer", text: u.link }),
+            el("div", { "class": "glorp-note", text: label + " · " + recentTime(u.at, now) }),
+            fate ? el("div", { "class": "glorp-note", text: fate }) : null,
+            recentProblem[u.link] ? el("div", { "class": "glorp-recent-problem", role: "alert", text: recentProblem[u.link] }) : null,
+            actions,
+          ]),
+        ]));
+      });
+      // Wakes once, at the next expiry, while the panel is there.
+      clearTimeout(recentTimer);
+      var next = list.reduce(function (m, u) { return u.expires && (!m || u.expires < m) ? u.expires : m; }, 0);
+      if (next) recentTimer = setTimeout(renderRecent, Math.min(next - now + 500, 0x7fffffff));
+    });
+  }
+  // ---- end of Recent uploads
   // ---- ControlC ------------------------------------------------------------------------
   // ControlC (controlc.com) has no public API; this is the one its desktop app (1.2.3) uses,
   // on best behaviour: every request names Glorp (User-Agent, and X-Client for managers that
@@ -2527,9 +2699,11 @@
       go.addEventListener("click", function () {
         go.disabled = true; go.textContent = "Uploading…"; status.textContent = "";
         var say = function (text) { status.textContent = text; };
-        (host === "controlc" ? controlcUpload(pic, say) : uploadPicture(pic, host)).then(function (link) {
+        var kept = host === "litterbox" ? Number(litterTime().slice(0, -1)) * 3600000 : host === "controlc" ? ccTime() * 1000 : null;
+        (host === "controlc" ? controlcUpload(pic, say).then(function (link) { return { link: link }; }) : uploadPicture(pic, host)).then(function (up) {
           closeUploadDialog();
-          insertIntoInput(input, link);
+          insertIntoInput(input, up.link);
+          addRecent(host, up, kept, pic);
         }).catch(function (e) {
           status.textContent = e.message || "The upload failed.";
           // Flagged, or removed by ControlC: trying again won't change that.
@@ -3951,6 +4125,9 @@
       form.appendChild(el("div", { id: "glorp-controlc", "class": "form-group" }));
     }
     form.appendChild(el("p", { "class": "glorp-note", text: "JPEG, PNG, WebP and GIF, up to 50 MB. Hidden details are always removed first, and a picture is never uploaded if any are left." }));
+    form.appendChild(foldable("recent-uploads", "Recent uploads", "h5", function (box) {
+      box.appendChild(el("div", { id: "glorp-recent" }));
+    }, renderRecent));
   }
   function fillSync(form) { form.appendChild(el("div", { id: "glorp-sync" })); }
   function fillAbout(form) {
@@ -3977,6 +4154,7 @@
     renderSync();
     renderUpdate();
     renderControlC();
+    renderRecent();
     var back = typing && document.getElementById(typing.id);
     if (back) { back.value = typing.value; back.focus({ preventScroll: true }); try { back.setSelectionRange(typing.start, typing.end); } catch (e) { /* not a text box */ } }
     if (scroller) scroller.scrollTop = top;
@@ -4134,6 +4312,14 @@
       "#glorp-settings .glorp-flair-row{margin:.35em .9em .35em 1.8em}#glorp-settings .glorp-flair-row .flair{flex:0 0 auto;order:0;display:inline-block;background-size:contain;background-repeat:no-repeat;background-position:center;margin-right:.35em;min-width:16px;min-height:16px}" +
       "#glorp-settings .glorp-sub{margin-left:2.4em}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
       "#glorp-settings .glorp-status{margin:.9em}" +
+      "#glorp-recent{margin:0 .9em}#glorp-recent .glorp-recent-row{display:flex;gap:.7em;align-items:flex-start;margin:.7em 0}" +
+      "#glorp-recent .glorp-recent-thumb{flex:0 0 48px;width:48px;height:48px;object-fit:cover;border-radius:4px;background:rgba(127,127,127,.2)}" +
+      "#glorp-recent .glorp-recent-main{min-width:0;flex:1}#glorp-recent .glorp-recent-main .glorp-note{margin:0;font-size:.9em}" +
+      "#glorp-recent .glorp-recent-link{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:all}" +
+      "#glorp-recent .glorp-recent-deleted .glorp-recent-link{opacity:.6;text-decoration:line-through}" +
+      "#glorp-recent .glorp-recent-actions{display:flex;flex-wrap:wrap;gap:.4em;align-items:center;margin-top:.3em}" +
+      "#glorp-recent .glorp-recent-warn{color:#f0a35e}#glorp-recent .glorp-recent-problem{color:#f0a35e;font-size:.9em}" +
+      "#glorp-recent .glorp-recent-ask{flex-basis:100%;font-size:.9em}#glorp-recent .btn{padding:.15em .6em;font-size:.9em}" +
       "#glorp-settings label{display:inline-block;font-weight:normal;max-width:100%;margin-bottom:.6em}" +
       "#glorp-settings .checkbox label{margin-bottom:0;cursor:pointer;display:flex;align-items:center}" +
       "#glorp-settings .checkbox input{margin:0 .3em 0 0}" +
