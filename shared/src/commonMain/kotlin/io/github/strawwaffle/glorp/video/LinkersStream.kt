@@ -29,24 +29,29 @@ object LinkersStream {
     /** A channel's name in a link to it, or null. */
     private val slug = Regex("""[A-Za-z0-9_-]{1,64}""")
 
+    /** A link to a stream on Linkers: a channel, or [channel] null for the one the site features. */
+    data class Link(val channel: String?)
+
     /**
-     * The channel a link points at: `linkers.ooo/streaming/channels/<name>`,
-     * its player-only `/streaming/embed/channels/<name>`, or the streamer's
-     * profile `/user/<name>`, where the site shows the stream. A profile
-     * whose owner has no channel has nothing to look up, which the lookup
-     * finds out.
+     * The stream a link points at: `linkers.ooo/streaming/channels/<name>`,
+     * its player-only `/streaming/embed/channels/<name>`, the streamer's
+     * profile `/user/<name>`, where the site shows the stream, or the
+     * streaming page itself, `/streaming`, which shows the featured channel.
+     * A profile whose owner has no channel has nothing to look up, which the
+     * lookup finds out.
      */
-    fun channelOf(href: String): String? {
+    fun linkOf(href: String): Link? {
         val url = runCatching { Url(href) }.getOrNull() ?: return null
         if (url.host.removePrefix("www.").lowercase() != "linkers.ooo") return null
         val parts = url.encodedPath.trim('/').split('/')
         val name = when {
+            parts == listOf("streaming") -> return Link(null)
             parts.size == 3 && parts[0] == "streaming" && parts[1] == "channels" -> parts[2]
             parts.size == 4 && parts[0] == "streaming" && parts[1] == "embed" && parts[2] == "channels" -> parts[3]
             parts.size == 2 && parts[0] == "user" -> parts[1]
             else -> return null
         }
-        return name.takeIf { slug.matches(it) }?.lowercase()
+        return name.takeIf { slug.matches(it) }?.let { Link(it.lowercase()) }
     }
 
     /** The site's player on its own, for when there's no stream the app can play. */
@@ -70,6 +75,8 @@ object LinkersStream {
 
     /** What the site says about a channel. */
     data class Info(
+        /** Its name in links, which the embed is made from. */
+        val slug: String,
         val name: String,
         val title: String?,
         /** Live, or reconnecting with the last broadcast still playable. */
@@ -79,15 +86,17 @@ object LinkersStream {
         val playlist: String?,
     )
 
-    /** Reads the site's `/streaming/api/v1/bootstrap` answer for [channel]. */
-    internal fun parse(body: String, channel: String): Info? {
+    /** Reads the site's `/streaming/api/v1/bootstrap` answer for [channel], or for the featured one. */
+    internal fun parse(body: String, channel: String?): Info? {
         val found = chatJson.decodeFromString<Bootstrap>(body).channel ?: return null
-        // Without a channel the site answers with its featured one instead.
-        if (!found.slug.equals(channel, ignoreCase = true)) return null
+        val slug = found.slug?.lowercase()?.takeIf { this.slug.matches(it) } ?: return null
+        // Asked for a channel it doesn't have, the site may answer with its featured one instead.
+        if (channel != null && slug != channel.lowercase()) return null
         val playlist = found.playback?.takeIf { it.protocol == "hls" }?.url?.takeIf { it.startsWith("https://") }
         val live = found.state in setOf("live", "reconnecting") && playlist != null
         return Info(
-            name = found.name?.takeIf { it.isNotBlank() } ?: channel,
+            slug = slug,
+            name = found.name?.takeIf { it.isNotBlank() } ?: slug,
             title = found.title?.takeIf { it.isNotBlank() },
             live = live,
             viewers = found.viewerCount?.takeIf { live },
@@ -97,12 +106,12 @@ object LinkersStream {
 
     /**
      * The page's own lookup, made once: null when there's no such channel or
-     * the site can't be reached. Its watch page also sends a viewer id, which
+     * the site can't be reached. Without a [channel], the featured one. Its watch page also sends a viewer id, which
      * the site may count viewers by; the app sends none.
      */
-    suspend fun info(client: HttpClient, channel: String, userAgent: String): Info? {
+    suspend fun info(client: HttpClient, channel: String?, userAgent: String): Info? {
         val response = client.get("$ORIGIN/streaming/api/v1/bootstrap") {
-            parameter("channel", channel)
+            if (channel != null) parameter("channel", channel)
             header(HttpHeaders.UserAgent, userAgent)
             header(HttpHeaders.Accept, "application/json")
         }

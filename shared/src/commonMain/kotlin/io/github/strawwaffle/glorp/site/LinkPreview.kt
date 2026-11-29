@@ -35,8 +35,8 @@ sealed interface LinkPreview {
 /** What a preview would come from, worked out from the link alone. */
 sealed interface PreviewKind {
     data object Video : PreviewKind
-    /** A Linkers Streaming channel, by its name (see [LinkersStream]). */
-    data class Stream(val channel: String) : PreviewKind
+    /** A Linkers Streaming channel, by its name, or null for the one the site features (see [LinkersStream]). */
+    data class Stream(val channel: String?) : PreviewKind
     data class Post(val id: String) : PreviewKind
     data class Picture(val url: String) : PreviewKind
 }
@@ -88,7 +88,7 @@ internal fun xPostId(href: String): String? {
 /** Whether [href] gets a preview, and of what; null for a link that just opens. */
 fun previewKind(href: String, anyHost: Boolean): PreviewKind? {
     if (mediaOf(href) != null) return PreviewKind.Video
-    LinkersStream.channelOf(href)?.let { return PreviewKind.Stream(it) }
+    LinkersStream.linkOf(href)?.let { return PreviewKind.Stream(it.channel) }
     xPostId(href)?.let { return PreviewKind.Post(it) }
     picturePreviewUrl(href, anyHost)?.let { return PreviewKind.Picture(it) }
     return null
@@ -107,7 +107,7 @@ suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String
     }
     is PreviewKind.Picture -> LinkPreview.Picture(kind.url)
     is PreviewKind.Stream -> try {
-        LinkersStream.info(client, kind.channel, ChatSocket.USER_AGENT)?.let { linkersPreview(kind.channel, it) }
+        LinkersStream.info(client, kind.channel, ChatSocket.USER_AGENT)?.let(::linkersPreview)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -116,7 +116,7 @@ suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String
 }
 
 /** A Linkers channel's card: what it's called, whether it's on, and Watch while it is. */
-internal fun linkersPreview(channel: String, info: LinkersStream.Info): LinkPreview.Video {
+internal fun linkersPreview(info: LinkersStream.Info): LinkPreview.Video {
     val status = when {
         !info.live -> "offline"
         info.viewers != null -> "live, ${info.viewers} watching"
@@ -124,7 +124,7 @@ internal fun linkersPreview(channel: String, info: LinkersStream.Info): LinkPrev
     }
     return LinkPreview.Video(
         LinkTitles.Title(info.title ?: "${info.name}'s stream", "${info.name} · $status", LinkersStream.PLATFORM),
-        Embed(LinkersStream.PLATFORM, channel).takeIf { info.live },
+        Embed(LinkersStream.PLATFORM, info.slug).takeIf { info.live },
     )
 }
 

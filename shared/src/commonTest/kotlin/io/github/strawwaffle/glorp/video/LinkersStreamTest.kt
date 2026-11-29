@@ -25,15 +25,26 @@ class LinkersStreamTest {
 
     @Test
     fun findsTheChannelInItsLinks() {
-        assertEquals("nuddel", LinkersStream.channelOf("https://linkers.ooo/streaming/channels/nuddel"))
-        assertEquals("nuddel", LinkersStream.channelOf("https://linkers.ooo/streaming/embed/channels/Nuddel"))
-        assertEquals("nuddel", LinkersStream.channelOf("https://www.linkers.ooo/user/nuddel/"))
-        assertEquals("nuddel", LinkersStream.channelOf("https://linkers.ooo/user/nuddel?tab=links"))
-        assertNull(LinkersStream.channelOf("https://linkers.ooo/streaming"))
-        assertNull(LinkersStream.channelOf("https://linkers.ooo/streaming/studio"))
-        assertNull(LinkersStream.channelOf("https://linkers.ooo/user/nuddel/links"))
-        assertNull(LinkersStream.channelOf("https://linkers.ooo/"))
-        assertNull(LinkersStream.channelOf("https://notlinkers.ooo/user/nuddel"))
+        assertEquals(LinkersStream.Link("nuddel"), LinkersStream.linkOf("https://linkers.ooo/streaming/channels/nuddel"))
+        assertEquals(LinkersStream.Link("nuddel"), LinkersStream.linkOf("https://linkers.ooo/streaming/embed/channels/Nuddel"))
+        assertEquals(LinkersStream.Link("nuddel"), LinkersStream.linkOf("https://www.linkers.ooo/user/nuddel/"))
+        assertEquals(LinkersStream.Link("nuddel"), LinkersStream.linkOf("https://linkers.ooo/user/nuddel?tab=links"))
+        assertNull(LinkersStream.linkOf("https://linkers.ooo/streaming/embed"))
+        assertNull(LinkersStream.linkOf("https://linkers.ooo/streaming/studio"))
+        assertNull(LinkersStream.linkOf("https://linkers.ooo/user/nuddel/links"))
+        assertNull(LinkersStream.linkOf("https://linkers.ooo/"))
+        assertNull(LinkersStream.linkOf("https://notlinkers.ooo/user/nuddel"))
+    }
+
+    @Test
+    fun takesTheStreamingPageForItsFeaturedChannel() {
+        assertEquals(LinkersStream.Link(null), LinkersStream.linkOf("https://linkers.ooo/streaming"))
+        assertEquals(LinkersStream.Link(null), LinkersStream.linkOf("https://linkers.ooo/streaming/"))
+        assertEquals(PreviewKind.Stream(null), previewKind("https://linkers.ooo/streaming", false))
+        // Whichever channel the site answers with is the one to watch.
+        val featured = LinkersStream.parse(bootstrap("live", slug = "Someone"), null)!!
+        assertEquals("someone", featured.slug)
+        assertEquals(Embed("linkers", "someone"), linkersPreview(featured).embed)
     }
 
     @Test
@@ -68,12 +79,12 @@ class LinkersStreamTest {
     fun previewsAChannelLinkWithWatchOnlyWhileLive() {
         assertEquals(PreviewKind.Stream("nuddel"), previewKind("https://linkers.ooo/streaming/channels/nuddel", false))
 
-        val live = linkersPreview("nuddel", LinkersStream.parse(bootstrap("live"), "nuddel")!!)
+        val live = linkersPreview(LinkersStream.parse(bootstrap("live"), "nuddel")!!)
         assertEquals("Nuddel's stream", live.title.title)
         assertEquals("Nuddel · live, 40 watching", live.title.channel)
         assertEquals(Embed("linkers", "nuddel"), live.embed)
 
-        val off: LinkPreview.Video = linkersPreview("nuddel", LinkersStream.parse(bootstrap("offline", playback = false), "nuddel")!!)
+        val off: LinkPreview.Video = linkersPreview(LinkersStream.parse(bootstrap("offline", playback = false), "nuddel")!!)
         assertEquals("Nuddel · offline", off.title.channel)
         assertNull(off.embed)
     }
