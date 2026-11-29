@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.7
+// @version      3.8
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -231,6 +231,8 @@
       return sideBySide.matches;
     } catch (e) { return false; }
   }
+  // When chat's message area fades: the mouse is elsewhere, nothing is typed, no menu is open.
+  var FADED = "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active))";
   // The OBS chat overlay's "strong outline": four 1px shadows and a soft glow.
   var OUTLINE = "-1px -1px 0 #000,1px -1px 0 #000,-1px 1px 0 #000,1px 1px 0 #000,0 0 4px #000";
   // How far down the stream's side the site's header reaches, followed as it changes
@@ -304,11 +306,12 @@
         "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
         "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
-        // The bar over chat shows only while the mouse is on chat; the embed list under
-        // it is left out unless the panel says to keep it.
-        "#chat-controls{background-color:rgba(0,0,0,.55) !important;border-bottom-color:transparent !important;transition:opacity .2s}" +
-        "#chat-panel:not(:hover) #chat-controls{opacity:0}" +
-        (state.local.overlayEmbeds === true ? "#chat-panel-embeds{background-color:rgba(0,0,0,.55) !important}" : "#chat-panel-embeds{display:none !important}") +
+        // The bar over chat, and the embed list under it if the panel keeps it, lie over
+        // chat's top (its lines run up behind them) and show only while the mouse is on chat.
+        "#chat-panel>#chat-controls{position:absolute;top:0;left:0;right:0;z-index:5;background-color:rgba(0,0,0,.8) !important;border-bottom-color:transparent !important;transition:opacity .2s}" +
+        "#chat-panel>#chat-panel-embeds{position:absolute;top:2rem;left:0;right:0;z-index:5;transition:opacity .2s}" +
+        "#chat-panel:not(:hover)>:is(#chat-controls,#chat-panel-embeds){opacity:0}" +
+        (state.local.overlayEmbeds === true ? "#chat-panel-embeds{background-color:rgba(0,0,0,.8) !important}" : "#chat-panel-embeds{display:none !important}") +
         "}" + button;
     } else if (inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search) && parentSideBySide()) {
       // Bigscreen's chat frame: see-through, its lines outlined. Rainbow names are a
@@ -325,8 +328,12 @@
         // the lines above don't jump when it comes back.
         // No scrollbar while chat is at the newest line (chat-gui's own "pinned"); scrolled up, it's back.
         ".chat-output:not(.chat-unpinned) .os-scrollbar-vertical{visibility:hidden !important}" +
-        "#chat-input-frame{transition:opacity .25s}" +
-        "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active)) #chat-input-frame{opacity:0;pointer-events:none}";
+        // Its parts fade, not the box around them, so the whispers button can stay
+        // while it has an unread count (chat-gui writes the count and shows it only
+        // then; it's empty before the count is known).
+        "#chat-input-wrap,#chat-tools-wrap .chat-tool-btn{transition:opacity .25s}" +
+        FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn){opacity:0;pointer-events:none}" +
+        FADED + " #chat-whisper-btn:has(#chat-whisper-unread-indicator:not(:empty):not([style*=none])){opacity:1;pointer-events:auto}";
     } else {
       overlayStyle.textContent = button;
     }
