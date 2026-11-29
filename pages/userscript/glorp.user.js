@@ -677,7 +677,7 @@
         return selector + "{" + r[1] + ":" + colour(t, role) + " !important}";
       }).join("\n");
       // Glorp's own menus scroll as chat does: a thin see-through handle, no track.
-      css += "\n#glorp-settings .scrollable,#glorp-mentions .scrollable,#glorp-search .scrollable{scrollbar-width:thin;scrollbar-color:" + (t.light ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.4)") + " transparent}";
+      css += "\n#glorp-settings .scrollable,#glorp-mentions .scrollable,#glorp-search .scrollable,#glorp-names .scrollable{scrollbar-width:thin;scrollbar-color:" + (t.light ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.4)") + " transparent}";
       // Bigscreen's page around chat: its header on the theme's bar, chat's own top bar on chat's colour.
       css += "\nheader.header,.navbar{background-color:" + colour(t, "bar") + " !important;color:" + colour(t, "onBar") + " !important" + (t.tile ? ";border-radius:0 0 12px 12px" : "") + "}" +
         "\n#chat-controls,#chat-panel-embeds{background-color:" + t.bg + " !important}";
@@ -696,7 +696,7 @@
       }
       // What the site leaves grey whatever the theme: the pinned message's frame, Glorp's own headings and notes.
       css += "\n.msg-pinned{border-color:" + t.faint + " !important}.msg-pinned:hover{border-color:" + t.dim + " !important}" +
-        "\n#glorp-settings h4{color:" + t.dim + " !important}.glorp-menu .glorp-note{color:" + t.dim + " !important}" +
+        "\n#glorp-settings h4,#glorp-settings h5,.glorp-menu .glorp-synced{color:" + t.dim + " !important}#glorp-settings .glorp-fold-head:hover{color:" + t.text + "}.glorp-menu .glorp-note{color:" + t.dim + " !important}" +
         "\n.glorp-menu input[type=checkbox]{accent-color:" + colour(t, "actionFill") + "}" +
         "\n#glorp-stuck{border-bottom-color:" + t.faint + " !important}" +
         // Lists in Glorp's menus sit on the menu, not on chat's own colour.
@@ -846,6 +846,7 @@
     decorateAll();
     checkSticky();
     renderSettings();
+    renderNames();
   }
 
   // ---- Updates ----------------------------------------------------------------------
@@ -883,7 +884,7 @@
     else if (latest) line.textContent = "Up to date (" + installed + ").";
     else line.textContent = "Version " + installed + ".";
     box.appendChild(line);
-    box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", text: "Check for updates", onclick: function () {
+    box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Check for updates", onclick: function () {
       renderUpdate("Checking…");
       checkUpdate().catch(function () { renderUpdate("Couldn't check for updates. Try again in a bit."); });
     } })]));
@@ -2277,7 +2278,8 @@
       if (host === "litterbox") body.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
       if (host === "controlc") {
         body.appendChild(el("p", { "class": "glorp-note", text: "Glorp runs ControlC's own nudity check on it first, in this browser; ControlC doesn't take pictures it flags. Chat doesn't preview ControlC links for others." }));
-        if (!ccToken()) body.appendChild(el("p", { "class": "glorp-note", text: "Connect your ControlC account first, in Glorp's settings under Uploading pictures." }));
+        if (!ccToken()) body.appendChild(el("p", { "class": "glorp-note" }, ["Connect your ControlC account first, in Glorp's settings under ",
+          el("a", { href: "#", text: "Uploading pictures", onclick: function (e) { e.preventDefault(); closeUploadDialog(); openSettings("upload"); } }), "."]));
       }
       body.appendChild(el("p", { "class": "glorp-note", text: "The link goes into your message. Nothing is sent until you send it." }));
       var status = el("p", { "class": "glorp-note" });
@@ -3084,20 +3086,29 @@
     mentionsPanel._name = nameIn;
   }
   var mentionsButton = null;
+  /** The menus off chat's bar (Mentions, Log search, Links, Name icons), closed. */
   function closeMentions() {
-    if (mentionsPanel) mentionsPanel.classList.remove("active");
-    if (mentionsButton) mentionsButton.classList.remove("active");
-    if (searchPanel) searchPanel.classList.remove("active");
-    if (searchButton) searchButton.classList.remove("active");
-    if (linksPanel) linksPanel.classList.remove("active");
-    if (linksButton) linksButton.classList.remove("active");
+    [mentionsPanel, mentionsButton, searchPanel, searchButton, linksPanel, linksButton, namesPanel, namesButton].forEach(function (x) { if (x) x.classList.remove("active"); });
+  }
+  /** As the site's own menus: one open at a time. Every other menu closes and no other button stays marked. */
+  function closeOtherMenus(keep) {
+    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== keep) m.classList.remove("active"); });
+    [mentionsButton, searchButton, linksButton, namesButton, document.getElementById("chat-glorp-btn")].forEach(function (b) { if (b) b.classList.remove("active"); });
+  }
+  /** Escape closes Glorp's menus as it closes chat's own. */
+  function watchEscape() {
+    document.addEventListener("keydown", function (e) {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      var open = [panel, mentionsPanel, searchPanel, linksPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
+      if (!open) return;
+      if (panel) panel.classList.remove("active");
+      closeOtherMenus(null);
+      closeMentions();
+    });
   }
   function toggleMentions() {
     var open = !mentionsPanel.classList.contains("active");
-    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== mentionsPanel) m.classList.remove("active"); });
-    if (panel) { panel.classList.remove("active"); }
-    var g = document.getElementById("chat-glorp-btn"); if (g) g.classList.remove("active");
-    if (searchButton) searchButton.classList.remove("active");
+    closeOtherMenus(mentionsPanel);
     mentionsPanel.classList.toggle("active", open);
     mentionsButton.classList.toggle("active", open);
     if (!open) return;
@@ -3185,8 +3196,7 @@
   }
   function toggleSearch() {
     var open = !searchPanel.classList.contains("active");
-    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== searchPanel) m.classList.remove("active"); });
-    [mentionsButton, document.getElementById("chat-glorp-btn")].forEach(function (b) { if (b) b.classList.remove("active"); });
+    closeOtherMenus(searchPanel);
     searchPanel.classList.toggle("active", open);
     searchButton.classList.toggle("active", open);
     if (open) { var f = searchPanel.querySelector("input"); if (f) f.focus(); }
@@ -3367,8 +3377,7 @@
   }
   function toggleLinks() {
     var open = !linksPanel.classList.contains("active");
-    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== linksPanel) m.classList.remove("active"); });
-    [mentionsButton, searchButton, document.getElementById("chat-glorp-btn")].forEach(function (b) { if (b) b.classList.remove("active"); });
+    closeOtherMenus(linksPanel);
     linksPanel.classList.toggle("active", open);
     linksButton.classList.toggle("active", open);
     // Opened for the first time, or again after a while: from the newest.
@@ -3416,6 +3425,87 @@
     }, true);
   }
 
+  // ---- Name icons panel ----------------------------------------------------------------
+  // A menu of its own off chat's bar, as Mentions and Links: every name icon,
+  // adding one (a name already there gets the new icon), changing an icon in
+  // place and removing one. Typing a name narrows the list to it. Synced.
+  var namesPanel = null, namesButton = null;
+  function nameProblem(nick, icon) {
+    return !/^\w{3,20}$/.test(nick) ? "A name is 3 to 20 letters, numbers or _." : !icon ? "Type or paste an emoji too." : "";
+  }
+  function setIcon(nick, icon) {
+    var next = Object.assign({}, icons());
+    if (icon) next[nick] = icon; else delete next[nick];
+    set("nameIcons", next);
+  }
+  function renderNames() {
+    var box = namesPanel && namesPanel.querySelector("#glorp-names-list");
+    if (!box) return;
+    // Not while an icon in the list is being changed: once it's left, it's drawn again.
+    if (box.contains(document.activeElement)) { box._stale = true; return; }
+    box._stale = false;
+    box.textContent = "";
+    var list = icons();
+    var typed = namesPanel._nick.value.trim().toLowerCase();
+    namesPanel._add.textContent = list[typed] ? "Change" : "Add";
+    var shown = Object.keys(list).sort().filter(function (n) { return !typed || n.indexOf(typed) >= 0; });
+    shown.forEach(function (nick) {
+      var iconIn = el("input", { "class": "form-control glorp-name-icon", maxlength: "12", "aria-label": "Icon for " + nick });
+      iconIn.value = list[nick];
+      iconIn.addEventListener("change", function () { var v = iconIn.value.trim(); if (v) setIcon(nick, v); else iconIn.value = icons()[nick] || ""; });
+      iconIn.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); iconIn.blur(); } });
+      box.appendChild(el("div", { "class": "glorp-name-row", "data-nick": nick }, [iconIn, el("span", { "class": "glorp-name-nick", text: nick }),
+        el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Remove", "aria-label": "Remove " + nick + "'s icon", onclick: function () { setIcon(nick, null); } })]));
+    });
+    var total = Object.keys(list).length;
+    if (!shown.length) box.appendChild(el("p", { "class": "glorp-note", text: total ? "No icon for a name with \u201c" + typed + "\u201d in it." : "No name icons yet. Add one above, or pick one in the menu a name in chat opens." }));
+    var s = syncInfo();
+    var foot = namesPanel.querySelector(".glorp-names-sync");
+    foot.textContent = "";
+    foot.append(s ? "Synced as " + (s.nick || "your destiny.gg account") + (s.paused ? " (paused). " : ". ") : "Not synced yet. ",
+      el("a", { href: "#", text: "Sync settings", onclick: function (e) { e.preventDefault(); openSettings("sync"); } }));
+  }
+  function buildNames() {
+    var problem = el("p", { "class": "glorp-note glorp-names-problem", hidden: "" });
+    var retyped = function () { problem.hidden = true; };
+    var nickIn = el("input", { "class": "form-control", placeholder: "Name", spellcheck: "false", "aria-label": "Name", oninput: function () { retyped(); renderNames(); } });
+    var iconIn = el("input", { "class": "form-control glorp-name-icon", placeholder: "Emoji", maxlength: "12", "aria-label": "Emoji", oninput: retyped });
+    var add = el("button", { "class": "btn btn-dark", type: "submit", text: "Add" });
+    namesPanel = el("div", { id: "glorp-names", "class": "chat-menu left glorp-menu" }, [
+      el("div", { "class": "chat-menu-inner" }, [
+        el("div", { "class": "toolbar" }, [el("h5", {}, [el("span", { text: "Name icons" }), syncedMark(), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
+        el("p", { "class": "glorp-note", text: "An emoji before someone's name, that only you see." }),
+        el("form", { "class": "glorp-names-add", onsubmit: function (e) {
+          e.preventDefault();
+          var nick = nickIn.value.trim().toLowerCase(), icon = iconIn.value.trim();
+          var why = nameProblem(nick, icon);
+          problem.textContent = why; problem.hidden = !why;
+          if (why) return;
+          nickIn.value = ""; iconIn.value = "";
+          setIcon(nick, icon);
+          nickIn.focus();
+        } }, [nickIn, iconIn, add]),
+        problem,
+        el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-names-list" })]),
+        el("p", { "class": "glorp-note glorp-credit glorp-names-sync" }),
+      ]),
+    ]);
+    namesPanel._nick = nickIn;
+    namesPanel._add = add;
+    var list = namesPanel.querySelector("#glorp-names-list");
+    list.addEventListener("focusout", function () { setTimeout(function () { if (list._stale) renderNames(); }, 0); });
+    document.getElementById("chat").appendChild(namesPanel);
+    renderNames();
+  }
+  function toggleNames() {
+    var open = !namesPanel.classList.contains("active");
+    closeOtherMenus(namesPanel);
+    namesPanel.classList.toggle("active", open);
+    namesButton.classList.toggle("active", open);
+    if (open) { renderNames(); namesPanel._nick.focus(); }
+  }
+  function openNames() { if (!namesPanel.classList.contains("active")) toggleNames(); }
+
   // ---- The panel ----------------------------------------------------------------------
   var panel = null;
   function el(tag, attrs, children) {
@@ -3442,72 +3532,106 @@
 
   function shadeText(v) { return v <= 0.01 ? "clear" : Math.round(v * 100) + "% dark"; }
 
-  function renderSettings() {
-    var form = panel && panel.querySelector("#glorp-settings-form");
-    if (!form) return;
-    form.textContent = "";
+  // The panel's sections, in order. Each folds; all start folded, and which are
+  // open is kept in this browser only (state.local.sections), never synced.
+  var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
+    ["upload", "Uploading pictures"], ["sync", "Sync"], ["about", "About"]];
+  function sectionOpen(id) { return !!(state.local.sections && state.local.sections[id]); }
+  function keepSection(id, open) {
+    var next = Object.assign({}, state.local.sections);
+    if (open) next[id] = true; else delete next[id];
+    state.local.sections = next;
+    save();
+  }
+  /** A heading button that folds what's under it: h4 for a section, h5 for a group inside one. */
+  function foldable(id, title, level, fill) {
+    var body = el("div", { "class": "glorp-fold-body", id: "glorp-fold-" + id });
+    var open = sectionOpen(id);
+    body.hidden = !open;
+    var head = el("button", { type: "button", "class": "glorp-fold-head", "aria-expanded": String(open), "aria-controls": body.id, onclick: function () {
+      var now = head.getAttribute("aria-expanded") !== "true";
+      head.setAttribute("aria-expanded", String(now));
+      body.hidden = !now;
+      keepSection(id, now);
+    } }, [el("span", { "class": "glorp-chevron", "aria-hidden": "true" }), el("span", { text: title })]);
+    fill(body);
+    return el("section", { "class": "glorp-fold glorp-fold-" + level, "data-section": id }, [el(level, {}, [head]), body]);
+  }
+  /** The mark on a setting that syncs (see the Sync section and its keys). */
+  function syncedMark() {
+    return el("span", { "class": "glorp-synced", text: "synced", title: "Kept the same in the Glorp app and your other browsers, once Sync is on" });
+  }
+  /** A checkbox row. o: title, synced, sub (indented under the one before), disabled. */
+  function checkRow(label, on, change, o) {
+    o = o || {};
+    var box = el("input", { type: "checkbox", onchange: function () { change(box.checked); } });
+    box.checked = on;
+    box.disabled = !!o.disabled;
+    return el("div", { "class": "form-group checkbox" + (o.sub ? " glorp-sub" : "") + (o.disabled ? " glorp-disabled" : "") }, [
+      el("label", o.title ? { title: o.title } : {}, [box, " " + label, o.synced ? syncedMark() : null]),
+    ]);
+  }
+  function keepLocal(key) { return function (v) { state.local[key] = v; save(); apply(); }; }
 
-    form.appendChild(el("h4", { text: "Look" }));
+  function fillLook(form) {
     var select = el("select", { "class": "form-control", id: "glorp-theme", onchange: function () {
       if (select.value) { state.local.siteTheme = false; set("theme", select.value); }
       else { state.local.siteTheme = true; save(); apply(); }
     } });
     var shown = state.local.siteTheme === false ? get("theme", "") : "";
     THEME_LABELS.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (o[0] === shown) opt.selected = true; select.appendChild(opt); });
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme", text: "Theme" }), select]));
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme" }, ["Theme", syncedMark()]), select]));
     form.appendChild(el("p", { "class": "glorp-note", text: "A theme picked here is the app's theme too, once you sync. \"Leave the site as it is\" only changes this browser." }));
+    form.appendChild(el("div", { "class": "form-group" }, [
+      el("a", { href: "#", id: "glorp-open-names", text: "Name icons\u2026", onclick: function (e) { e.preventDefault(); openNames(); } }), syncedMark(),
+    ]));
+  }
+  function fillChat(form) {
+    form.appendChild(checkRow("Keep my latest mention in view", get("stickyMentions", true) !== false, function (v) { set("stickyMentions", v); },
+      { synced: true, title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }));
+    // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
+    form.appendChild(checkRow("YouTube links show their title", get("linkTitles", true) !== false, function (v) { set("linkTitles", v); },
+      { synced: true, title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }));
+  }
+  function fillPictures(form) {
+    var inlineOn = state.local.inline === true;
+    form.appendChild(checkRow("Show pictures and X posts in chat", inlineOn, keepLocal("inline"),
+      { title: "Pictures and X posts linked in chat, under their message, as chat shows them when a link is hovered" }));
+    [["inlineNsfw", "Show NSFW", "Pictures in messages marked NSFW too"], ["inlineNsfl", "Show NSFL", "Pictures in messages marked NSFL too"]].forEach(function (o) {
+      form.appendChild(checkRow(o[1], state.local[o[0]] === true, keepLocal(o[0]), { sub: true, disabled: !inlineOn, title: o[2] }));
+    });
+    form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), keepLocal("lightbox"),
+      { title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
+  }
+  function fillOverlay(form) {
+    form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream." }));
     var shadeNow = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
-    var shadeLabel = el("label", { "for": "glorp-shade", text: "Behind chat: " + shadeText(shadeNow) });
+    var shadeLabel = el("label", { "for": "glorp-shade", text: "Background behind chat: " + shadeText(shadeNow) });
     var shade = el("input", { type: "range", id: "glorp-shade", min: "0", max: "85", step: "5", value: String(Math.round(shadeNow * 100)), style: "width:100%",
       oninput: function () {
         state.local.overlayShade = Number(shade.value) / 100;
-        shadeLabel.textContent = "Behind chat: " + shadeText(state.local.overlayShade);
+        shadeLabel.textContent = "Background behind chat: " + shadeText(state.local.overlayShade);
         save(); applyOverlay();
       },
       // Settled: the panel is drawn again with the rest.
       onchange: function () { apply(); } });
     form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
-    var fitBox = el("input", { type: "checkbox", onchange: function () { state.local.overlayFit = fitBox.checked; save(); apply(); } });
-    fitBox.checked = state.local.overlayFit === true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Chat stays on the picture: its side lines up with the stream's edge, not the window's" }, [fitBox, " Chat meets the stream's edge"])]));
+    form.appendChild(checkRow("Chat stays on the picture", state.local.overlayFit === true, keepLocal("overlayFit"),
+      { title: "Chat's side lines up with the stream's edge, not the window's, and stays within the picture's height" }));
     var amb = el("select", { "class": "form-control", id: "glorp-ambient-mode", onchange: function () { state.local.ambient = amb.value; save(); apply(); } });
     [["", "Black"], ["glow", "A glow of the stream's colours (experimental)"], ["blur", "The stream's picture, blurred (experimental)"]].forEach(function (o) {
       var opt = el("option", { value: o[0], text: o[1] }); if ((state.local.ambient || "") === o[0]) opt.selected = true; amb.appendChild(opt);
     });
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-ambient-mode", text: "Around the stream" }), amb]));
-    form.appendChild(el("p", { "class": "glorp-note", text: "For chat over the stream: the button beside Popout above bigscreen's chat. The glow and the blur come from the stream's preview picture, updated every few minutes, so they follow its colours, not each moment." }));
-
-    form.appendChild(el("h4", { text: "Chat" }));
-    var sticky = el("input", { type: "checkbox", onchange: function () { set("stickyMentions", sticky.checked); } });
-    sticky.checked = get("stickyMentions", true) !== false;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }, [sticky, " Keep my latest mention in view"])]));
-
-    form.appendChild(el("h4", { text: "Pictures and posts" }));
-    var inl = el("input", { type: "checkbox", onchange: function () { state.local.inline = inl.checked; save(); apply(); } });
-    inl.checked = state.local.inline === true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Pictures and X posts linked in chat, under their message, as chat shows them when a link is hovered" }, [inl, " Show pictures and X posts in chat"])]));
-    [["inlineNsfw", "In messages marked NSFW"], ["inlineNsfl", "In messages marked NSFL"]].forEach(function (o) {
-      var box = el("input", { type: "checkbox", onchange: function () { state.local[o[0]] = box.checked; save(); apply(); } });
-      box.checked = state.local[o[0]] === true;
-      form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", {}, [box, " " + o[1]])]));
-    });
-    var big = el("input", { type: "checkbox", onchange: function () { state.local.lightbox = big.checked; save(); apply(); } });
-    big.checked = lightboxOn();
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }, [big, " Open previews large when clicked"])]));
-    // The app's "Titles for YouTube and Rumble links", synced; here YouTube only.
-    var ytt = el("input", { type: "checkbox", onchange: function () { set("linkTitles", ytt.checked); } });
-    ytt.checked = get("linkTitles", true) !== false;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }, [ytt, " YouTube links show their title"])]));
-    form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
-
-    form.appendChild(el("h4", { text: "Uploading pictures" }));
-    var upBox = el("input", { type: "checkbox", onchange: function () {
-      state.local.upload = upBox.checked;
-      if (upBox.checked && !state.local.uploadExplained) state.local.uploadShowNote = true;
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-ambient-mode", text: "Around the stream (experimental)" }), amb]));
+    form.appendChild(el("p", { "class": "glorp-note", text: "The glow and the blur come from the stream's preview picture, updated every few minutes, so they follow its colours, not each moment." }));
+  }
+  function fillUpload(form) {
+    form.appendChild(checkRow("Offer to upload a picture I paste", state.local.upload === true, function (v) {
+      state.local.upload = v;
+      if (v && !state.local.uploadExplained) state.local.uploadShowNote = true;
       save(); apply();
-    } });
-    upBox.checked = state.local.upload === true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Paste a picture into chat's message box to be offered an upload" }, [upBox, " Offer to upload a picture I paste"])]));
+    }, { title: "Paste a picture into chat's message box to be offered an upload" }));
     if (state.local.upload === true && state.local.uploadShowNote) {
       form.appendChild(el("div", { "class": "form-group glorp-up-explain" }, [
         el("p", { text: "When you paste a picture into chat's message box, Glorp asks before doing anything. If you say yes, it removes the picture's hidden details (location, camera, dates and the like), uploads it to the host below, and puts its link in your message. You send it yourself." }),
@@ -3530,56 +3654,68 @@
       CONTROLC_TIMES.forEach(function (t) { var o = el("option", { value: String(t[0]), text: t[1] }); if (t[0] === ccTime()) o.selected = true; ccSel.appendChild(o); });
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-controlc-time", text: "Delete after" }), ccSel]));
       form.appendChild(el("div", { id: "glorp-controlc", "class": "form-group" }));
-      renderControlC();
     }
     form.appendChild(el("p", { "class": "glorp-note", text: "JPEG, PNG, WebP and GIF, up to 50 MB. Hidden details are always removed first, and a picture is never uploaded if any are left." }));
-
-    form.appendChild(el("h4", { text: "Name icons" }));
-    form.appendChild(el("p", { "class": "glorp-note", text: "An emoji before someone's name, that only you see." }));
-    var list = icons();
-    Object.keys(list).sort().forEach(function (nick) {
-      form.appendChild(el("div", { "class": "form-group glorp-row" }, [
-        el("span", { text: list[nick] + " " + nick }),
-        el("a", { href: "#", text: "Remove", onclick: function (e) { e.preventDefault(); var next = Object.assign({}, icons()); delete next[nick]; set("nameIcons", next); } }),
-      ]));
-    });
-    var nickIn = el("input", { "class": "form-control", placeholder: "Name", spellcheck: "false" });
-    var iconIn = el("input", { "class": "form-control", placeholder: "Emoji", maxlength: "12" });
-    var addProblem = el("p", { "class": "glorp-note", hidden: "" });
-    form.appendChild(el("div", { "class": "form-group glorp-add" }, [nickIn, iconIn, el("button", { "class": "btn btn-dark", text: "Add", onclick: function () {
-      var nick = nickIn.value.trim().toLowerCase(); var icon = iconIn.value.trim();
-      var problem = !/^\w{3,20}$/.test(nick) ? "A name is 3 to 20 letters, numbers or _." : !icon ? "Type or paste an emoji too." : "";
-      addProblem.textContent = problem; addProblem.hidden = !problem;
-      if (problem) return;
-      var next = Object.assign({}, icons()); next[nick] = icon; set("nameIcons", next);
-    } })]));
-    form.appendChild(addProblem);
-
-    form.appendChild(el("h4", { text: "Sync" }));
-    form.appendChild(el("div", { id: "glorp-sync" }));
-    renderSync();
-
-    form.appendChild(el("h4", { text: "This userscript" }));
+  }
+  function fillSync(form) { form.appendChild(el("div", { id: "glorp-sync" })); }
+  function fillAbout(form) {
     form.appendChild(el("div", { id: "glorp-update" }));
+    form.appendChild(foldable("diagnostics", "Diagnostics", "h5", function (box) {
+      box.appendChild(checkRow("Log chat scrolling", state.local.scrollLog === true, keepLocal("scrollLog"),
+        { title: "Notes each time chat stops following the newest line, and what happened just before. No message text." }));
+      var copyBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Copy scroll log", onclick: function () { copyScrollLog(copyBtn); } });
+      var clearBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Clear it", onclick: function () { scrollLog = []; GM.setValue(SCROLL_LOG_KEY, []); clearBtn.textContent = "Cleared"; } });
+      box.appendChild(el("div", { "class": "form-group" }, [copyBtn, clearBtn]));
+    }));
+  }
+  var FILLS = { look: fillLook, chat: fillChat, pictures: fillPictures, overlay: fillOverlay, upload: fillUpload, sync: fillSync, about: fillAbout };
+
+  function renderSettings() {
+    var form = panel && panel.querySelector("#glorp-settings-form");
+    if (!form) return;
+    var scroller = panel.querySelector(".scrollable");
+    var top = scroller ? scroller.scrollTop : 0;
+    form.textContent = "";
+    SECTIONS.forEach(function (s) { form.appendChild(foldable(s[0], s[1], "h4", FILLS[s[0]])); });
+    renderSync();
     renderUpdate();
-    var logBox = el("input", { type: "checkbox", onchange: function () { state.local.scrollLog = logBox.checked; save(); apply(); } });
-    logBox.checked = state.local.scrollLog === true;
-    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Notes each time chat stops following the newest line, and what happened just before. No message text." }, [logBox, " Log chat scrolling"])]));
-    var copyBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Copy scroll log", onclick: function () { copyScrollLog(copyBtn); } });
-    var clearBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Clear it", onclick: function () { scrollLog = []; GM.setValue(SCROLL_LOG_KEY, []); clearBtn.textContent = "Cleared"; } });
-    form.appendChild(el("div", { "class": "form-group" }, [copyBtn, clearBtn]));
+    renderControlC();
+    if (scroller) scroller.scrollTop = top;
   }
 
+  /** The panel opened or closed, as its button does it. */
+  function showSettings(open) {
+    var button = document.getElementById("chat-glorp-btn");
+    closeOtherMenus(panel);
+    panel.classList.toggle("active", open);
+    if (button) button.classList.toggle("active", open);
+    if (!open) return;
+    // The upload explanation still to read: its section opens with the panel.
+    if (state.local.upload === true && state.local.uploadShowNote && !sectionOpen("upload")) keepSection("upload", true);
+    renderSettings();
+    syncSoon();
+  }
+  /** Opens the panel at [section], unfolding it. */
+  function openSettings(section) {
+    if (section && !sectionOpen(section)) keepSection(section, true);
+    showSettings(true);
+    var scroller = panel.querySelector(".scrollable");
+    var at = section && panel.querySelector('[data-section="' + section + '"]');
+    if (scroller && at) scroller.scrollTop += at.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+  }
+
+  function syncClock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here and in the Glorp app, with the eye button's step and the app's hidden words, " +
+    "flairs and alert words, which this script keeps as they come. They go through Glorp's server, tied to your destiny.gg account, " +
+    "and the server can read them. Everything else in this panel stays in this browser.";
   function renderSync() {
     var box = panel && panel.querySelector("#glorp-sync");
     if (!box) return;
     box.textContent = "";
-    box.appendChild(el("p", { "class": "glorp-note", text: "Keeps the theme, name icons, the eye button's step, sticky mentions and YouTube titles the same here and in the Glorp app, " +
-      "with the app's hidden words, flairs and alert words, which this script keeps as they come. They go through Glorp's server, tied to your " +
-      "destiny.gg account, and the server can read them. The rest of this panel stays in this browser." }));
     var s = syncInfo();
     var problem = lastSync && !lastSync.ok ? "Couldn't sync: " + lastSync.error + "." : null;
     if (!s) {
+      box.appendChild(el("p", { "class": "glorp-note", text: SYNC_ABOUT }));
       if (claiming) {
         box.appendChild(el("p", { "class": "glorp-note", text: "Sign in on destiny.gg in the tab that opened, then come back here." }));
         box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Cancel", onclick: cancelLogin })]));
@@ -3592,22 +3728,29 @@
       if (problem) box.appendChild(el("p", { "class": "glorp-note", text: problem }));
       return;
     }
-    box.appendChild(el("p", {}, [el("strong", { text: "Syncing as " + (s.nick || "your destiny.gg account") })]));
-    var status = lastSync && lastSync.deleted ? "Deleted from Glorp's server. Syncing is paused here; turn it back on to send this browser's settings again."
-      : s.paused ? "Paused in this browser."
-      : problem || (lastSync ? "Synced at " + new Date(lastSync.at).toLocaleTimeString() + "." : "Syncing…");
-    box.appendChild(el("p", { "class": "glorp-note", text: status }));
-    var pause = el("input", { type: "checkbox", onchange: function () { pauseSync(pause.checked); } });
-    pause.checked = s.paused === true;
-    box.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Stops syncing in this browser only; it stays connected" }, [pause, " Pause syncing"])]));
+    var nick = s.nick || "your destiny.gg account";
+    var deleted = lastSync && lastSync.deleted;
+    var status = deleted ? "deleted from Glorp's server" : s.paused ? "paused" : problem ? "not synced" : lastSync ? "synced " + syncClock(lastSync.at) : "syncing\u2026";
+    box.appendChild(el("p", { "class": "glorp-status" }, ["Syncing as ", el("strong", { text: nick }), " \u00b7 " + status]));
+    if (deleted) box.appendChild(el("p", { "class": "glorp-note", text: "Syncing is paused here; turn it back on to send this browser's settings again." }));
+    else if (problem && !s.paused) box.appendChild(el("p", { "class": "glorp-note", text: problem }));
+    // Chat signed in as someone else than the account sync uses.
+    var chatNick = myNick();
+    if (chatNick && s.nick && chatNick.toLowerCase() !== s.nick.toLowerCase()) {
+      box.appendChild(el("p", { "class": "glorp-note glorp-mismatch", text: "Signed in to chat as " + chatNick + ". Sync uses " + s.nick + "'s settings." }));
+    }
+    box.appendChild(checkRow("Pause syncing", s.paused === true, function (v) { pauseSync(v); }, { title: "Stops syncing in this browser only; it stays connected" }));
     var now = el("button", { "class": "btn btn-dark", type: "button", text: "Sync now", onclick: function () { syncNow(); } });
     now.disabled = s.paused === true;
-    box.appendChild(el("div", { "class": "form-group" }, [now,
-      el("button", { "class": "btn btn-dark", type: "button", text: "Delete my synced settings", onclick: function () {
+    box.appendChild(el("div", { "class": "form-group" }, [now]));
+    box.appendChild(el("div", { "class": "form-group glorp-secondary-row" }, [
+      el("button", { "class": "btn btn-dark glorp-secondary", type: "button", text: "Delete my synced settings", onclick: function () {
         if (confirm("Delete your synced settings from Glorp's server?\n\nThis browser keeps its own settings and stays connected, with syncing paused so they " +
           "aren't sent straight back. Other devices that are still syncing will send theirs again; pause or disconnect them first.")) deleteSynced();
       } }),
-      el("button", { "class": "btn btn-dark", type: "button", text: "Disconnect this browser", onclick: function () { disconnectSync(); } })]));
+      el("button", { "class": "btn btn-dark glorp-secondary", type: "button", text: "Disconnect this browser", onclick: function () { disconnectSync(); } }),
+    ]));
+    box.appendChild(el("p", { "class": "glorp-note", text: SYNC_ABOUT }));
   }
 
   // ---- Into the chat --------------------------------------------------------------------
@@ -3624,7 +3767,15 @@
       "#chat-glorp-search-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       UPLOAD_CSS + "#glorp-settings .glorp-up-explain{background:rgba(127,127,127,.12);border-radius:6px;padding:.5em .7em}" +
       "#glorp-settings .glorp-cc-code{font:600 2em/1.3 ui-monospace,Consolas,monospace;letter-spacing:.08em;margin:.2em 0;user-select:all}" +
-      "#glorp-search .chat-menu-inner,#glorp-links .chat-menu-inner{display:flex;flex-direction:column}" +
+      "#glorp-search .chat-menu-inner,#glorp-links .chat-menu-inner,#glorp-names .chat-menu-inner{display:flex;flex-direction:column}" +
+      // Lucide's badge (ISC), white strokes as the site's own icons.
+      "#chat-glorp-names-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z'/%3E%3C/svg%3E\") center/contain no-repeat}" +
+      "#glorp-names .toolbar h5{display:flex;align-items:center;gap:.5em}#glorp-names .toolbar h5 .glorp-synced{margin-right:auto}" +
+      "#glorp-names .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-names .glorp-credit{margin:.4em .6em}" +
+      "#glorp-names .glorp-names-add{display:flex;gap:.4em;margin:.6em}#glorp-names input.form-control{min-width:0;flex:1;border-radius:.25em;padding:.3em;box-sizing:border-box}" +
+      "#glorp-names input.glorp-name-icon{flex:0 0 4.5em;width:4.5em;text-align:center}" +
+      "#glorp-names .glorp-name-row{display:flex;align-items:center;gap:.6em;padding:.25em .6em}#glorp-names .glorp-name-row:hover{background:rgba(127,127,127,.12)}" +
+      "#glorp-names .glorp-name-nick{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}" +
       // Lucide's link (ISC), white strokes as the site's own icons.
       "#chat-glorp-links-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       "#glorp-links .glorp-link-filters{padding:.3em .5em 0}#glorp-links .glorp-chips{display:flex;flex-wrap:wrap;gap:.3em;margin-bottom:.35em}" +
@@ -3668,14 +3819,28 @@
       "#glorp-mentions .glorp-day{text-align:center;font-size:.85em;opacity:.6;margin:.6em 0 .2em}" +
       "#glorp-mentions .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-mentions .glorp-credit{margin:.4em .6em}" +
       // As the site lays out its own settings menu (menus/_settings.scss).
-      "#glorp-settings-form{margin:.9em 0}" +
+      "#glorp-settings-form{margin:.4em 0}" +
       "#glorp-settings .form-group{margin:.9em;display:block;position:relative}" +
-      "#glorp-settings h4{font-size:.9em;margin-top:1.8em;margin-bottom:.9em;padding-left:.9em;color:#494949;text-transform:uppercase;font-weight:600}" +
+      // Section headings as the site's settings headings, each a button that folds its section.
+      "#glorp-settings h4,#glorp-settings h5{margin:0;font-size:1em;font-weight:normal;color:#777}" +
+      "#glorp-settings .glorp-fold-head{display:flex;align-items:center;gap:.6em;width:100%;box-sizing:border-box;margin:0;padding:.6em .9em;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
+      "#glorp-settings .glorp-fold-head:hover{color:#bbb}#glorp-settings .glorp-fold-head:focus-visible{outline:1px solid currentColor;outline-offset:-1px}" +
+      "#glorp-settings h4 .glorp-fold-head{font-size:.9em;font-weight:600;text-transform:uppercase}" +
+      "#glorp-settings .glorp-chevron{flex:0 0 auto;width:.4em;height:.4em;margin:0 .1em;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s}" +
+      "#glorp-settings [aria-expanded=true] .glorp-chevron{transform:rotate(45deg)}" +
+      "#glorp-settings .glorp-fold-h4>.glorp-fold-body{padding-bottom:.6em}" +
+      "#glorp-settings .glorp-synced{margin-left:.5em;font-size:.8em;font-weight:normal;text-transform:none;color:#777}" +
+      "#glorp-names .glorp-synced{font-size:.8em;font-weight:normal;color:#777}" +
+      "#glorp-settings .glorp-sub{margin-left:2.4em}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
+      "#glorp-settings .glorp-status{margin:.9em}" +
       "#glorp-settings label{display:inline-block;font-weight:normal;max-width:100%;margin-bottom:.6em}" +
       "#glorp-settings .checkbox label{margin-bottom:0;cursor:pointer;display:flex;align-items:center}" +
       "#glorp-settings .checkbox input{margin:0 .3em 0 0}" +
       "#glorp-settings select,#glorp-settings input.form-control{border-radius:.25em;padding:.3em;width:100%;box-sizing:border-box}" +
-      ".glorp-menu .btn{background:#222;color:#dedede;border:1px solid #333;border-radius:.25em;padding:.35em .8em;cursor:pointer}" +
+      // One size for every button in Glorp's menus; the secondary ones are plainer and a little smaller.
+      ".glorp-menu .btn{display:inline-block;box-sizing:border-box;height:auto;font-size:1em;line-height:1.4;background:#222;color:#dedede;border:1px solid #333;border-radius:.25em;padding:.35em .8em;cursor:pointer;text-decoration:none}" +
+      ".glorp-menu .btn:disabled{opacity:.5;cursor:default}" +
+      ".glorp-menu .btn.glorp-secondary{background:transparent;font-size:.85em;padding:.25em .7em;color:#aaa}" +
       ".glorp-menu .btn:hover{background:#333}" +
       ".glorp-menu .scrollable{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.4) transparent}" +
       // In the site's user menu: your icon for them, and chat's tag.
@@ -3688,8 +3853,6 @@
       "#glorp-userinfo .glorp-tagrow input{flex:1;min-width:0;border-radius:9999px;padding:.3em .7em}" +
       "#glorp-userinfo .btn{border-radius:9999px;padding:.3em .9em}" +
       "#glorp-settings .glorp-note{color:#999;font-size:.9em;margin:.3em .9em}" +
-      "#glorp-settings .glorp-row{display:flex;justify-content:space-between;gap:1em}" +
-      "#glorp-settings .glorp-add{display:flex;gap:.4em}#glorp-settings .glorp-add input{min-width:0;flex:1}#glorp-settings .glorp-add input+input{flex:0 0 5em}" +
       "#glorp-settings .btn{margin:.2em .4em .2em 0}" +
       "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333;display:flex;align-items:flex-start}#glorp-stuck[hidden]{display:none}" +
       "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}";
@@ -3712,15 +3875,15 @@
     groups[0].insertBefore(linksButton, searchButton.nextSibling);
     buildLinks();
     linksButton.addEventListener("click", function (e) { e.stopPropagation(); toggleLinks(); });
+    namesButton = el("a", { id: "chat-glorp-names-btn", "class": "chat-tool-btn", title: "Name icons", "aria-label": "Name icons" }, [el("i", { "class": "btn-icon" })]);
+    groups[0].insertBefore(namesButton, linksButton.nextSibling);
+    buildNames();
+    namesButton.addEventListener("click", function (e) { e.stopPropagation(); toggleNames(); });
     button.addEventListener("click", function (e) {
       e.stopPropagation();
-      // As the site's own menus: one open at a time.
-      document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== panel) m.classList.remove("active"); });
-      panel.classList.toggle("active");
-      button.classList.toggle("active", panel.classList.contains("active"));
-      if (panel.classList.contains("active")) syncSoon();
-      closeMentions();
+      showSettings(!panel.classList.contains("active"));
     });
+    watchEscape();
     ["chat-emoticon-btn", "chat-whisper-btn", "chat-settings-btn", "chat-users-btn"].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.addEventListener("click", function () { panel.classList.remove("active"); button.classList.remove("active"); closeMentions(); });
