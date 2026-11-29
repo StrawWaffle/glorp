@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.10
+// @version      3.11
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -291,6 +291,125 @@
     overlayButton.title = on ? "Chat beside the stream" : "Chat over the stream";
   }
 
+
+  // ---- Around the stream (bigscreen, chat over the stream) --------------------------
+  // Black around the player by default, so the video's own letterbox meets the
+  // same black. As experiments: a glow of the stream's colours around the player,
+  // or the stream's picture blurred behind it, made from the platform's preview
+  // picture (another site's player can't be read), refreshed every few minutes
+  // and faded from one picture to the next. A blurred still picture is drawn once,
+  // and the fade only changes its opacity, so it costs nothing while watching.
+  var AMBIENT_REFRESH = 5 * 60 * 1000;
+  var ambient = null; // { layer, faces: [a, b], shown, src, timer, watch }
+  function streamPreview() {
+    var frame = document.querySelector("#embed iframe");
+    var src = frame && frame.src;
+    if (!src) return Promise.resolve(null);
+    var bucket = Math.floor(Date.now() / AMBIENT_REFRESH); // the picture's own refresh, without asking again in between
+    var m = /youtube(?:-nocookie)?\.com\/embed\/([A-Za-z0-9_-]{11})/.exec(src);
+    if (m) return Promise.resolve(["https://i.ytimg.com/vi/" + m[1] + "/hqdefault_live.jpg?g=" + bucket, "https://i.ytimg.com/vi/" + m[1] + "/hqdefault.jpg"]);
+    m = /player\.twitch\.tv\/.*[?&]channel=([\w]+)/.exec(src);
+    if (m) return Promise.resolve(["https://static-cdn.jtvnw.net/previews-ttv/live_user_" + m[1].toLowerCase() + "-640x360.jpg?g=" + bucket]);
+    m = /player\.kick\.com\/([\w-]+)/.exec(src);
+    if (m) {
+      return fetch("https://kick.com/api/v2/channels/" + m[1], { headers: { Accept: "application/json" } }).then(function (r) { return r.json(); }).then(function (c) {
+        var t = c && c.livestream && c.livestream.thumbnail;
+        var url = t && (typeof t === "string" ? t : t.url || t.src);
+        return url ? [url] : null;
+      }).catch(function () { return null; });
+    }
+    return Promise.resolve(null);
+  }
+  function ambientMode() {
+    var m = state.local.ambient;
+    return state.local.overlay === true && (m === "glow" || m === "blur") ? m : null;
+  }
+  function stopAmbient() {
+    if (!ambient) return;
+    clearInterval(ambient.timer);
+    if (ambient.watch) ambient.watch.disconnect();
+    ambient.layer.remove();
+    ambient = null;
+  }
+  function showPicture(urls) {
+    if (!ambient) return;
+    if (!urls) { ambient.faces.forEach(function (f) { f.style.opacity = "0"; }); ambient.src = null; return; }
+    if (urls[0] === ambient.src) return;
+    var img = new Image();
+    var i = 0;
+    img.onload = function () {
+      if (!ambient) return;
+      ambient.src = urls[0];
+      var next = ambient.faces[ambient.shown ^ 1];
+      next.style.backgroundImage = "url(\"" + img.src + "\")";
+      next.style.opacity = "1";
+      ambient.faces[ambient.shown].style.opacity = "0";
+      ambient.shown ^= 1;
+    };
+    img.onerror = function () { if (++i < urls.length) img.src = urls[i]; };
+    img.referrerPolicy = "no-referrer";
+    img.src = urls[0];
+  }
+  function refreshAmbient() {
+    if (!ambient || document.hidden) return;
+    streamPreview().then(showPicture);
+  }
+  function applyAmbient() {
+    var mode = window.top === window ? ambientMode() : null;
+    var wrap = document.getElementById("stream-wrap");
+    if (!mode || !wrap) { stopAmbient(); return; }
+    if (ambient && ambient.mode !== mode) stopAmbient();
+    if (ambient) return;
+    var faces = [el("div", { "class": "glorp-ambient-face" }), el("div", { "class": "glorp-ambient-face" })];
+    var layer = el("div", { id: "glorp-ambient", "class": "glorp-ambient-" + mode, "aria-hidden": "true" }, faces);
+    var embed = document.getElementById("embed");
+    wrap.insertBefore(layer, embed || wrap.firstChild);
+    ambient = { mode: mode, layer: layer, faces: faces, shown: 0, src: null, timer: setInterval(refreshAmbient, 60 * 1000) };
+    // A new stream picked: its picture at once.
+    if (embed && typeof MutationObserver !== "undefined") {
+      ambient.watch = new MutationObserver(function () { refreshAmbient(); placeGlow(); });
+      ambient.watch.observe(embed, { subtree: true, childList: true, attributes: true, attributeFilter: ["src"] });
+    }
+    placeGlow();
+    refreshAmbient();
+  }
+  // The glow sits just behind the player, a little larger than it.
+  function placeGlow() {
+    if (!ambient || ambient.mode !== "glow") return;
+    var embed = document.getElementById("embed"), wrap = document.getElementById("stream-wrap");
+    if (!embed || !wrap) return;
+    var e = embed.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    var s = ambient.layer.style;
+    s.left = (e.left - w.left) + "px"; s.top = (e.top - w.top) + "px"; s.width = e.width + "px"; s.height = e.height + "px";
+  }
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) refreshAmbient(); });
+
+  // Chat meeting the stream: where the player leaves a bar beside it wide enough
+  // for chat, chat fills that bar exactly, its edge on the picture's edge.
+  var MIN_FIT = 220;
+  function fitWidth(layout) {
+    if (state.local.overlayFit !== true) return null;
+    var embed = document.getElementById("embed");
+    if (!embed) return null;
+    var e = embed.getBoundingClientRect(), l = layout.getBoundingClientRect();
+    var bar = layout.classList.contains("chat-left") ? e.left - l.left : l.right - e.right;
+    return bar >= MIN_FIT ? Math.floor(bar) : null;
+  }
+  var sizeWatch = null;
+  function watchSizes(layout) {
+    if (sizeWatch || typeof ResizeObserver === "undefined") return;
+    var last = "";
+    sizeWatch = new ResizeObserver(function () {
+      var embed = document.getElementById("embed");
+      var key = embed ? Math.round(embed.getBoundingClientRect().width) + "x" + Math.round(embed.getBoundingClientRect().left) : "";
+      placeGlow();
+      if (key !== last) { last = key; if (state.local.overlayFit === true) applyOverlay(); }
+    });
+    sizeWatch.observe(layout);
+    var embed = document.getElementById("embed");
+    if (embed) sizeWatch.observe(embed);
+  }
+
   function applyOverlay() {
     var on = state.local.overlay === true;
     var shade = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
@@ -298,15 +417,27 @@
     markOverlayButton();
     // The button only where the overlay can be: chat beside the stream.
     var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}";
+    if (!inFrame) applyAmbient();
     if (!on) { overlayStyle.textContent = button; return; }
     var layout = document.getElementById("bigscreen-layout");
     if (!inFrame && layout) {
+      watchSizes(layout);
+      var fit = fitWidth(layout);
       // Bigscreen's page: chat lifts out of the row and lies over the stream's side,
       // below the site's header so its buttons stay reachable.
       overlayStyle.textContent = SIDE_BY_SIDE + "{" +
         "#bigscreen-layout{position:relative}" +
         "#bigscreen-layout>#chat-panel{position:absolute;top:" + headerBottom(layout) + "px;bottom:0;right:0;z-index:20;background:transparent !important}" +
         "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:0}" +
+        (fit ? "#bigscreen-layout>#chat-panel{width:" + fit + "px !important}" : "") +
+        // Black around the player, the same black as the video's own letterbox.
+        "#stream-panel,#stream-wrap,#stream-panel .stream-panel__backdrop{background-color:#000 !important}" +
+        "#stream-panel:not(.stream-panel--theater) #stream-wrap{position:relative}" +
+        "#glorp-ambient{position:absolute;inset:0;z-index:2;pointer-events:none;overflow:hidden}" +
+        "#glorp-ambient.glorp-ambient-glow{inset:auto;overflow:visible}" +
+        "#glorp-ambient .glorp-ambient-face{position:absolute;inset:0;background:center/cover no-repeat;opacity:0;transition:opacity 4s ease;will-change:opacity}" +
+        "#glorp-ambient.glorp-ambient-blur .glorp-ambient-face{transform:scale(1.15);filter:blur(48px) brightness(.5) saturate(1.3)}" +
+        "#glorp-ambient.glorp-ambient-glow .glorp-ambient-face{transform:scale(1.3);filter:blur(70px) brightness(.9) saturate(1.6)}" +
         "#chat-wrap,#chat-wrap iframe{background:transparent !important}" +
         // The bar over chat, and the embed list under it, lie over
         // chat's top (its lines run up behind them) and show only while the mouse is on chat.
@@ -1327,7 +1458,15 @@
       // Settled: the panel is drawn again with the rest.
       onchange: function () { apply(); } });
     form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
-    form.appendChild(el("p", { "class": "glorp-note", text: "For chat over the stream: the button beside Popout above bigscreen's chat." }));
+    var fitBox = el("input", { type: "checkbox", onchange: function () { state.local.overlayFit = fitBox.checked; save(); apply(); } });
+    fitBox.checked = state.local.overlayFit === true;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Where the stream leaves a bar beside it wide enough for chat, chat fills it, its edge on the picture's edge" }, [fitBox, " Chat meets the stream's edge"])]));
+    var amb = el("select", { "class": "form-control", id: "glorp-ambient-mode", onchange: function () { state.local.ambient = amb.value; save(); apply(); } });
+    [["", "Black"], ["glow", "A glow of the stream's colours (experimental)"], ["blur", "The stream's picture, blurred (experimental)"]].forEach(function (o) {
+      var opt = el("option", { value: o[0], text: o[1] }); if ((state.local.ambient || "") === o[0]) opt.selected = true; amb.appendChild(opt);
+    });
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-ambient-mode", text: "Around the stream" }), amb]));
+    form.appendChild(el("p", { "class": "glorp-note", text: "For chat over the stream: the button beside Popout above bigscreen's chat. The glow and the blur come from the stream's preview picture, updated every few minutes, so they follow its colours, not each moment." }));
 
     form.appendChild(el("h4", { text: "Chat" }));
     var sticky = el("input", { type: "checkbox", onchange: function () { set("stickyMentions", sticky.checked); } });
