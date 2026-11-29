@@ -569,12 +569,18 @@
     var tries = 0;
     (function wait() {
       var lines = document.querySelector("#chat-output-frame .chat-lines");
-      // After the site's own first lines (the connection notice), so it isn't lost above them.
-      if (!lines || !lines.children.length) { if (++tries < 60) setTimeout(wait, 500); return; }
-      var bottom = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 30;
-      var text = el("span", { "class": "text" }, ["Glorp userscript " + latest + " is out (you have " + installed + "). ", updateLink("Update")]);
-      lines.appendChild(el("div", { "class": "msg-chat msg-info" }, [text]));
-      if (bottom) lines.scrollTop = lines.scrollHeight;
+      // After the backlog: chat says "Connected as …" once it has its history and the
+      // user list, and a moment later the backlog has been drawn. Before that, the
+      // backlog arriving pushed the notice out of view within a second.
+      var connected = lines && Array.prototype.some.call(lines.querySelectorAll(".msg-status, .msg-info"), function (l) { return /Connected as /.test(l.textContent); });
+      if (!connected) { if (++tries < 120) setTimeout(wait, 500); return; }
+      setTimeout(function () {
+        var bottom = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 30;
+        var text = el("span", { "class": "text" }, ["Glorp userscript " + latest + " is out (you have " + installed + "). ", updateLink("Update")]);
+        // Highlighted as chat highlights a mention of you, so it stands out.
+        lines.appendChild(el("div", { "class": "msg-chat msg-info msg-highlight glorp-update" }, [text]));
+        if (bottom) lines.scrollTop = lines.scrollHeight;
+      }, 1500);
     })();
   }
 
