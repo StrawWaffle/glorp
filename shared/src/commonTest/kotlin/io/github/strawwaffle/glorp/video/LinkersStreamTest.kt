@@ -40,7 +40,7 @@ class LinkersStreamTest {
     fun takesTheStreamingPageForItsFeaturedChannel() {
         assertEquals(LinkersStream.Link(null), LinkersStream.linkOf("https://linkers.ooo/streaming"))
         assertEquals(LinkersStream.Link(null), LinkersStream.linkOf("https://linkers.ooo/streaming/"))
-        assertEquals(PreviewKind.Stream(null), previewKind("https://linkers.ooo/streaming", false))
+        assertEquals(PreviewKind.Stream("linkers", null), previewKind("https://linkers.ooo/streaming", false))
         // Whichever channel the site answers with is the one to watch.
         val featured = LinkersStream.parse(bootstrap("live", slug = "Someone"), null)!!
         assertEquals("someone", featured.slug)
@@ -77,7 +77,7 @@ class LinkersStreamTest {
 
     @Test
     fun previewsAChannelLinkWithWatchOnlyWhileLive() {
-        assertEquals(PreviewKind.Stream("nuddel"), previewKind("https://linkers.ooo/streaming/channels/nuddel", false))
+        assertEquals(PreviewKind.Stream("linkers", "nuddel"), previewKind("https://linkers.ooo/streaming/channels/nuddel", false))
 
         val live = linkersPreview(LinkersStream.parse(bootstrap("live"), "nuddel")!!)
         assertEquals("Nuddel's stream", live.title.title)

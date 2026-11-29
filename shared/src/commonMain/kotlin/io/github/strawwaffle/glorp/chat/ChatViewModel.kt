@@ -76,7 +76,7 @@ class ChatViewModel(
     /**
      * What plays here, told to the site (see [LiveSocket]); a banned embed
      * counts as nothing, as on bigscreen, and so does one bigscreen can't
-     * show (a Linkers stream).
+     * show (a Linkers or Picarto stream).
      */
     private val reportedWatching = MutableStateFlow<Embed?>(null)
 

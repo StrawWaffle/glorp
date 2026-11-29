@@ -1,6 +1,7 @@
 package io.github.strawwaffle.glorp.site
 
 import io.github.strawwaffle.glorp.video.LinkersStream
+import io.github.strawwaffle.glorp.video.PicartoStream
 import io.ktor.http.encodeURLParameter
 
 /**
@@ -29,11 +30,12 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             }
             "angelthump" -> "https://player.angelthump.com/?channel=$id"
             LinkersStream.PLATFORM -> LinkersStream.playerUrl(id)
+            PicartoStream.PLATFORM -> PicartoStream.playerUrl(id)
             else -> null
         }
     }
 
-    /** Whether bigscreen knows the platform (Linkers it doesn't: see [LinkersStream]). */
+    /** Whether bigscreen knows the platform (Linkers and Picarto it doesn't: see [LinkersStream], [PicartoStream]). */
     val onBigscreen: Boolean get() = platform in platforms
 
     companion object {

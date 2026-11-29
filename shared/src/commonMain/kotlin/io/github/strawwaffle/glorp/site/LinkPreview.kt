@@ -3,6 +3,7 @@ package io.github.strawwaffle.glorp.site
 import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.chat.chatJson
 import io.github.strawwaffle.glorp.video.LinkersStream
+import io.github.strawwaffle.glorp.video.PicartoStream
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -22,7 +23,8 @@ import kotlinx.serialization.json.jsonObject
  * shown here when a link is tapped: YouTube's thumbnail, title and channel,
  * an X post's author, text and first picture (from api.fxtwitter.com), and
  * pictures from the hosts chat-gui trusts (or any host, with the site's
- * "preview images" setting). Rumble gets one too, from its oEmbed.
+ * "preview images" setting). Rumble gets one too, from its oEmbed, and
+ * channels on Linkers Streaming and Picarto, from their own lookups.
  *
  * Nothing is asked of anyone until the link is tapped.
  */
@@ -35,8 +37,12 @@ sealed interface LinkPreview {
 /** What a preview would come from, worked out from the link alone. */
 sealed interface PreviewKind {
     data object Video : PreviewKind
-    /** A Linkers Streaming channel, by its name, or null for the one the site features (see [LinkersStream]). */
-    data class Stream(val channel: String?) : PreviewKind
+    /**
+     * A live-streaming channel on a platform bigscreen doesn't have, by its
+     * name: Linkers Streaming (null for the one the site features, see
+     * [LinkersStream]) or Picarto ([PicartoStream]).
+     */
+    data class Stream(val platform: String, val channel: String?) : PreviewKind
     data class Post(val id: String) : PreviewKind
     data class Picture(val url: String) : PreviewKind
 }
@@ -88,7 +94,8 @@ internal fun xPostId(href: String): String? {
 /** Whether [href] gets a preview, and of what; null for a link that just opens. */
 fun previewKind(href: String, anyHost: Boolean): PreviewKind? {
     if (mediaOf(href) != null) return PreviewKind.Video
-    LinkersStream.linkOf(href)?.let { return PreviewKind.Stream(it.channel) }
+    LinkersStream.linkOf(href)?.let { return PreviewKind.Stream(LinkersStream.PLATFORM, it.channel) }
+    PicartoStream.channelOf(href)?.let { return PreviewKind.Stream(PicartoStream.PLATFORM, it) }
     xPostId(href)?.let { return PreviewKind.Post(it) }
     picturePreviewUrl(href, anyHost)?.let { return PreviewKind.Picture(it) }
     return null
@@ -107,7 +114,10 @@ suspend fun loadLinkPreview(client: HttpClient, titles: LinkTitles, href: String
     }
     is PreviewKind.Picture -> LinkPreview.Picture(kind.url)
     is PreviewKind.Stream -> try {
-        LinkersStream.info(client, kind.channel, ChatSocket.USER_AGENT)?.let(::linkersPreview)
+        when (kind.platform) {
+            PicartoStream.PLATFORM -> kind.channel?.let { PicartoStream.info(client, it, ChatSocket.USER_AGENT) }?.let(::picartoPreview)
+            else -> LinkersStream.info(client, kind.channel, ChatSocket.USER_AGENT)?.let(::linkersPreview)
+        }
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
@@ -125,6 +135,20 @@ internal fun linkersPreview(info: LinkersStream.Info): LinkPreview.Video {
     return LinkPreview.Video(
         LinkTitles.Title(info.title ?: "${info.name}'s stream", "${info.name} · $status", LinkersStream.PLATFORM),
         Embed(LinkersStream.PLATFORM, info.slug).takeIf { info.live },
+    )
+}
+
+/** A Picarto channel's card, as a Linkers one; a private stream gets no Watch, since only those it lets in can see it. */
+internal fun picartoPreview(info: PicartoStream.Info): LinkPreview.Video {
+    val status = when {
+        !info.live -> "offline"
+        info.private -> "live, private"
+        info.viewers != null -> "live, ${info.viewers} watching"
+        else -> "live"
+    } + if (info.adult) ", 18+" else ""
+    return LinkPreview.Video(
+        LinkTitles.Title(info.title ?: "${info.name}'s stream", "${info.name} · $status", PicartoStream.PLATFORM),
+        Embed(PicartoStream.PLATFORM, info.name).takeIf { info.playlist != null },
     )
 }
 

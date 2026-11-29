@@ -77,6 +77,7 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
             "youtube" -> youtube(embed.id, embed.startSeconds)
             "angelthump" -> angelThump(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
             LinkersStream.PLATFORM -> LinkersStream.resolve(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
+            PicartoStream.PLATFORM -> PicartoStream.resolve(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
             "rumble" -> rumble(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT, embed.startSeconds)
             else -> Resolution.Web
         }.let { found ->
