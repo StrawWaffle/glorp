@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.13
+// @version      3.14
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -20,6 +20,9 @@
 // @connect      cdn.omniliberal.dev
 // @connect      linkers.ooo
 // @connect      www.reddit.com
+// @connect      femboy.beauty
+// @connect      catbox.moe
+// @connect      litterbox.catbox.moe
 // @require      https://raw.githubusercontent.com/StrawWaffle/glorp/7188e9b8b52cfc8829608c7cc163713e455f6291/pages/signin/qrcode.js#sha256=18ae399f81182bc9de916e9c77b195df20cc58d6f2d55a62b085a299f1bf1780
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
@@ -833,6 +836,334 @@
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
     });
   }
+
+  // ---- Metadata stripping ----------------------------------------------------------
+  // Before a picture leaves the computer: location, camera details, dates, XMP,
+  // IPTC and comments are cut out of the file, without re-encoding it (quality
+  // and GIF animation stay). The result is parsed again and refused if anything
+  // of the kind is left. A JPEG stored sideways with an orientation tag is drawn
+  // upright first, since cutting the tag would leave it sideways.
+  var StripError = function (message) { this.message = message; };
+  function u16(b, i) { return (b[i] << 8) | b[i + 1]; }
+  function u32(b, i) { return ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3]; }
+  function le32(b, i) { return (b[i] | (b[i + 1] << 8) | (b[i + 2] << 16) | (b[i + 3] << 24)) >>> 0; }
+  function ascii(b, i, n) { var s = ""; for (var k = 0; k < n && i + k < b.length; k++) s += String.fromCharCode(b[i + k]); return s; }
+  function concat(parts) {
+    var n = 0; parts.forEach(function (p) { n += p.length; });
+    var out = new Uint8Array(n), o = 0;
+    parts.forEach(function (p) { out.set(p, o); o += p.length; });
+    return out;
+  }
+  function pictureFormat(b) {
+    if (b.length > 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return "JPEG";
+    if (b.length > 8 && ascii(b, 1, 3) === "PNG" && b[0] === 0x89) return "PNG";
+    if (b.length > 12 && ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 4) === "WEBP") return "WebP";
+    if (b.length > 6 && (ascii(b, 0, 6) === "GIF87a" || ascii(b, 0, 6) === "GIF89a")) return "GIF";
+    return null;
+  }
+  // What an EXIF block says that's worth naming: GPS, camera, orientation.
+  function readExif(seg) {
+    // seg starts after "Exif\0\0": a TIFF header.
+    var found = { gps: false, camera: false, orientation: 1 };
+    if (seg.length < 8) return found;
+    var le = seg[0] === 0x49;
+    var r16 = function (i) { return le ? seg[i] | (seg[i + 1] << 8) : (seg[i] << 8) | seg[i + 1]; };
+    var r32 = function (i) { return le ? le32(seg, i) : u32(seg, i); };
+    var ifd = r32(4);
+    if (ifd + 2 > seg.length) return found;
+    var n = r16(ifd);
+    for (var k = 0; k < n; k++) {
+      var e = ifd + 2 + k * 12;
+      if (e + 12 > seg.length) break;
+      var tag = r16(e);
+      if (tag === 0x8825) found.gps = true;
+      if (tag === 0x010F || tag === 0x0110) found.camera = true;
+      if (tag === 0x0112) found.orientation = r16(e + 8);
+    }
+    return found;
+  }
+  function stripJpeg(b, report) {
+    var parts = [b.subarray(0, 2)];
+    var i = 2;
+    while (i < b.length) {
+      if (b[i] !== 0xFF) throw new StripError("This JPEG is damaged.");
+      var marker = b[i + 1];
+      if (marker === 0xFF) { i++; continue; } // fill byte
+      if (marker === 0xD9) { parts.push(b.subarray(i, i + 2)); i += 2; break; }
+      if (marker >= 0xD0 && marker <= 0xD7) { parts.push(b.subarray(i, i + 2)); i += 2; continue; }
+      var len = u16(b, i + 2);
+      if (len < 2 || i + 2 + len > b.length) throw new StripError("This JPEG is damaged.");
+      var seg = b.subarray(i, i + 2 + len);
+      if (marker === 0xDA) { parts.push(b.subarray(i)); i = b.length; break; } // scan: the picture itself, to the end
+      var keep = true;
+      if (marker >= 0xE0 && marker <= 0xEF) {
+        var name = ascii(b, i + 4, 12);
+        // Colour (ICC, Adobe) and a plain JFIF header without a thumbnail carry nothing personal.
+        keep = (marker === 0xE2 && name.indexOf("ICC_PROFILE") === 0) || (marker === 0xEE && name.indexOf("Adobe") === 0) ||
+          (marker === 0xE0 && name.indexOf("JFIF ") === 0 && len >= 16 && b[i + 16] === 0 && b[i + 17] === 0);
+        if (!keep) {
+          if (marker === 0xE1 && name.indexOf("Exif") === 0) {
+            var ex = readExif(b.subarray(i + 10, i + 2 + len));
+            if (ex.gps) report.removed.location = true;
+            if (ex.camera) report.removed.camera = true;
+            if (ex.orientation !== 1) report.orientation = ex.orientation;
+          }
+          report.removed.other = true;
+        }
+      } else if (marker === 0xFE) { keep = false; report.removed.other = true; }
+      if (keep) parts.push(seg);
+      i += 2 + len;
+    }
+    return concat(parts);
+  }
+  var PNG_KEEP = ["IHDR", "PLTE", "IDAT", "IEND", "tRNS", "gAMA", "cHRM", "sRGB", "iCCP", "sBIT", "bKGD", "pHYs", "acTL", "fcTL", "fdAT"];
+  function stripPng(b, report) {
+    var parts = [b.subarray(0, 8)];
+    var i = 8, ended = false;
+    while (i + 8 <= b.length) {
+      var len = u32(b, i), type = ascii(b, i + 4, 4);
+      var end = i + 12 + len;
+      if (end > b.length) throw new StripError("This PNG is damaged.");
+      if (PNG_KEEP.indexOf(type) >= 0) parts.push(b.subarray(i, end));
+      else report.removed.other = true;
+      i = end;
+      if (type === "IEND") { ended = true; break; }
+    }
+    if (!ended) throw new StripError("This PNG is damaged.");
+    return concat(parts);
+  }
+  function stripWebp(b, report) {
+    var parts = [], i = 12;
+    while (i + 8 <= b.length) {
+      var type = ascii(b, i, 4), len = le32(b, i + 4);
+      var end = i + 8 + len + (len & 1);
+      if (i + 8 + len > b.length) throw new StripError("This WebP is damaged.");
+      if (type === "EXIF" || type === "XMP ") {
+        report.removed.other = true;
+        if (type === "EXIF") { var off = ascii(b, i + 8, 4) === "Exif" ? i + 14 : i + 8; var ex = readExif(b.subarray(off, i + 8 + len)); if (ex.gps) report.removed.location = true; if (ex.camera) report.removed.camera = true; }
+      } else {
+        var chunk = b.slice(i, Math.min(end, b.length));
+        if (type === "VP8X") chunk[8] &= ~(0x08 | 0x04); // the EXIF and XMP flags
+        parts.push(chunk);
+      }
+      i = end;
+    }
+    var body = concat(parts);
+    var head = new Uint8Array(12);
+    head.set(b.subarray(0, 12));
+    var size = body.length + 4;
+    head[4] = size & 255; head[5] = (size >> 8) & 255; head[6] = (size >> 16) & 255; head[7] = (size >>> 24) & 255;
+    return concat([head, body]);
+  }
+  function stripGif(b, report) {
+    var parts = [], i = 13;
+    var flags = b[10];
+    if (flags & 0x80) i += 3 * (1 << ((flags & 7) + 1));
+    if (i > b.length) throw new StripError("This GIF is damaged.");
+    parts.push(b.subarray(0, i));
+    function subBlocks(from) { var j = from; while (j < b.length && b[j] !== 0) j += b[j] + 1; if (j >= b.length) throw new StripError("This GIF is damaged."); return j + 1; }
+    while (i < b.length) {
+      var t = b[i];
+      if (t === 0x3B) { parts.push(b.subarray(i, i + 1)); return concat(parts); }
+      if (t === 0x21) {
+        var label = b[i + 1];
+        var end = subBlocks(i + 2);
+        var keep = true;
+        if (label === 0xFE) keep = false;
+        if (label === 0xFF) { var app = ascii(b, i + 3, 11); keep = app === "NETSCAPE2.0" || app === "ANIMEXTS1.0"; }
+        if (keep) parts.push(b.subarray(i, end)); else report.removed.other = true;
+        i = end;
+      } else if (t === 0x2C) {
+        var j = i + 10, f = b[i + 9];
+        if (f & 0x80) j += 3 * (1 << ((f & 7) + 1));
+        j = subBlocks(j + 1); // after the LZW minimum code size
+        parts.push(b.subarray(i, j));
+        i = j;
+      } else throw new StripError("This GIF is damaged.");
+    }
+    throw new StripError("This GIF is damaged.");
+  }
+  /** Whether a stripped file still holds anything of the removed kinds. */
+  function leftovers(b) {
+    var fmt = pictureFormat(b), r = { removed: {} };
+    if (fmt === "JPEG") stripJpeg(b, r);
+    else if (fmt === "PNG") stripPng(b, r);
+    else if (fmt === "WebP") stripWebp(b, r);
+    else if (fmt === "GIF") stripGif(b, r);
+    else return true;
+    return !!(r.removed.other || r.removed.location || r.removed.camera);
+  }
+  /** Strips [bytes] (a Uint8Array); { bytes, format, removed: {location, camera, other}, orientation }. */
+  function stripMetadata(bytes) {
+    var fmt = pictureFormat(bytes);
+    if (!fmt) throw new StripError("Only JPEG, PNG, WebP and GIF pictures can be uploaded.");
+    var report = { removed: {}, orientation: 1, format: fmt };
+    var out = fmt === "JPEG" ? stripJpeg(bytes, report) : fmt === "PNG" ? stripPng(bytes, report) : fmt === "WebP" ? stripWebp(bytes, report) : stripGif(bytes, report);
+    if (leftovers(out)) throw new StripError("Some hidden details couldn't be removed, so this picture won't be uploaded.");
+    report.bytes = out;
+    return report;
+  }
+  // ---- end of metadata stripping
+
+  // ---- Uploading a pasted picture ----------------------------------------------------
+  // Off until turned on. With it on, pasting a picture into chat's message box asks
+  // first: the picture, what was removed from it, where it goes and for how long.
+  // Uploaded, its link goes into the box at the cursor; nothing is sent until you
+  // press Enter. Hosts that take uploads without an account; chat previews links
+  // from femboy.beauty and catbox for everyone, Litterbox's only for whoever has
+  // "Preview images from any site" on.
+  var UPLOAD_HOSTS = {
+    femboy: { label: "femboy.beauty", note: "kept on femboy.beauty" },
+    catbox: { label: "catbox.moe", note: "kept permanently; it can't be deleted" },
+    litterbox: { label: "Litterbox (catbox.moe, temporary)", note: null },
+  };
+  var LITTER_TIMES = [["1h", "1 hour"], ["12h", "12 hours"], ["24h", "1 day"], ["72h", "3 days"]];
+  var UPLOAD_MAX = 50 * 1024 * 1024;
+  function uploadHostId() { return UPLOAD_HOSTS[state.local.uploadHost] ? state.local.uploadHost : "femboy"; }
+  function litterTime() { var t = state.local.uploadExpiry; return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
+  function retention(host) {
+    if (host === "litterbox") { var t = litterTime(); return "deleted after " + LITTER_TIMES.filter(function (x) { return x[0] === t; })[0][1]; }
+    return UPLOAD_HOSTS[host].note;
+  }
+  function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+  function removedText(r) {
+    var what = [];
+    if (r.location) what.push("location");
+    if (r.camera) what.push("camera details");
+    if (r.other) what.push(what.length ? "other hidden details" : "hidden details");
+    return what.length ? "Removed: " + what.join(", ") : "No hidden details found";
+  }
+  /** A JPEG stored sideways, drawn upright: the browser applies the orientation tag when decoding. */
+  function upright(blob) {
+    return createImageBitmap(blob, { imageOrientation: "from-image" }).then(function (bmp) {
+      var c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+      c.getContext("2d").drawImage(bmp, 0, 0);
+      return new Promise(function (res, rej) { c.toBlob(function (b) { b ? res(b) : rej(new StripError("This picture couldn't be turned upright.")); }, "image/jpeg", 0.92); });
+    }).then(function (b) { return b.arrayBuffer(); });
+  }
+  /** The picture ready to upload: { bytes, format, removed }, stripped and checked. */
+  function preparePicture(file) {
+    if (file.size > UPLOAD_MAX) return Promise.reject(new StripError("That picture is over 50 MB."));
+    return file.arrayBuffer().then(function (buf) {
+      var r = stripMetadata(new Uint8Array(buf));
+      if (r.orientation === 1) return r;
+      return upright(file).then(function (ub) {
+        var again = stripMetadata(new Uint8Array(ub));
+        again.removed = r.removed;
+        return again;
+      });
+    });
+  }
+  var MIME = { JPEG: "image/jpeg", PNG: "image/png", WebP: "image/webp", GIF: "image/gif" };
+  var EXT = { JPEG: "jpg", PNG: "png", WebP: "webp", GIF: "gif" };
+  function uploadPicture(pic, host) {
+    var blob = new Blob([pic.bytes], { type: MIME[pic.format] });
+    var name = "picture." + EXT[pic.format];
+    var form = new FormData(), url, read;
+    if (host === "femboy") {
+      url = "https://femboy.beauty/api/upload";
+      form.append("file", blob, name);
+      read = function (text) { var j = JSON.parse(text); return j && j.link; };
+    } else {
+      url = host === "catbox" ? "https://catbox.moe/user/api.php" : "https://litterbox.catbox.moe/resources/internals/api.php";
+      form.append("reqtype", "fileupload");
+      if (host === "catbox") form.append("userhash", "");
+      else form.append("time", litterTime());
+      form.append("fileToUpload", blob, name);
+      read = function (text) { return text.trim(); };
+    }
+    var own = { femboy: /^https:\/\/femboy\.beauty\/[\w.-]+$/, catbox: /^https:\/\/files\.catbox\.moe\/[\w.-]+$/, litterbox: /^https:\/\/litter\.catbox\.moe\/[\w.-]+$/ }[host];
+    return new Promise(function (resolve, reject) {
+      GM.xmlHttpRequest({
+        method: "POST", url: url, data: form, timeout: 120000,
+        onload: function (r) {
+          var link = null;
+          try { link = r.status >= 200 && r.status < 300 ? read(r.responseText) : null; } catch (e) { link = null; }
+          if (link && own.test(link)) resolve(link);
+          else reject(new Error(UPLOAD_HOSTS[host].label + " didn't take it (" + r.status + ")."));
+        },
+        onerror: function () { reject(new Error("Couldn't reach " + UPLOAD_HOSTS[host].label + ".")); },
+        ontimeout: function () { reject(new Error(UPLOAD_HOSTS[host].label + " took too long.")); },
+      });
+    });
+  }
+  /** Puts [text] into chat's message box at the cursor, with spaces around it as needed. */
+  function insertIntoInput(input, text) {
+    var v = input.value, start = input.selectionStart != null ? input.selectionStart : v.length, end = input.selectionEnd != null ? input.selectionEnd : start;
+    var before = v.slice(0, start), after = v.slice(end);
+    var piece = (before && !/\s$/.test(before) ? " " : "") + text + (after && !/^\s/.test(after) ? " " : (after ? "" : " "));
+    input.value = before + piece + after;
+    var at = (before + piece).length;
+    input.setSelectionRange(at, at);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+  }
+  var uploadDialog = null;
+  function closeUploadDialog() { if (uploadDialog) { if (uploadDialog._url) URL.revokeObjectURL(uploadDialog._url); uploadDialog.remove(); uploadDialog = null; } }
+  function askToUpload(file, input) {
+    closeUploadDialog();
+    var host = uploadHostId();
+    var body = el("div", { "class": "glorp-up-body" }, [el("p", { "class": "glorp-note", text: "Removing hidden details…" })]);
+    var buttons = el("div", { "class": "glorp-up-buttons" });
+    uploadDialog = el("div", { id: "glorp-upload", role: "dialog", "aria-label": "Upload this picture?" }, [
+      el("div", { "class": "glorp-up-card" }, [el("h4", { text: "Upload this picture?" }), body, buttons]),
+    ]);
+    uploadDialog.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); closeUploadDialog(); input.focus(); } });
+    document.body.appendChild(uploadDialog);
+    var cancel = el("button", { type: "button", "class": "btn btn-dark", text: "Cancel", onclick: function () { closeUploadDialog(); input.focus(); } });
+    buttons.appendChild(cancel);
+    preparePicture(file).then(function (pic) {
+      var url = URL.createObjectURL(new Blob([pic.bytes], { type: MIME[pic.format] }));
+      uploadDialog._url = url;
+      var img = el("img", { "class": "glorp-up-img", src: url, alt: "The picture to upload" });
+      var dims = el("span", { text: "" });
+      img.addEventListener("load", function () { dims.textContent = img.naturalWidth + "×" + img.naturalHeight + " "; });
+      body.textContent = "";
+      body.appendChild(img);
+      body.appendChild(el("p", {}, [dims, el("span", { text: pic.format + ", " + sizeText(pic.bytes.length) })]));
+      body.appendChild(el("p", { text: removedText(pic.removed) }));
+      body.appendChild(el("p", { text: "To " + UPLOAD_HOSTS[host].label + ": " + retention(host) + ". Anyone with the link can see it." }));
+      if (host === "litterbox") body.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
+      body.appendChild(el("p", { "class": "glorp-note", text: "The link goes into your message. Nothing is sent until you send it." }));
+      var status = el("p", { "class": "glorp-note" });
+      body.appendChild(status);
+      var go = el("button", { type: "button", "class": "btn btn-dark glorp-up-go", text: "Upload" });
+      go.addEventListener("click", function () {
+        go.disabled = true; go.textContent = "Uploading…"; status.textContent = "";
+        uploadPicture(pic, host).then(function (link) {
+          closeUploadDialog();
+          insertIntoInput(input, link);
+        }).catch(function (e) {
+          go.disabled = false; go.textContent = "Retry"; status.textContent = e.message || "The upload failed.";
+        });
+      });
+      buttons.insertBefore(go, cancel);
+      go.focus();
+    }).catch(function (e) {
+      body.textContent = "";
+      body.appendChild(el("p", { text: (e && e.message) || "This picture can't be uploaded." }));
+    });
+  }
+  function watchPaste() {
+    var input = document.getElementById("chat-input-control");
+    if (!input || input._glorpPaste) return;
+    input._glorpPaste = true;
+    input.addEventListener("paste", function (e) {
+      if (state.local.upload !== true) return;
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      var file = null;
+      for (var k = 0; k < items.length; k++) if (items[k].kind === "file" && /^image\//.test(items[k].type)) { file = items[k].getAsFile(); break; }
+      if (!file) return; // text pastes as always
+      e.preventDefault();
+      askToUpload(file, input);
+    });
+  }
+  var UPLOAD_CSS =
+    "#glorp-upload{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)}" +
+    "#glorp-upload .glorp-up-card{background:#1b1b1b;color:#ddd;border:1px solid #333;border-radius:8px;padding:1em;width:min(26em,92vw);max-height:90vh;overflow:auto}" +
+    "#glorp-upload h4{margin:0 0 .6em;font-size:1.05em}#glorp-upload p{margin:.35em 0}" +
+    "#glorp-upload .glorp-up-img{display:block;max-width:100%;max-height:40vh;margin:0 auto .5em;border-radius:6px;background:repeating-conic-gradient(#2a2a2a 0 25%,#222 0 50%) 0 0/16px 16px}" +
+    "#glorp-upload .glorp-up-buttons{display:flex;justify-content:flex-end;gap:.5em;margin-top:.8em}";
 
   // ---- Pictures and X posts -----------------------------------------------------
   // What chat-gui shows when a link is hovered (its linkpreview.js), drawn under
@@ -1690,6 +2021,32 @@
     form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "A YouTube link in chat reads as its title and channel, and opens the plain watch page at the same time" }, [ytt, " YouTube links show their title"])]));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
 
+    form.appendChild(el("h4", { text: "Uploading pictures" }));
+    var upBox = el("input", { type: "checkbox", onchange: function () {
+      state.local.upload = upBox.checked;
+      if (upBox.checked && !state.local.uploadExplained) state.local.uploadShowNote = true;
+      save(); apply();
+    } });
+    upBox.checked = state.local.upload === true;
+    form.appendChild(el("div", { "class": "form-group checkbox" }, [el("label", { title: "Paste a picture into chat's message box to be offered an upload" }, [upBox, " Offer to upload a picture I paste"])]));
+    if (state.local.upload === true && state.local.uploadShowNote) {
+      form.appendChild(el("div", { "class": "form-group glorp-up-explain" }, [
+        el("p", { text: "When you paste a picture into chat's message box, Glorp asks before doing anything. If you say yes, it removes the picture's hidden details (location, camera, dates and the like), uploads it to the host below, and puts its link in your message. You send it yourself." }),
+        el("p", { text: "Once uploaded, anyone with the link can see the picture. Uploads to femboy.beauty and catbox.moe stay up; Litterbox deletes them after the time you pick." }),
+        el("button", { type: "button", "class": "btn btn-dark", text: "Got it", onclick: function () { state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); apply(); } }),
+      ]));
+    }
+    var hostSel = el("select", { "class": "form-control", id: "glorp-upload-host", onchange: function () { state.local.uploadHost = hostSel.value; save(); apply(); } });
+    Object.keys(UPLOAD_HOSTS).forEach(function (h) { var o = el("option", { value: h, text: UPLOAD_HOSTS[h].label }); if (h === uploadHostId()) o.selected = true; hostSel.appendChild(o); });
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-host", text: "Upload to" }), hostSel]));
+    if (uploadHostId() === "litterbox") {
+      var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { state.local.uploadExpiry = timeSel.value; save(); apply(); } });
+      LITTER_TIMES.forEach(function (t) { var o = el("option", { value: t[0], text: t[1] }); if (t[0] === litterTime()) o.selected = true; timeSel.appendChild(o); });
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), timeSel]));
+      form.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
+    }
+    form.appendChild(el("p", { "class": "glorp-note", text: "JPEG, PNG, WebP and GIF, up to 50 MB. Hidden details are always removed first, and a picture is never uploaded if any are left." }));
+
     form.appendChild(el("h4", { text: "Name icons" }));
     form.appendChild(el("p", { "class": "glorp-note", text: "An emoji before someone's name, that only you see." }));
     var list = icons();
@@ -1884,6 +2241,7 @@
       "#chat-glorp-mentions-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       // A magnifying glass, as the site's icons are drawn.
       "#chat-glorp-search-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E\") center/contain no-repeat}" +
+      UPLOAD_CSS + "#glorp-settings .glorp-up-explain{background:rgba(127,127,127,.12);border-radius:6px;padding:.5em .7em}" +
       "#glorp-search .chat-menu-inner,#glorp-links .chat-menu-inner{display:flex;flex-direction:column}" +
       // Lucide's link (ISC), white strokes as the site's own icons.
       "#chat-glorp-links-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71'/%3E%3Cpath d='M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'/%3E%3C/svg%3E\") center/contain no-repeat}" +
@@ -2018,6 +2376,7 @@
     };
     watchLines();
     watchEye();
+    watchPaste();
     watchUserInfo();
     watchLinks();
     apply();
