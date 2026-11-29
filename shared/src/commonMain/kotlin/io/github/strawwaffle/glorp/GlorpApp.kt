@@ -71,6 +71,9 @@ import io.github.strawwaffle.glorp.community.PollArchiveScreen
 import io.github.strawwaffle.glorp.community.RustleSearchScreen
 import io.github.strawwaffle.glorp.ui.MainMenu
 import io.github.strawwaffle.glorp.ui.OnBack
+import io.github.strawwaffle.glorp.ui.PlayerLock
+import io.github.strawwaffle.glorp.ui.LocalPlayerLock
+import io.github.strawwaffle.glorp.ui.LockShield
 import io.github.strawwaffle.glorp.ui.LocalPictureInPicture
 import io.github.strawwaffle.glorp.ui.PictureInPicture
 import io.github.strawwaffle.glorp.ui.SignInScreen
@@ -236,6 +239,10 @@ fun GlorpApp(
         val fullscreen = fullscreenWanted && playerShown && embed != null
         OnBack(enabled = fullscreen) { fullscreenWanted = false }
         SystemFullscreen(fullscreen && !pictureInPicture.active)
+        // The player's lock: for the stream it was locked on, while the player is open; never kept.
+        val playerLock = remember { PlayerLock() }
+        val lockedOn = embed?.key?.takeIf { playerShown && siteSignIn == null }
+        LaunchedEffect(lockedOn) { playerLock.follow(lockedOn) }
 
         val settings = chat.settings
         // Notifications: the background check follows the options, wherever
@@ -420,6 +427,7 @@ fun GlorpApp(
         }
         CompositionLocalProvider(
             LocalFullscreen provides remember(fullscreen) { Fullscreen(fullscreen) { fullscreenWanted = it } },
+            LocalPlayerLock provides playerLock,
             LocalLinkTitles provides chat.linkTitles.takeIf { chat.input.options.linkTitles },
             // A held link: its card, with the address to copy or open.
             io.github.strawwaffle.glorp.ui.LocalLinkHold provides { url, text ->
@@ -504,26 +512,30 @@ fun GlorpApp(
                 }
             },
             bar = {
-                PlayerBar(
-                    embed = embed,
-                    live = live,
-                    picked = picked != null,
-                    playerShown = playerShown,
-                    menuOpen = screen != "chat",
-                    unreadWhispers = if (account != null) inbox.unread else null,
-                    onMenu = { screen = if (screen == "chat") "menu" else "chat" },
-                    onPick = { chat.watch(it); playerShown = true },
-                    onTogglePlayer = { playerShown = !playerShown },
-                    onFullscreen = { fullscreenWanted = true },
-                    onWhispers = { communityArg = inbox.sorted.firstOrNull { it.unread > 0 }?.nick; screen = "whispers" },
-                    otherStreams = chat.input.options.otherStreams,
-                    onOtherStreams = chat.input.options::treatOtherStreams,
-                    linkersFeatured = chat::linkersFeatured,
-                    follows = BigscreenFollows(chat.bigscreen, chat.channels) {
-                        // Following asks for Android's permission the first time, and wakes the background check.
-                        if (notify != null && !notify.permitted) notify.ask { notifyVersion++ } else notifyVersion++
-                    },
-                )
+                // Locked, the bar under the video is covered with it: a palm on the edge mustn't hide the player.
+                Box {
+                    PlayerBar(
+                        embed = embed,
+                        live = live,
+                        picked = picked != null,
+                        playerShown = playerShown,
+                        menuOpen = screen != "chat",
+                        unreadWhispers = if (account != null) inbox.unread else null,
+                        onMenu = { screen = if (screen == "chat") "menu" else "chat" },
+                        onPick = { chat.watch(it); playerShown = true },
+                        onTogglePlayer = { playerShown = !playerShown },
+                        onFullscreen = { fullscreenWanted = true },
+                        onWhispers = { communityArg = inbox.sorted.firstOrNull { it.unread > 0 }?.nick; screen = "whispers" },
+                        otherStreams = chat.input.options.otherStreams,
+                        onOtherStreams = chat.input.options::treatOtherStreams,
+                        linkersFeatured = chat::linkersFeatured,
+                        follows = BigscreenFollows(chat.bigscreen, chat.channels) {
+                            // Following asks for Android's permission the first time, and wakes the background check.
+                            if (notify != null && !notify.permitted) notify.ask { notifyVersion++ } else notifyVersion++
+                        },
+                    )
+                    LockShield(playerLock, Modifier.matchParentSize(), control = false)
+                }
                 banner?.let { heard ->
                     WhisperBanner(heard.nick, heard.text, onOpen = { banner = null; communityArg = heard.nick; screen = "whispers" }, onClose = { banner = null })
                 }

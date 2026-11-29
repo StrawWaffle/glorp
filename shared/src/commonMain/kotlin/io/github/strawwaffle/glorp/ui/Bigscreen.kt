@@ -81,6 +81,15 @@ fun Bigscreen(
                 playerUrl == null -> Note("${PlatformIcons.name(embed.platform)} can't be embedded.")
                 else -> Player(embed, playerUrl, origin, resolve)
             }
+            val lock = LocalPlayerLock.current
+            if (lock != null && embed != null) {
+                // Full screen, a web player's lock has nowhere else to go: a tile in the corner.
+                if (fullscreen.active && !pip.active && !lock.ownControls && !lock.locked) {
+                    LockTile(lock, Modifier.align(Alignment.TopStart).padding(12.dp))
+                }
+                // Over the web view or the native player alike: nothing under it sees a touch.
+                LockShield(lock, Modifier.matchParentSize())
+            }
         }
     }
 }

@@ -181,6 +181,8 @@ fun ChatScreen(
     val bodySlot = remember { movableContentOf { currentBody() } }
     BoxWithConstraints(Modifier.fillMaxSize().background(Palette.Black)) {
         val wide = maxWidth > maxHeight && player != null
+        // The lock button: sideways and in full screen only (see LocalLockOffered).
+        CompositionLocalProvider(LocalLockOffered provides ((wide || fullscreen) && !pip)) {
         when {
             // Only the video: the floating window, or the whole screen.
             pip || (fullscreen && player != null) -> {
@@ -203,6 +205,7 @@ fun ChatScreen(
                 bar()
                 Box(Modifier.fillMaxWidth().weight(1f)) { bodySlot() }
             }
+        }
         }
     }
 }

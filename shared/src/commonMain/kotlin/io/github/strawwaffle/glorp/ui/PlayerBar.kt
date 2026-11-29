@@ -116,6 +116,8 @@ fun PlayerBar(
             if (sideways.overVideo) OverlayMenu(sideways)
             else BarIcon(GlorpIcons.ChatOver, "Chat over the video") { sideways.setOverVideo(true) }
             BarIcon(GlorpIcons.Cinema, "Cinema mode: hide this bar and chat's input") { sideways.setCinema(true) }
+            // A web player's lock; the app's own player has it in its controls.
+            LocalPlayerLock.current?.takeIf { !it.ownControls }?.let { lock -> BarIcon(GlorpIcons.Lock, "Lock the player", lock::lock) }
         }
         if (embed != null && playerShown) BarIcon(GlorpIcons.Fullscreen, "Full screen", onFullscreen)
         BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)

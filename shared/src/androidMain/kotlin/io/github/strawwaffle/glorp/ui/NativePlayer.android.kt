@@ -57,8 +57,16 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
     val outer = LocalZoomArea.current
     val own = remember { ZoomArea() }
     val area = outer ?: own
-    DisposableEffect(area, zoom, pip) {
-        area.zoom = zoom.takeUnless { pip }
+    // Locked, no pinch or pan either: the lock's cover can't stop the area
+    // around the picture, which sees touches before anything over it.
+    val lock = LocalPlayerLock.current
+    val locked = lock?.locked == true
+    DisposableEffect(lock) {
+        lock?.ownControls = true
+        onDispose { lock?.ownControls = false }
+    }
+    DisposableEffect(area, zoom, pip, locked) {
+        area.zoom = zoom.takeUnless { pip || locked }
         onDispose { if (area.zoom === zoom) area.zoom = null }
     }
 

@@ -118,7 +118,12 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
         contents = listOf(
             {
                 Box(Modifier.fillMaxSize().zoomArea(zoomArea), contentAlignment = Alignment.Center) {
-                    CompositionLocalProvider(LocalZoomArea provides zoomArea) { player() }
+                    CompositionLocalProvider(LocalZoomArea provides zoomArea, LocalChatOverLeft provides left.takeIf { over }) {
+                        // Locked, the space around the picture is covered too. Under the
+                        // player, so the picture's own cover (with the control) is on top.
+                        LocalPlayerLock.current?.let { LockShield(it, Modifier.matchParentSize(), control = false) }
+                        player()
+                    }
                 }
             },
             { CompositionLocalProvider(LocalSideways provides sideways) { bar() } },
@@ -140,7 +145,7 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
                     onReset = { dragged = null; sideways.setWidth(null) },
                 )
             },
-            { CinemaExit { sideways.setCinema(false) } },
+            { CinemaButtons(chatOnLeft = left) { sideways.setCinema(false) } },
         ),
         modifier = Modifier.fillMaxSize().safeDrawingPadding(),
     ) { (videoM, barM, chatM, edgeM, exitM), constraints ->
@@ -175,6 +180,24 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
                 exitP.place(if (left) w - exitP.width - margin else margin, margin)
             }
         }
+    }
+}
+
+/**
+ * Over the video in cinema mode, where the bar's buttons are gone: the way
+ * out, and for a web player (no controls of Glorp's own) the lock. Both
+ * hidden while locked, so a touch can't leave cinema mode.
+ */
+@Composable
+private fun CinemaButtons(chatOnLeft: Boolean, onExit: () -> Unit) {
+    val lock = LocalPlayerLock.current
+    // Always there, if empty: the layout measures it.
+    androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        if (lock?.locked == true) return@Row
+        // The lock on the side towards chat, the way out in the corner.
+        if (!chatOnLeft) CinemaExit(onExit)
+        if (lock != null && !lock.ownControls) LockTile(lock)
+        if (chatOnLeft) CinemaExit(onExit)
     }
 }
 

@@ -91,8 +91,9 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
         } else if (state.buffering) {
             CircularProgressIndicator(color = Palette.Glorp, modifier = Modifier.align(Alignment.Center).size(40.dp))
         }
-        // The floating window has the system's own play and pause.
-        if (!shown || LocalPictureInPicture.current.active) return@Box
+        // The floating window has the system's own play and pause; locked, there are none.
+        val lock = LocalPlayerLock.current
+        if (!shown || LocalPictureInPicture.current.active || lock?.locked == true) return@Box
         val timeline = state.durationMs > 0 && (!state.live || state.durationMs >= REWINDABLE_MS)
         if (timeline) {
             // Recordings get a timeline, and so do live streams that can be
@@ -154,6 +155,11 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
                 }
             }
             Spacer(Modifier.weight(1f))
+            if (lock != null && LocalLockOffered.current) {
+                androidx.compose.material3.IconButton(onClick = { touched++; lock.lock() }) {
+                    androidx.compose.material3.Icon(GlorpIcons.Lock, contentDescription = "Lock the player", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
             val fullscreen = LocalFullscreen.current
             TextButton(onClick = { touched++; fullscreen.set(!fullscreen.active) }) {
                 Text(if (fullscreen.active) "Exit full screen" else "Full screen", color = Color.White, fontSize = 12.sp)
