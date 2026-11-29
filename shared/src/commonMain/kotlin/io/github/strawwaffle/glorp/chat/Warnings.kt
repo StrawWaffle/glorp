@@ -9,9 +9,11 @@ import androidx.compose.runtime.setValue
  * anywhere in the message (ignoring case), or a pattern written `/like this/`.
  */
 class Trap(raw: String) {
-    private val text = raw.trim().lowercase()
-    private val pattern: Regex? = if (text.length > 2 && text.startsWith('/') && text.endsWith('/')) {
-        runCatching { Regex(text.substring(1, text.length - 1), RegexOption.IGNORE_CASE) }.getOrNull()
+    private val typed = raw.trim()
+    private val text = typed.lowercase()
+    // The pattern keeps its case (`\S` isn't `\s`); IGNORE_CASE does the rest.
+    private val pattern: Regex? = if (typed.length > 2 && typed.startsWith('/') && typed.endsWith('/')) {
+        runCatching { Regex(typed.substring(1, typed.length - 1), RegexOption.IGNORE_CASE) }.getOrNull()
     } else null
 
     fun catches(message: String): Boolean =

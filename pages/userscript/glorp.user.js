@@ -884,14 +884,15 @@
   }
   /**
    * A word or phrase as the app matches it (Trap in Warnings.kt): text anywhere
-   * in the message, ignoring case, or a pattern written /like this/. As there,
-   * the pattern is lower-cased before it's read, and one that doesn't read is
-   * matched as plain text.
+   * in the message, ignoring case, or a pattern written /like this/. The
+   * pattern keeps its case (\S isn't \s) and matches ignoring case; one that
+   * doesn't read is matched as plain text.
    */
   function trap(raw) {
-    var t = String(raw).trim().toLowerCase();
-    if (t.length > 2 && t.charAt(0) === "/" && t.charAt(t.length - 1) === "/") {
-      try { var re = new RegExp(t.slice(1, -1), "i"); return function (m) { return re.test(m); }; } catch (e) { /* plain text */ }
+    var typed = String(raw).trim();
+    var t = typed.toLowerCase();
+    if (typed.length > 2 && typed.charAt(0) === "/" && typed.charAt(typed.length - 1) === "/") {
+      try { var re = new RegExp(typed.slice(1, -1), "i"); return function (m) { return re.test(m); }; } catch (e) { /* plain text */ }
     }
     return function (m) { return t !== "" && String(m).toLowerCase().indexOf(t) >= 0; };
   }

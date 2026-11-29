@@ -32,6 +32,11 @@ test("words match as the app's Trap does (WarningsTest)", () => {
   assert(trap("glorp")("glorpy"));
   // A broken pattern is plain text.
   assert(trap("/a(b/")("x /a(b/ y"));
+  // A pattern keeps its case: \S is "not a space", not \s.
+  assert(trap("/x\\Sy/")("XAY"));
+  assert(!trap("/x\\Sy/")("x y"));
+  assert(trap("/^\\D+$/")("glorp"));
+  assert(!trap("/\\W/")("glorp"));
   assert(!trap("  ")("anything"));
 });
 
@@ -42,6 +47,10 @@ test("hidden phrases (HidingTest)", () => {
   assert(hides("big SPOILER ahead"));
   assert(hides("sp00ns"));
   assert(!hides("nothing here"));
+  // \S is "not a space"; lower-cased it would be \s and hide "big spoiler".
+  const kept = trapList(["/big\\Sspoiler/"]);
+  assert(kept[0].catches("BIG_SPOILER"));
+  assert(!kept[0].catches("big spoiler"));
 });
 
 test("alert words: chat only, whispers and commands aren't checked (WarningsTest, HidingTest)", () => {

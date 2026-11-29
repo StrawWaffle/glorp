@@ -23,6 +23,14 @@ class HidingTest {
     }
 
     @Test
+    fun patternsKeepTheirCase() {
+        // \S is "not a space"; lower-cased it would be \s and hide "big spoiler".
+        val filter = LineFilter(null, emptyList(), ignoreMentions = false, hideNsfw = false, hideNsfl = false, phrases = listOf("""/big\Sspoiler/"""))
+        assertTrue(filter.hides(line("carol", "BIG_SPOILER")))
+        assertFalse(filter.hides(line("carol", "big spoiler")))
+    }
+
+    @Test
     fun nothingOnHidesNothing() {
         val filter = LineFilter(null, listOf("bob"), ignoreMentions = false, hideNsfw = false, hideNsfl = false, phrases = emptyList())
         assertTrue(filter.isEmpty)

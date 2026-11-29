@@ -24,6 +24,11 @@ class WarningsTest {
         assertTrue(Trap("glorp").catches("glorpy"))
         // A broken pattern is plain text.
         assertTrue(Trap("/a(b/").catches("x /a(b/ y"))
+        // A pattern keeps its case: \S is "not a space", not \s.
+        assertTrue(Trap("""/x\Sy/""").catches("XAY"))
+        assertFalse(Trap("""/x\Sy/""").catches("x y"))
+        assertTrue(Trap("""/^\D+$/""").catches("glorp"))
+        assertFalse(Trap("""/\W/""").catches("glorp"))
     }
 
     @Test
