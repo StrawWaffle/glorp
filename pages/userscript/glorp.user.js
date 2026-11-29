@@ -684,10 +684,49 @@
         "#chat-output-frame>.chat-output{transition:transform .25s;transform:translateY(calc(-1 * var(--glorp-box, 0px)))}" +
         FADED + " #chat-output-frame>.chat-output{transform:none}" +
         FADED + " :is(#chat-input-wrap,#chat-tools-wrap .chat-tool-btn){opacity:0;pointer-events:none}" +
-        FADED + " #chat-whisper-btn:has(#chat-whisper-unread-indicator:not(:empty):not([style*=none])){opacity:1;pointer-events:auto}";
+        FADED + " #chat-whisper-btn:has(#chat-whisper-unread-indicator:not(:empty):not([style*=none])){opacity:1;pointer-events:auto}" +
+        overlayThemeCss(picked);
     } else {
       overlayStyle.textContent = button;
     }
+  }
+
+  /** #rrggbb as rgba() at alpha [a]. */
+  function seeThrough(hex, a) {
+    var m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || "");
+    return m ? "rgba(" + parseInt(m[1], 16) + "," + parseInt(m[2], 16) + "," + parseInt(m[3], 16) + "," + a + ")" : "rgba(255,255,255," + a + ")";
+  }
+  /**
+   * Chat over the stream with a Glorp theme [t]: its lines read on video whatever the
+   * theme. A light theme's dark text, its darkened names and icons, and every theme's
+   * solid line backgrounds don't, so here, and only here, the lines take light text
+   * (a dark theme's own), names their flair colours, links a light blue, and mentions,
+   * your own lines and tagged lines a faint tint over the picture instead of a box,
+   * keeping a theme's bar down their left. Whisper windows stay solid (applyOverlay).
+   * Two ids beat the theme's rules, which are the site's selectors.
+   */
+  function overlayThemeCss(t) {
+    if (!t) return "";
+    var L = "#chat #chat-win-main";
+    var text = t.light ? "#eeeeee" : t.text, dim = t.light ? "#c4c4c4" : t.dim;
+    var link = "#8ecbff", green = t.light ? "#a8e070" : t.green;
+    var css = L + " .msg-chat," + L + " .msg-chat :is(.text,.ctrl,.chat-user,.user[class=\"user\"])," + L + " .chat-combo :is(.hit,.combo,.count,.x){color:" + text + " !important}" +
+      L + " .msg-chat .time{color:" + dim + " !important}" +
+      L + " .msg-chat .greentext{color:" + green + " !important}" +
+      L + " .msg-chat a.externallink{color:" + link + " !important}" +
+      L + " .chat-combo :is(.hit,.combo,.count,.x){text-shadow:" + OUTLINE + " !important}" +
+      L + " .msg-chat:is(.msg-highlight,.msg-own,.msg-historical,.msg-tagged){background-color:transparent !important}" +
+      L + " .msg-chat.msg-highlight{background-color:" + seeThrough(t.mentionBar || t.action, 0.18) + " !important}" +
+      L + " .msg-chat:is(.msg-own,.msg-historical,.msg-tagged):not(.msg-highlight){background-color:rgba(255,255,255,.07) !important}";
+    if (t.light) {
+      // Flair colours are made for a dark page, which the picture is: not darkened here.
+      css += L + " .msg-chat .user:not(.flair42):not(.flair33),#chat-event-bar .user{filter:none}" +
+        // The tools row's icons lie on the picture: light again.
+        "#chat-tools-wrap .btn-icon,#chat-input-wrap .btn-icon{filter:none}";
+    }
+    // Aerith's round tiles under the tools: dark glass, so the light icons read.
+    if (t.tile) css += "#chat #chat-tools-wrap .chat-tool-btn{background:rgba(0,0,0,.45)}";
+    return css;
   }
 
   var themeStyle = document.createElement("style");
