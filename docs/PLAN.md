@@ -489,7 +489,10 @@ See [DESIGN.md](DESIGN.md).
 
 ## iOS
 
-Everything in `commonMain` is meant to run on iOS. What an iOS build still
-needs, on a Mac: an Xcode project around `MainViewController()`, AVPlayer
-behind the player interface, and Grayjay's plugin host rebuilt on
-JavaScriptCore (Grayjay's engine runs on V8 and is Android only).
+Everything in `commonMain` is meant to run on iOS. The Xcode project
+(`iosApp/`) and a GitHub Actions build on the `ios` branch, with a simulator
+screenshot and an unsigned .ipa for SideStore, are in place (docs/IOS.md);
+chat runs signed out and problem reports work. Still to come: sign-in in a
+WKWebView, web embeds, AVPlayer behind the player interface, settings sync's
+token in the Keychain, and Grayjay's plugin host rebuilt on JavaScriptCore
+(Grayjay's engine runs on V8 and is Android only).
