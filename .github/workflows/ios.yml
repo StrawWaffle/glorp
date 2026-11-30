@@ -18,7 +18,9 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-26
+    # macos-26 (arm64) jobs went unpicked for 15 minutes on 30 Nov ("capacity
+    # constraints"); macos-15 (arm64) with its newest Xcode 26 does the same job.
+    runs-on: macos-15
     timeout-minutes: 90
     env:
       OUT: ${{ github.workspace }}/out
@@ -28,6 +30,8 @@ jobs:
       - name: Tools
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
           xcodebuild -version
           mkdir -p "$OUT"
           version=$(sed -n 's/^glorp\.version=//p' gradle.properties | tr -d '\r')
