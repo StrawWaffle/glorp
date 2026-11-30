@@ -200,11 +200,15 @@ private fun rememberPicture(inline: InlinePictures, url: String, width: Dp, heig
     val context = LocalPlatformContext.current
     val density = LocalDensity.current
     var loaded by remember(url) { mutableStateOf<Loaded>(Loaded.Waiting) }
-    LaunchedEffect(url, ready, attempt) {
-        if (!ready || loaded is Loaded.Picture) return@LaunchedEffect
+    // A layout pass can measure the box at zero width; Coil refuses a 0 px size, so wait for a real one.
+    val widthPx = with(density) { width.roundToPx() }
+    val heightPx = with(density) { height.roundToPx() }
+    val sized = widthPx > 0 && heightPx > 0
+    LaunchedEffect(url, ready, attempt, sized) {
+        if (!ready || !sized || loaded is Loaded.Picture) return@LaunchedEffect
         loaded = Loaded.Waiting
         val request = ImageRequest.Builder(context).data(url)
-            .size(with(density) { width.roundToPx() }, with(density) { height.roundToPx() })
+            .size(widthPx, heightPx)
             .scale(Scale.FIT).precision(Precision.INEXACT)
             .apply { if (!keep) memoryCachePolicy(CachePolicy.DISABLED) }
             .build()
