@@ -110,7 +110,10 @@
   about the track (now playing, skipped and by whom, as the snapshot's
   `previous` says, your request) show only while the
   listener listens (the linked tab plays or is snoozed, or without one their
-  name is on the list), and each kind can be turned off.
+  name is on the list), and each kind can be turned off. The station is
+  picked on the card (beside QUEUE, from `GET /api/stations`); a switch
+  restarts the card on the new station but keeps the tab it holds, and tells
+  a live tab `set-station` so it follows without a reload.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is

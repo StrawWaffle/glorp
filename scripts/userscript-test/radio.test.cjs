@@ -646,6 +646,20 @@ test("chat: notices only while listening and as each switch says; marks a set lo
   assert(!/glorp-radio-mini(?!mise)/.test(src), "no floating launcher any more");
 });
 
+test("station selector: on the card, tells the linked tab to follow, and keeps the tab through the switch", () => {
+  const sw = src.slice(src.indexOf("  function radioSwitch(slug) {"), src.indexOf("  function radioStart(slug, keep) {"));
+  assert(/radioRemoteLive\(radio\.remote, Date\.now\(\)\)\) radioCommand\("set-station", \{ slug: slug \}\)/.test(sw), "set-station to a live tab");
+  assert(/state\.local\.radioStation = slug/.test(sw), "kept in this browser");
+  const apply = src.slice(src.indexOf("  function applyRadio() {"), src.indexOf("  function radioSwitch(slug) {"));
+  assert(/keep = radio \? \{ remote: radio\.remote/.test(apply) && /radioStart\(radioSlug\(\), keep\)/.test(apply), "the held tab survives the restart");
+  assert(/remote: keep \? keep\.remote : radioRemote\(\)/.test(src), "and is taken up again");
+  const picker = src.slice(src.indexOf("  function radioStationPicker() {"), src.indexOf("  function radioStationList() {"));
+  assert(/list\.length < 2\) return el\("span"/.test(picker), "one station: its name, no list");
+  assert(/radioIcon\("chevron"\)/.test(picker), "a pixel chevron");
+  assert(!/id: "glorp-radio-station"/.test(src), "the settings' dropdown is gone");
+  assert(/actions\.appendChild\(radioStationPicker\(\)\);\s+radio\.button = /.test(src), "between the save control and QUEUE");
+});
+
 (async () => {
   for (const [name, fn] of queue) { tests++; await fn(); console.log("ok  " + name); }
   console.log(tests + " tests passed");
