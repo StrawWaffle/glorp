@@ -47,15 +47,15 @@
   the daily update check (`GET /latest`, GitHub's JSON or the userscript's
   version, cached 15 minutes; with `count=1` it counts the version per UTC
   day, public at `GET /stats`) and problem reports (`POST /report`, a
-  `GLORP-XXXXXX` code back, kept 90 days, read on the VPS with
+  `GLORP-XXXXXX` code back, kept 90 days, read on HomeServer with
   `docker compose exec glorp-api /glorp-api reports list|show|delete`).
   Every build uses it for votes and sync (sync signs in with destiny.gg's
   OAuth even in dev builds); only releases use its mentions. It sits
   directly behind the Cloudflare tunnel: the caller is `CF-Connecting-IP`,
   used in memory for rate limits only, never stored or logged; nothing
   else that names a caller (no ID, no address) is kept. A push to `main`
-  rebuilds and deploys it on the VPS, so test `server/` first
-  (server/README.md). Its OAuth app's ID and secret come from the VPS's
+  rebuilds and deploys it on HomeServer, so test `server/` first
+  (server/README.md). Its OAuth app's ID and secret come from the stack's
   `.env`, never the repo.
 - Settings sync (`chat/GlorpSync.kt`, the userscript's Sync section): Glorp's
   own settings as plain JSON on the API, tied to a destiny.gg account; each

@@ -147,7 +147,7 @@ writable data folder nothing is counted and `/stats` answers 503.
 **What it keeps:** `reports/<code>.json` in the data folder: the code, when
 it came (ms) and the fields as sent. Deleted 90 days after it came (checked
 hourly, and whenever the reports are listed). No address. Not readable over
-HTTP; read them on the VPS with the binary's own subcommand (the image is
+HTTP; read them on HomeServer with the binary's own subcommand (the image is
 distroless, so there is no shell: run the binary directly). From the folder
 with `compose.yaml`:
 
