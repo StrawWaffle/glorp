@@ -6,6 +6,7 @@ import android.os.Message
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -16,6 +17,8 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -29,7 +32,6 @@ import io.github.strawwaffle.glorp.auth.WebSignIn
 
 internal actual val siteLoginAvailable: Boolean = true
 
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 internal actual fun SiteLoginView(
     startUrl: String,
@@ -40,7 +42,33 @@ internal actual fun SiteLoginView(
     trace: io.github.strawwaffle.glorp.auth.SignInTrace,
     modifier: Modifier,
 ) {
+    // Bumped when the web view's renderer is gone: a dead web view can't be
+    // used again, so a new one starts the login over.
+    var views by remember { mutableIntStateOf(0) }
+    key(views) {
+        SignInWebView(startUrl, origin, onProgress, onLanded, goBack, trace, modifier) { detail ->
+            trace.note("web view's renderer ${detail.how()}; starting again")
+            views++
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun SignInWebView(
+    startUrl: String,
+    origin: String,
+    onProgress: (Int) -> Unit,
+    onLanded: (String?) -> Unit,
+    goBack: (() -> Boolean) -> Unit,
+    trace: io.github.strawwaffle.glorp.auth.SignInTrace,
+    modifier: Modifier,
+    onGone: (RenderProcessGoneDetail) -> Unit,
+) {
     val context = LocalContext.current
+    val gone by rememberUpdatedState(onGone)
+    // Set when the renderer is gone: the view then takes nothing but destroy().
+    var dead by remember { mutableStateOf(false) }
     val progress by rememberUpdatedState(onProgress)
     val landed by rememberUpdatedState(onLanded)
     // Set once the login is in hand: nothing more is read from this view.
@@ -104,6 +132,15 @@ internal actual fun SiteLoginView(
                 if (!done && request.isForMainFrame) trace.error(response.statusCode, request.url.toString())
             }
 
+            // Without this, a renderer that crashes or that Android stops takes the app with it.
+            override fun onRenderProcessGone(page: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (!dead) {
+                    dead = true
+                    if (!done) gone(detail)
+                }
+                return true
+            }
+
             override fun onPageFinished(page: WebView, url: String?) {
                 if (done) return
                 if (WebSignIn.landedSignedIn(url, origin)) finish(page, url)
@@ -129,6 +166,11 @@ internal actual fun SiteLoginView(
                     override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                         if (take(url)) view.stopLoading()
                     }
+
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        popup.post { popup.destroy() }
+                        return true
+                    }
                 }
                 (resultMsg.obj as WebView.WebViewTransport).webView = popup
                 resultMsg.sendToTarget()
@@ -138,7 +180,7 @@ internal actual fun SiteLoginView(
         Unit
     }
 
-    remember(view) { goBack { if (!done && view.canGoBack()) { view.goBack(); true } else false } }
+    remember(view) { goBack { if (!done && !dead && view.canGoBack()) { view.goBack(); true } else false } }
 
     DisposableEffect(view) {
         // Loaded once the view has its size, so the page's viewport is right from the start.

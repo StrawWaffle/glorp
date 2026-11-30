@@ -123,9 +123,19 @@
   serves only sites whose `assetlinks.json` names the app (`FOR_APP`), or any
   site for browsers Google Password Manager has approved (`FOR_BROWSER`); the
   sign-in screen says to use a password or an authenticator code instead.
-  The player's web view is no place to try logins: it has no
-  `WebViewClient` (the web view cancels cross-site redirects) and, left to
-  wrap its content, gives pages a zero-height `vh`, which blanks Twitch's.
+  The player's web view is no place to try logins: its `WebViewClient`
+  sends navigations where a web view with no client would
+  (`navigateAsWithoutClient` in `ui/WebViewDefaults.kt`, after Chromium's
+  `sendBrowsingIntent`: one without a user gesture that isn't a redirect is
+  dropped, others go to the browser or the platform's app), and, left to
+  wrap its content, it gives pages a zero-height `vh`, which blanks Twitch's.
+  Every web view the app makes (player, sign-in, the nudity check) handles
+  `onRenderProcessGone`: they share one renderer, and a web view that doesn't
+  handle its death takes the whole app with it, with no crash log. The player
+  then starts a new web view on the same embed, or after a second death
+  within a minute shows "Player stopped, tap to reload"; sign-in starts over;
+  the check says the web view stopped. Try it with Chrome's debugging
+  protocol: `Page.crash` on the page.
   Login keys (developer page, Create Login Key) aren't taken any more: one
   an older version stored is cleared at the next launch
   (`KeystoreSessionStore`), and the sign-in screen opens with a note to sign
