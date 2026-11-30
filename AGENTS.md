@@ -83,6 +83,19 @@
   (`scripts/userscript-test/controlc.test.cjs` checks it, with the userscript's
   ControlC code; `nudity-check.cjs` runs the check in Chromium). Never test
   against controlc.com without the owner.
+- The userscript's DGG Radio card controls the station's own tab by
+  postMessage, never through a server (DGG Radio's `docs/listen-embed.md`,
+  "Window mode"). Listen opens it with `window.open("", "dgg-radio")` from the
+  top page (so a bigscreen reload keeps the tab's opener) and keeps the
+  window. Messages count only with `event.origin === "https://strawwaffle.dev"`,
+  version 1 and a valid shape (`radioRemoteRead`), from that window; a `hello`
+  from another window is taken only when no tab is live, which is how a
+  reloaded or navigated page gets the tab back. A tab is live while it spoke
+  in the last 60 s; the card asks for state every 20 s and sends `set-volume`
+  at most every 100 ms. Never post to `"*"`. The controls (`radio.remoteBox`)
+  are built once and updated in place, so `renderRadio` must leave them in the
+  DOM. A `play` sent by message carries no click, so it can come back as
+  `state: "error"` with a reason: show it, don't retry.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is
