@@ -521,6 +521,7 @@ fun GlorpApp(
                         playerShown = playerShown,
                         menuOpen = screen != "chat",
                         unreadWhispers = if (account != null) inbox.unread else null,
+                        updateReady = update is io.github.strawwaffle.glorp.update.UpdateState.Available,
                         onMenu = { screen = if (screen == "chat") "menu" else "chat" },
                         onPick = { chat.watch(it); playerShown = true },
                         onTogglePlayer = { playerShown = !playerShown },

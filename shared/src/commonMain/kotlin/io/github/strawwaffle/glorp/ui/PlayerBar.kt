@@ -71,6 +71,8 @@ fun PlayerBar(
     menuOpen: Boolean,
     /** Null when signed out: no whispers button. */
     unreadWhispers: Int?,
+    /** A newer Glorp to install: a dot on the menu button, where the update is offered. */
+    updateReady: Boolean = false,
     onMenu: () -> Unit,
     onPick: (Embed?) -> Unit,
     onTogglePlayer: () -> Unit,
@@ -90,7 +92,17 @@ fun PlayerBar(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Palette.Bar),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BarIcon(if (menuOpen) GlorpIcons.Close else GlorpIcons.Menu, if (menuOpen) "Back to chat" else "Menu", onMenu)
+        Box {
+            BarIcon(
+                if (menuOpen) GlorpIcons.Close else GlorpIcons.Menu,
+                if (menuOpen) "Back to chat" else if (updateReady) "Menu, an update is ready" else "Menu",
+                onMenu,
+            )
+            if (updateReady && !menuOpen) {
+                // The theme's attention colour, ringed in the bar's text colour so it shows on every bar.
+                Box(Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 10.dp).size(10.dp).background(Palette.OnBar, CircleShape).padding(1.5.dp).background(Palette.Orange, CircleShape))
+            }
+        }
         if (embed != null) PlatformIcon(embed.platform, 18.dp, Modifier.padding(end = 8.dp))
         Column(
             Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "What chat is watching") { listOpen = true },

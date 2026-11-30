@@ -1332,6 +1332,7 @@
       if (!m) throw new Error("no version");
       latest = m[1];
       renderUpdate();
+      renderBadge();
       return newer(latest, installed);
     });
   }
@@ -1352,6 +1353,26 @@
       renderUpdate("Checking…");
       checkUpdate().catch(function () { renderUpdate("Couldn't check for updates. Try again in a bit."); });
     } })]));
+  }
+  /**
+   * A dot on the Glorp button while a newer version is out, as the site marks
+   * unread whispers on theirs, and the button pulses once when it appears.
+   */
+  function renderBadge() {
+    var button = document.getElementById("chat-glorp-btn");
+    if (!button) return;
+    var pending = !!latest && newer(latest, installed);
+    var dot = button.querySelector(".glorp-update-dot");
+    button.title = pending ? "Glorp: version " + latest + " is out" : "Glorp";
+    if (!pending) { if (dot) dot.remove(); return; }
+    if (dot) return;
+    button.appendChild(el("span", { "class": "glorp-update-dot", "aria-hidden": "true" }));
+    button.classList.add("ping");
+    setTimeout(function () { button.classList.remove("ping"); }, 1600);
+  }
+  /** Looks again twice a day while the page stays open; the chat line only comes once. */
+  function keepCheckingUpdates() {
+    setInterval(function () { if (!document.hidden) checkUpdate().catch(function () {}); }, 12 * 60 * 60 * 1000);
   }
   /** A line in chat, like the site's own notices, when there's a newer version. */
   function tellChat() {
@@ -5705,6 +5726,8 @@
     var a = document.activeElement;
     var typing = a && a.id && a.tagName === "INPUT" && a.type === "text" && form.contains(a) ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     form.textContent = "";
+    // A newer version, first thing in the panel: its line under About is folded away.
+    if (latest && newer(latest, installed)) form.appendChild(el("p", { "class": "glorp-note glorp-update-top" }, ["Version " + latest + " is out (you have " + installed + "). ", updateLink("Update")]));
     SECTIONS.forEach(function (s) { form.appendChild(foldable(s[0], s[1], "h4", FILLS[s[0]])); });
     renderSync();
     renderUpdate();
@@ -5793,6 +5816,7 @@
     var style = document.createElement("style");
     style.textContent =
       "#chat-glorp-btn .btn-icon{background:url(" + ICON + ") center/contain no-repeat}" +
+      "#chat-glorp-btn{position:relative}#chat-glorp-btn .glorp-update-dot{position:absolute;top:6%;right:6%;width:.4em;height:.4em;border-radius:50%;background:#5cb82a;pointer-events:none}" +
       // An @ in a circle, drawn as the site's own icons are (white strokes, faded until hovered).
       "#chat-glorp-mentions-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       // A magnifying glass, as the site's icons are drawn.
@@ -5979,6 +6003,7 @@
     syncSoon();
     keepSyncing();
     checkUpdate().then(function (isNewer) { if (isNewer) tellChat(); }).catch(function () {});
+    keepCheckingUpdates();
     return true;
   }
 
