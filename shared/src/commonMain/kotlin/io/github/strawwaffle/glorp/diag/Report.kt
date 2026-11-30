@@ -21,6 +21,9 @@ import kotlinx.serialization.json.put
 
 /** What a problem report needs from the platform. */
 interface Diagnostics {
+    /** Which Glorp sends the report: "android" or "ios" (the API's `app`). */
+    val app: String get() = "android"
+
     /** Glorp's version, such as "0.1.23". */
     val version: String
 
@@ -47,6 +50,8 @@ class ProblemReport(
     val device: String,
     val crash: String?,
     val log: List<String>,
+    /** The API's `app`: "android" or "ios". */
+    val app: String = "android",
 ) {
     val title: String
         get() = what.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80)
@@ -122,7 +127,7 @@ sealed interface ReportResult {
 
 /** The body of `POST /report` (the API's limits: what 4,000 characters, details 200,000, device 200, nick 40). */
 internal fun ProblemReport.requestJson(nick: String?): String = buildJsonObject {
-    put("app", "android")
+    put("app", app)
     put("version", version.take(32))
     put("device", device.take(200))
     put("what", what.take(4_000))

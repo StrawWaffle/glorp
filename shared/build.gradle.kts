@@ -6,6 +6,28 @@ plugins {
     alias(libs.plugins.compose.multiplatform)
 }
 
+// The iOS entry point's settings from gradle.properties (Android's come from
+// BuildConfig): the Glorp API's address, for problem reports and settings sync.
+val generateIosBuild by tasks.registering {
+    val apiUrl = providers.gradleProperty("glorp.apiUrl").orElse("")
+    val out = layout.buildDirectory.dir("generated/iosBuild/kotlin")
+    inputs.property("apiUrl", apiUrl)
+    outputs.dir(out)
+    doLast {
+        val dir = out.get().asFile.resolve("io/github/strawwaffle/glorp").apply { mkdirs() }
+        dir.resolve("IosBuild.kt").writeText(
+            """
+            |// Generated from gradle.properties. Do not edit.
+            |package io.github.strawwaffle.glorp
+            |
+            |internal object IosBuild {
+            |    const val API_URL: String = "${apiUrl.get()}"
+            |}
+            |""".trimMargin(),
+        )
+    }
+}
+
 kotlin {
     android {
         namespace = "io.github.strawwaffle.glorp.shared"
@@ -52,6 +74,9 @@ kotlin {
             implementation(libs.media3.session)
             implementation(libs.activity.compose)
             implementation(libs.webkit)
+        }
+        iosMain {
+            kotlin.srcDir(generateIosBuild)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)

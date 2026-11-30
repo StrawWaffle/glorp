@@ -15,3 +15,10 @@ sync/.netlify/
 
 # The server's settings, secrets included (see .env.example).
 .env
+
+# Xcode (iosApp/)
+xcuserdata/
+*.xcworkspace/xcuserdata/
+/ipa/
+/out/
+*.ipa

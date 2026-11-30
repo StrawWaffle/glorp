@@ -49,6 +49,12 @@ class ReportSendTest {
     }
 
     @Test
+    fun theIPhoneBuildSaysSo() {
+        val ios = ProblemReport("Chat froze", "0.1.67-b3", "iPhone15,2, iOS 18.1", null, emptyList(), app = "ios")
+        assertEquals("ios", Json.parseToJsonElement(ios.requestJson(null)).jsonObject["app"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun theNickGoesOnlyWhenAdded() {
         val sent = Json.parseToJsonElement(report.requestJson("  Glorpfan ")).jsonObject
         assertEquals("Glorpfan", sent["nick"]!!.jsonPrimitive.content)
