@@ -51,6 +51,102 @@
   var ICON = "data:image/png;base64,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";
   var SCRIPT_URL = "https://strawwaffle.dev/glorp/userscript/glorp.user.js";
 
+  // ---- Diagnostics log
+  // One log for the whole script, like the app's AppLog: "HH:MM:SS.s area: text", the last
+  // 300 lines, kept in GM storage across reloads (written at most every 5 s, and on pagehide).
+  // Shown in About -> Diagnostics and added to problem reports. Never message contents, nicks,
+  // tokens or addresses with their queries: callers write kinds, counts, statuses and origins.
+  var DIAG_KEY = "glorp-diag";
+  var DIAG_MAX = 300;
+  var DIAG_SAVE_EVERY = 5000;
+  var DIAG_LINE_MAX = 240;
+  function diagStamp(t) {
+    var d = new Date(t);
+    function two(n) { return ("0" + n).slice(-2); }
+    return two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds()) + "." + Math.floor(d.getMilliseconds() / 100);
+  }
+  /** One line, cut short; an address keeps its path but loses its query and fragment. */
+  function diagClean(text) {
+    return String(text).replace(/\s+/g, " ").replace(/\b((?:https?|wss?):\/\/[^\s?#]*)[?#]\S*/gi, "$1?\u2026").slice(0, DIAG_LINE_MAX);
+  }
+  function diagArea(line) { var m = /^[\d:.]+ ([\w-]+): /.exec(line); return m ? m[1] : null; }
+  /**
+   * The ring. io: getValue(key, fallback) and setValue(key, value), both promises; now();
+   * later(fn, ms). Lines written before the stored ones loaded come after them. A save reads
+   * what's stored and adds this page's new lines, so pages saving the same log (bigscreen and
+   * its chat frame, other tabs) don't wipe each other's. The same line twice in a row is
+   * counted ("x3") rather than repeated.
+   */
+  function diagRing(io) {
+    var saved = [], fresh = [], timer = null, loaded = null, saving = Promise.resolve(), last = null, repeats = 0;
+    function trim(a) { return a.length > DIAG_MAX ? a.slice(a.length - DIAG_MAX) : a; }
+    function strings(v) { return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : []; }
+    var ring = {
+      add: function (area, text) {
+        var body = area + ": " + diagClean(text);
+        if (body === last && fresh.length) {
+          repeats++;
+          fresh[fresh.length - 1] = diagStamp(io.now()) + " " + body + " (x" + repeats + ")";
+        } else {
+          last = body; repeats = 1;
+          fresh.push(diagStamp(io.now()) + " " + body);
+          if (fresh.length > DIAG_MAX) fresh = trim(fresh);
+        }
+        if (timer === null) timer = io.later(function () { timer = null; ring.flush(); }, DIAG_SAVE_EVERY);
+      },
+      load: function () {
+        loaded = loaded || io.getValue(DIAG_KEY, []).then(function (v) { saved = trim(strings(v)); }, function () { saved = []; });
+        return loaded;
+      },
+      flush: function () {
+        saving = saving.then(function () {
+          if (!fresh.length) return;
+          var mine = fresh;
+          fresh = []; last = null;
+          return io.getValue(DIAG_KEY, []).then(function (v) {
+            saved = trim(strings(v).concat(mine));
+            return io.setValue(DIAG_KEY, saved);
+          });
+        }).catch(function () { /* not kept this time; the lines stay in this page's view */ });
+        return saving;
+      },
+      /** Oldest first; only [area]'s when given. */
+      lines: function (area) {
+        var all = trim(saved.concat(fresh));
+        return area ? all.filter(function (l) { return diagArea(l) === area; }) : all;
+      },
+      /** The newest lines that fit in [max] characters, oldest first. */
+      text: function (max, area) {
+        var all = ring.lines(area), out = [], size = 0;
+        for (var i = all.length - 1; i >= 0; i--) {
+          if (size + all[i].length + 1 > max) break;
+          out.unshift(all[i]);
+          size += all[i].length + 1;
+        }
+        return out.join("\n");
+      },
+      clear: function () { saved = []; fresh = []; last = null; return io.setValue(DIAG_KEY, []); },
+    };
+    return ring;
+  }
+  // ---- end of Diagnostics log
+  var diagLog = diagRing({
+    getValue: function (k, d) { return GM.getValue(k, d); }, setValue: function (k, v) { return GM.setValue(k, v); },
+    now: function () { return Date.now(); }, later: function (fn, ms) { return setTimeout(fn, ms); },
+  });
+  diagLog.load();
+  window.addEventListener("pagehide", function () { diagLog.flush(); });
+  /** Writes a line to the log; never throws. */
+  function diag(area, text) { try { diagLog.add(area, text); } catch (e) { /* the log never breaks anything */ } }
+  /** An error's kind and the start of its message, for the log. */
+  function diagError(e) { return ((e && e.name) || "Error") + ": " + String((e && e.message) || e).slice(0, 100); }
+  /** [fn], with an exception it throws written to the log as an "error" line (and thrown on). */
+  function guard(where, fn) {
+    return function () {
+      try { return fn.apply(this, arguments); } catch (e) { diag("error", where + ": " + diagError(e)); throw e; }
+    };
+  }
+
   // ---- Stored state -------------------------------------------------------
   // settings: what syncs, each as { v: value, t: when it was last changed }.
   // local: this browser only (settings sync's token and nick in local.sync).
@@ -137,6 +233,7 @@
     var login = nextLogin;
     nextLogin = null;
     window.open(login.url, "_blank");
+    diag("sync", "sign-in started");
     claiming = { secret: login.secret, until: Date.now() + CLAIM_FOR, started: false };
     lastSync = null;
     renderSync();
@@ -147,7 +244,7 @@
   function pollClaim() {
     var c = claiming;
     if (!c) return Promise.resolve();
-    var stop = function (why) { claiming = null; lastSync = { ok: false, at: Date.now(), error: why }; renderSync(); };
+    var stop = function (why) { diag("sync", "sign-in failed: " + why); claiming = null; lastSync = { ok: false, at: Date.now(), error: why }; renderSync(); };
     if (Date.now() > c.until) { stop("the sign-in took too long; try again"); return Promise.resolve(); }
     return request("POST", API + "/sync/claim", JSON.stringify({ claim: c.secret })).then(function (r) {
       if (claiming !== c) return;
@@ -157,6 +254,7 @@
         // Connecting: what's there wins over this browser's settings, which were never synced.
         Object.keys(state.settings).forEach(function (k) { state.settings[k] = { v: state.settings[k].v, t: 0 }; });
         state.local.sync = { token: got.token, nick: got.nick || "", paused: false };
+        diag("sync", "connected");
         save();
         renderSync();
         return syncNow();
@@ -184,6 +282,7 @@
     var s = syncInfo();
     if (!s || s.paused) return Promise.resolve();
     lastSyncRun = Date.now();
+    diag("sync", "start");
     var gone = new Error("disconnected");
     var settle = function (got, attempt) {
       var theirs = (got && got.data) || {};
@@ -193,7 +292,7 @@
       apply();
       if (canon(merged) === canon(theirs)) return Promise.resolve();
       return request("PUT", API + "/sync", JSON.stringify({ data: merged, version: got.version || 0 }), s.token).then(function (r) {
-        if (r.status === 409 && attempt === 0) return settle(JSON.parse(r.text), 1);
+        if (r.status === 409 && attempt === 0) { diag("sync", "conflict (409), merging again"); return settle(JSON.parse(r.text), 1); }
         if (r.status === 409) throw new Error("another device was saving at the same time; trying again soon");
         if (r.status === 401) throw gone;
         if (r.status !== 200) throw new Error("server " + r.status);
@@ -204,9 +303,11 @@
       if (r.status !== 200) throw new Error("server " + r.status);
       return settle(JSON.parse(r.text), 0);
     }).then(function () {
+      diag("sync", "ok");
       lastSync = { ok: true, at: Date.now() };
       renderSync();
     }).catch(function (e) {
+      diag("sync", "failed: " + (e === gone ? "disconnected (401)" : String(e.message || e).slice(0, 100)));
       if (e === gone) return forgetSync(DISCONNECTED);
       lastSync = { ok: false, at: Date.now(), error: String(e.message || e) };
       // Again in a minute rather than in five.
@@ -249,7 +350,7 @@
   }
   /** While the tab shows: a pull every 5 minutes, and on coming back to it after longer. Nothing while hidden. */
   function keepSyncing() {
-    var due = function () { if (!document.hidden && Date.now() - lastSyncRun >= SYNC_EVERY) syncNow(); };
+    var due = guard("sync timer", function () { if (!document.hidden && Date.now() - lastSyncRun >= SYNC_EVERY) syncNow(); });
     setInterval(due, 30000);
     document.addEventListener("visibilitychange", due);
   }
@@ -1396,15 +1497,26 @@
    * is on); if the API can't answer, reads the published script's @version, uncounted.
    */
   function checkUpdate() {
+    var io = apiIo(), counted = false, setValue = io.setValue;
+    // The count is kept as the day it was made; writing it means this check counted.
+    io.setValue = function (k, v) { if (k === COUNTED_KEY) counted = true; return setValue(k, v); };
     // Nothing is counted until the chat line saying so has shown.
     return GM.getValue(NOTICE_KEY, false).then(function (told) {
-      return apiLatest(apiIo(), installed, autoCheck() && !!told, Date.now());
-    }).catch(function () {
+      return apiLatest(io, installed, autoCheck() && !!told, Date.now());
+    }).then(function (v) {
+      diag("update", "checked: " + v + " published, " + installed + " installed, counted " + (counted ? "yes" : "no"));
+      return v;
+    }, function (e) {
+      diag("update", "the API didn't answer (" + String((e && e.message) || e).slice(0, 60) + "); reading the script's @version");
       return request("GET", SCRIPT_URL + "?t=" + Date.now()).then(function (r) {
         var m = r.status === 200 && /@version\s+(\S+)/.exec(r.text);
-        if (!m) throw new Error("no version");
+        if (!m) throw new Error("no version (" + r.status + ")");
+        diag("update", "checked: " + m[1] + " published, " + installed + " installed, counted no");
         return m[1];
       });
+    }).catch(function (e) {
+      diag("update", "failed: " + String((e && e.message) || e).slice(0, 100));
+      throw e;
     }).then(function (v) {
       latest = v;
       renderUpdate();
@@ -1707,11 +1819,17 @@
   // ---- Report a problem (About): sent only on "Send to Glorp"
   var report = { what: "", log: null, nick: false, busy: false, code: null, error: null }; // the draft, kept across redraws
   function reportNick() { return myNick() || (syncInfo() && syncInfo().nick) || null; }
+  /** Glorp's log in a report: the newest lines, cut to fit. */
+  var REPORT_LOG_MAX = 60000;
   function reportFields() {
-    return (report.log ? loadScrollLog() : Promise.resolve(null)).then(function (log) {
+    return Promise.all([report.log ? loadScrollLog() : Promise.resolve(null), diagLog.load()]).then(function (got) {
+      var log = got[0], lines = diagLog.text(REPORT_LOG_MAX);
+      var parts = [];
+      if (lines) parts.push("Glorp's log (" + lines.split("\n").length + " lines, newest last):\n" + lines);
+      if (log) parts.push("Scroll log (" + log.length + "):\n" + JSON.stringify(log, null, 1));
       return {
         version: installed, device: navigator.userAgent, what: report.what,
-        details: log ? "Scroll log (" + log.length + "):\n" + JSON.stringify(log, null, 1) : "",
+        details: parts.join("\n\n"),
         nick: report.nick ? reportNick() : null,
       };
     });
@@ -1743,7 +1861,7 @@
     var nick = reportNick();
     box.appendChild(checkRow(nick ? "Add my nick (" + nick + ")" : "Add my nick", !!nick && report.nick, function (v) { report.nick = v; },
       { disabled: !nick, title: nick ? "So StrawWaffle knows who sent it" : "Sign in to chat to add it" }));
-    box.appendChild(el("p", { "class": "glorp-note", text: REPORT_NOTE + " It also sends the script's version (" + installed + ") and your browser: " + navigator.userAgent }));
+    box.appendChild(el("p", { "class": "glorp-note", text: REPORT_NOTE + " It also sends the script's version (" + installed + "), your browser (" + navigator.userAgent + ") and Glorp's log from Diagnostics below." }));
     var send = el("button", { "class": "btn btn-dark", type: "button", text: report.busy ? "Sending\u2026" : "Send to Glorp", onclick: function () {
       if (!report.what.trim()) { report.error = "Say what happened first."; renderReport(); return; }
       report.busy = true; report.error = null; report.code = null;
@@ -2504,6 +2622,8 @@
     if (host === "controlc") return "deleted after " + ccTimeLabel();
     return UPLOAD_HOSTS[host].note;
   }
+  /** The size of an upload for the log, roughly. */
+  function sizeBucket(n) { return n < 102400 ? "under 100 KB" : n < 1048576 ? "100 KB-1 MB" : n < 5242880 ? "1-5 MB" : n < 20971520 ? "5-20 MB" : "over 20 MB"; }
   function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
   /** "Removed: location, camera details", as the app says it. */
   function removedText(r) {
@@ -2571,10 +2691,10 @@
           var link = null;
           try { link = r.status >= 200 && r.status < 300 ? read(r.responseText) : null; } catch (e) { link = null; }
           if (link && own.test(link)) resolve({ link: link, del: host === "femboy" && femboyDeleteUrl(del) ? del : null });
-          else reject(new Error(UPLOAD_HOSTS[host].label + " didn't take it (" + r.status + ")."));
+          else reject(Object.assign(new Error(UPLOAD_HOSTS[host].label + " didn't take it (" + r.status + ")."), { status: r.status }));
         },
-        onerror: function () { reject(new Error("Couldn't reach " + UPLOAD_HOSTS[host].label + ".")); },
-        ontimeout: function () { reject(new Error(UPLOAD_HOSTS[host].label + " took too long.")); },
+        onerror: function () { reject(Object.assign(new Error("Couldn't reach " + UPLOAD_HOSTS[host].label + "."), { status: "network" })); },
+        ontimeout: function () { reject(Object.assign(new Error(UPLOAD_HOSTS[host].label + " took too long."), { status: "timeout" })); },
       });
     });
   }
@@ -3232,11 +3352,15 @@
         go.disabled = true; go.textContent = "Uploading…"; status.textContent = "";
         var say = function (text) { status.textContent = text; };
         var kept = host === "litterbox" ? Number(litterTime().slice(0, -1)) * 3600000 : host === "controlc" ? ccTime() * 1000 : null;
+        var size = sizeBucket((pic.bytes && pic.bytes.byteLength) || 0);
+        diag("upload", host + ", " + size + ": started");
         (host === "controlc" ? controlcUpload(pic, say).then(function (link) { return { link: link }; }) : uploadPicture(pic, host)).then(function (up) {
+          diag("upload", host + ", " + size + ": ok");
           closeUploadDialog();
           insertIntoInput(input, up.link);
           addRecent(host, up, kept, pic);
         }).catch(function (e) {
+          diag("upload", host + ", " + size + ": failed" + (e && e.status ? " (" + e.status + ")" : e && e.final ? " (refused by the host's check)" : ""));
           status.textContent = e.message || "The upload failed.";
           // Flagged, or removed by ControlC: trying again won't change that.
           if (e.final) go.remove();
@@ -4873,6 +4997,17 @@
     return { type: "state", state: data.state, station: station, track: track, volume: data.volume, muted: data.muted,
       snoozed: data.snoozed, canSkip: data.canSkip, error: data.error === null ? null : data.error.slice(0, 200) };
   }
+  /** Whether a message is the station's business at all: from its site, or of a DGG Radio type. */
+  function radioRemoteOurs(data, origin) {
+    return origin === RADIO_ORIGIN || (!!data && typeof data === "object" && typeof data.type === "string" && data.type.indexOf("dgg-radio:") === 0);
+  }
+  /** Why radioRemoteRead turned a message away, for the log; null when it reads. */
+  function radioRemoteWhy(data, origin) {
+    if (origin !== RADIO_ORIGIN) return "from another site";
+    if (!data || typeof data !== "object" || typeof data.type !== "string" || data.type.indexOf("dgg-radio:") !== 0) return "not a DGG Radio message";
+    if (data.version !== 1) return "another version";
+    return radioRemoteRead(data, origin) ? null : "unknown or malformed";
+  }
   /** What the card knows of the station's tab: the window, when it last spoke, its last state. */
   function radioRemote() { return { handle: null, heard: 0, state: null }; }
   function radioRemoteOpen(rem, handle) { if (rem.handle !== handle) { rem.handle = handle; rem.heard = 0; rem.state = null; } }
@@ -5005,6 +5140,10 @@
     ".glorp-radio-remote p{flex:1;min-width:0;margin:0;color:var(--r-muted);font-size:13px}" +
     ".glorp-radio-remote p.is-error{color:var(--r-danger)}" +
     ".glorp-radio .glorp-radio-snooze[aria-pressed=true]{border-color:var(--r-accent);color:var(--r-accent-soft)}" +
+    ".glorp-radio-remote .glorp-radio-diag{margin-top:4px}" +
+    ".glorp-radio .glorp-radio-details-btn,.glorp-radio .glorp-radio-details-copy{height:22px;padding:0 4px;border-color:transparent;background:transparent;color:var(--r-muted);font-size:12px}" +
+    ".glorp-radio .glorp-radio-details-btn:hover:not(:disabled){border-color:transparent;background:transparent;color:var(--r-text);text-decoration:underline}" +
+    ".glorp-radio-details{max-height:150px;overflow:auto;margin:4px 0 0;padding:6px;border:1px solid var(--r-line);border-radius:6px;background:var(--r-input);color:var(--r-muted);font:11px/1.35 var(--r-mono);white-space:pre-wrap;word-break:break-word}" +
     // The playlist picker: DGG Radio's dialog, small, against the card (above it, or below
     // when the card is in the window's top half).
     ".glorp-radio-pick{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);z-index:1;max-height:min(24rem,60vh);overflow:auto;" +
@@ -5141,7 +5280,11 @@
   /** Listeners on chat's page and the page the card is on (the same one outside bigscreen), undone at radioStop. */
   function radioListen() {
     var r = radio;
-    function on(target, type, f) { target.addEventListener(type, f); r.off.push(function () { target.removeEventListener(type, f); }); }
+    function on(target, type, f) {
+      var g = guard("radio " + type, f);
+      target.addEventListener(type, g);
+      r.off.push(function () { target.removeEventListener(type, g); });
+    }
     var docs = r.doc === document ? [document] : [document, r.doc];
     var wins = r.win === window ? [window] : [window, r.win];
     // Coming back to the page: look again (the revision), and signed out, the whole station,
@@ -5154,15 +5297,17 @@
       });
     });
     on(r.win, "resize", function () { radioPlace(); });
-    // The station's tab answers the window that opened it: the top page on bigscreen (radioOpen).
-    on(r.win, "message", function (e) { if (radio === r) radioRemoteMessage(e); });
+    // The station's tab writes to its opener, the page the card is on (on bigscreen the top
+    // page, which window.open made the opener); chat's own window is heard as well.
+    wins.forEach(function (w) { on(w, "message", function (e) { if (radio === r) radioRemoteMessage(e); }); });
     // Asked for its state now and then, which keeps both sides counting it as connected,
     // and the card notices a tab that closed or went quiet.
-    r.ping = setInterval(function () {
+    r.ping = setInterval(guard("radio ping", function () {
       if (radio !== r) return;
       if (!radioRemoteGone(r.remote)) radioRemoteSend(r.remote, "get-state");
+      radioWatch();
       renderRadioRemote();
-    }, RADIO_REMOTE_PING);
+    }), RADIO_REMOTE_PING);
     // Placed again when it changes size (its fonts arriving, a notice) or chat's message box moves.
     var RO = r.win.ResizeObserver;
     if (RO) {
@@ -5491,31 +5636,63 @@
   function radioOpen() {
     var r = radio, rem = r.remote;
     if (!radioRemoteGone(rem)) {
+      diag("radio", "open: going to the tab already held (" + (radioRemoteLive(rem, Date.now()) ? "live" : "not heard from in a minute") + ")");
       try { rem.handle.focus(); } catch (e) { /* the browser decides */ }
       radioRemoteSend(rem, "get-state");
       return;
     }
     var w = null;
-    try { w = r.win.open("", RADIO_WINDOW); } catch (e) { /* refused */ }
-    if (!w) { radioSay("The browser blocked the radio's tab. Allow pop-ups for destiny.gg, or open DGG Radio yourself."); return; }
+    try { w = r.win.open("", RADIO_WINDOW); } catch (e) { diag("radio", "open: refused, " + diagError(e)); }
+    if (!w) { diag("radio", "open: blocked by the browser"); radioSay("The browser blocked the radio's tab. Allow pop-ups for destiny.gg, or open DGG Radio yourself."); return; }
     var fresh = false;
     try { fresh = w.location.href === "about:blank"; } catch (e) { /* the station's page: another site */ }
     if (fresh) w.location.href = radioStationUrl(r.slug);
+    diag("radio", fresh ? "open: new tab, station " + r.slug + (r.win === window ? "" : ", opened from the top page") : "open: found the tab by name");
     radioRemoteOpen(rem, w);
+    r.watched = { gone: false, live: false };
     // A tab that was already open answers now; a new one says hello once it has loaded.
     if (!fresh) radioRemoteSend(rem, "get-state");
     renderRadioRemote();
   }
   function radioRemoteMessage(e) {
-    var r = radio, m = radioRemoteRead(e.data, e.origin);
+    var r = radio, d = e.data;
+    if (!radioRemoteOurs(d, e.origin)) return;
+    var type = d && typeof d === "object" && typeof d.type === "string" ? d.type.slice(0, 40) : typeof d;
+    var why = radioRemoteWhy(d, e.origin);
+    if (why) { diag("radio", "rejected " + type + " from " + e.origin + ": " + why); return; }
+    var m = radioRemoteRead(d, e.origin), before = r.remote.handle, wasState = r.remote.state;
     var got = radioRemoteTake(r.remote, e.source, m, Date.now());
-    if (!got) return;
+    if (!got) {
+      diag("radio", "rejected " + type + ": " + (!e.source ? "no source window" : radioRemoteLive(r.remote, Date.now()) ? "another tab while the one held is live" : "not from the tab the card holds"));
+      return;
+    }
+    if (got === "hello") diag("radio", r.remote.handle !== before ? "heard hello from a tab not held: took it" : "heard hello");
+    if (got === "state" && (!wasState || wasState.state !== m.state || r.remote.handle !== before)) diag("radio", "heard state: " + m.state);
+    if (got === "skip") diag("radio", "heard skip result: " + (m.ok ? "done" : "refused"));
     if (got === "hello") radioRemoteSend(r.remote, "get-state");
     if (got === "skip" && !m.ok) radioSay(m.error);
+    radioWatch();
     renderRadioRemote();
   }
+  /** Writes the tab closing, and going quiet or coming back, to the log. */
+  function radioWatch() {
+    var r = radio, rem = r.remote;
+    if (!rem.handle) return;
+    var now = { gone: radioRemoteGone(rem), live: radioRemoteLive(rem, Date.now()) };
+    var was = r.watched || { gone: false, live: false };
+    if (now.gone && !was.gone) diag("radio", "the tab was closed");
+    else if (!now.gone && was.live !== now.live) diag("radio", now.live ? "connected" : "no word from the tab for a minute");
+    r.watched = now;
+  }
+  var radioVolumeNoted = 0;
   function radioCommand(type, extra) {
-    if (radioRemoteSend(radio.remote, type, extra)) return;
+    var sent = radioRemoteSend(radio.remote, type, extra);
+    // A dragged slider sends ten a second: one line every few seconds is enough.
+    if (type !== "set-volume" || Date.now() - radioVolumeNoted > 3000) {
+      if (type === "set-volume") radioVolumeNoted = Date.now();
+      diag("radio", (sent ? "sent " : "couldn't send (no tab) ") + type);
+    }
+    if (sent) return;
     renderRadioRemote();
   }
   /** The controls, made once and changed in place (renderRadioRemote). */
@@ -5546,12 +5723,19 @@
     var listen = el("button", { type: "button", "class": "glorp-radio-listen", onclick: function () { radioOpen(); } },
       [radioIcon("play", true), "Listen"]);
     var hint = el("p");
+    var details = el("pre", { "class": "glorp-radio-details", tabindex: "0", "aria-label": "Connection details", hidden: "" });
+    var detailsBtn = el("button", { type: "button", "class": "glorp-radio-details-btn", "aria-expanded": "false", text: "Connection details",
+      onclick: function () { r.details = !r.details; renderRadioRemote(); } });
+    var copyDetails = el("button", { type: "button", "class": "glorp-radio-details-copy", text: "Copy", hidden: "",
+      onclick: function () { copyText("Glorp userscript " + installed + ", DGG Radio connection\n" + diagLog.lines("radio").join("\n"), copyDetails, "Copied"); } });
     r.remoteBox = el("div", { "class": "glorp-radio-remote" }, [
       el("div", { "class": "glorp-radio-controls" }, [toggle, slider, snooze]),
       el("div", { "class": "glorp-radio-said" }, [said, skip]),
       el("div", { "class": "glorp-radio-away" }, [listen, hint]),
+      el("div", { "class": "glorp-radio-diag" }, [detailsBtn, copyDetails]),
+      details,
     ]);
-    r.remoteParts = { slider: slider, toggle: toggle, snooze: snooze, skip: skip, said: said, hint: hint };
+    r.remoteParts = { slider: slider, toggle: toggle, snooze: snooze, skip: skip, said: said, hint: hint, details: details, detailsBtn: detailsBtn, copyDetails: copyDetails };
     r.card.appendChild(r.remoteBox);
   }
   /** The controls as the station's tab last said, or how to get them. */
@@ -5559,6 +5743,14 @@
     if (!radio || !radio.remoteBox) return;
     var r = radio, p = r.remoteParts, rem = r.remote, st = rem.state;
     var live = radioRemoteLive(rem, Date.now()) && !!st;
+    p.details.hidden = !r.details;
+    p.copyDetails.hidden = !r.details;
+    p.detailsBtn.setAttribute("aria-expanded", String(!!r.details));
+    if (r.details) {
+      var lines = diagLog.lines("radio").slice(-30);
+      p.details.textContent = lines.length ? lines.join("\n") : "Nothing yet. Press Listen to open the radio.";
+      p.details.scrollTop = p.details.scrollHeight;
+    }
     r.remoteBox.querySelector(".glorp-radio-controls").hidden = !live;
     r.remoteBox.querySelector(".glorp-radio-away").hidden = live;
     var said = r.remoteBox.querySelector(".glorp-radio-said");
@@ -5873,7 +6065,7 @@
     var e = document.createElement(tag);
     Object.keys(attrs || {}).forEach(function (k) {
       if (k === "text") e.textContent = attrs[k];
-      else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), attrs[k]);
+      else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), guard(tag + " " + k, attrs[k]));
       else e.setAttribute(k, attrs[k]);
     });
     (children || []).forEach(function (c) { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
@@ -6096,6 +6288,23 @@
       var copyBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Copy scroll log", onclick: function () { copyScrollLog(copyBtn); } });
       var clearBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Clear it", onclick: function () { scrollLog = []; GM.setValue(SCROLL_LOG_KEY, []); clearBtn.textContent = "Cleared"; } });
       box.appendChild(el("div", { "class": "form-group" }, [copyBtn, clearBtn]));
+      // Glorp's own log: always on, this browser only.
+      var shown = el("pre", { "class": "glorp-diag", tabindex: "0", "aria-label": "Glorp's log" });
+      var show = function () {
+        diagLog.load().then(function () {
+          var lines = diagLog.lines();
+          shown.textContent = lines.length ? lines.join("\n") : "Nothing yet.";
+          shown.scrollTop = shown.scrollHeight;
+        });
+      };
+      box.appendChild(el("p", { "class": "glorp-note", text: "Glorp's log: the last " + DIAG_MAX + " things it did in this browser (the radio's connection, sync, update checks, uploads and its own errors), newest last. No message text, nicks or tokens. Problem reports include it." }));
+      box.appendChild(shown);
+      var copyLog = el("button", { "class": "btn btn-dark", type: "button", text: "Copy log", onclick: function () {
+        diagLog.load().then(function () { copyText("Glorp userscript " + installed + " log, " + navigator.userAgent + "\n" + diagLog.lines().join("\n"), copyLog, "Copied"); });
+      } });
+      var clearLog = el("button", { "class": "btn btn-dark", type: "button", text: "Clear log", onclick: function () { diagLog.clear(); show(); clearLog.textContent = "Cleared"; } });
+      box.appendChild(el("div", { "class": "form-group" }, [copyLog, clearLog]));
+      show();
     }));
   }
   var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout };
@@ -6272,6 +6481,7 @@
       "#glorp-settings .glorp-fold-h4>.glorp-fold-body{padding-bottom:.6em}" +
       "#glorp-settings .glorp-synced{margin-left:.5em;font-size:.8em;font-weight:normal;text-transform:none;color:#777}" +
       "#glorp-names .glorp-synced{font-size:.8em;font-weight:normal;color:#777}" +
+      "#glorp-settings pre.glorp-diag{max-height:16em;overflow:auto;margin:0 0 8px;padding:6px 8px;border:1px solid rgba(255,255,255,.15);border-radius:6px;background:rgba(0,0,0,.25);color:inherit;font:12px/1.35 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}" +
       "#glorp-settings #glorp-report textarea{width:100%;min-height:5em;resize:vertical;border-radius:6px;font:inherit;box-sizing:border-box}" +
       "#glorp-settings .glorp-note.glorp-under{margin:.4em 0 0}#glorp-settings .glorp-count{text-transform:none}" +
       "#glorp-settings .glorp-flair-row{margin:.35em .9em .35em 1.8em}#glorp-settings .glorp-flair-row .flair{flex:0 0 auto;order:0;display:inline-block;background-size:contain;background-repeat:no-repeat;background-position:center;margin-right:.35em;min-width:16px;min-height:16px}" +
@@ -6392,7 +6602,8 @@
     return true;
   }
 
-  load().then(function () {
+  load().then(guard("start", function () {
+    diag("start", "Glorp " + installed + " on " + location.pathname + (window.top === window ? "" : " (in a frame)"));
     // The theme on every page of the site (bigscreen's header and chat column too), not only in chat.
     (document.head || document.documentElement).appendChild(themeStyle);
     (document.head || document.documentElement).appendChild(overlayStyle);
@@ -6400,11 +6611,11 @@
     applyOverlay();
     // A change made in chat's Glorp panel (another frame) or another tab shows here at once.
     if (typeof GM_addValueChangeListener !== "undefined") {
-      GM_addValueChangeListener("glorp", function (name, before, after, remote) {
+      GM_addValueChangeListener("glorp", guard("settings from another page", function (name, before, after, remote) {
         if (!remote || !after || typeof after !== "object") return;
         state = { settings: after.settings || {}, local: after.local || {} };
         apply();
-      });
+      }));
     }
     if (typeof GM_registerMenuCommand !== "undefined") {
       GM_registerMenuCommand("Check for updates", function () {
@@ -6416,15 +6627,17 @@
     }
     // Bigscreen's bar is drawn by the site's own script, a moment after load.
     var barTries = 0;
-    (function tryBar() {
+    var tryBar = guard("bigscreen bar", function () {
       if (mountOverlayButton() || ++barTries > 60) return;
       setTimeout(tryBar, 500);
-    })();
+    });
+    tryBar();
     // The chat (on its own page, or in bigscreen's frame) is ready a little after load.
     var tries = 0;
-    (function tryMount() {
+    var tryMount = guard("chat", function () {
       if (mountChat() || ++tries > 60) return;
       setTimeout(tryMount, 500);
-    })();
-  });
+    });
+    tryMount();
+  }));
 })();

@@ -294,7 +294,7 @@ const rEnd = src.indexOf("  // ---- end of DGG Radio: remote\n");
 assert(rStart > 0 && rEnd > rStart, "the DGG Radio: remote block is in the userscript");
 const M = new Function(src.slice(rStart, rEnd) +
   "\nreturn { RADIO_ORIGIN, RADIO_WINDOW, RADIO_REMOTE_LIVE, RADIO_REMOTE_PING, RADIO_VOLUME_EVERY, radioRemoteRead, radioRemote," +
-  " radioRemoteOpen, radioRemoteGone, radioRemoteLive, radioRemoteTake, radioRemoteSend, radioThrottle };")();
+  " radioRemoteOpen, radioRemoteGone, radioRemoteLive, radioRemoteTake, radioRemoteSend, radioThrottle, radioRemoteOurs, radioRemoteWhy };")();
 
 const SITE = "https://strawwaffle.dev";
 const goodState = () => ({ type: "dgg-radio:state", version: 1, state: "playing", station: { slug: "main", name: "DGG Radio" },
@@ -434,8 +434,32 @@ test("remote: the card opens the station by name and empty first, and answers a 
   assert(/r\.win\.open\("", RADIO_WINDOW\)/.test(src), "opened by name from the card's window (the top page on bigscreen)");
   assert(/if \(fresh\) w\.location\.href = radioStationUrl\(r\.slug\)/.test(src), "a new tab is pointed at the station");
   assert(/if \(got === "hello"\) radioRemoteSend\(r\.remote, "get-state"\)/.test(src));
-  assert(/on\(r\.win, "message"/.test(src), "listens where the station's tab answers");
+  assert(/wins\.forEach\(function \(w\) \{ on\(w, "message"/.test(src), "listens on the card's page (the tab's opener) and on chat's own window");
   assert(!/postMessage\([^)]*"\*"\)/.test(src.slice(rStart)), "never posts to any origin");
+});
+
+test("remote: says why a message was turned away, and leaves other messages alone", () => {
+  assert.strictEqual(M.radioRemoteOurs({ event: "infoDelivery" }, "https://www.youtube.com"), false, "a player's own messages");
+  assert.strictEqual(M.radioRemoteOurs("x", "https://www.destiny.gg"), false);
+  assert.strictEqual(M.radioRemoteOurs({ type: "dgg-radio:state" }, "https://evil.example"), true, "a DGG Radio type from anywhere");
+  assert.strictEqual(M.radioRemoteOurs("anything", SITE), true, "anything from the station's site");
+  assert.strictEqual(M.radioRemoteWhy(goodState(), SITE), null);
+  assert.strictEqual(M.radioRemoteWhy({ type: "dgg-radio:hello", version: 1 }, SITE), null);
+  assert.strictEqual(M.radioRemoteWhy(goodState(), "https://evil.example"), "from another site");
+  assert.strictEqual(M.radioRemoteWhy({ event: "x" }, SITE), "not a DGG Radio message");
+  assert.strictEqual(M.radioRemoteWhy(Object.assign(goodState(), { version: 2 }), SITE), "another version");
+  assert.strictEqual(M.radioRemoteWhy(Object.assign(goodState(), { volume: 7 }), SITE), "unknown or malformed");
+  assert.strictEqual(M.radioRemoteWhy({ type: "dgg-radio:nope", version: 1 }, SITE), "unknown or malformed");
+});
+
+test("remote: the card writes its connection to Glorp's log, types and origins only", () => {
+  const ui = src.slice(src.indexOf("  // ---- DGG Radio: the station's tab\n"), src.indexOf("  // ---- end of DGG Radio: the station's tab\n"));
+  for (const line of ["open: new tab", "open: found the tab by name", "open: blocked by the browser", "heard hello", "heard state: ", "the tab was closed", "rejected "])
+    assert(ui.includes(line), "logs " + line);
+  const calls = ui.match(/diag\("radio", [^;]*\);/g) || [];
+  assert(calls.length >= 8, "radio lines: " + calls.length);
+  for (const c of calls) assert(!/e\.data\b|\.title|\.artist|\.track|nick|token/.test(c), "no message contents in " + c);
+  assert(/diagLog\.lines\("radio"\)\.slice\(-30\)/.test(ui), "Connection details shows the radio's last 30 lines");
 });
 
 (async () => {
