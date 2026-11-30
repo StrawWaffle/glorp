@@ -1,0 +1,9 @@
+// The app's identity. The Actions workflow (.github/workflows/ios.yml) sets
+// MARKETING_VERSION from gradle.properties' glorp.version and
+// CURRENT_PROJECT_VERSION from the run number on the command line; these
+// values are for builds in Xcode.
+TEAM_ID =
+PRODUCT_NAME = Glorp
+PRODUCT_BUNDLE_IDENTIFIER = io.github.strawwaffle.glorp
+MARKETING_VERSION = 0.1.67
+CURRENT_PROJECT_VERSION = 1
