@@ -484,7 +484,7 @@ const dEnd = src.indexOf("  // ---- end of DGG Radio: chat\n");
 assert(dStart > 0 && dEnd > dStart, "the display and chat blocks are in the userscript");
 const D = new Function(src.slice(dStart, dEnd) +
   "\nreturn { RADIO_PIXELS, RADIO_FONT, RADIO_GLYPH_MISSING, RADIO_DOT, RADIO_STEP, RADIO_NOTE_FRESH, radioPixelPath, radioPixelSvg," +
-  " radioDisplayText, radioGlyph, radioStrip, radioWindow, radioTruncate, radioLamp, radioNotices, radioNoticeParts, radioListening, radioListeners };")();
+  " radioDisplayText, radioDisplayLine, radioGlyph, radioStrip, radioWindow, radioTruncate, radioLamp, radioNotices, radioNoticeParts, radioListening, radioListeners };")();
 const text = (parts) => parts.map((p) => typeof p === "string" ? p : p.b).join("");
 
 test("pixel icons: whole grids of lit squares, crisp, in the text's colour", () => {
@@ -543,9 +543,17 @@ test("display: still with reduced motion, and only scrolling while the card and 
   assert(/clearInterval\(d\.timer\)/.test(ui), "stops its timer");
 });
 
-test("the lamp: green while the tab plays, amber while it's linked but quiet, grey with no tab", () => {
+test("the display says silent until the next track in place of the title, and the title again after", () => {
+  const playing = { state: "playing", snoozed: false }, silent = { state: "playing", snoozed: true };
+  assert.strictEqual(D.radioDisplayLine("SNOWFALL \u00b7 PAPER LANTERNS", true, silent), "Silent until next track");
+  assert.strictEqual(D.radioDisplayLine("SNOWFALL \u00b7 PAPER LANTERNS", true, playing), "SNOWFALL \u00b7 PAPER LANTERNS");
+  assert.strictEqual(D.radioDisplayLine("SNOWFALL", false, silent), "SNOWFALL", "no live tab: the title");
+  assert.strictEqual(D.radioDisplayLine(null, true, silent), null, "nothing on air: the card's own line");
+});
+
+test("the lamp: green while the tab plays, amber while it's linked but gone quiet, grey with no tab", () => {
   assert.strictEqual(D.radioLamp(true, { state: "playing", snoozed: false }), "live");
-  assert.strictEqual(D.radioLamp(true, { state: "playing", snoozed: true }), "quiet");
+  assert.strictEqual(D.radioLamp(true, { state: "playing", snoozed: true }), "live", "silent until the next track is still linked and playing");
   assert.strictEqual(D.radioLamp(true, { state: "paused", snoozed: false }), "quiet");
   assert.strictEqual(D.radioLamp(true, { state: "error", snoozed: false }), "quiet");
   assert.strictEqual(D.radioLamp(false, { state: "playing", snoozed: false }), "off");

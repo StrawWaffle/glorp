@@ -5209,10 +5209,19 @@
     if (t.length <= fit) return t.join("");
     return t.slice(0, Math.max(0, fit - 2)).join("") + "..";
   }
-  /** The lamp: green while the linked tab plays, amber while it's linked but quiet, grey with no tab. */
+  /**
+   * The lamp: green while the linked tab plays (silent until the next track included: the
+   * display says that), amber while it's linked but gone quiet (paused, stopped, or it
+   * can't play), grey with no tab.
+   */
   function radioLamp(live, st) {
     if (!live || !st) return "off";
-    return st.state === "playing" && !st.snoozed ? "live" : "quiet";
+    return st.state === "playing" ? "live" : "quiet";
+  }
+  var RADIO_SILENT_TEXT = "Silent until next track";
+  /** What the display shows: the track, or while the linked tab is silent until the next one, that. */
+  function radioDisplayLine(trackText, live, st) {
+    return trackText && live && st && st.snoozed && st.state === "playing" ? RADIO_SILENT_TEXT : trackText;
   }
   // ---- end of DGG Radio: display
 
@@ -5363,7 +5372,8 @@
     ".glorp-radio-notice>span{flex:1;min-width:0}.glorp-radio-notice.is-info{color:var(--r-text)}" +
     ".glorp-radio .glorp-radio-dismiss{width:22px;height:22px;padding:0;border-color:transparent;background:transparent;color:var(--r-muted)}" +
     // The transport: play or pause, silent until the next track, the volume fader, minimise; or how to get them.
-    ".glorp-radio .glorp-radio-snooze[aria-pressed=true]{border-color:var(--r-accent);background:var(--r-accent-bg);color:var(--r-accent-soft)}" +
+    // Pressed stays pressed under the pointer too.
+    ".glorp-radio button.glorp-radio-snooze[aria-pressed=true]{border-color:var(--r-accent);background:var(--r-accent-bg);color:var(--r-accent-soft)}" +
     ".glorp-radio-vol{flex:1;min-width:70px;display:flex;align-items:center;gap:8px;color:var(--r-muted)}" +
     ".glorp-radio-vol>span{font-size:10px;letter-spacing:.1em}" +
     ".glorp-radio-vol input{flex:1;min-width:40px;height:16px;margin:0;background:transparent;cursor:pointer;-webkit-appearance:none;appearance:none}" +
@@ -5983,13 +5993,14 @@
     var focused = typing && radio.doc.activeElement === typing;
     var stationName = radioStationName();
     if (cur) {
-      radio.display.set(cur.media.title + (cur.media.artist ? " · " + cur.media.artist : ""));
+      radio.trackLine = cur.media.title + (cur.media.artist ? " · " + cur.media.artist : "");
       h.req.textContent = "";
       h.req.appendChild(document.createTextNode("REQ "));
       h.req.appendChild(el("b", { text: cur.requestedBy ? cur.requestedBy.username : "HIDDEN" }));
       h.req.title = cur.requestedBy ? "Requested by " + cur.requestedBy.username : "The station hides who asked for it until its last seconds";
       h.lcd.setAttribute("aria-label", cur.media.title + (cur.media.artist ? " by " + cur.media.artist : "") + (cur.requestedBy ? ", requested by " + cur.requestedBy.username : ""));
     } else {
+      radio.trackLine = null;
       radio.display.set(!snap ? (radio.trouble ? "No answer" : stationName) : !snap.onAir ? stationName + " · off air" : stationName + " · nothing playing");
       h.req.textContent = !snap ? (radio.trouble || "Loading…") : "";
       h.req.title = "";
@@ -6183,6 +6194,7 @@
     var r = radio, p = r.remoteParts, rem = r.remote, st = rem.state, now = Date.now();
     var live = radioRemoteLive(rem, now) && !!st;
     var lamp = radioLamp(live, st), waiting = !radioRemoteGone(rem) && !rem.heard;
+    if (r.trackLine) r.display.set(radioDisplayLine(r.trackLine, live, st));
     var lampEl = r.head.lamp;
     lampEl.className = "glorp-radio-lamp" + (lamp === "live" ? " is-live" : lamp === "quiet" ? " is-quiet" : "");
     lampEl.lastChild.textContent = lamp === "off" ? "NO LINK" : "LINK";
