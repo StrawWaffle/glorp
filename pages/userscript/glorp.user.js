@@ -5455,7 +5455,8 @@
     ".glorp-radio-foot{padding:10px 14px;font-size:13px}";
   // In chat itself: the listening mark after a name, and the card's lines.
   var RADIO_CHAT_CSS = RADIO_BUTTON_CSS +
-    ".glorp-radio-mark{display:inline-block;width:12px;height:12px;margin:0 .1em 0 .3em;vertical-align:-1px;color:#70b8ff !important}.glorp-radio-mark svg{display:block;width:12px;height:12px}" +
+    // At the right end of the message's first line; the text wraps under it, not over it.
+    ".glorp-radio-mark{float:right;width:12px;height:12px;margin:.25em 0 0 .5em;color:#70b8ff !important}.glorp-radio-mark svg{display:block;width:12px;height:12px}" +
     ".msg-continue:not(.glorp-run-head)>.glorp-radio-mark{display:none}" +
     ".glorp-radio-note b{font-weight:600}";
 
@@ -5789,7 +5790,8 @@
     if (old) { old.title = title; return; }
     var m = el("span", { "class": "glorp-radio-mark", title: title, role: "img", "aria-label": title });
     m.innerHTML = radioPixelSvg(RADIO_PIXELS.tower);
-    user.parentNode.insertBefore(m, user.nextSibling);
+    // First in the line, floated right, so it sits at the top right of the message.
+    msg.insertBefore(m, msg.firstChild);
   }
   /** Every line in chat again, when the list changed (chat keeps a few hundred lines at most). */
   function radioMarkAll() {

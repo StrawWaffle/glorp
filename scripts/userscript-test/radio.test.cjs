@@ -636,6 +636,8 @@ test("chat: notices only while listening and as each switch says; marks a set lo
   assert(!/querySelectorAll|radioCall/.test(mark), "nothing more per line");
   assert(/decorate\(n\); radioMark\(n\);/.test(src), "each new line is marked");
   assert(/Listening to " \+ radioStationName\(\) \+ " on DGG Radio/.test(mark), "the mark's title");
+  assert(/msg\.insertBefore\(m, msg\.firstChild\)/.test(mark), "first in the line");
+  assert(/\.glorp-radio-mark\{float:right;/.test(src), "floated to the right end of the first line");
   const at = src.indexOf("  function radioTell(parts) {");
   const tell = src.slice(at, src.indexOf("\n  }\n", at));
   assert(/msg-chat msg-info msg-highlight/.test(tell), "styled like Glorp's update line");
