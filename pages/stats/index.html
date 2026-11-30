@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src https://glorp-api.strawwaffle.dev; base-uri 'none'">
+<title>Glorp's version counts</title>
+<meta name="description" content="Which versions of Glorp, the destiny.gg chat app and userscript, are in use: counts of the daily update check, and exactly what is and isn't counted.">
+<link rel="icon" href="../glorp.png">
+<link rel="stylesheet" href="../signin/style.css?v=2">
+<link rel="stylesheet" href="../home.css?v=6">
+<link rel="stylesheet" href="stats.css?v=1">
+<script src="../theme.js"></script>
+<script src="stats.js?v=1" defer></script>
+</head>
+<body>
+<main class="wide">
+  <header class="intro">
+    <img src="../glorp.png" alt="Glorp, a green furry alien with antennae" class="mascot">
+    <div>
+      <h1>Version counts</h1>
+      <p class="lede">Which versions of <a href="../">Glorp</a> are in use. Once a day the app and the userscript check for a newer version, and that check counts which version asked. These are the counts, as they are on the server.</p>
+      <p class="quiet">A community project, not affiliated with destiny.gg or Destiny.</p>
+    </div>
+  </header>
+
+  <div class="pair">
+    <section class="panel">
+      <h2>What's counted</h2>
+      <ul class="checks">
+        <li><b>Each day, for each version, a number.</b> When the app or the userscript checks for a newer version, the first check of the day (UTC) adds 1 to that day's count for its version. That is everything the server keeps.</li>
+        <li><b>No ID, no address.</b> Nothing about you, your device or your destiny.gg account is sent or stored. Your address is used only in memory, to ignore more than 3 counts from one place a day, and it isn't logged.</li>
+        <li><b>Counts of daily checks, not people.</b> A phone and a browser count twice. A day the app isn't opened, or chat isn't open in the browser, isn't counted, and neither is anyone who turned the check off.</li>
+        <li><b>Kept for 400 days</b>, then deleted.</li>
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Turning it off</h2>
+      <p>Turn off <b>Check for updates</b>: in the app, under Settings, Updates; in the userscript, under About in Glorp's panel. Off means no check and no count. You can still check by hand, and that isn't counted.</p>
+      <p>Settings go to Glorp's server only if you turn on sync, and a problem report only when you press send.</p>
+    </section>
+  </div>
+
+  <section class="panel" id="app" data-app="android">
+    <h2>The app</h2>
+    <p class="quiet" data-status>Loading the counts…</p>
+  </section>
+
+  <section class="panel" id="userscript" data-app="userscript">
+    <h2>The userscript</h2>
+    <p class="quiet" data-status>Loading the counts…</p>
+  </section>
+
+  <footer>
+    <p><a href="../">Glorp</a> is free for non-commercial use (PolyForm Noncommercial 1.0.0).</p>
+  </footer>
+</main>
+<div class="tip" id="tip" role="tooltip" hidden></div>
+</body>
+</html>

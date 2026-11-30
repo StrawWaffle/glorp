@@ -1326,11 +1326,84 @@
     }
     return false;
   }
+
+  // ---- Counting: the daily version count and problem reports
+  // The update check asks the Glorp API (server/README.md), which counts which
+  // version asked, once a UTC day: count=1 goes only with the first check of a
+  // UTC date, and that date (nothing else) is kept in GM storage, written once
+  // the API has answered a counted check. No ID. "Check for updates" off in
+  // About: no check by itself and no count. Problem reports go to the same API
+  // only when "Send to Glorp" is pressed. io: { request, getValue, setValue, api }.
+  var COUNTED_KEY = "glorp-counted"; // the UTC date of the last counted check
+  var COUNT_VERSION = /^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.]+)?$/; // what the API counts
+  function utcDate(now) { return new Date(now).toISOString().slice(0, 10); }
+  /** The published version, from the API; counted if [count] and not yet today. */
+  function apiLatest(io, version, count, now) {
+    var day = utcDate(now);
+    var may = !!count && version.length <= 32 && COUNT_VERSION.test(version);
+    return (may ? io.getValue(COUNTED_KEY, "") : Promise.resolve(day)).then(function (last) {
+      var counted = may && last !== day;
+      var url = io.api + "/latest?app=userscript&version=" + encodeURIComponent(version) + (counted ? "&count=1" : "");
+      return io.request("GET", url).then(function (r) {
+        var v = null;
+        if (r.status === 200) { try { v = JSON.parse(r.text).version; } catch (e) { v = null; } }
+        if (typeof v !== "string" || !/^[0-9][0-9A-Za-z.-]{0,31}$/.test(v)) throw new Error("no version");
+        return (counted ? io.setValue(COUNTED_KEY, day) : Promise.resolve()).then(function () { return v; });
+      });
+    });
+  }
+  /** POST /report's body. f: { version, device, what, details, nick }; nick null unless chosen. */
+  function reportBody(f) {
+    return JSON.stringify({
+      app: "userscript", version: String(f.version || "").slice(0, 32), device: String(f.device || "").slice(0, 200),
+      what: String(f.what || "").slice(0, 4000), details: String(f.details || "").slice(0, 200000),
+      nick: f.nick ? String(f.nick).slice(0, 40) : null,
+    });
+  }
+  function reportError(status) {
+    if (status === 413) return "That's too long to send. Shorten it, or leave out the scroll log.";
+    if (status === 429) return "Too many reports for now. Try again in an hour, or copy the report instead.";
+    if (status === 400) return "Glorp's server didn't take the report. Copy it instead.";
+    return "Glorp's server couldn't take the report (" + status + "). Try again in a bit, or copy the report instead.";
+  }
+  /** Sends a report; the code it got, or an Error whose message can be shown as it is. */
+  function sendReport(io, f) {
+    return io.request("POST", io.api + "/report", reportBody(f)).then(function (r) {
+      var body = null;
+      try { body = JSON.parse(r.text); } catch (e) { body = null; }
+      if (r.status === 200 && body && /^GLORP-[0-9A-HJKMNP-TV-Z]{6}$/.test(body.code)) return body.code;
+      throw new Error(reportError(r.status));
+    }, function () { throw new Error("Couldn't reach Glorp's server. Try again in a bit, or copy the report instead."); });
+  }
+  function whisperLine(code) { return "/w StrawWaffle Problem report " + code; }
+  // ---- end of Counting
+
+  var COUNT_NOTE = "Glorp checks once a day for a newer version, and that check counts which version you're on. Nothing else is sent: no ID, no address. The counts are public.";
+  var REPORT_NOTE = "Sends this report to Glorp's server (only you and StrawWaffle see it; deleted after 90 days). You get a code to whisper to StrawWaffle if you'd like a reply.";
+  var STATS_URL = "https://strawwaffle.dev/glorp/stats/";
+  var NOTICE_KEY = "glorp-count-notice"; // true once the chat line about the count has shown
+  function apiIo() {
+    return {
+      request: request, api: API,
+      getValue: function (k, d) { return GM.getValue(k, d); }, setValue: function (k, v) { return GM.setValue(k, v); },
+    };
+  }
+  /** The "Check for updates" switch in About: this browser only, on unless turned off. */
+  function autoCheck() { return state.local.updateCheck !== false; }
+  function statsLink(text) { return el("a", { href: STATS_URL, target: "_blank", rel: "noopener", text: text }); }
+  /**
+   * Asks the API for the published version (counted once a day while the switch
+   * is on); if the API can't answer, reads the published script's @version, uncounted.
+   */
   function checkUpdate() {
-    return request("GET", SCRIPT_URL + "?t=" + Date.now()).then(function (r) {
-      var m = r.status === 200 && /@version\s+(\S+)/.exec(r.text);
-      if (!m) throw new Error("no version");
-      latest = m[1];
+    return apiLatest(apiIo(), installed, autoCheck(), Date.now()).catch(function () {
+      return request("GET", SCRIPT_URL + "?t=" + Date.now()).then(function (r) {
+        var m = r.status === 200 && /@version\s+(\S+)/.exec(r.text);
+        if (!m) throw new Error("no version");
+        return m[1];
+      });
+    }).then(function (v) {
+      latest = v;
       renderUpdate();
       renderBadge();
       return newer(latest, installed);
@@ -1372,10 +1445,10 @@
   }
   /** Looks again twice a day while the page stays open; the chat line only comes once. */
   function keepCheckingUpdates() {
-    setInterval(function () { if (!document.hidden) checkUpdate().catch(function () {}); }, 12 * 60 * 60 * 1000);
+    setInterval(function () { if (!document.hidden && autoCheck()) checkUpdate().catch(function () {}); }, 12 * 60 * 60 * 1000);
   }
-  /** A line in chat, like the site's own notices, when there's a newer version. */
-  function tellChat() {
+  /** A line in chat, like the site's own notices, once chat has its backlog. shown: run once it's in. */
+  function chatLine(children, shown) {
     var tries = 0;
     (function wait() {
       var lines = document.querySelector("#chat-output-frame .chat-lines");
@@ -1385,11 +1458,29 @@
       var connected = lines && Array.prototype.some.call(lines.querySelectorAll(".msg-status, .msg-info"), function (l) { return /Connected as /.test(l.textContent); });
       if (!connected) { if (++tries < 120) setTimeout(wait, 500); return; }
       setTimeout(function () {
-        var text = el("span", { "class": "text" }, ["Glorp userscript " + latest + " is out (you have " + installed + "). ", updateLink("Update")]);
         // Highlighted as chat highlights a mention of you, so it stands out.
-        lines.appendChild(el("div", { "class": "msg-chat msg-info msg-highlight glorp-update" }, [text]));
+        lines.appendChild(el("div", { "class": "msg-chat msg-info msg-highlight glorp-update" }, [el("span", { "class": "text" }, children)]));
+        if (shown) shown();
       }, 1500);
     })();
+  }
+  /** When there's a newer version. */
+  function tellChat() {
+    chatLine(["Glorp userscript " + latest + " is out (you have " + installed + "). ", updateLink("Update")]);
+  }
+  /** Once, the first time a version that counts runs: what the update check counts, and the off switch. */
+  function tellCountOnce() {
+    GM.getValue(NOTICE_KEY, false).then(function (seen) {
+      if (seen) return;
+      var off = el("a", { href: "#", text: "Turn off", onclick: function (e) {
+        e.preventDefault();
+        state.local.updateCheck = false;
+        save();
+        apply();
+        off.replaceWith("Turned off (Check for updates, under About in Glorp's settings).");
+      } });
+      chatLine([COUNT_NOTE + " ", statsLink("See the counts"), " \u00b7 ", off], function () { GM.setValue(NOTICE_KEY, true); });
+    });
   }
 
 
@@ -1593,18 +1684,86 @@
       if (state.local.scrollLog === true && dist() > 40 && !out.classList.contains("chat-unpinned") && !document.hidden) record("off the bottom, still following");
     }, 5000);
   }
+  /** Copies [text]; [button] then says [label], or that it couldn't. */
+  function copyText(text, button, label) {
+    var done = function () { button.textContent = label; };
+    var fallback = function () {
+      var area = el("textarea", { style: "position:fixed;left:-9999px" });
+      area.value = text; document.body.appendChild(area); area.select();
+      try { document.execCommand("copy"); done(); } catch (e) { button.textContent = "Couldn't copy"; }
+      area.remove();
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+  }
   function copyScrollLog(button) {
     loadScrollLog().then(function (log) {
-      var text = "Glorp userscript " + installed + " scroll log, " + navigator.userAgent + "\n" + JSON.stringify(log, null, 1);
-      var done = function () { button.textContent = "Copied (" + log.length + ")"; };
-      var fallback = function () {
-        var area = el("textarea", { style: "position:fixed;left:-9999px" });
-        area.value = text; document.body.appendChild(area); area.select();
-        try { document.execCommand("copy"); done(); } catch (e) { button.textContent = "Couldn't copy"; }
-        area.remove();
-      };
-      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+      copyText("Glorp userscript " + installed + " scroll log, " + navigator.userAgent + "\n" + JSON.stringify(log, null, 1), button, "Copied (" + log.length + ")");
     });
+  }
+
+  // ---- Report a problem (About): sent only on "Send to Glorp"
+  var report = { what: "", log: null, nick: false, busy: false, code: null, error: null }; // the draft, kept across redraws
+  function reportNick() { return myNick() || (syncInfo() && syncInfo().nick) || null; }
+  function reportFields() {
+    return (report.log ? loadScrollLog() : Promise.resolve(null)).then(function (log) {
+      return {
+        version: installed, device: navigator.userAgent, what: report.what,
+        details: log ? "Scroll log (" + log.length + "):\n" + JSON.stringify(log, null, 1) : "",
+        nick: report.nick ? reportNick() : null,
+      };
+    });
+  }
+  function reportText(f) {
+    return "Glorp userscript " + f.version + " problem report\nDevice: " + f.device + (f.nick ? "\nNick: " + f.nick : "") +
+      "\n\nWhat happened:\n" + f.what + (f.details ? "\n\n" + f.details : "");
+  }
+  /** Puts [text] in chat's message box, not sent, for you to send. */
+  function putInChatBox(text) {
+    var input = document.getElementById("chat-input-control");
+    if (!input) return false;
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.focus();
+    try { input.setSelectionRange(text.length, text.length); } catch (e) { /* not a text box */ }
+    return true;
+  }
+  function renderReport() {
+    var box = panel && panel.querySelector("#glorp-report");
+    if (!box) return;
+    box.textContent = "";
+    if (report.log === null) report.log = state.local.scrollLog === true;
+    var area = el("textarea", { "class": "form-control", id: "glorp-report-what", rows: "4", maxlength: "4000", oninput: function () { report.what = area.value; } });
+    area.value = report.what;
+    box.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-report-what", text: "What happened" }), area]));
+    box.appendChild(checkRow("Add the scroll log", report.log, function (v) { report.log = v; },
+      { title: "The log from Diagnostics below: numbers and kinds of change, no message text" }));
+    var nick = reportNick();
+    box.appendChild(checkRow(nick ? "Add my nick (" + nick + ")" : "Add my nick", !!nick && report.nick, function (v) { report.nick = v; },
+      { disabled: !nick, title: nick ? "So StrawWaffle knows who sent it" : "Sign in to chat to add it" }));
+    box.appendChild(el("p", { "class": "glorp-note", text: REPORT_NOTE + " It also sends the script's version (" + installed + ") and your browser: " + navigator.userAgent }));
+    var send = el("button", { "class": "btn btn-dark", type: "button", text: report.busy ? "Sending\u2026" : "Send to Glorp", onclick: function () {
+      if (!report.what.trim()) { report.error = "Say what happened first."; renderReport(); return; }
+      report.busy = true; report.error = null; report.code = null;
+      renderReport();
+      reportFields().then(function (f) { return sendReport(apiIo(), f); })
+        .then(function (code) { report.code = code; }, function (e) { report.error = e.message; })
+        .then(function () { report.busy = false; renderReport(); });
+    } });
+    send.disabled = report.busy;
+    var copy = el("button", { "class": "btn btn-dark", type: "button", text: "Copy report", onclick: function () {
+      reportFields().then(function (f) { copyText(reportText(f), copy, "Copied"); });
+    } });
+    box.appendChild(el("div", { "class": "form-group" }, [send, copy]));
+    if (report.error) box.appendChild(el("p", { "class": "glorp-note", role: "alert", text: report.error }));
+    if (report.code) {
+      var code = report.code;
+      box.appendChild(el("p", { "class": "glorp-note", role: "status" }, ["Sent. Your code is ", el("strong", { text: code }), "."]));
+      var copyCode = el("button", { "class": "btn btn-dark", type: "button", text: "Copy code", onclick: function () { copyText(code, copyCode, "Copied"); } });
+      var whisper = el("button", { "class": "btn btn-dark", type: "button", text: "Whisper it to StrawWaffle", onclick: function () {
+        if (!putInChatBox(whisperLine(code))) whisper.textContent = "Chat's message box isn't here";
+      } });
+      box.appendChild(el("div", { "class": "form-group" }, [copyCode, whisper]));
+    }
   }
 
   // ---- Metadata stripping ----------------------------------------------------------
@@ -5707,7 +5866,13 @@
   }
   function fillSync(form) { form.appendChild(el("div", { id: "glorp-sync" })); }
   function fillAbout(form) {
+    form.appendChild(checkRow("Check for updates", autoCheck(), keepLocal("updateCheck"), { title: "This browser only" }));
+    form.appendChild(el("p", { "class": "glorp-note" }, [COUNT_NOTE + " ", statsLink("See the counts"),
+      autoCheck() ? "" : " Off: Glorp doesn't check by itself and nothing is counted; the button below still checks, uncounted."]));
     form.appendChild(el("div", { id: "glorp-update" }));
+    form.appendChild(foldable("report", "Report a problem", "h5", function (box) {
+      box.appendChild(el("div", { id: "glorp-report" }));
+    }, renderReport));
     form.appendChild(foldable("diagnostics", "Diagnostics", "h5", function (box) {
       box.appendChild(checkRow("Log chat scrolling", state.local.scrollLog === true, keepLocal("scrollLog"),
         { title: "Notes each time chat stops following the newest line, and what happened just before. No message text." }));
@@ -5724,13 +5889,14 @@
     var scroller = panel.querySelector(".scrollable");
     var top = scroller ? scroller.scrollTop : 0;
     var a = document.activeElement;
-    var typing = a && a.id && a.tagName === "INPUT" && a.type === "text" && form.contains(a) ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
+    var typing = a && a.id && ((a.tagName === "INPUT" && a.type === "text") || a.tagName === "TEXTAREA") && form.contains(a) ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     form.textContent = "";
     // A newer version, first thing in the panel: its line under About is folded away.
     if (latest && newer(latest, installed)) form.appendChild(el("p", { "class": "glorp-note glorp-update-top" }, ["Version " + latest + " is out (you have " + installed + "). ", updateLink("Update")]));
     SECTIONS.forEach(function (s) { form.appendChild(foldable(s[0], s[1], "h4", FILLS[s[0]])); });
     renderSync();
     renderUpdate();
+    renderReport();
     renderControlC();
     renderRecent();
     var back = typing && document.getElementById(typing.id);
@@ -5889,6 +6055,7 @@
       "#glorp-settings .glorp-fold-h4>.glorp-fold-body{padding-bottom:.6em}" +
       "#glorp-settings .glorp-synced{margin-left:.5em;font-size:.8em;font-weight:normal;text-transform:none;color:#777}" +
       "#glorp-names .glorp-synced{font-size:.8em;font-weight:normal;color:#777}" +
+      "#glorp-settings #glorp-report textarea{width:100%;min-height:5em;resize:vertical;border-radius:6px;font:inherit;box-sizing:border-box}" +
       "#glorp-settings .glorp-note.glorp-under{margin:.4em 0 0}#glorp-settings .glorp-count{text-transform:none}" +
       "#glorp-settings .glorp-flair-row{margin:.35em .9em .35em 1.8em}#glorp-settings .glorp-flair-row .flair{flex:0 0 auto;order:0;display:inline-block;background-size:contain;background-repeat:no-repeat;background-position:center;margin-right:.35em;min-width:16px;min-height:16px}" +
       "#glorp-settings .glorp-sub{margin-left:2.4em}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
@@ -6002,8 +6169,9 @@
     apply();
     syncSoon();
     keepSyncing();
-    checkUpdate().then(function (isNewer) { if (isNewer) tellChat(); }).catch(function () {});
+    if (autoCheck()) checkUpdate().then(function (isNewer) { if (isNewer) tellChat(); }).catch(function () {});
     keepCheckingUpdates();
+    tellCountOnce();
     return true;
   }
 
