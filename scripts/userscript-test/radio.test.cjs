@@ -1,6 +1,6 @@
-// The DGG Radio bar's requests and polling, on a fake clock, and its control of the station's tab:
+// The DGG Radio card's requests and polling, on a fake clock, its control of the station's tab, its look and what it says in chat:
 //   node scripts/userscript-test/radio.test.cjs
-// Runs the "DGG Radio: requests" and "DGG Radio: remote" blocks of pages/userscript/glorp.user.js on their own.
+// Runs the "DGG Radio: requests", "remote", "display" and "chat" blocks of pages/userscript/glorp.user.js on their own.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -460,6 +460,174 @@ test("remote: the card writes its connection to Glorp's log, types and origins o
   assert(calls.length >= 8, "radio lines: " + calls.length);
   for (const c of calls) assert(!/e\.data\b|\.title|\.artist|\.track|nick|token/.test(c), "no message contents in " + c);
   assert(/diagLog\.lines\("radio"\)\.slice\(-30\)/.test(ui), "Connection details shows the radio's last 30 lines");
+});
+
+test("the revision's body goes to onRevision, which carries who's listening", async () => {
+  const c = clock();
+  const seen = [];
+  const p = R.radioPoller({
+    revision: () => Promise.resolve({ status: 200, body: { revision: 5, listeners: { count: 2, tag: "ab12cd34" } }, error: null, wait: 0 }),
+    snapshot: () => Promise.resolve({ status: 200, body: { revision: 5 }, error: null, wait: 0 }),
+    visible: () => true, eager: () => false, onSnapshot: () => {}, onTrouble: () => {},
+    onRevision: (body) => seen.push(body.listeners),
+    now: c.now, later: c.later, cancel: c.cancel, every: () => 15000,
+  });
+  p.start();
+  await c.run(15000);
+  assert.deepStrictEqual(seen, [{ count: 2, tag: "ab12cd34" }]);
+  p.stop();
+});
+
+// ---- The card's look and what it says in chat: the "DGG Radio: display" and "DGG Radio: chat" blocks.
+const dStart = src.indexOf("  // ---- DGG Radio: display\n");
+const dEnd = src.indexOf("  // ---- end of DGG Radio: chat\n");
+assert(dStart > 0 && dEnd > dStart, "the display and chat blocks are in the userscript");
+const D = new Function(src.slice(dStart, dEnd) +
+  "\nreturn { RADIO_PIXELS, RADIO_FONT, RADIO_GLYPH_MISSING, RADIO_DOT, RADIO_STEP, RADIO_SKIP_SLACK, RADIO_NOTE_FRESH, radioPixelPath, radioPixelSvg," +
+  " radioDisplayText, radioGlyph, radioStrip, radioWindow, radioTruncate, radioLamp, radioNotices, radioNoticeParts, radioListening, radioListeners };")();
+const text = (parts) => parts.map((p) => typeof p === "string" ? p : p.b).join("");
+
+test("pixel icons: whole grids of lit squares, crisp, in the text's colour", () => {
+  const want = ["up", "upFull", "down", "downFull", "heart", "heartFull", "chevron", "play", "pause", "silent", "minus", "queue", "tower", "open", "plus", "x", "grip"];
+  for (const name of want) {
+    const rows = D.RADIO_PIXELS[name];
+    assert(rows, "icon " + name);
+    assert.strictEqual(rows.length, 12, name + " is 12 rows");
+    assert(rows.every((r) => r.length === 12 && /^[.#]+$/.test(r)), name + " is 12 wide, lit or not");
+    assert(rows.some((r) => r.includes("#")), name + " draws something");
+  }
+  assert(D.RADIO_PIXELS.tower16.length === 16 && D.RADIO_PIXELS.tower16.every((r) => r.length === 16), "the bar's tower is 16x16");
+  // The thumbs down is the thumbs up turned half way round.
+  assert.deepStrictEqual(D.RADIO_PIXELS.down, D.RADIO_PIXELS.up.slice().reverse().map((r) => r.split("").reverse().join("")));
+  // Filled versions cover their outlines.
+  for (const [a, b] of [["up", "upFull"], ["heart", "heartFull"]]) {
+    D.RADIO_PIXELS[a].forEach((row, y) => [...row].forEach((ch, x) => { if (ch === "#") assert.strictEqual(D.RADIO_PIXELS[b][y][x], "#", b + " covers " + a + " at " + x + "," + y); }));
+  }
+  assert.strictEqual(D.radioPixelPath([".##.", "#..#"]), "M1 0h2v1h-2zM0 1h1v1h-1zM3 1h1v1h-1z", "a run is one rectangle");
+  const svg = D.radioPixelSvg(D.RADIO_PIXELS.tower);
+  assert(/viewBox="0 0 12 12"/.test(svg) && /shape-rendering="crispEdges"/.test(svg) && /fill="currentColor"/.test(svg));
+  assert(!/stroke|gradient|filter/.test(svg), "flat: no strokes, gradients or filters");
+  // Shown only at whole multiples of the grid.
+  const sizes = src.match(/\.glorp-radio svg\{[^}]*\}|#glorp-radio-btn svg\{[^}]*\}|\.glorp-radio-mark svg\{[^}]*\}|#chat-glorp-radio-btn \.btn-icon\{width[^}]*\}/g) || [];
+  assert(sizes.length >= 4, "icon sizes found: " + sizes.length);
+  for (const css of sizes) for (const m of css.match(/(?:width|height):(\d+)px/g) || []) assert([12, 16, 24].includes(+m.match(/\d+/)[0]), "whole-grid size: " + css);
+});
+
+test("display font: 5x7 capitals, digits and punctuation; accents dropped; a box for anything else", () => {
+  for (const [ch, g] of Object.entries(D.RADIO_FONT)) assert(/^[01]{35}$/.test(g), "glyph " + ch);
+  for (const ch of "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,!?:;'\"()[]{}<>&/\\+=_#@%*$~|^`-·") assert(D.RADIO_FONT[ch], "has " + JSON.stringify(ch));
+  assert.strictEqual(D.radioDisplayText("Beyoncé – Halo…"), "BEYONCE - HALO...");
+  assert.strictEqual(D.radioDisplayText("Straße  ‘x’"), "STRASSE 'X'");
+  assert.strictEqual(D.radioGlyph("漢"), D.RADIO_GLYPH_MISSING);
+  assert.notStrictEqual(D.radioGlyph("O"), D.RADIO_GLYPH_MISSING);
+});
+
+test("display strip: five columns and a gap per letter, going round only when it's wider than the display", () => {
+  const strip = D.radioStrip("I-");
+  assert.strictEqual(strip.length, 12);
+  assert.deepStrictEqual(strip.slice(0, 6), [0, 0b1000001, 0b1111111, 0b1000001, 0, 0], "an I, top row first");
+  assert.deepStrictEqual(strip.slice(6), [8, 8, 8, 8, 8, 0], "a dash across the middle row");
+  assert.deepStrictEqual(D.radioWindow([1, 2, 3], 5, 0), [1, 2, 3, 0, 0], "fits: dark after it");
+  assert.deepStrictEqual(D.radioWindow([1, 2, 3, 4, 5, 6], 4, 4), [5, 6, 1, 2], "wider: comes round");
+  assert.strictEqual(D.radioTruncate("Short", 40), "SHORT");
+  assert.strictEqual(D.radioTruncate("A much longer title", 47), "A MUCH..", "eight letters fit: six and two dots");
+  assert(D.RADIO_DOT >= 2 && D.RADIO_STEP >= 60, "a dot pitch and a calm scroll");
+});
+
+test("display: still with reduced motion, and only scrolling while the card and the tab show", () => {
+  const ui = src.slice(src.indexOf("  function radioDisplay(canvas, box, r) {"), src.indexOf("  /** The card, drawn again from what's known"));
+  assert(/prefers-reduced-motion: reduce/.test(ui), "asks for reduced motion");
+  assert(/radioTruncate\(d\.text, d\.cols\)/.test(ui), "cut short instead of scrolling");
+  assert(/!r\.card\.hidden && radioVisible\(\)/.test(ui), "only while the card and the tab show");
+  assert(/clearInterval\(d\.timer\)/.test(ui), "stops its timer");
+});
+
+test("the lamp: green while the tab plays, amber while it's linked but quiet, grey with no tab", () => {
+  assert.strictEqual(D.radioLamp(true, { state: "playing", snoozed: false }), "live");
+  assert.strictEqual(D.radioLamp(true, { state: "playing", snoozed: true }), "quiet");
+  assert.strictEqual(D.radioLamp(true, { state: "paused", snoozed: false }), "quiet");
+  assert.strictEqual(D.radioLamp(true, { state: "error", snoozed: false }), "quiet");
+  assert.strictEqual(D.radioLamp(false, { state: "playing", snoozed: false }), "off");
+  assert.strictEqual(D.radioLamp(true, null), "off");
+});
+
+// A snapshot with [cur] on air; the server's clock at T0.
+const T0 = Date.parse("2026-11-30T12:00:00Z");
+const item = (id, title, startAgo, len, by) => ({ id, media: { title, artist: "Paper Lanterns", durationSeconds: len }, startedAt: new Date(T0 - startAgo).toISOString(), requestedBy: by || null });
+const snap = (cur, onAir = true) => ({ onAir, current: cur });
+const PINE = { id: "u-pine", username: "Pinecone42" }, ME = { id: "u-me", username: "Kettle" };
+
+test("notices: none for the track already playing when the card started, or for the same track", () => {
+  const a = item("q1", "Snowfall", 30000, 200, PINE);
+  assert.deepStrictEqual(D.radioNotices(null, snap(a), ME.id, T0, 0), [], "the first snapshot is the baseline");
+  assert.deepStrictEqual(D.radioNotices(snap(a), snap(Object.assign({}, a, { upvotes: 3 })), ME.id, T0, 0), [], "same track, a vote");
+});
+
+test("notices: the next track, and who asked for it", () => {
+  const a = item("q1", "Snowfall", 200000, 200, PINE), b = item("q2", "Morning Tram", 1000, 187, PINE);
+  const n = D.radioNotices(snap(a), snap(b), ME.id, T0, 0);
+  assert.deepStrictEqual(n, [{ kind: "now", title: "Morning Tram", artist: "Paper Lanterns", by: "Pinecone42" }], "a track that played out isn't a skip");
+  assert.strictEqual(text(D.radioNoticeParts(n[0])), "♪ Now playing Morning Tram by Paper Lanterns · requested by Pinecone42");
+  const hidden = D.radioNotices(snap(a), snap(item("q2", "Morning Tram", 1000, 187, null)), ME.id, T0, 0)[0];
+  assert.strictEqual(text(D.radioNoticeParts(hidden)), "♪ Now playing Morning Tram by Paper Lanterns", "no requester when the station hides it");
+});
+
+test("notices: a track that ended well before its length was skipped; your own request says so", () => {
+  const a = item("q1", "Snowfall", 40000, 214, PINE), mine = item("q2", "Paper Boats", 0, 233, ME);
+  const n = D.radioNotices(snap(a), snap(mine), ME.id, T0, 0);
+  assert.deepStrictEqual(n.map((x) => x.kind), ["skip", "mine"]);
+  assert.strictEqual(text(D.radioNoticeParts(n[0])), "♪ Snowfall was skipped");
+  assert.strictEqual(text(D.radioNoticeParts(n[1])), "♪ Your request Paper Boats is playing");
+  // Ended within the slack of its length: played out.
+  const nearly = item("q1", "Snowfall", 210000, 214, PINE);
+  assert.deepStrictEqual(D.radioNotices(snap(nearly), snap(mine), ME.id, T0, 0).map((x) => x.kind), ["mine"]);
+  // Skipped and nothing after it.
+  assert.deepStrictEqual(D.radioNotices(snap(a), snap(null), ME.id, T0, 0).map((x) => x.kind), ["skip"]);
+  // Seen long after it would have ended (the tab was hidden): not news.
+  assert.deepStrictEqual(D.radioNotices(snap(a), snap(a, false), ME.id, T0 + 5 * 60000, 0), []);
+});
+
+test("notices: a track that started long before the card saw it isn't news (back from a hidden tab)", () => {
+  const a = item("q1", "Snowfall", 900000, 214, PINE), b = item("q2", "Morning Tram", 120000, 187, PINE);
+  assert.deepStrictEqual(D.radioNotices(snap(a), snap(b), ME.id, T0, 0), []);
+  // The server's clock, not this one, says how long ago.
+  const played = item("q2", "Morning Tram", 185000, 187, PINE), c = item("q3", "Lighthouse", 1000, 187, PINE);
+  assert.deepStrictEqual(D.radioNotices(snap(played), snap(c), ME.id, T0 - 3 * 60000, 3 * 60000).map((x) => x.kind), ["now"]);
+});
+
+test("listening: the linked tab's word first (snoozed counts), else your name on the station's list", () => {
+  const names = D.radioListeners({ count: 2, nicks: ["MoonPie", "Kettle"] });
+  assert.deepStrictEqual(names.names, ["MoonPie", "Kettle"]);
+  assert(names.set.has("kettle") && names.set.has("moonpie"));
+  assert.strictEqual(D.radioListening({ state: "playing", snoozed: false }, null, "Kettle"), true);
+  assert.strictEqual(D.radioListening({ state: "playing", snoozed: true }, null, "Kettle"), true);
+  assert.strictEqual(D.radioListening({ state: "paused", snoozed: false }, names.set, "Kettle"), false, "a paused tab wins over the list");
+  assert.strictEqual(D.radioListening(null, names.set, "KETTLE"), true);
+  assert.strictEqual(D.radioListening(null, names.set, "Acorn"), false);
+  assert.strictEqual(D.radioListening(null, names.set, null), false, "signed out of DGG Radio");
+  assert.strictEqual(D.radioListening(null, null, "Kettle"), false);
+  assert.strictEqual(D.radioListeners({ nicks: "x" }), null);
+  assert.deepStrictEqual(D.radioListeners({ nicks: ["a", 3, "", "b".repeat(65), "c"] }).names, ["a", "c"], "names only");
+});
+
+test("chat: notices only while listening and as each switch says; marks a set lookup per line; the button by chat", () => {
+  const take = src.slice(src.indexOf("  function radioTake(snap) {"), src.indexOf("  function radioSignedOut()"));
+  assert(/notes\.length && radioListeningNow\(\)/.test(take), "only while listening");
+  assert(/radioNoteOn\(n\.kind\)/.test(take), "each kind can be turned off");
+  for (const key of ["radioNoteNow", "radioNoteSkip", "radioNoteMine"]) assert(src.includes('"' + key + '"'), "setting " + key);
+  const mark = src.slice(src.indexOf("  function radioMark(msg) {"), src.indexOf("  /** Every line in chat again, when the list changed"));
+  assert(/set\.has\(/.test(mark), "a set lookup");
+  assert(!/querySelectorAll|radioCall/.test(mark), "nothing more per line");
+  assert(/decorate\(n\); radioMark\(n\);/.test(src), "each new line is marked");
+  assert(/Listening to " \+ radioStationName\(\) \+ " on DGG Radio/.test(mark), "the mark's title");
+  const at = src.indexOf("  function radioTell(parts) {");
+  const tell = src.slice(at, src.indexOf("\n  }\n", at));
+  assert(/msg-chat msg-info msg-highlight/.test(tell), "styled like Glorp's update line");
+  assert(/lines\.appendChild/.test(tell), "at chat's bottom, where the follower keeps chat pinned");
+  assert(/RADIO_NOTES_KEPT/.test(tell), "a fixed number kept");
+  const button = src.slice(src.indexOf("  function radioMountButton() {"), src.indexOf("  function radioRenderButton() {"));
+  assert(/getElementById\("chat-controls"\)/.test(button) && /chat-tools-group/.test(button), "bigscreen's bar, else chat's tools");
+  assert(!/glorp-radio-mini(?!mise)/.test(src), "no floating launcher any more");
 });
 
 (async () => {

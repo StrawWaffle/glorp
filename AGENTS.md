@@ -96,6 +96,19 @@
   are built once and updated in place, so `renderRadio` must leave them in the
   DOM. A `play` sent by message carries no click, so it can come back as
   `state: "error"` with a reason: show it, don't retry.
+  The card's look is flat (1px lines, no gradients, shading or glow): a
+  dot-matrix display (canvas, `radioDisplay`) that scrolls only when the
+  title doesn't fit, only while the card and the tab show, and stands still
+  with reduced motion; pixel icons on a 12×12 grid (`RADIO_PIXELS`) shown
+  only at whole multiples (12, 16 for the 16×16 tower, 24). The radio tower
+  button opens and closes it: in bigscreen's bar above chat
+  (`#chat-controls`), else in chat's tools. Who's listening comes from DGG
+  Radio's `GET /api/stations/:slug/listeners`, fetched only when the
+  revision's `listeners.tag` moves; marks after names are one set lookup per
+  new line, and every line again only when the list changes. Chat lines
+  about the track (now playing, skipped, your request) show only while the
+  listener listens (the linked tab plays or is snoozed, or without one their
+  name is on the list), and each kind can be turned off.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is
