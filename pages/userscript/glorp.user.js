@@ -4835,8 +4835,90 @@
   }
   // ---- end of DGG Radio: requests
 
+  // ---- DGG Radio: remote
+  // The station's own tab, opened from the card with window.open and controlled by
+  // postMessage (DGG Radio's docs/listen-embed.md, "Window mode"). Only messages from
+  // the station's site, of a known shape and version 1, count.
+  var RADIO_ORIGIN = "https://strawwaffle.dev";
+  var RADIO_WINDOW = "dgg-radio"; // the tab's name, so opening again finds it
+  var RADIO_REMOTE_LIVE = 60000; // a tab not heard from in this long isn't controlled
+  var RADIO_REMOTE_PING = 20000; // asked for its state this often, which keeps it connected
+  var RADIO_VOLUME_EVERY = 100; // the slider's volume, at most ten times a second
+  var RADIO_STATES = ["idle", "paused", "playing", "error"];
+
+  function radioStr(v, max) { return typeof v === "string" ? v.slice(0, max) : null; }
+  /** A message from the station's tab, checked and cut to what the card uses; null for anything else. */
+  function radioRemoteRead(data, origin) {
+    if (origin !== RADIO_ORIGIN || !data || typeof data !== "object" || data.version !== 1) return null;
+    if (data.type === "dgg-radio:hello") return { type: "hello" };
+    if (data.type === "dgg-radio:skip-result") {
+      if (typeof data.ok !== "boolean") return null;
+      return { type: "skip", ok: data.ok, error: data.ok ? null : radioStr(data.error, 140) || "The skip didn't work." };
+    }
+    if (data.type !== "dgg-radio:state") return null;
+    if (RADIO_STATES.indexOf(data.state) < 0) return null;
+    if (typeof data.volume !== "number" || !(data.volume >= 0 && data.volume <= 1)) return null;
+    if (typeof data.muted !== "boolean" || typeof data.snoozed !== "boolean" || typeof data.canSkip !== "boolean") return null;
+    if (data.error !== null && typeof data.error !== "string") return null;
+    var t = data.track, st = data.station, track = null, station = null;
+    if (t !== null) {
+      if (!t || typeof t !== "object" || typeof t.title !== "string" || typeof t.artist !== "string" || typeof t.mine !== "boolean" ||
+        (t.provider !== "youtube" && t.provider !== "soundcloud")) return null;
+      track = { title: t.title.slice(0, 300), artist: t.artist.slice(0, 300), provider: t.provider, mine: t.mine };
+    }
+    if (st !== null) {
+      if (!st || typeof st !== "object" || typeof st.slug !== "string" || typeof st.name !== "string") return null;
+      station = { slug: st.slug.slice(0, 40), name: st.name.slice(0, 80) };
+    }
+    return { type: "state", state: data.state, station: station, track: track, volume: data.volume, muted: data.muted,
+      snoozed: data.snoozed, canSkip: data.canSkip, error: data.error === null ? null : data.error.slice(0, 200) };
+  }
+  /** What the card knows of the station's tab: the window, when it last spoke, its last state. */
+  function radioRemote() { return { handle: null, heard: 0, state: null }; }
+  function radioRemoteOpen(rem, handle) { if (rem.handle !== handle) { rem.handle = handle; rem.heard = 0; rem.state = null; } }
+  function radioRemoteGone(rem) { try { return !rem.handle || rem.handle.closed === true; } catch (e) { return true; } }
+  /** Controllable: the tab is open and said something in the last minute. */
+  function radioRemoteLive(rem, now) { return !radioRemoteGone(rem) && rem.heard > 0 && now - rem.heard < RADIO_REMOTE_LIVE; }
+  /**
+   * A checked message [m] from window [source]. Only the tab the card holds counts, except a
+   * hello while no tab is live: that's the station's tab after this page reloaded (its opener
+   * is still this tab), and is taken as the tab from then on. Says what came, or null.
+   */
+  function radioRemoteTake(rem, source, m, now) {
+    if (!m || !source) return null;
+    if (source !== rem.handle) {
+      if (m.type !== "hello" || radioRemoteLive(rem, now)) return null;
+      radioRemoteOpen(rem, source);
+    }
+    rem.heard = now;
+    if (m.type === "state") rem.state = m;
+    return m.type;
+  }
+  /** One command to the tab; false when there's none to send to. */
+  function radioRemoteSend(rem, type, extra) {
+    if (radioRemoteGone(rem)) return false;
+    var msg = { type: "dgg-radio:" + type, version: 1 };
+    Object.keys(extra || {}).forEach(function (k) { msg[k] = extra[k]; });
+    try { rem.handle.postMessage(msg, RADIO_ORIGIN); return true; } catch (e) { return false; }
+  }
+  /**
+   * [send] with the latest value at most once every [every] ms: the first at once, the
+   * rest when the gap is up, so the last value always goes.
+   */
+  function radioThrottle(send, every, now, later, cancel) {
+    var last = -Infinity, timer = null, value;
+    function fire() { timer = null; last = now(); send(value); }
+    return function (v) {
+      value = v;
+      if (timer !== null) return;
+      var wait = last + every - now();
+      if (wait <= 0) fire(); else timer = later(fire, wait);
+    };
+  }
+  // ---- end of DGG Radio: remote
+
   // Lucide's icons (ISC), as DGG Radio draws them: thumbs-up, thumbs-down, heart,
-  // chevron-down, plus, x, list-music, radio-tower, grip-vertical and minus.
+  // chevron-down, plus, x, list-music, play, pause, radio-tower, grip-vertical and minus.
   var RADIO_ICONS = {
     up: '<path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"></path><path d="M7 10v12"></path>',
     down: '<path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"></path><path d="M17 14V2"></path>',
@@ -4847,6 +4929,8 @@
     queue: '<path d="M16 5H3"></path><path d="M11 12H3"></path><path d="M11 19H3"></path><path d="M21 16V5"></path><circle cx="18" cy="16" r="3"></circle>',
     grip: '<circle cx="9" cy="12" r="1"></circle><circle cx="9" cy="5" r="1"></circle><circle cx="9" cy="19" r="1"></circle><circle cx="15" cy="12" r="1"></circle><circle cx="15" cy="5" r="1"></circle><circle cx="15" cy="19" r="1"></circle>',
     minus: '<path d="M5 12h14"></path>',
+    play: '<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"></path>',
+    pause: '<rect x="14" y="3" width="5" height="18" rx="1"></rect><rect x="5" y="3" width="5" height="18" rx="1"></rect>',
     tower: '<path d="M4.9 16.1C1 12.2 1 5.8 4.9 1.9"></path><path d="M7.8 4.7a6.14 6.14 0 0 0-.8 7.5"></path><circle cx="12" cy="9" r="2"></circle><path d="M16.2 4.8c2 2 2.26 5.11.8 7.47"></path><path d="M19.1 1.9a9.96 9.96 0 0 1 0 14.1"></path><path d="M9.5 18h5"></path><path d="m8 22 4-11 4 11"></path>',
   };
   function radioIcon(name, filled) {
@@ -4914,6 +4998,13 @@
     ".glorp-radio-notice>span{flex:1;min-width:0}.glorp-radio-notice.is-info{color:var(--r-text)}" +
     ".glorp-radio .glorp-radio-dismiss{width:22px;height:22px;padding:0;border-color:transparent;background:transparent;color:var(--r-muted)}" +
     ".glorp-radio .glorp-radio-dismiss svg{width:13px;height:13px}" +
+    // The station's tab, controlled from here: play or pause, the volume, snooze; or how to get it.
+    ".glorp-radio-remote{padding:0 8px 8px}.glorp-radio-remote[hidden],.glorp-radio-remote [hidden]{display:none !important}" +
+    ".glorp-radio-remote>div{display:flex;align-items:center;gap:6px;min-width:0}.glorp-radio-remote>div+div{margin-top:6px}" +
+    ".glorp-radio-remote input[type=range]{flex:1;min-width:60px;height:4px;margin:0 4px;accent-color:var(--r-accent);cursor:pointer}" +
+    ".glorp-radio-remote p{flex:1;min-width:0;margin:0;color:var(--r-muted);font-size:13px}" +
+    ".glorp-radio-remote p.is-error{color:var(--r-danger)}" +
+    ".glorp-radio .glorp-radio-snooze[aria-pressed=true]{border-color:var(--r-accent);color:var(--r-accent-soft)}" +
     // The playlist picker: DGG Radio's dialog, small, against the card (above it, or below
     // when the card is in the window's top half).
     ".glorp-radio-pick{position:absolute;left:-1px;right:-1px;bottom:calc(100% + 6px);z-index:1;max-height:min(24rem,60vh);overflow:auto;" +
@@ -5007,7 +5098,8 @@
     ["glorp-radio-card", "glorp-radio-mini", "glorp-radio-queue"].forEach(function (id) { var old = doc.getElementById(id); if (old) old.remove(); });
     radio = { slug: slug, doc: doc, win: win, snap: null, offset: 0, trouble: null, busy: false, notice: null, queueNotice: null,
       lib: null, libFor: null, libError: null, pick: false, pickError: null, signInAt: 0, lastFocus: 0, min: false, dragged: 0, tick: null,
-      results: null, searchTimes: [], searchRest: 0, panelMsg: null, panelOk: null, card: null, mini: null, panel: null, button: null, off: [] };
+      results: null, searchTimes: [], searchRest: 0, panelMsg: null, panelOk: null, card: null, mini: null, panel: null, button: null, off: [],
+      remote: radioRemote(), remoteBox: null, ping: null, sliding: false, volume: null };
     radio.card = el("div", { id: "glorp-radio-card", "class": "glorp-radio", role: "region", "aria-label": "DGG Radio" });
     radio.mini = el("button", { type: "button", id: "glorp-radio-mini", "class": "glorp-radio", title: "DGG Radio", "aria-label": "Open the DGG Radio card",
       onclick: function () { if (Date.now() - radio.dragged > 400) radioMinimise(false); } }, [radioIcon("tower")]);
@@ -5016,6 +5108,7 @@
     radioDraggable(radio.card);
     radioDraggable(radio.mini);
     buildRadioPanel();
+    buildRadioRemote();
     radioListen();
     var r = radio;
     radio.poller = radioPoller({
@@ -5039,6 +5132,7 @@
     if (!radio) return;
     radio.poller.stop();
     clearTimeout(radio.tick);
+    clearInterval(radio.ping);
     radio.off.forEach(function (f) { f(); });
     [radio.card, radio.mini, radio.panel].forEach(function (x) { if (x) x.remove(); });
     radio.doc.documentElement.classList.remove("glorp-radio-dragging");
@@ -5060,6 +5154,15 @@
       });
     });
     on(r.win, "resize", function () { radioPlace(); });
+    // The station's tab answers the window that opened it: the top page on bigscreen (radioOpen).
+    on(r.win, "message", function (e) { if (radio === r) radioRemoteMessage(e); });
+    // Asked for its state now and then, which keeps both sides counting it as connected,
+    // and the card notices a tab that closed or went quiet.
+    r.ping = setInterval(function () {
+      if (radio !== r) return;
+      if (!radioRemoteGone(r.remote)) radioRemoteSend(r.remote, "get-state");
+      renderRadioRemote();
+    }, RADIO_REMOTE_PING);
     // Placed again when it changes size (its fonts arriving, a notice) or chat's message box moves.
     var RO = r.win.ResizeObserver;
     if (RO) {
@@ -5297,7 +5400,9 @@
     var typing = card.querySelector(".glorp-radio-pick input[type=text]");
     var typed = typing ? typing.value : "";
     var focused = typing && radio.doc.activeElement === typing;
-    card.textContent = "";
+    // Everything but the station tab's controls, which are kept: a slider being dragged must stay.
+    Array.prototype.slice.call(card.childNodes).forEach(function (n) { if (n !== radio.remoteBox) card.removeChild(n); });
+    function add(n) { card.insertBefore(n, radio.remoteBox); }
     var stationName = snap ? snap.station.name : state.local.radioStationName || "DGG Radio";
     var row = el("div", { "class": "glorp-radio-row" }, [el("span", { "class": "glorp-radio-grip", title: "Drag to move" }, [radioIcon("grip")])]);
     if (cur) {
@@ -5310,12 +5415,14 @@
         el("span", { text: !snap ? (radio.trouble || "Loading\u2026") : stationName }),
       ]));
     }
+    // Opens the station in its own tab, which the card can then control (radioOpen).
     row.appendChild(el("a", { "class": "glorp-radio-btn glorp-radio-icon", href: radioStationUrl(radio.slug), target: "_blank", rel: "noopener",
-      title: radioOpenText(stationName, radio.slug), "aria-label": radioOpenText(stationName, radio.slug) }, [radioIcon("tower")]));
+      title: radioOpenText(stationName, radio.slug), "aria-label": radioOpenText(stationName, radio.slug),
+      onclick: function (e) { if (e.button || e.ctrlKey || e.metaKey || e.shiftKey) return; e.preventDefault(); radioOpen(); } }, [radioIcon("tower")]));
     row.appendChild(el("button", { type: "button", "class": "glorp-radio-icon glorp-radio-minimise", title: "Minimise", "aria-label": "Minimise the DGG Radio card",
       onclick: function () { radioMinimise(true); } }, [radioIcon("minus")]));
-    card.appendChild(row);
-    card.appendChild(el("div", { "class": "glorp-radio-progress", role: "progressbar", "aria-label": "Track position", "aria-valuemin": "0", hidden: "" }, [
+    add(row);
+    add(el("div", { "class": "glorp-radio-progress", role: "progressbar", "aria-label": "Track position", "aria-valuemin": "0", hidden: "" }, [
       el("div", { "class": "glorp-radio-line" }, [el("div")]),
       el("div", { "class": "glorp-radio-times" }, [el("span", { "class": "glorp-radio-elapsed" }), el("span", { "class": "glorp-radio-total" })]),
     ]));
@@ -5351,12 +5458,12 @@
       title: "Up next, and your queue", "aria-label": "Queue", "aria-haspopup": "dialog",
       onclick: function (e) { e.stopPropagation(); openRadioQueue(); } }, [radioIcon("queue"), el("span", { "class": "glorp-radio-word", text: "Queue" })]);
     actions.appendChild(radio.button);
-    card.appendChild(actions);
+    add(actions);
 
     // Something to say: the station's one-time notice first (it's gone once read), then the card's own.
     var say = radio.queueNotice ? { text: radio.queueNotice, keep: true } : radio.notice;
     if (say) {
-      card.appendChild(el("div", { "class": "glorp-radio-notice" + (say.info ? " is-info" : ""), role: "status" }, [
+      add(el("div", { "class": "glorp-radio-notice" + (say.info ? " is-info" : ""), role: "status" }, [
         el("span", { text: say.text }),
         el("button", { type: "button", "class": "glorp-radio-dismiss", title: "Dismiss", "aria-label": "Dismiss",
           onclick: function () { if (say.keep) radio.queueNotice = null; else radio.notice = null; renderRadio(); renderRadioPanel(); } }, [radioIcon("x")]),
@@ -5365,13 +5472,120 @@
     if (radio.pick && cur && me) {
       var pick = radioPicker(cur, typed);
       if (radio.pickBelow) pick.classList.add("is-below");
-      card.appendChild(pick);
+      add(pick);
       if (focused) { var back = card.querySelector(".glorp-radio-pick input[type=text]"); if (back) back.focus({ preventScroll: true }); }
     }
+    renderRadioRemote();
     // The progress row first: it's part of the card's height, which places it.
     radioTick();
     radioPlace();
   }
+  // ---- DGG Radio: the station's tab
+  /**
+   * Opens the station in its own tab from a click, or goes to the one already open. The
+   * tab is opened by name and empty first: an existing one comes back as it is, playing,
+   * rather than loaded again, and a new one is pointed at the station. On bigscreen the
+   * top page opens it, so a reload of the page keeps the tab's opener (a frame would be
+   * replaced, and the opener with it).
+   */
+  function radioOpen() {
+    var r = radio, rem = r.remote;
+    if (!radioRemoteGone(rem)) {
+      try { rem.handle.focus(); } catch (e) { /* the browser decides */ }
+      radioRemoteSend(rem, "get-state");
+      return;
+    }
+    var w = null;
+    try { w = r.win.open("", RADIO_WINDOW); } catch (e) { /* refused */ }
+    if (!w) { radioSay("The browser blocked the radio's tab. Allow pop-ups for destiny.gg, or open DGG Radio yourself."); return; }
+    var fresh = false;
+    try { fresh = w.location.href === "about:blank"; } catch (e) { /* the station's page: another site */ }
+    if (fresh) w.location.href = radioStationUrl(r.slug);
+    radioRemoteOpen(rem, w);
+    // A tab that was already open answers now; a new one says hello once it has loaded.
+    if (!fresh) radioRemoteSend(rem, "get-state");
+    renderRadioRemote();
+  }
+  function radioRemoteMessage(e) {
+    var r = radio, m = radioRemoteRead(e.data, e.origin);
+    var got = radioRemoteTake(r.remote, e.source, m, Date.now());
+    if (!got) return;
+    if (got === "hello") radioRemoteSend(r.remote, "get-state");
+    if (got === "skip" && !m.ok) radioSay(m.error);
+    renderRadioRemote();
+  }
+  function radioCommand(type, extra) {
+    if (radioRemoteSend(radio.remote, type, extra)) return;
+    renderRadioRemote();
+  }
+  /** The controls, made once and changed in place (renderRadioRemote). */
+  function buildRadioRemote() {
+    var r = radio;
+    var sendVolume = radioThrottle(function (v) { radioCommand("set-volume", { volume: v }); }, RADIO_VOLUME_EVERY,
+      function () { return Date.now(); }, function (f, ms) { return setTimeout(f, ms); }, clearTimeout);
+    var slider = el("input", { type: "range", min: "0", max: "100", step: "1", "aria-label": "Volume in the radio tab",
+      oninput: function () { r.volume = Number(slider.value) / 100; sendVolume(r.volume); },
+      onpointerdown: function () { r.sliding = true; },
+      onchange: function () { r.sliding = false; renderRadioRemote(); } });
+    // A drag let go outside the slider ends there too.
+    var letGo = function () { if (r.sliding) { r.sliding = false; renderRadioRemote(); } };
+    r.win.addEventListener("pointerup", letGo);
+    r.off.push(function () { r.win.removeEventListener("pointerup", letGo); });
+    var toggle = el("button", { type: "button", "class": "glorp-radio-icon glorp-radio-toggle",
+      onclick: function () { var st = r.remote.state; radioCommand(st && st.state === "playing" ? "pause" : "play"); } });
+    var snooze = el("button", { type: "button", "class": "glorp-radio-snooze",
+      onclick: function () { var st = r.remote.state; radioCommand(st && st.snoozed ? "unsnooze" : "snooze"); } });
+    var skip = el("button", { type: "button", "class": "glorp-radio-skip", text: "Skip my song",
+      onclick: function () {
+        var st = r.remote.state;
+        if (!st || !st.canSkip || !st.track) return;
+        if (!r.win.confirm("Skip " + st.track.title + "? It stops for everyone now.")) return;
+        radioCommand("skip-mine");
+      } });
+    var said = el("p", { role: "status" });
+    var listen = el("button", { type: "button", "class": "glorp-radio-listen", onclick: function () { radioOpen(); } },
+      [radioIcon("play", true), "Listen"]);
+    var hint = el("p");
+    r.remoteBox = el("div", { "class": "glorp-radio-remote" }, [
+      el("div", { "class": "glorp-radio-controls" }, [toggle, slider, snooze]),
+      el("div", { "class": "glorp-radio-said" }, [said, skip]),
+      el("div", { "class": "glorp-radio-away" }, [listen, hint]),
+    ]);
+    r.remoteParts = { slider: slider, toggle: toggle, snooze: snooze, skip: skip, said: said, hint: hint };
+    r.card.appendChild(r.remoteBox);
+  }
+  /** The controls as the station's tab last said, or how to get them. */
+  function renderRadioRemote() {
+    if (!radio || !radio.remoteBox) return;
+    var r = radio, p = r.remoteParts, rem = r.remote, st = rem.state;
+    var live = radioRemoteLive(rem, Date.now()) && !!st;
+    r.remoteBox.querySelector(".glorp-radio-controls").hidden = !live;
+    r.remoteBox.querySelector(".glorp-radio-away").hidden = live;
+    var said = r.remoteBox.querySelector(".glorp-radio-said");
+    if (!live) {
+      said.hidden = true;
+      p.hint.textContent = !radioRemoteGone(rem) && !rem.heard ? "Waiting for the radio tab\u2026" : "Open the radio from here to control it";
+      return;
+    }
+    var playing = st.state === "playing";
+    p.toggle.textContent = "";
+    p.toggle.appendChild(radioIcon(playing ? "pause" : "play", true));
+    p.toggle.title = playing ? "Pause the radio tab" : "Play in the radio tab";
+    p.toggle.setAttribute("aria-label", p.toggle.title);
+    if (!r.sliding) p.slider.value = String(Math.round(st.volume * 100));
+    p.snooze.textContent = st.snoozed ? "Unmute" : "Silent until next track";
+    p.snooze.setAttribute("aria-pressed", String(st.snoozed));
+    p.snooze.title = st.snoozed ? "Play this track after all" : "Silent for you until the next track, which then plays by itself";
+    p.snooze.disabled = !st.track;
+    var text = st.state === "error" ? st.error || "The radio tab can't play this." :
+      st.station && st.station.slug !== r.slug ? "The radio tab plays " + st.station.name + "." : "";
+    p.said.textContent = text;
+    p.said.classList.toggle("is-error", st.state === "error");
+    p.skip.hidden = !st.canSkip;
+    said.hidden = !text && !st.canSkip;
+  }
+  // ---- end of DGG Radio: the station's tab
+
   /** DGG Radio's "Save to playlist" dialog, small, over chat. */
   function radioPicker(cur, typed) {
     var k = radioLiked();

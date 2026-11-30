@@ -1,6 +1,6 @@
-// The DGG Radio bar's requests and polling, on a fake clock:
+// The DGG Radio bar's requests and polling, on a fake clock, and its control of the station's tab:
 //   node scripts/userscript-test/radio.test.cjs
-// Runs the "DGG Radio: requests" block of pages/userscript/glorp.user.js on its own.
+// Runs the "DGG Radio: requests" and "DGG Radio: remote" blocks of pages/userscript/glorp.user.js on their own.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -286,6 +286,156 @@ test("eager (after the sign-in link): the station every step; stop: nothing more
   await c.run(600000);
   assert.strictEqual(server.asked.length, n);
   assert.deepStrictEqual(c.pending(), []);
+});
+
+// ---- The station's tab, controlled by postMessage ("DGG Radio: remote")
+const rStart = src.indexOf("  // ---- DGG Radio: remote\n");
+const rEnd = src.indexOf("  // ---- end of DGG Radio: remote\n");
+assert(rStart > 0 && rEnd > rStart, "the DGG Radio: remote block is in the userscript");
+const M = new Function(src.slice(rStart, rEnd) +
+  "\nreturn { RADIO_ORIGIN, RADIO_WINDOW, RADIO_REMOTE_LIVE, RADIO_REMOTE_PING, RADIO_VOLUME_EVERY, radioRemoteRead, radioRemote," +
+  " radioRemoteOpen, radioRemoteGone, radioRemoteLive, radioRemoteTake, radioRemoteSend, radioThrottle };")();
+
+const SITE = "https://strawwaffle.dev";
+const goodState = () => ({ type: "dgg-radio:state", version: 1, state: "playing", station: { slug: "main", name: "DGG Radio" },
+  track: { title: "Song", artist: "Band", provider: "youtube", mine: true }, volume: 0.4, muted: false, snoozed: false, canSkip: true, error: null });
+function tab() { const sent = []; return { closed: false, sent, postMessage(m, o) { sent.push([m, o]); } }; }
+
+test("remote: the station's own site and tab name; a minute to stay connected, asked every 20 s", () => {
+  assert.strictEqual(M.RADIO_ORIGIN, "https://strawwaffle.dev");
+  assert.strictEqual(M.RADIO_WINDOW, "dgg-radio");
+  assert.strictEqual(M.RADIO_REMOTE_LIVE, 60000);
+  assert(M.RADIO_REMOTE_PING < M.RADIO_REMOTE_LIVE / 2, "two asks fit in the minute");
+  assert.strictEqual(M.RADIO_VOLUME_EVERY, 100);
+});
+
+test("remote: reads a state, a hello and a skip result from the station's site", () => {
+  assert.deepStrictEqual(M.radioRemoteRead(goodState(), SITE), { type: "state", state: "playing", station: { slug: "main", name: "DGG Radio" },
+    track: { title: "Song", artist: "Band", provider: "youtube", mine: true }, volume: 0.4, muted: false, snoozed: false, canSkip: true, error: null });
+  assert.deepStrictEqual(M.radioRemoteRead(Object.assign(goodState(), { state: "idle", track: null, station: null }), SITE).track, null);
+  assert.strictEqual(M.radioRemoteRead(Object.assign(goodState(), { state: "error", error: "Can't play." }), SITE).error, "Can't play.");
+  assert.deepStrictEqual(M.radioRemoteRead({ type: "dgg-radio:hello", version: 1 }, SITE), { type: "hello" });
+  assert.deepStrictEqual(M.radioRemoteRead({ type: "dgg-radio:skip-result", version: 1, ok: true, error: null }, SITE), { type: "skip", ok: true, error: null });
+  assert.deepStrictEqual(M.radioRemoteRead({ type: "dgg-radio:skip-result", version: 1, ok: false, error: "Not yours." }, SITE), { type: "skip", ok: false, error: "Not yours." });
+  assert.strictEqual(M.radioRemoteRead({ type: "dgg-radio:skip-result", version: 1, ok: false, error: null }, SITE).error, "The skip didn't work.");
+  const long = M.radioRemoteRead(Object.assign(goodState(), { track: { title: "t".repeat(1000), artist: "", provider: "soundcloud", mine: false } }), SITE);
+  assert.strictEqual(long.track.title.length, 300, "long titles are cut short");
+});
+
+test("remote: ignores other sites, other versions and anything malformed", () => {
+  const bad = (change, origin) => M.radioRemoteRead(Object.assign(goodState(), change), origin || SITE);
+  assert.strictEqual(bad({}, "https://www.destiny.gg"), null);
+  assert.strictEqual(bad({}, "https://evil.example"), null);
+  assert.strictEqual(bad({}, "http://strawwaffle.dev"), null);
+  assert.strictEqual(bad({}, "https://strawwaffle.dev.evil.example"), null);
+  assert.strictEqual(bad({ version: 2 }), null);
+  assert.strictEqual(bad({ version: "1" }), null);
+  assert.strictEqual(bad({ type: "dgg-radio:ready" }), null);
+  assert.strictEqual(bad({ state: "dancing" }), null);
+  assert.strictEqual(bad({ volume: 1.5 }), null);
+  assert.strictEqual(bad({ volume: NaN }), null);
+  assert.strictEqual(bad({ volume: "0.4" }), null);
+  assert.strictEqual(bad({ muted: 0 }), null);
+  assert.strictEqual(bad({ snoozed: undefined }), null);
+  assert.strictEqual(bad({ canSkip: "yes" }), null);
+  assert.strictEqual(bad({ error: 5 }), null);
+  assert.strictEqual(bad({ track: { title: "x", artist: "y", provider: "vimeo", mine: false } }), null);
+  assert.strictEqual(bad({ track: { title: "x", artist: "y", provider: "youtube" } }), null);
+  assert.strictEqual(bad({ track: "Song" }), null);
+  assert.strictEqual(bad({ station: { slug: 1, name: "x" } }), null);
+  assert.strictEqual(M.radioRemoteRead(null, SITE), null);
+  assert.strictEqual(M.radioRemoteRead("dgg-radio:hello", SITE), null);
+  assert.strictEqual(M.radioRemoteRead({ type: "dgg-radio:hello" }, SITE), null);
+  assert.strictEqual(M.radioRemoteRead({ type: "dgg-radio:skip-result", version: 1, ok: "true" }, SITE), null);
+});
+
+test("remote: only the tab the card opened counts, and it's live for a minute after it last spoke", () => {
+  const rem = M.radioRemote(), mine = tab(), other = tab();
+  M.radioRemoteOpen(rem, mine);
+  assert.strictEqual(M.radioRemoteLive(rem, 1000), false, "opened but silent: not yet");
+  const state = M.radioRemoteRead(goodState(), SITE);
+  assert.strictEqual(M.radioRemoteTake(rem, other, state, 1000), null, "another window's state");
+  assert.strictEqual(M.radioRemoteTake(rem, mine, M.radioRemoteRead({ type: "dgg-radio:hello", version: 1 }, SITE), 1000), "hello");
+  assert.strictEqual(M.radioRemoteLive(rem, 1000), true);
+  assert.strictEqual(M.radioRemoteTake(rem, mine, state, 5000), "state");
+  assert.strictEqual(rem.state, state);
+  assert.strictEqual(M.radioRemoteLive(rem, 5000 + 59999), true);
+  assert.strictEqual(M.radioRemoteLive(rem, 5000 + 60000), false, "a minute without a word");
+  assert.strictEqual(M.radioRemoteTake(rem, mine, null, 9000), null, "a message that didn't read");
+  M.radioRemoteTake(rem, mine, state, 70000);
+  mine.closed = true;
+  assert.strictEqual(M.radioRemoteLive(rem, 70000), false, "a closed tab");
+  assert.strictEqual(M.radioRemoteGone(rem), true);
+});
+
+test("remote: a hello takes the tab back after this page reloaded, but never steals a live one", () => {
+  const rem = M.radioRemote(), radioTab = tab(), second = tab();
+  const hello = M.radioRemoteRead({ type: "dgg-radio:hello", version: 1 }, SITE);
+  const state = M.radioRemoteRead(goodState(), SITE);
+  assert.strictEqual(M.radioRemoteTake(rem, radioTab, state, 1000), null, "a state alone doesn't adopt a tab");
+  assert.strictEqual(M.radioRemoteTake(rem, radioTab, hello, 1000), "hello");
+  assert.strictEqual(rem.handle, radioTab);
+  assert.strictEqual(M.radioRemoteTake(rem, second, hello, 2000), null, "a second tab while the first is live");
+  assert.strictEqual(rem.handle, radioTab);
+  assert.strictEqual(M.radioRemoteTake(rem, second, hello, 1000 + 60000), "hello", "the first went quiet");
+  assert.strictEqual(rem.handle, second);
+  assert.strictEqual(rem.state, null, "a new tab's state is unknown until it says");
+  assert.strictEqual(M.radioRemoteTake(rem, null, hello, 70000), null, "no source");
+});
+
+test("remote: commands go to the tab, addressed to the station's site only", () => {
+  const rem = M.radioRemote(), radioTab = tab();
+  assert.strictEqual(M.radioRemoteSend(rem, "play"), false, "no tab yet");
+  M.radioRemoteOpen(rem, radioTab);
+  assert.strictEqual(M.radioRemoteSend(rem, "play"), true);
+  M.radioRemoteSend(rem, "set-volume", { volume: 0.25 });
+  M.radioRemoteSend(rem, "get-state");
+  assert.deepStrictEqual(radioTab.sent, [
+    [{ type: "dgg-radio:play", version: 1 }, SITE],
+    [{ type: "dgg-radio:set-volume", version: 1, volume: 0.25 }, SITE],
+    [{ type: "dgg-radio:get-state", version: 1 }, SITE],
+  ]);
+  radioTab.closed = true;
+  assert.strictEqual(M.radioRemoteSend(rem, "pause"), false, "a closed tab");
+  const throwing = M.radioRemote();
+  M.radioRemoteOpen(throwing, { closed: false, postMessage() { throw new Error("gone"); } });
+  assert.strictEqual(M.radioRemoteSend(throwing, "pause"), false);
+});
+
+test("remote: the slider's volume goes at most ten times a second, and the last value always goes", () => {
+  let now = 0;
+  const timers = [];
+  const sent = [];
+  const send = M.radioThrottle((v) => sent.push([now, v]), 100, () => now,
+    (fn, ms) => { const t = { at: now + ms, fn }; timers.push(t); return t; }, () => {});
+  const advance = (ms) => {
+    const until = now + ms;
+    for (;;) {
+      timers.sort((a, b) => a.at - b.at);
+      const t = timers[0];
+      if (!t || t.at > until) break;
+      timers.shift(); now = t.at; t.fn();
+    }
+    now = until;
+  };
+  // A drag: a value every 16 ms for half a second.
+  for (let i = 0; i <= 30; i++) { send(i / 100); advance(16); }
+  advance(500);
+  assert.deepStrictEqual(sent[0], [0, 0], "the first at once");
+  assert.strictEqual(sent.at(-1)[1], 0.3, "the last value");
+  assert(sent.length <= 7 && sent.length >= 5, "about ten a second: " + sent.length);
+  for (let i = 1; i < sent.length; i++) assert(sent[i][0] - sent[i - 1][0] >= 100, "at least 100 ms apart");
+  advance(1000);
+  send(0.9);
+  assert.deepStrictEqual(sent.at(-1), [now, 0.9], "after a pause, at once again");
+});
+
+test("remote: the card opens the station by name and empty first, and answers a hello with get-state", () => {
+  assert(/r\.win\.open\("", RADIO_WINDOW\)/.test(src), "opened by name from the card's window (the top page on bigscreen)");
+  assert(/if \(fresh\) w\.location\.href = radioStationUrl\(r\.slug\)/.test(src), "a new tab is pointed at the station");
+  assert(/if \(got === "hello"\) radioRemoteSend\(r\.remote, "get-state"\)/.test(src));
+  assert(/on\(r\.win, "message"/.test(src), "listens where the station's tab answers");
+  assert(!/postMessage\([^)]*"\*"\)/.test(src.slice(rStart)), "never posts to any origin");
 });
 
 (async () => {
