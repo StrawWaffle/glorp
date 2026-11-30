@@ -13,12 +13,16 @@ on:
   push:
     branches: [ios]
   workflow_dispatch:
+    inputs:
+      simulator_runner:
+        description: "Runner for the simulator job (an arm64 Mac: macos-15, macos-26, macos-14)"
+        default: macos-15
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-${{ github.ref }}-${{ inputs.simulator_runner }}
   cancel-in-progress: true
 
 env:
@@ -73,7 +77,7 @@ jobs:
           retention-days: 14
 
   simulator:
-    runs-on: macos-15
+    runs-on: ${{ inputs.simulator_runner || 'macos-15' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
