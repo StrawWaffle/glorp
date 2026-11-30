@@ -5115,6 +5115,10 @@
     tower10: [
       ".#......#.", "#..#..#..#", "#.#.##.#.#", "#.#.##.#.#", "#..#..#..#", ".#..##..#.",
       "....##....", "...#..#...", "...####...", "..#....#.."],
+    // Headphones: how many listen.
+    listeners: [
+      "............", "....####....", "..##....##..", ".#........#.", ".#........#.", "#..........#",
+      "#..........#", "###......###", "###......###", "###......###", ".##......##.", "............"],
     // The tower again on a 16×16 grid, for bigscreen's bar, whose icons are drawn 16 to 18 px.
     tower16: [
       "................", "..#..........#..", ".#...#....#...#.", "#...#......#...#", "#...#..##..#...#", "#...#..##..#...#",
@@ -5306,19 +5310,17 @@
   // fonts.gstatic.com); they're asked for only once the card is on, and the system's
   // monospace stands in until then.
   var RADIO_FONTS = "https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap";
-  // The tower button with its count, on bigscreen's bar above chat and in chat's tools. The
-  // count sits after the tower, raised, so it never covers it.
+  // The tower button, on bigscreen's bar above chat and in chat's tools: just the tower (the
+  // count of listeners is on the card's display).
   var RADIO_BUTTON_CSS =
-    "#glorp-radio-btn{display:inline-flex;align-items:center;margin-right:4px}" +
+    "#glorp-radio-btn{display:inline-flex;align-items:center}" +
     "#glorp-radio-btn svg{width:16px;height:16px}#glorp-radio-btn.is-open{color:#70b8ff}" +
     // In chat's tools it's drawn as the site draws its own icons there (white, faded until
     // hovered), its 10×10 grid at twice its size: 20 px, with lines as thick as theirs.
-    "#chat-glorp-radio-btn{display:inline-flex;align-items:center;justify-content:center;width:auto !important;padding:0 4px}" +
+    "#chat-glorp-radio-btn{display:inline-flex;align-items:center;justify-content:center}" +
     "#chat-glorp-radio-btn .btn-icon{width:20px;height:20px;background:url(\"data:image/svg+xml," + encodeURIComponent(radioPixelSvg(RADIO_PIXELS.tower10).replace('fill="currentColor"', 'fill="#fff"')) +
     "\") center/20px 20px no-repeat;image-rendering:pixelated;opacity:.25}#chat-glorp-radio-btn:hover .btn-icon{opacity:1}" +
-    ".glorp-radio-badge{align-self:flex-start;min-width:11px;height:11px;margin:-3px 0 0 1px;padding:0 3px;box-sizing:border-box;border-radius:5px;background:#0090ff;color:#fff;" +
-    "font:700 8px/11px system-ui,sans-serif;text-align:center;pointer-events:none}.glorp-radio-badge[hidden]{display:none}" +
-    "#chat-glorp-radio-btn .glorp-radio-badge{margin-top:2px}#chat-glorp-radio-btn,#chat-glorp-radio-btn *{text-decoration:none !important;border-bottom:0}";
+    "#chat-glorp-radio-btn,#chat-glorp-radio-btn *{text-decoration:none !important;border-bottom:0}";
   var RADIO_CSS =
     ".glorp-radio{--r-surface:#18191b;--r-raised:#1f2023;--r-line:#26282c;--r-line-strong:#43484e;--r-hover-line:#5c626a;--r-input:#0d0e10;" +
     "--r-text:#edeef0;--r-muted:#777b84;--r-faint:#5b5f67;--r-accent:#0090ff;--r-accent-hover:#33a6ff;--r-accent-soft:#70b8ff;--r-accent-bg:#0d2847;" +
@@ -5340,6 +5342,7 @@
     ".glorp-radio-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;color:var(--r-muted);font-size:11.5px;letter-spacing:.04em;white-space:nowrap}" +
     ".glorp-radio-req{min-width:0;overflow:hidden;text-overflow:ellipsis}.glorp-radio-req b{font-weight:400;color:var(--r-accent-soft)}" +
     ".glorp-radio-clock{flex:none;font-variant-numeric:tabular-nums}" +
+    ".glorp-radio-count{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--r-muted);font-variant-numeric:tabular-nums}.glorp-radio-count[hidden]{display:none}" +
     ".glorp-radio .glorp-radio-lamp{flex:none;gap:5px;height:18px;margin:0 -4px 0 0;padding:0 4px;border-color:transparent;background:transparent;color:var(--r-faint);font-size:11.5px;letter-spacing:.04em}" +
     ".glorp-radio .glorp-radio-lamp:hover:not(:disabled){border-color:var(--r-line-strong);background:transparent}" +
     ".glorp-radio-lamp i{width:6px;height:6px;border-radius:50%;background:currentColor}" +
@@ -5481,6 +5484,8 @@
     return (h ? h + ":" + ("0" + m).slice(-2) : m) + ":" + ("0" + s).slice(-2);
   }
   /** Each kind of chat line on unless turned off (state.local.radioNoteNow, …Skip, …Mine). */
+  /** A long nick cut for the display's second line, so the time, the count and the lamp still fit. */
+  function radioShortNick(nick) { return nick.length > 12 ? nick.slice(0, 10) + ".." : nick; }
   function radioNoteOn(kind) { return state.local[{ now: "radioNoteNow", skip: "radioNoteSkip", mine: "radioNoteMine" }[kind]] !== false; }
 
   /** The card on or off, and on the station picked, as the settings say. */
@@ -5700,6 +5705,7 @@
     radioRenderButton();
     renderRadio();
     radio.display.resize();
+    radio.display.wake();
   }
 
   // ---- DGG Radio: the button in chat
@@ -5726,22 +5732,29 @@
       b.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") toggle(e); });
     }
     if (bar) b.innerHTML = radioPixelSvg(RADIO_PIXELS.tower16); else b.appendChild(el("i", { "class": "btn-icon" }));
-    b.appendChild(el("span", { "class": "glorp-radio-badge", hidden: "" }));
     b.addEventListener("click", guard("radio button", toggle));
     r.chatButton = b;
     radioRenderButton();
   }
   function radioRenderButton() {
+    radioRenderCount();
     var b = radio && radio.chatButton;
     if (!b) return;
-    var n = radio.listeners ? radio.listeners.names.length : 0, name = radioStationName();
-    var badge = b.querySelector(".glorp-radio-badge");
-    badge.textContent = n > 99 ? "99+" : String(n);
-    badge.hidden = n === 0;
-    b.title = (radio.min ? "Show " : "Hide ") + "the DGG Radio card" + (n ? " · " + n + " listening to " + name : "");
+    b.title = (radio.min ? "Show " : "Hide ") + "the DGG Radio card";
     b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-pressed", String(!radio.min));
     b.classList.toggle("is-open", !radio.min);
+  }
+
+  /** How many listen, on the display's second line: hidden when it's none or not known. */
+  function radioRenderCount() {
+    var c = radio && radio.head && radio.head.count;
+    if (!c) return;
+    var n = radio.listeners ? radio.listeners.names.length : 0;
+    c.hidden = n === 0;
+    c.lastChild.textContent = n > 999 ? "999+" : String(n);
+    c.title = n + " listening to " + radioStationName();
+    c.setAttribute("aria-label", c.title);
   }
 
   // ---- DGG Radio: who's listening
@@ -5944,8 +5957,9 @@
     var clock = el("span", { "class": "glorp-radio-clock" });
     var lamp = el("button", { type: "button", "class": "glorp-radio-lamp", "aria-haspopup": "dialog", "aria-expanded": "false",
       onclick: function (e) { e.stopPropagation(); r.pop = !r.pop; r.pick = false; renderRadio(); } }, [el("i"), el("span")]);
-    var lcd = el("div", { "class": "glorp-radio-lcd", role: "status" }, [dots, el("div", { "class": "glorp-radio-sub" }, [req, clock, lamp])]);
-    r.head = { lcd: lcd, req: req, clock: clock, lamp: lamp };
+    var count = el("span", { "class": "glorp-radio-count", role: "img", hidden: "" }, [radioIcon("listeners"), el("span")]);
+    var lcd = el("div", { "class": "glorp-radio-lcd", role: "status" }, [dots, el("div", { "class": "glorp-radio-sub" }, [req, clock, count, lamp])]);
+    r.head = { lcd: lcd, req: req, clock: clock, count: count, lamp: lamp };
     r.card.appendChild(el("div", { "class": "glorp-radio-head" }, [el("span", { "class": "glorp-radio-grip", title: "Drag to move" }, [radioIcon("grip")]), lcd]));
     r.seg = el("div", { "class": "glorp-radio-seg", role: "progressbar", "aria-label": "Track position", "aria-valuemin": "0" });
     for (var i = 0; i < 40; i++) r.seg.appendChild(el("i"));
@@ -5998,7 +6012,9 @@
     };
     d.resize = function () {
       var w = box.clientWidth;
-      if (!w || w === d.width) return;
+      if (!w) return;
+      // Shown again at the same width (after minimising): nothing to measure, but the scroll starts again.
+      if (w === d.width) { d.wake(); return; }
       d.width = w;
       var dpr = Math.max(1, Math.round(r.win.devicePixelRatio || 1));
       d.cols = Math.max(6, Math.floor(w / RADIO_DOT));
@@ -6027,7 +6043,7 @@
       radio.trackLine = cur.media.title + (cur.media.artist ? " · " + cur.media.artist : "");
       h.req.textContent = "";
       h.req.appendChild(document.createTextNode("REQ "));
-      h.req.appendChild(el("b", { text: cur.requestedBy ? cur.requestedBy.username : "HIDDEN" }));
+      h.req.appendChild(el("b", { text: cur.requestedBy ? radioShortNick(cur.requestedBy.username) : "HIDDEN" }));
       h.req.title = cur.requestedBy ? "Requested by " + cur.requestedBy.username : "The station hides who asked for it until its last seconds";
       h.lcd.setAttribute("aria-label", cur.media.title + (cur.media.artist ? " by " + cur.media.artist : "") + (cur.requestedBy ? ", requested by " + cur.requestedBy.username : ""));
     } else {

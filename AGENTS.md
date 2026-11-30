@@ -101,8 +101,8 @@
   title doesn't fit, only while the card and the tab show, and stands still
   with reduced motion; pixel icons on a 12×12 grid (`RADIO_PIXELS`) shown
   only at whole multiples (12 in the card; the bar's 16×16 tower at 16, the
-  tools row's 10×10 tower at 20). The radio tower button, with its count
-  beside it, opens and closes it: in bigscreen's bar above chat
+  tools row's 10×10 tower at 20). The radio tower button (just the tower;
+  the listener count is on the display's second line) opens and closes it: in bigscreen's bar above chat
   (`#chat-controls`, after Glorp's overlay button), else in chat's tools. Who's listening comes from DGG
   Radio's `GET /api/stations/:slug/listeners`, fetched only when the
   revision's `listeners.tag` moves; marks after names are one set lookup per

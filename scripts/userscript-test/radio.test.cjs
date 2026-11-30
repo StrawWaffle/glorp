@@ -660,6 +660,69 @@ test("station selector: on the card, tells the linked tab to follow, and keeps t
   assert(/actions\.appendChild\(radioStationPicker\(\)\);\s+radio\.button = /.test(src), "between the save control and QUEUE");
 });
 
+test("display: scrolls again after the card is minimised and shown, after the tab comes back, and for the silent line", () => {
+  const fnStart = src.indexOf("  function radioDisplay(canvas, box, r) {");
+  const fnEnd = src.indexOf("  /** The card, drawn again from what's known");
+  const timers = new Map();
+  let next = 1, shown = true;
+  const make = new Function("guard", "radioVisible", "setInterval", "clearInterval",
+    src.slice(dStart, dEnd) + src.slice(fnStart, fnEnd) + "\nvar radio; return function (c, b, r) { radio = r; return radioDisplay(c, b, r); };")(
+    (_, f) => f, () => shown, (f) => { const id = next++; timers.set(id, f); return id; }, (id) => timers.delete(id));
+  const canvas = { width: 0, height: 0, style: {}, getContext: () => null, parentNode: { parentNode: {} } };
+  const r = { card: { hidden: false }, win: { matchMedia: () => ({ matches: false }), devicePixelRatio: 2 } };
+  const d = make(canvas, { clientWidth: 300 }, r);
+  const tick = () => [...timers.values()].forEach((f) => f());
+  d.resize();
+  d.set("A title much too long to fit on the card's display at once");
+  assert.strictEqual(timers.size, 1, "scrolls");
+
+  // Minimised: the next step finds the card hidden and stops.
+  r.card.hidden = true;
+  tick();
+  assert.strictEqual(timers.size, 0, "stops while minimised");
+  // Shown again: the card's show runs resize (same width) and wake.
+  r.card.hidden = false;
+  d.resize();
+  assert.strictEqual(timers.size, 1, "resize at the same width starts it again");
+  const show = src.slice(src.indexOf("  function radioShowCard() {"), src.indexOf("  // ---- DGG Radio: the button in chat"));
+  assert(/radio\.display\.wake\(\)/.test(show), "showing the card wakes the display");
+
+  // The tab hidden, then shown: the visibility handler wakes it.
+  shown = false;
+  tick();
+  assert.strictEqual(timers.size, 0, "stops while the tab is hidden");
+  shown = true;
+  d.wake();
+  assert.strictEqual(timers.size, 1, "the tab shown again");
+  assert(/visibilitychange", function \(\) \{ r\.poller\.wake\(\); radioTick\(\); r\.display\.wake\(\); \}/.test(src), "the visibility handler wakes the display");
+
+  // Silent until the next track, set while minimised, scrolls once shown.
+  r.card.hidden = true;
+  tick();
+  d.set("Silent until next track and then some more words to scroll");
+  assert.strictEqual(timers.size, 0, "nothing runs while minimised");
+  r.card.hidden = false;
+  d.resize();
+  assert.strictEqual(timers.size, 1, "the silent line scrolls when shown");
+
+  // A line that fits stands still.
+  d.set("Short");
+  assert.strictEqual(timers.size, 0, "a line that fits doesn't scroll");
+});
+
+test("the listener count is on the display's second line, not on the tower button", () => {
+  assert(!/glorp-radio-badge/.test(src), "no badge");
+  const build = src.slice(src.indexOf("  function buildRadioCard() {"), src.indexOf("  function radioDisplay(canvas, box, r) {"));
+  assert(/\[req, clock, count, lamp\]/.test(build), "between the time and the lamp");
+  const count = src.slice(src.indexOf("  function radioRenderCount() {"), src.indexOf("  // ---- DGG Radio: who's listening"));
+  assert(/c\.hidden = n === 0/.test(count), "hidden at none or unknown");
+  assert(/n \+ " listening to " \+ radioStationName\(\)/.test(count), "its title");
+  assert(D.RADIO_PIXELS.listeners.length === 12 && D.RADIO_PIXELS.listeners.every((row) => row.length === 12), "a 12x12 mark");
+  const short = new Function(src.slice(src.indexOf("  function radioShortNick(nick) {"), src.indexOf("  function radioNoteOn(kind) {")) + "return radioShortNick;")();
+  assert.strictEqual(short("Pinecone42"), "Pinecone42");
+  assert.strictEqual(short("AVeryLongNicknameIndeed"), "AVeryLongN..");
+});
+
 (async () => {
   for (const [name, fn] of queue) { tests++; await fn(); console.log("ok  " + name); }
   console.log(tests + " tests passed");
