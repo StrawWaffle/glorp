@@ -1,7 +1,12 @@
-# Builds the iPhone app on a Mac runner (there's no Mac otherwise): the shared
-# framework, its tests on the simulator, the app on a simulator with a
-# screenshot and its log, and an unsigned .ipa for SideStore or AltStore to
-# re-sign (docs/IOS.md). Only for the ios branch; it deploys nothing.
+# Builds the iPhone app on Mac runners (there's no Mac otherwise): an unsigned
+# .ipa for SideStore or AltStore to re-sign (docs/IOS.md), and on a simulator
+# the shared tests, a run with a screenshot and its log, and a crash test.
+# Only for the ios branch; it deploys nothing.
+#
+# Two jobs because of the runners: Compose has no Intel simulator target, so
+# the simulator needs an arm64 Mac, and on 30 Nov arm64 jobs (macos-15,
+# macos-26) waited 15 minutes and were cancelled ("capacity constraints").
+# The .ipa cross-compiles on Intel, so it doesn't wait for one.
 name: iOS
 
 on:
@@ -16,27 +21,70 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  OUT: ${{ github.workspace }}/out
+  BUILD: ${{ github.run_number }}
+
 jobs:
-  build:
-    # macos-26 (arm64) jobs went unpicked for 15 minutes on 30 Nov ("capacity
-    # constraints"); macos-15 (arm64) with its newest Xcode 26 does the same job.
+  ipa:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tools
+        run: |
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild -version
+          mkdir -p "$OUT"
+          echo "VERSION=$(sed -n 's/^glorp\.version=//p' gradle.properties | tr -d '\r')" >> "$GITHUB_ENV"
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Unsigned .ipa
+        run: |
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > "$OUT/xcodebuild-device.log" 2>&1 \
+            || { grep -E 'error|failed|FAILED' "$OUT/xcodebuild-device.log" | head -80; tail -60 "$OUT/xcodebuild-device.log"; exit 1; }
+          app=build/device/Build/Products/Release-iphoneos/Glorp.app
+          test -d "$app"
+          mkdir -p ipa/Payload
+          cp -R "$app" ipa/Payload/
+          (cd ipa && zip -qry "../Glorp-$VERSION-unsigned.ipa" Payload)
+          ls -l "Glorp-$VERSION-unsigned.ipa"
+
+      - name: Upload the .ipa
+        uses: actions/upload-artifact@v7
+        with:
+          name: Glorp-${{ env.VERSION }}-b${{ env.BUILD }}-unsigned-ipa
+          path: Glorp-*-unsigned.ipa
+          if-no-files-found: error
+
+      - name: Upload the build log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ipa-build-log
+          path: out/
+          retention-days: 14
+
+  simulator:
     runs-on: macos-15
     timeout-minutes: 90
-    env:
-      OUT: ${{ github.workspace }}/out
     steps:
       - uses: actions/checkout@v7
 
       - name: Tools
         run: |
           echo "JAVA_HOME=$JAVA_HOME_21_arm64" >> "$GITHUB_ENV"
-          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          sudo xcode-select -s "$xcode"
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           xcodebuild -version
           mkdir -p "$OUT"
-          version=$(sed -n 's/^glorp\.version=//p' gradle.properties | tr -d '\r')
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-          echo "BUILD=${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "VERSION=$(sed -n 's/^glorp\.version=//p' gradle.properties | tr -d '\r')" >> "$GITHUB_ENV"
 
       - uses: gradle/actions/setup-gradle@v6
 
@@ -88,28 +136,6 @@ jobs:
           cp ~/Library/Logs/DiagnosticReports/Glorp* "$OUT/" 2>/dev/null || true
           grep -q "Glorp app: started" "$OUT/app-run1.log"
           grep -q "Crash test" "$OUT/last-crash.txt"
-
-      - name: Unsigned .ipa
-        run: |
-          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
-            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-            build > "$OUT/xcodebuild-device.log" 2>&1 \
-            || { grep -E 'error|failed|FAILED' "$OUT/xcodebuild-device.log" | head -80; tail -60 "$OUT/xcodebuild-device.log"; exit 1; }
-          app=build/device/Build/Products/Release-iphoneos/Glorp.app
-          test -d "$app"
-          mkdir -p ipa/Payload
-          cp -R "$app" ipa/Payload/
-          (cd ipa && zip -qry "../Glorp-$VERSION-unsigned.ipa" Payload)
-          ls -l "Glorp-$VERSION-unsigned.ipa"
-
-      - name: Upload the .ipa
-        uses: actions/upload-artifact@v7
-        with:
-          name: Glorp-${{ env.VERSION }}-b${{ env.BUILD }}-unsigned-ipa
-          path: Glorp-*-unsigned.ipa
-          if-no-files-found: error
 
       - name: Upload screenshots and logs
         if: always()
