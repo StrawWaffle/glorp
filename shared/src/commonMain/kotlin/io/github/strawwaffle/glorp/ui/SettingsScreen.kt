@@ -102,6 +102,9 @@ fun SettingsScreen(
     onAppFont: (AppFont) -> Unit = {},
     textScale: Float = 1f,
     onTextScale: (Float) -> Unit = {},
+    /** Whether Glorp checks for updates by itself; null in builds that don't update themselves. */
+    updateCheck: Boolean? = null,
+    onUpdateCheck: (Boolean) -> Unit = {},
     testVersions: Boolean? = null,
     onTestVersions: (Boolean) -> Unit = {},
     /** Settings sync with other Glorps and the userscript; null where it isn't available. */
@@ -122,7 +125,7 @@ fun SettingsScreen(
     val sections = SettingsSection.entries.filter {
         when (it) {
             SettingsSection.Notifications -> notify != null && notifyOptions != null
-            SettingsSection.Updates -> testVersions != null
+            SettingsSection.Updates -> updateCheck != null || testVersions != null
             SettingsSection.Sync -> sync != null
             SettingsSection.Uploads -> uploads != null
             else -> true
@@ -431,6 +434,10 @@ fun SettingsScreen(
             )
         }
         }
+        if (section == SettingsSection.Updates && updateCheck != null) {
+            item { SwitchRow("Check for updates", UPDATE_NOTE, updateCheck, onUpdateCheck) }
+            item { StatsLink(Modifier.padding(start = 16.dp, end = 16.dp)) }
+        }
         if (section == SettingsSection.Updates && testVersions != null) {
             item {
                 SwitchRow(
@@ -455,7 +462,7 @@ private enum class SettingsSection(val title: String, val summary: String) {
     Notifications("Notifications", "Destiny going live, mentions and whispers"),
     Player("Player", "Destiny's platform, sound with the screen off, catching up"),
     Uploads("Uploading pictures", "Pictures from your phone, as a link in your message"),
-    Updates("Updates", "Test versions"),
+    Updates("Updates", "Checking for updates, test versions"),
     Sync("Sync", "The same Glorp settings on your computer and other phones"),
 }
 

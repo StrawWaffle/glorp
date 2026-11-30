@@ -110,7 +110,7 @@ fun GlorpApp(
     notify: NotifyControls? = null,
     /** Problem reports and the last crash; null where there are none. */
     diagnostics: Diagnostics? = null,
-    /** The Glorp API (server/), for settings sync; null where the build has none. */
+    /** The Glorp API (server/), for settings sync and problem reports; null where the build has none. */
     syncServer: String? = null,
     /** Where settings sync keeps this device's token (encrypted on Android). */
     syncTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
@@ -215,6 +215,9 @@ fun GlorpApp(
         val update = updates?.state?.collectAsStateWithLifecycle()?.value
         LaunchedEffect(updates) { updates?.check() }
         var testVersions by remember(updates) { mutableStateOf(updates?.testVersions) }
+        var updateCheck by remember(updates) { mutableStateOf(updates?.checking) }
+        // Once, until answered: what the update check sends, and the switch to stop it.
+        var updateNote by remember(updates) { mutableStateOf(updates?.noteDue == true) }
         val opening by chat.opening.collectAsStateWithLifecycle()
         // `/open nick` shows that conversation.
         LaunchedEffect(opening) {
@@ -560,6 +563,12 @@ fun GlorpApp(
                             onCheckUpdate = { updates?.check(force = true) },
                             onInstallUpdate = { updates?.install(it) },
                             onReport = diagnostics?.let { { screen = "report" } },
+                            updateNote = updateNote,
+                            onUpdateNote = { off ->
+                                updates?.noteAnswered(off)
+                                if (off) updateCheck = false
+                                updateNote = false
+                            },
                         )
                     }
                 }
@@ -597,6 +606,12 @@ fun GlorpApp(
                             onAppFont = { appFont = it; prefs.put(APP_FONT, it.name) },
                             textScale = textScale,
                             onTextScale = { textScale = it; prefs.put(TEXT_SCALE, it.toString()) },
+                            updateCheck = updateCheck,
+                            onUpdateCheck = { on ->
+                                updateCheck = on
+                                updates?.checking = on
+                                if (on) updates?.check()
+                            },
                             testVersions = testVersions,
                             onTestVersions = { on -> testVersions = on; updates?.testVersions = on },
                             sync = sync.takeIf { it.available },
@@ -607,7 +622,25 @@ fun GlorpApp(
                         )
                     }
                 }
-                "report" -> diagnostics?.let { d -> { ReportScreen(d) } }
+                "report" -> diagnostics?.let { d ->
+                    {
+                        ReportScreen(
+                            d,
+                            server = syncServer,
+                            client = chat.http,
+                            nick = account?.nick,
+                            // The whisper is written, not sent: the person sends it.
+                            onWhisper = account?.let {
+                                { text ->
+                                    chat.openConversation(REPORTS_TO)
+                                    chat.whisperInput.setDraft(text)
+                                    communityArg = REPORTS_TO
+                                    screen = "whispers"
+                                }
+                            },
+                        )
+                    }
+                }
                 "tags" -> {
                     { TagsScreen(chat.input.tags, chat.input.options, synced = account != null) }
                 }
@@ -703,3 +736,6 @@ private const val CATCH_UP = "catch-up"
 private const val APP_FONT = "app-font"
 private const val COLOR_THEME = "color-theme"
 private const val TEXT_SCALE = "text-scale"
+
+/** Who a sent problem report's code can be whispered to. */
+private const val REPORTS_TO = "StrawWaffle"

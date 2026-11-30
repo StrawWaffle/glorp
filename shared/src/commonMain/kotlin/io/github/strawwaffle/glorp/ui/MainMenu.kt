@@ -86,6 +86,10 @@ fun MainMenu(
     onInstallUpdate: (Release) -> Unit = {},
     /** Null where problems can't be reported from the app. */
     onReport: (() -> Unit)? = null,
+    /** Whether to show the note on what the update check sends (once, until answered). */
+    updateNote: Boolean = false,
+    /** The note was answered: OK (false) or "Turn off" (true). */
+    onUpdateNote: (off: Boolean) -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
         item {
@@ -126,6 +130,7 @@ fun MainMenu(
         if (update != null && update !is UpdateState.Idle && update !is UpdateState.UpToDate && update !is UpdateState.Checking) {
             item { UpdateItem(update, onInstallUpdate) }
         }
+        if (updateNote) item { UpdateNoteCard(onOk = { onUpdateNote(false) }, onTurnOff = { onUpdateNote(true) }) }
         item { Heading("Account") }
         item {
             if (account == null) Item("Sign in", "To chat, whisper and be mentioned", onSignIn) { Vector(GlorpIcons.Login) }
@@ -144,7 +149,7 @@ fun MainMenu(
 
         item { Heading("App") }
         item { Item("Settings", "Timestamps, highlights and tags, the player", onSettings) { Vector(GlorpIcons.Settings) } }
-        if (onReport != null) item { Item("Report a problem", "Opens a GitHub issue with the details filled in, for you to check and send", onReport) { Vector(GlorpIcons.Bug) } }
+        if (onReport != null) item { Item("Report a problem", "Sends it to Glorp, or to GitHub", onReport) { Vector(GlorpIcons.Bug) } }
         item { Heading("About") }
         item {
             Text(

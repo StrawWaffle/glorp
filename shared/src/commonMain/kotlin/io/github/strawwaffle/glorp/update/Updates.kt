@@ -9,6 +9,7 @@ import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,11 @@ interface Installer {
  * (or when asked), and an install through [installer]. Phones refuse an
  * APK that isn't signed with the same key, so a release can only come from
  * whoever holds it.
+ *
+ * The check asks the Glorp API ([apiUrl]) first, which hands back GitHub's
+ * own answer and, with `count=1`, adds one to today's count for this
+ * version; this device sends that at most once per UTC day, and only when
+ * [counts]. GitHub itself is asked when the API can't answer, uncounted.
  */
 class Updates(
     private val client: HttpClient,
@@ -61,6 +67,12 @@ class Updates(
     val currentVersion: String,
     private val installer: Installer,
     private val scope: CoroutineScope,
+    /** The Glorp API's base address; null to ask GitHub only. */
+    private val apiUrl: String? = null,
+    /** Whether the check counts this version (releases; not the dev demo, which pretends to be 0.0.1). */
+    private val counts: Boolean = false,
+    /** Today's UTC day, as days since 1970-01-01; for tests. */
+    private val today: () -> Long = { utcDay(Clock.System.now().toEpochMilliseconds()) },
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -77,11 +89,39 @@ class Updates(
             prefs.put(CHECKED, null)
             prefs.put(FOUND, null)
             _state.value = UpdateState.Idle
-            check(force = true)
+            if (checking) check(force = true)
         }
 
-    /** Checks unless one was done in the last day; [force] checks anyway. */
+    /**
+     * Whether Glorp checks for updates by itself (on unless turned off). Off,
+     * there's no check and so no count; a check asked for in the menu still
+     * runs, uncounted.
+     */
+    var checking: Boolean
+        get() = prefs.get(CHECKING) != "false"
+        set(value) {
+            prefs.put(CHECKING, value.toString())
+            if (!value) {
+                prefs.put(FOUND, null)
+                if (_state.value is UpdateState.Available) _state.value = UpdateState.Idle
+            }
+        }
+
+    /** Whether the note on what the check sends is still to be shown (once, until answered). */
+    val noteDue: Boolean get() = prefs.get(NOTE_SEEN) == null
+
+    /** The note was answered: OK, or [off] for "Turn off". */
+    fun noteAnswered(off: Boolean) {
+        prefs.put(NOTE_SEEN, "1")
+        if (off) checking = false
+    }
+
+    /**
+     * Checks unless one was done in the last day; [force] (the menu's
+     * "Check for updates") checks anyway, even with [checking] off.
+     */
     fun check(force: Boolean = false) {
+        if (!force && !checking) return
         val now = Clock.System.now().toEpochMilliseconds()
         val last = prefs.get(CHECKED)?.toLongOrNull() ?: 0
         if (!force && now - last < DAY_MS) {
@@ -96,7 +136,7 @@ class Updates(
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
         scope.launch {
-            val release = latest()
+            val release = latest(count = counts && checking)
             if (release == null) {
                 _state.value = if (force) UpdateState.Failed(null, "Couldn't reach GitHub. Try again later.") else UpdateState.Idle
                 return@launch
@@ -120,14 +160,36 @@ class Updates(
         }
     }
 
-    private suspend fun latest(): Release? = try {
+    /** GitHub's JSON for the latest release (or the list, with test versions), from the API; null if it can't answer. */
+    private suspend fun fromApi(tests: Boolean, count: Boolean): String? {
+        val base = apiUrl?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return null
+        val day = today()
+        val counting = count && shouldCount(prefs.get(COUNTED)?.toLongOrNull(), day)
+        return try {
+            val response = client.get(latestUrl(base, currentVersion, tests, counting)) {
+                header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+            }
+            if (!response.status.isSuccess()) return null
+            val body = response.bodyAsText()
+            if (counting) prefs.put(COUNTED, day.toString())
+            body
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun latest(count: Boolean): Release? = try {
         // GitHub's "latest" is never a pre-release; test versions need the list.
         val tests = testVersions
-        val response = client.get("https://api.github.com/repos/$REPO/releases" + if (tests) "?per_page=20" else "/latest") {
-            header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-            header(HttpHeaders.Accept, "application/vnd.github+json")
+        val body = fromApi(tests, count) ?: run {
+            val response = client.get("https://api.github.com/repos/$REPO/releases" + if (tests) "?per_page=20" else "/latest") {
+                header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+                header(HttpHeaders.Accept, "application/vnd.github+json")
+            }
+            if (response.status.isSuccess()) response.bodyAsText() else null
         }
-        val body = if (response.status.isSuccess()) response.bodyAsText() else null
         val newest = when {
             body == null -> null
             tests -> newestRelease(body)
@@ -181,9 +243,25 @@ class Updates(
         private const val CHECKED = "update-checked"
         private const val FOUND = "update-found"
         private const val TEST_VERSIONS = "update-test-versions"
+        private const val CHECKING = "update-checking"
+        private const val NOTE_SEEN = "update-count-note-seen"
+
+        /** The UTC day (days since 1970-01-01) this device last counted its version on. */
+        internal const val COUNTED = "update-counted-day"
         private const val DAY_MS = 24 * 60 * 60 * 1000L
     }
 }
+
+/** The UTC day of [ms], as days since 1970-01-01. */
+internal fun utcDay(ms: Long): Long = ms.floorDiv(24 * 60 * 60 * 1000L)
+
+/** Whether a check on [today] counts the version: not if this device already counted on that UTC day. */
+internal fun shouldCount(lastCounted: Long?, today: Long): Boolean = lastCounted != today
+
+/** The API's update check: `/latest?app=android&version=…`, with `tests=1` and `count=1` when asked. */
+internal fun latestUrl(base: String, version: String, tests: Boolean, count: Boolean): String =
+    "$base/latest?app=android&version=" + version.encodeURLParameter() +
+        (if (tests) "&tests=1" else "") + (if (count) "&count=1" else "")
 
 @Serializable
 private class GitHubRelease(

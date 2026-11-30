@@ -164,11 +164,13 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("crash-test") != null) {
             android.os.Handler(mainLooper).postDelayed({ error("Crash test from a dev build") }, 4_000)
         }
-        // Releases check GitHub for a newer one; dev builds come over adb. `--es update-demo 1`
-        // makes a dev build think it is 0.0.1, to see an update offered (installing it fails:
-        // a release is signed with another key).
-        val updates = if (BuildConfig.SELF_UPDATE) androidUpdates(this, SharedChatPrefs(applicationContext), BuildConfig.VERSION_NAME, lifecycleScope)
-        else if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("update-demo") != null) androidUpdates(this, SharedChatPrefs(applicationContext), "0.0.1", lifecycleScope)
+        // Releases check for a newer one (through the Glorp API, which counts the version once a
+        // day, then GitHub); dev builds come over adb. `--es update-demo 1` makes a dev build
+        // think it is 0.0.1, to see an update offered and the note on counting (it counts
+        // nothing; installing fails: a release is signed with another key).
+        val apiUrl = BuildConfig.API_URL.ifBlank { null }
+        val updates = if (BuildConfig.SELF_UPDATE) androidUpdates(this, SharedChatPrefs(applicationContext), BuildConfig.VERSION_NAME, lifecycleScope, apiUrl, counts = true)
+        else if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("update-demo") != null) androidUpdates(this, SharedChatPrefs(applicationContext), "0.0.1", lifecycleScope, apiUrl, counts = false)
         else null
         addOnPictureInPictureModeChangedListener(pipListener)
         inPip = isInPictureInPictureMode

@@ -1,6 +1,23 @@
 package io.github.strawwaffle.glorp.diag
 
+import io.github.strawwaffle.glorp.chat.ChatSocket
+import io.ktor.client.HttpClient
+import io.ktor.client.request.header
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
+import io.ktor.http.isSuccess
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 /** What a problem report needs from the platform. */
 interface Diagnostics {
@@ -92,6 +109,53 @@ class ProblemReport(
         }
         return fixed
     }
+}
+
+/** What sending a report to Glorp's server came to. */
+sealed interface ReportResult {
+    /** Received; [code] ("GLORP-7Q4KX2") names it. */
+    data class Sent(val code: String) : ReportResult
+
+    /** Not received; [why] says so plainly. */
+    data class Failed(val why: String) : ReportResult
+}
+
+/** The body of `POST /report` (the API's limits: what 4,000 characters, details 200,000, device 200, nick 40). */
+internal fun ProblemReport.requestJson(nick: String?): String = buildJsonObject {
+    put("app", "android")
+    put("version", version.take(32))
+    put("device", device.take(200))
+    put("what", what.take(4_000))
+    put("details", details(200_000))
+    val name = nick?.trim()?.takeIf { it.isNotEmpty() }?.take(40)
+    if (name != null) put("nick", name) else put("nick", JsonNull)
+}.toString()
+
+/**
+ * Sends [report] to the Glorp API at [base] (`POST /report`), with [nick]
+ * only if the person chose to add it. Only on a tap; never retried.
+ */
+suspend fun sendReport(client: HttpClient, base: String, report: ProblemReport, nick: String?): ReportResult = try {
+    val response = client.post(base.trimEnd('/') + "/report") {
+        header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+        contentType(ContentType.Application.Json)
+        setBody(report.requestJson(nick))
+    }
+    val body = runCatching { response.bodyAsText() }.getOrDefault("")
+    fun field(name: String) = runCatching { Json.parseToJsonElement(body).jsonObject[name]?.jsonPrimitive?.content }.getOrNull()
+    val code = field("code")
+    when {
+        response.status.isSuccess() && code != null && code.startsWith("GLORP-") -> ReportResult.Sent(code)
+        response.status == HttpStatusCode.TooManyRequests ->
+            ReportResult.Failed("Too many reports for now" + (field("error")?.let { ": $it" } ?: ".") + " Try again later, or use one of the other ways below.")
+        response.status == HttpStatusCode.PayloadTooLarge ->
+            ReportResult.Failed("The report is too big for Glorp's server. Leave out the log, or use one of the other ways below.")
+        else -> ReportResult.Failed("Glorp's server didn't take it (${response.status.value}). Use one of the other ways below.")
+    }
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (_: Exception) {
+    ReportResult.Failed("Couldn't reach Glorp's server. Check your connection, or use one of the other ways below.")
 }
 
 /** What a crash saves: when, where, the exception and its stack, and the log just before. */

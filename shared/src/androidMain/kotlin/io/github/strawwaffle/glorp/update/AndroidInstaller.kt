@@ -119,8 +119,15 @@ class InstallResultReceiver : BroadcastReceiver() {
     }
 }
 
-/** Glorp's updates on Android, with their own HTTP client. */
-fun androidUpdates(context: Context, prefs: io.github.strawwaffle.glorp.chat.ChatPrefs, version: String, scope: kotlinx.coroutines.CoroutineScope): Updates {
+/** Glorp's updates on Android, with their own HTTP client; [apiUrl] and [counts] as in [Updates]. */
+fun androidUpdates(
+    context: Context,
+    prefs: io.github.strawwaffle.glorp.chat.ChatPrefs,
+    version: String,
+    scope: kotlinx.coroutines.CoroutineScope,
+    apiUrl: String?,
+    counts: Boolean,
+): Updates {
     val client = io.github.strawwaffle.glorp.net.createHttpClient()
-    return Updates(client, prefs, version, AndroidInstaller(context, client), scope)
+    return Updates(client, prefs, version, AndroidInstaller(context, client), scope, apiUrl, counts)
 }
