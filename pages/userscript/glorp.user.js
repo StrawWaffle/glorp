@@ -1006,6 +1006,8 @@
   var extraStyle = document.createElement("style");
   function applyExtras() {
     var css = ".glorp-icon{margin-left:.3em;margin-right:-.15em}\n" +
+      // Glorp's own lines (updates, the radio) say what they are; chat's info icon isn't theirs.
+      ".glorp-update .text::before,.glorp-radio-note .text::before{display:none !important}" +
       // The eye's third step (hiding): a slash across its icon.
       "#chat-watching-focus-btn.glorp-hiding .btn-icon{position:relative}" +
       "#chat-watching-focus-btn.glorp-hiding .btn-icon::after{content:\"\";position:absolute;left:50%;top:0;width:2px;height:100%;margin-left:-1px;border-radius:1px;background:#e8e8e8;box-shadow:0 0 0 1px rgba(0,0,0,.55);transform:rotate(-45deg)}\n";
@@ -5109,7 +5111,11 @@
     grip: [
       "............", "............", "....#..#....", "............", "............", "....#..#....",
       "............", "............", "....#..#....", "............", "............", "............"],
-    // The tower again on a 16×16 grid, for bigscreen's bar, whose icons are drawn 16 px.
+    // The tower on a 10×10 grid, for chat's tools, whose icons are drawn about 20 px.
+    tower10: [
+      ".#......#.", "#..#..#..#", "#.#.##.#.#", "#.#.##.#.#", "#..#..#..#", ".#..##..#.",
+      "....##....", "...#..#...", "...####...", "..#....#.."],
+    // The tower again on a 16×16 grid, for bigscreen's bar, whose icons are drawn 16 to 18 px.
     tower16: [
       "................", "..#..........#..", ".#...#....#...#.", "#...#......#...#", "#...#..##..#...#", "#...#..##..#...#",
       "#...#......#...#", ".#...#....#...#.", "..#....##....#..", ".......##.......", "......#..#......", "......#..#......",
@@ -5212,14 +5218,14 @@
 
   // ---- DGG Radio: chat
   // What the card says in chat when the track changes, and who it marks as listening.
-  var RADIO_SKIP_SLACK = 5000; // a track that ended this much before its length was skipped
   var RADIO_NOTE_FRESH = 60000; // a track older than this when first seen isn't news
   var RADIO_NOTES_KEPT = 30; // the card's lines kept in chat; older ones go
   /**
    * Between two snapshots: what to tell chat, oldest first. [now] this clock, [offset]
-   * the server's clock less this one's. Kinds: "skip" (the track before ended well before
-   * its length), "mine" (the listener's own request started), "now" (anyone else's).
-   * The track already playing when the card started is never news: there's no [before].
+   * the server's clock less this one's. Kinds: "skip" (the track the card saw playing was
+   * skipped, as the station's `previous` says, with who: { kind, by }), "mine" (the
+   * listener's own request started), "now" (anyone else's). The track already playing
+   * when the card started is never news: there's no [before].
    */
   function radioNotices(before, after, meId, now, offset) {
     if (!before || !after) return [];
@@ -5227,10 +5233,13 @@
     if (!prev && !cur) return [];
     if (prev && cur && prev.id === cur.id) return [];
     var serverNow = now + (offset || 0), out = [];
-    if (prev && prev.startedAt && prev.media && prev.media.durationSeconds > 0) {
-      var end = Date.parse(prev.startedAt) + prev.media.durationSeconds * 1000;
-      var ended = cur && cur.startedAt ? Date.parse(cur.startedAt) : serverNow;
-      if (!isNaN(end) && !isNaN(ended) && ended < end - RADIO_SKIP_SLACK && serverNow < end + RADIO_NOTE_FRESH) out.push({ kind: "skip", title: prev.media.title });
+    var last = after.previous;
+    if (prev && last && last.id === prev.id && last.endedBy === "skipped") {
+      var ended = Date.parse(last.finishedAt);
+      if (isNaN(ended) || serverNow - ended < RADIO_NOTE_FRESH) {
+        var sk = last.skip && typeof last.skip === "object" ? last.skip : null;
+        out.push({ kind: "skip", title: String(last.title || prev.media.title), skip: sk ? { kind: String(sk.kind), by: typeof sk.by === "string" ? sk.by : null } : null });
+      }
     }
     if (cur && cur.media) {
       var started = cur.startedAt ? Date.parse(cur.startedAt) : NaN;
@@ -5243,7 +5252,14 @@
   }
   /** A notice as text and bold parts ({ b }). */
   function radioNoticeParts(n) {
-    if (n.kind === "skip") return ["♪ ", { b: n.title }, " was skipped"];
+    if (n.kind === "skip") {
+      var k = n.skip ? n.skip.kind : null, who = n.skip ? n.skip.by : null;
+      if (k === "requester") return ["♪ ", { b: n.title }, " was skipped by its requester"];
+      if (k === "vote") return ["♪ ", { b: n.title }, " was voted off"];
+      if (k === "moderator" && who) return ["♪ ", { b: n.title }, " was skipped by ", { b: who }];
+      if (k === "rule" && who) return ["♪ ", { b: n.title }, " was blocked by ", { b: who }];
+      return ["♪ ", { b: n.title }, " was skipped"];
+    }
     if (n.kind === "mine") return ["♪ Your request ", { b: n.title }, " is playing"];
     var parts = ["♪ Now playing ", { b: n.title }];
     if (n.artist) parts.push(" by " + n.artist);
@@ -5281,20 +5297,19 @@
   // fonts.gstatic.com); they're asked for only once the card is on, and the system's
   // monospace stands in until then.
   var RADIO_FONTS = "https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=VT323&display=swap";
-  // The tower button with its count, on bigscreen's bar above chat and in chat's tools.
+  // The tower button with its count, on bigscreen's bar above chat and in chat's tools. The
+  // count sits after the tower, raised, so it never covers it.
   var RADIO_BUTTON_CSS =
-    "#glorp-radio-btn,#chat-glorp-radio-btn{position:relative}" +
-    "#glorp-radio-btn svg{width:16px;height:16px}" +
-    // In chat's tools it's drawn as the site draws its own icons there (white, faded until hovered),
-    // at twice its grid so each pixel stays whole.
-    "#chat-glorp-radio-btn{display:inline-flex;align-items:center;justify-content:center}" +
-    "#chat-glorp-radio-btn .btn-icon{width:24px;height:24px;background:url(\"data:image/svg+xml," + encodeURIComponent(radioPixelSvg(RADIO_PIXELS.tower).replace('fill="currentColor"', 'fill="#fff"')) +
-    "\") center/24px 24px no-repeat;image-rendering:pixelated}" +
-    "#chat-glorp-radio-btn .btn-icon{opacity:.25}#chat-glorp-radio-btn.is-open .btn-icon{opacity:.6}#chat-glorp-radio-btn:hover .btn-icon{opacity:1}" +
-    "#glorp-radio-btn.is-open{color:#70b8ff}" +
-    ".glorp-radio-badge{position:absolute;top:-3px;right:-9px;min-width:12px;height:12px;padding:0 3px;box-sizing:border-box;border-radius:6px;background:#0090ff;color:#fff;" +
-    "font:700 8px/12px system-ui,sans-serif;text-align:center;pointer-events:none}.glorp-radio-badge[hidden]{display:none}" +
-    "#glorp-radio-btn .glorp-radio-badge{top:1px;right:-6px}";
+    "#glorp-radio-btn{display:inline-flex;align-items:center;margin-right:4px}" +
+    "#glorp-radio-btn svg{width:16px;height:16px}#glorp-radio-btn.is-open{color:#70b8ff}" +
+    // In chat's tools it's drawn as the site draws its own icons there (white, faded until
+    // hovered), its 10×10 grid at twice its size: 20 px, with lines as thick as theirs.
+    "#chat-glorp-radio-btn{display:inline-flex;align-items:center;justify-content:center;width:auto !important;padding:0 4px}" +
+    "#chat-glorp-radio-btn .btn-icon{width:20px;height:20px;background:url(\"data:image/svg+xml," + encodeURIComponent(radioPixelSvg(RADIO_PIXELS.tower10).replace('fill="currentColor"', 'fill="#fff"')) +
+    "\") center/20px 20px no-repeat;image-rendering:pixelated;opacity:.25}#chat-glorp-radio-btn:hover .btn-icon{opacity:1}" +
+    ".glorp-radio-badge{align-self:flex-start;min-width:11px;height:11px;margin:-3px 0 0 1px;padding:0 3px;box-sizing:border-box;border-radius:5px;background:#0090ff;color:#fff;" +
+    "font:700 8px/11px system-ui,sans-serif;text-align:center;pointer-events:none}.glorp-radio-badge[hidden]{display:none}" +
+    "#chat-glorp-radio-btn .glorp-radio-badge{margin-top:2px}#chat-glorp-radio-btn,#chat-glorp-radio-btn *{text-decoration:none !important;border-bottom:0}";
   var RADIO_CSS =
     ".glorp-radio{--r-surface:#18191b;--r-raised:#1f2023;--r-line:#26282c;--r-line-strong:#43484e;--r-hover-line:#5c626a;--r-input:#0d0e10;" +
     "--r-text:#edeef0;--r-muted:#777b84;--r-faint:#5b5f67;--r-accent:#0090ff;--r-accent-hover:#33a6ff;--r-accent-soft:#70b8ff;--r-accent-bg:#0d2847;" +

@@ -483,7 +483,7 @@ const dStart = src.indexOf("  // ---- DGG Radio: display\n");
 const dEnd = src.indexOf("  // ---- end of DGG Radio: chat\n");
 assert(dStart > 0 && dEnd > dStart, "the display and chat blocks are in the userscript");
 const D = new Function(src.slice(dStart, dEnd) +
-  "\nreturn { RADIO_PIXELS, RADIO_FONT, RADIO_GLYPH_MISSING, RADIO_DOT, RADIO_STEP, RADIO_SKIP_SLACK, RADIO_NOTE_FRESH, radioPixelPath, radioPixelSvg," +
+  "\nreturn { RADIO_PIXELS, RADIO_FONT, RADIO_GLYPH_MISSING, RADIO_DOT, RADIO_STEP, RADIO_NOTE_FRESH, radioPixelPath, radioPixelSvg," +
   " radioDisplayText, radioGlyph, radioStrip, radioWindow, radioTruncate, radioLamp, radioNotices, radioNoticeParts, radioListening, radioListeners };")();
 const text = (parts) => parts.map((p) => typeof p === "string" ? p : p.b).join("");
 
@@ -497,6 +497,7 @@ test("pixel icons: whole grids of lit squares, crisp, in the text's colour", () 
     assert(rows.some((r) => r.includes("#")), name + " draws something");
   }
   assert(D.RADIO_PIXELS.tower16.length === 16 && D.RADIO_PIXELS.tower16.every((r) => r.length === 16), "the bar's tower is 16x16");
+  assert(D.RADIO_PIXELS.tower10.length === 10 && D.RADIO_PIXELS.tower10.every((r) => r.length === 10), "the tools row tower is 10x10, shown at 20 px");
   // The thumbs down is the thumbs up turned half way round.
   assert.deepStrictEqual(D.RADIO_PIXELS.down, D.RADIO_PIXELS.up.slice().reverse().map((r) => r.split("").reverse().join("")));
   // Filled versions cover their outlines.
@@ -510,7 +511,7 @@ test("pixel icons: whole grids of lit squares, crisp, in the text's colour", () 
   // Shown only at whole multiples of the grid.
   const sizes = src.match(/\.glorp-radio svg\{[^}]*\}|#glorp-radio-btn svg\{[^}]*\}|\.glorp-radio-mark svg\{[^}]*\}|#chat-glorp-radio-btn \.btn-icon\{width[^}]*\}/g) || [];
   assert(sizes.length >= 4, "icon sizes found: " + sizes.length);
-  for (const css of sizes) for (const m of css.match(/(?:width|height):(\d+)px/g) || []) assert([12, 16, 24].includes(+m.match(/\d+/)[0]), "whole-grid size: " + css);
+  for (const css of sizes) for (const m of css.match(/(?:width|height):(\d+)px/g) || []) assert([12, 16, 20, 24].includes(+m.match(/\d+/)[0]), "whole-grid size: " + css);
 });
 
 test("display font: 5x7 capitals, digits and punctuation; accents dropped; a box for anything else", () => {
@@ -572,19 +573,26 @@ test("notices: the next track, and who asked for it", () => {
   assert.strictEqual(text(D.radioNoticeParts(hidden)), "♪ Now playing Morning Tram by Paper Lanterns", "no requester when the station hides it");
 });
 
-test("notices: a track that ended well before its length was skipped; your own request says so", () => {
+test("notices: a skip as the station tells it, with who; your own request says so", () => {
   const a = item("q1", "Snowfall", 40000, 214, PINE), mine = item("q2", "Paper Boats", 0, 233, ME);
-  const n = D.radioNotices(snap(a), snap(mine), ME.id, T0, 0);
-  assert.deepStrictEqual(n.map((x) => x.kind), ["skip", "mine"]);
-  assert.strictEqual(text(D.radioNoticeParts(n[0])), "♪ Snowfall was skipped");
-  assert.strictEqual(text(D.radioNoticeParts(n[1])), "♪ Your request Paper Boats is playing");
-  // Ended within the slack of its length: played out.
-  const nearly = item("q1", "Snowfall", 210000, 214, PINE);
-  assert.deepStrictEqual(D.radioNotices(snap(nearly), snap(mine), ME.id, T0, 0).map((x) => x.kind), ["mine"]);
+  const ended = (skip, endedBy = "skipped", id = "q1") => ({ id, title: "Snowfall", artist: "Paper Lanterns", finishedAt: new Date(T0 - 1000).toISOString(), endedBy, skip });
+  const after = (previous, cur = mine) => Object.assign(snap(cur), { previous });
+  const said = (previous, cur) => D.radioNotices(snap(a), after(previous, cur), ME.id, T0, 0).map((n) => text(D.radioNoticeParts(n)));
+  assert.deepStrictEqual(said(ended({ kind: "requester", by: "Pinecone42" })), ["\u266a Snowfall was skipped by its requester", "\u266a Your request Paper Boats is playing"]);
+  assert.deepStrictEqual(said(ended({ kind: "moderator", by: "SomeMod" }))[0], "\u266a Snowfall was skipped by SomeMod");
+  assert.deepStrictEqual(said(ended({ kind: "vote", by: null }))[0], "\u266a Snowfall was voted off");
+  assert.deepStrictEqual(said(ended({ kind: "rule", by: "SomeMod" }))[0], "\u266a Snowfall was blocked by SomeMod");
+  assert.deepStrictEqual(said(ended(null))[0], "\u266a Snowfall was skipped", "a skip from before the station kept who");
+  // Played out: no skip line, whatever its timing. Ended early but the station says finished: none either.
+  assert.deepStrictEqual(said(ended(null, "finished")), ["\u266a Your request Paper Boats is playing"]);
+  // The station's last track isn't the one the card saw (it missed one): nothing about it.
+  assert.deepStrictEqual(said(ended({ kind: "vote", by: null }, "skipped", "q0")), ["\u266a Your request Paper Boats is playing"]);
   // Skipped and nothing after it.
-  assert.deepStrictEqual(D.radioNotices(snap(a), snap(null), ME.id, T0, 0).map((x) => x.kind), ["skip"]);
-  // Seen long after it would have ended (the tab was hidden): not news.
-  assert.deepStrictEqual(D.radioNotices(snap(a), snap(a, false), ME.id, T0 + 5 * 60000, 0), []);
+  assert.deepStrictEqual(said(ended({ kind: "vote", by: null }), null), ["\u266a Snowfall was voted off"]);
+  // Learned of long after (the tab was hidden): not news.
+  assert.deepStrictEqual(D.radioNotices(snap(a), after(ended({ kind: "vote", by: null }), null), ME.id, T0 + 5 * 60000, 0), []);
+  // No previous in the snapshot (an older station): no skip line.
+  assert.deepStrictEqual(D.radioNotices(snap(a), snap(mine), ME.id, T0, 0).map((x) => x.kind), ["mine"]);
 });
 
 test("notices: a track that started long before the card saw it isn't news (back from a hidden tab)", () => {
