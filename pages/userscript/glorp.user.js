@@ -4944,6 +4944,25 @@
     return { elapsed: Math.min(total, Math.max(0, (now + (offset || 0) - start) / 1000)), total: total };
   }
   /**
+   * The station's "Keep my spot?" in the listener's own snapshot (stillHere), or null:
+   * open while its time runs (seconds left by the server's clock, [offset] as for
+   * radioProgress), passed over after it, when answering still puts them back in turn.
+   */
+  function radioStillHere(snap, offset, now) {
+    var ask = snap && snap.me && snap.stillHere;
+    if (!ask || typeof ask.expiresAt !== "string") return null;
+    var end = Date.parse(ask.expiresAt);
+    if (isNaN(end)) return null;
+    var seconds = Math.max(0, Math.ceil((end - now - (offset || 0)) / 1000));
+    return seconds > 0
+      ? { open: true, seconds: seconds, text: "It's almost your turn. Want to keep your spot?" }
+      : { open: false, seconds: 0, text: "You seemed away, so your turn is being passed over. Want to keep your spot?" };
+  }
+  /** Answers it: [send] is radioWrite (method, path, body), so the cookie goes along as with every write. */
+  function radioKeepSpot(send, slug) {
+    return send("POST", "/api/stations/" + encodeURIComponent(slug) + "/queue/still-here");
+  }
+  /**
    * The card's place is kept as a fraction of the room the window leaves it (0 at the
    * left or top edge, 1 at the right or bottom), so it stays put through resizes and
    * on screen when the window shrinks.
@@ -5315,6 +5334,9 @@
   var RADIO_BUTTON_CSS =
     "#glorp-radio-btn{display:inline-flex;align-items:center}" +
     "#glorp-radio-btn svg{width:16px;height:16px}#glorp-radio-btn.is-open{color:#70b8ff}" +
+    // Asked "Keep my spot?" with the card minimised: the tower lights, no sound.
+    "#glorp-radio-btn.is-asking{color:#ffc53d;box-shadow:inset 0 -2px #ffc53d}" +
+    "#chat-glorp-radio-btn.is-asking .btn-icon{opacity:1}#chat-glorp-radio-btn.is-asking{box-shadow:inset 0 -2px #ffc53d}" +
     // In chat's tools it's drawn as the site draws its own icons there (white, faded until
     // hovered), its 10×10 grid at twice its size: 20 px, with lines as thick as theirs.
     "#chat-glorp-radio-btn{display:inline-flex;align-items:center;justify-content:center}" +
@@ -5385,6 +5407,10 @@
     ".glorp-radio a{color:var(--r-accent-soft)}" +
     ".glorp-radio-notice{display:flex;align-items:flex-start;gap:6px;margin-top:8px;font-size:13px;color:var(--r-danger);cursor:default}" +
     ".glorp-radio-notice>span{flex:1;min-width:0}.glorp-radio-notice.is-info{color:var(--r-text)}" +
+    ".glorp-radio-still{display:flex;align-items:center;gap:8px;margin-top:8px;padding:6px 6px 6px 8px;border:1px solid var(--r-accent);border-radius:6px;background:var(--r-accent-bg);color:var(--r-text);font-size:13px}" +
+    ".glorp-radio-still>span:first-child{flex:1;min-width:0}" +
+    ".glorp-radio-still-sec{white-space:nowrap;color:var(--r-accent-soft);font-variant-numeric:tabular-nums}.glorp-radio-still-sec:empty{display:none}" +
+    ".glorp-radio .glorp-radio-keep{border-color:var(--r-accent);color:var(--r-text)}" +
     ".glorp-radio .glorp-radio-dismiss{width:22px;height:22px;padding:0;border-color:transparent;background:transparent;color:var(--r-muted)}" +
     // The transport: play or pause, silent until the next track, the volume fader, minimise; or how to get them.
     // Pressed stays pressed under the pointer too.
@@ -5533,7 +5559,7 @@
       lib: null, libFor: null, libError: null, pick: false, pickError: null, signInAt: 0, lastFocus: 0, min: false, dragged: 0, tick: null,
       results: null, searchTimes: [], searchRest: 0, panelMsg: null, panelOk: null, card: null, panel: null, button: null, off: [],
       remote: keep ? keep.remote : radioRemote(), watched: keep ? keep.watched : null, stationsOpen: false, remoteBox: null, ping: null, sliding: false, volume: null, display: null, dyn: null, pop: false,
-      listeners: null, listenersTag: null, listenersAsking: false, chatButton: null, refreshedFor: null };
+      listeners: null, listenersTag: null, listenersAsking: false, chatButton: null, refreshedFor: null, still: null };
     radio.card = el("div", { id: "glorp-radio-card", "class": "glorp-radio", role: "region", "aria-label": "DGG Radio" });
     doc.body.appendChild(radio.card);
     radioDraggable(radio.card);
@@ -5741,10 +5767,13 @@
     radioRenderCount();
     var b = radio && radio.chatButton;
     if (!b) return;
-    b.title = (radio.min ? "Show " : "Hide ") + "the DGG Radio card";
+    var asking = radio.min && !!radioStillHere(radio.snap, radio.offset, Date.now());
+    b.title = asking ? "DGG Radio: it's almost your turn. Show the card to keep your spot"
+      : (radio.min ? "Show " : "Hide ") + "the DGG Radio card";
     b.setAttribute("aria-label", b.title);
     b.setAttribute("aria-pressed", String(!radio.min));
     b.classList.toggle("is-open", !radio.min);
+    b.classList.toggle("is-asking", asking);
   }
 
   /** How many listen, on the display's second line: hidden when it's none or not known. */
@@ -5828,7 +5857,10 @@
     h.clock.textContent = g ? radioTime(g.elapsed) + " / " + radioTime(g.total) : "";
     if (g) { radio.seg.setAttribute("aria-valuenow", String(Math.round(g.elapsed))); radio.seg.setAttribute("aria-valuemax", String(g.total)); }
     else radio.seg.removeAttribute("aria-valuenow");
-    if (g && !radio.min && radioVisible() && g.elapsed < g.total) radio.tick = setTimeout(radioTick, 1000);
+    var ask = radio.still ? radioStillHere(snap, radio.offset, Date.now()) : null;
+    if (radio.still && (!ask || ask.open !== radio.still.open)) { renderRadio(); return; }
+    if (ask) radio.still.sec.textContent = ask.open ? ask.seconds + " s left" : "";
+    if (!radio.min && radioVisible() && ((g && g.elapsed < g.total) || (ask && ask.open))) radio.tick = setTimeout(radioTick, 1000);
   }
   function radioTrouble(a) {
     // The station was deleted: back to the main one.
@@ -6100,6 +6132,19 @@
         el("button", { type: "button", "class": "glorp-radio-dismiss", title: "Dismiss", "aria-label": "Dismiss",
           onclick: function () { if (say.keep) radio.queueNotice = null; else radio.notice = null; renderRadio(); renderRadioPanel(); } }, [radioIcon("x")]),
       ]));
+    }
+    // "Keep my spot?": the station asks before an idle listener's turn; answering here clears it on the site too.
+    var ask = me ? radioStillHere(snap, radio.offset, Date.now()) : null;
+    radio.still = null;
+    if (ask) {
+      var keep = el("button", { type: "button", "class": "glorp-radio-keep", text: "KEEP MY SPOT", title: "Keep your place in the queue",
+        onclick: function () {
+          radioKeepSpot(radioWrite, radio.slug).then(function (a) { if (radio && !radioOk(a)) radioSay(radioErrorText(a)); });
+        } });
+      keep.disabled = radio.busy;
+      var sec = el("span", { "class": "glorp-radio-still-sec" });
+      radio.still = { open: ask.open, sec: sec };
+      dyn.appendChild(el("div", { "class": "glorp-radio-still", role: "status" }, [el("span", {}, [ask.text + " ", sec]), keep]));
     }
     if (radio.stationsOpen) dyn.appendChild(radioStationList());
     if (radio.pick && cur && me) {

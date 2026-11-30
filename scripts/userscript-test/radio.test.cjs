@@ -13,7 +13,7 @@ const end = src.indexOf("  // ---- end of DGG Radio: requests\n");
 assert(start > 0 && end > start, "the DGG Radio: requests block is in the userscript");
 const R = new Function(src.slice(start, end) +
   "\nreturn { RADIO_API, RADIO_EVERY, RADIO_JITTER, RADIO_MAX_WAIT, RADIO_WAKE_GAP, RADIO_SEARCHES, radioStationUrl, radioRetryAfter," +
-  " radioAnswer, radioErrorText, radioSend, radioSearchWait, radioLink, radioPoller, radioProgress, radioFraction, radioSpot };")();
+  " radioAnswer, radioErrorText, radioSend, radioSearchWait, radioLink, radioPoller, radioProgress, radioFraction, radioSpot, radioStillHere, radioKeepSpot };")();
 
 let tests = 0;
 const queue = [];
@@ -710,6 +710,47 @@ test("display: scrolls again after the card is minimised and shown, after the ta
   // A line that fits stands still.
   d.set("Short");
   assert.strictEqual(timers.size, 0, "a line that fits doesn't scroll");
+});
+
+test("Keep my spot: open with the seconds left by the server's clock, then passed over, only in the listener's own snapshot", () => {
+  const now = Date.parse("2026-11-30T20:00:00Z");
+  const me = { id: "u1", username: "Kettle" };
+  const snap = (expiresAt) => ({ me, stillHere: expiresAt === null ? null : { expiresAt } });
+  const open = R.radioStillHere(snap("2026-11-30T20:01:35Z"), 0, now);
+  assert.deepStrictEqual([open.open, open.seconds], [true, 95]);
+  assert.strictEqual(open.text, "It's almost your turn. Want to keep your spot?");
+  // The server is 5 s ahead of this computer: 5 s fewer.
+  assert.strictEqual(R.radioStillHere(snap("2026-11-30T20:01:35Z"), 5000, now).seconds, 90);
+  const passed = R.radioStillHere(snap("2026-11-30T19:59:59Z"), 0, now);
+  assert.deepStrictEqual([passed.open, passed.seconds], [false, 0]);
+  assert.strictEqual(passed.text, "You seemed away, so your turn is being passed over. Want to keep your spot?");
+  assert.strictEqual(R.radioStillHere(snap(null), 0, now), null);
+  assert.strictEqual(R.radioStillHere({ me: null, stillHere: { expiresAt: "2026-11-30T20:01:35Z" } }, 0, now), null, "signed out: nothing");
+  assert.strictEqual(R.radioStillHere(snap("soon"), 0, now), null);
+  assert.strictEqual(R.radioStillHere(null, 0, now), null);
+});
+
+test("Keep my spot: answered with a POST through the card's writes, with the cookie", async () => {
+  const calls = [];
+  await R.radioKeepSpot((method, path, body) => { calls.push([method, path, body]); return Promise.resolve(null); }, "lofi den");
+  assert.deepStrictEqual(calls, [["POST", "/api/stations/lofi%20den/queue/still-here", undefined]]);
+  const sent = [];
+  const xhr = (o) => { sent.push(o); setTimeout(() => o.onload({ status: 200, responseText: '{"ok":true}', responseHeaders: "" }), 0); };
+  const got = await R.radioKeepSpot((method, path, body) => R.radioSend(xhr, method, path, body), "main");
+  assert.strictEqual(got.status, 200);
+  assert.strictEqual(sent[0].method, "POST");
+  assert.strictEqual(sent[0].url, "https://radio-api.strawwaffle.dev/api/stations/main/queue/still-here");
+  assert.strictEqual(sent[0].anonymous, false, "the radio cookie goes along");
+  assert.strictEqual(sent[0].data, undefined);
+  // The card shows it after its notices, answers through radioWrite (which asks the station
+  // again, so the question closes), and lights the tower while minimised.
+  const render = src.slice(src.indexOf("  function renderRadio() {"), src.indexOf("  // ---- DGG Radio: the station's tab"));
+  assert(/radioKeepSpot\(radioWrite, radio\.slug\)/.test(render), "answered through radioWrite");
+  assert(/text: "KEEP MY SPOT"/.test(render) && /"glorp-radio-still", role: "status"/.test(render), "the prompt and its button");
+  const button = src.slice(src.indexOf("  function radioRenderButton() {"), src.indexOf("  /** How many listen, on the display's second line"));
+  assert(/var asking = radio\.min && !!radioStillHere\(/.test(button) && /classList\.toggle\("is-asking", asking\)/.test(button), "the tower is marked only while minimised");
+  assert(/#glorp-radio-btn\.is-asking\{/.test(src) && /#chat-glorp-radio-btn\.is-asking/.test(src), "both towers have the mark");
+  assert(!/still[\s\S]{0,200}(new Audio|\.play\(\)|AudioContext)/.test(render), "no sound");
 });
 
 test("the listener count is on the display's second line, not on the tower button", () => {
