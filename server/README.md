@@ -1,7 +1,8 @@
 # Glorp API service
 
-The server behind Glorp's mention notifications, movie-night votes and
-settings sync. It runs at `https://glorp-api.strawwaffle.dev`.
+The server behind Glorp's mention notifications, movie-night votes,
+settings sync, update checks (with public version counts) and problem
+reports. It runs at `https://glorp-api.strawwaffle.dev`.
 
 ## Mentions
 
@@ -89,9 +90,86 @@ errors only: never tokens, codes, claims, nicks or settings.
 **Rate limits**, in memory, per caller IP: 10 logins and 20 callbacks per
 10 minutes, 60 claims a minute (a poll every 2 s fits twice over), 120
 requests a minute to the token endpoints; and 30 a minute per device token.
-The caller IP is Cloudflare's `CF-Connecting-IP` header, which this trusts:
-the port must be reachable through the Cloudflare tunnel only, or anyone
-could set the header and pick their own limit.
+
+## Update checks and version counts
+
+The app and the userscript ask here once a day whether there is a newer
+version, and that check counts which version they are on:
+
+    GET /latest?app=android&version=0.1.67[&tests=1][&count=1]   GitHub's own JSON, unchanged
+    GET /latest?app=userscript&version=3.24[&count=1]            {"version":"3.25"}
+    GET /stats      {"days":[{"date":"2026-11-30","android":{"0.1.66":3},"userscript":{"3.24":5}}, ...]}
+
+- `app=android` passes on the body of GitHub's
+  `repos/StrawWaffle/glorp/releases/latest` (with `tests=1`:
+  `releases?per_page=20`), and `app=userscript` reads the `@version` of
+  `https://strawwaffle.dev/glorp/userscript/glorp.user.js`. Each of the
+  three is cached 15 minutes, so GitHub's 60 an hour for unsigned callers is
+  never reached; when the source can't be read the last answer is served,
+  and with none yet, 502. Any other `app` is 400. 30 requests a minute per
+  caller.
+- **Counting**, only with `count=1`, `app` `android` or `userscript`, and a
+  `version` like `0.1.67`, `3.24` or `0.1.67-dev`
+  (`^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.]+)?$`, 32 characters at most): one
+  more for (UTC date, app, version). Clients send `count=1` once per UTC day
+  (they remember the date; there is no ID). The server ignores more than 3
+  counts per address per app per day (in memory only, cleared when the UTC
+  day changes; at most 100,000 addresses a day, past which nothing more is
+  counted that day) and more than 100 versions per app per day. Days older
+  than 400 days are dropped.
+- `/stats` is the last 180 days that have counts, oldest first, both apps
+  in every day (`{}` when none). `Access-Control-Allow-Origin: *` and
+  `Cache-Control: public, max-age=300`, for the stats page on
+  strawwaffle.dev. 60 requests a minute per caller.
+
+**What it keeps:** `counts.json` in the data folder, the counts per day,
+app and version and nothing else, replaced whole on each count. Without a
+writable data folder nothing is counted and `/stats` answers 503.
+
+## Problem reports
+
+    POST /report   {"app":"android"|"userscript","version":"…","device":"…","what":"…","details":"…","nick":"…"|null}
+                   → {"code":"GLORP-7Q4KX2"}
+
+- `Content-Type: application/json`, the body 256 KB at most. `what` up to
+  4,000 characters, `details` (crash and log) 200,000, `device` 200, `nick`
+  40 (only when the person chose to add it; `""` counts as none). `what` or
+  `details` must say something.
+- 400 for a body that isn't that (also another content type, an unknown
+  `app` or a version not shaped as above), 413 for a body or a field over
+  its limit, 429 `{"error":"…"}` past 5 reports per caller per hour or 300
+  a day from everyone (both in memory), 503 without a writable data folder.
+- The code is `GLORP-` and 6 characters of Crockford's base32 (no I, L, O
+  or U), for the person to whisper to StrawWaffle.
+- The log gets one line per report, `report GLORP-XXXXXX: android 0.1.67,
+  12345 bytes`: no address and nothing the person wrote.
+
+**What it keeps:** `reports/<code>.json` in the data folder: the code, when
+it came (ms) and the fields as sent. Deleted 90 days after it came (checked
+hourly, and whenever the reports are listed). No address. Not readable over
+HTTP; read them on the VPS with the binary's own subcommand (the image is
+distroless, so there is no shell: run the binary directly). From the folder
+with `compose.yaml`:
+
+    docker compose exec glorp-api /glorp-api reports list          one line each, newest first (times UTC)
+    docker compose exec glorp-api /glorp-api reports show GLORP-7Q4KX2
+    docker compose exec glorp-api /glorp-api reports delete GLORP-7Q4KX2
+
+or `docker exec <container> /glorp-api reports list|show CODE|delete CODE`
+with the name `docker compose ps` gives. The code can be given without
+`GLORP-` and in lower case. Text from the report is printed with control
+characters replaced, so a report can't send escape sequences to the
+terminal.
+
+## Who is asking
+
+Every rate limit above keys on the caller's address, in memory only: never
+stored, never logged. The service sits directly behind the Cloudflare
+tunnel, so that is Cloudflare's `CF-Connecting-IP` header (which Cloudflare
+sets itself, over any a caller sends), or the connection's address without
+it. `X-Real-IP` and `X-Forwarded-For` are ignored: a caller can send those
+through the tunnel. This trusts that the port is reachable through the
+tunnel only, or anyone could set the header and pick their own limit.
 
 ## Running it
 
@@ -106,8 +184,8 @@ From the repo root (`compose.yaml` there builds this folder):
   see `.env.example` (`GLORP_API_PORT`, `KEEP`, `CHAT_URL`,
   `GLORP_DGG_CLIENT_ID`, `GLORP_DGG_CLIENT_SECRET`, `GLORP_PUBLIC_URL`).
   The two destiny.gg values are the only secrets; `.env` is ignored by git.
-- **Data:** the named volume `glorp-api-data` on `/data` (sync's files, see
-  above). The container's own file system is read-only; the image makes
+- **Data:** the named volume `glorp-api-data` on `/data` (sync's files,
+  `counts.json` and `reports/`, see above). The container's own file system is read-only; the image makes
   `/data` owned by distroless's nonroot user, so a new volume is writable.
   Mentions and votes keep nothing: a restart starts with chat's backlog.
 - **Nothing to do by hand.** It shuts down cleanly on SIGTERM.
@@ -121,5 +199,7 @@ cache keeps that cheap when `server/` hasn't changed.
 
     docker run --rm -v "$PWD:/src" -w /src golang:1.27-alpine go test ./...
 
-(the Dockerfile runs the tests on every build too). Sync's tests run
-against a fake destiny.gg that checks the PKCE challenge as the site does.
+and `go vet ./...` the same way (the Dockerfile runs the tests on every
+build too). Sync's tests run against a fake destiny.gg that checks the PKCE
+challenge as the site does; the update check's against a fake GitHub and
+userscript, never the real ones.

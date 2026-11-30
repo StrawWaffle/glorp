@@ -1,5 +1,5 @@
 # The Glorp API service (server/, see server/README.md): mentions, movie-night
-# votes and settings sync. Everything else in this repo is the Android app,
+# votes, settings sync, update checks with version counts, problem reports. Everything else in this repo is the Android app,
 # which isn't deployed. A deploy runs `docker compose up -d --build` here;
 # settings come from the environment (see .env.example).
 services:
@@ -18,11 +18,12 @@ services:
       GLORP_DGG_CLIENT_ID: ${GLORP_DGG_CLIENT_ID:-}
       GLORP_DGG_CLIENT_SECRET: ${GLORP_DGG_CLIENT_SECRET:-}
     ports:
-      # Plain HTTP for the Cloudflare tunnel only: settings sync trusts the
-      # tunnel's CF-Connecting-IP header for its rate limits.
+      # Plain HTTP for the Cloudflare tunnel only: every rate limit trusts the
+      # tunnel's CF-Connecting-IP header.
       - "${GLORP_API_PORT:-8087}:8080"
     volumes:
-      # Settings sync's device-token hashes and settings (server/README.md).
+      # Sync's device-token hashes and settings, version counts, problem
+      # reports (server/README.md).
       - glorp-api-data:/data
     mem_limit: 128m
     read_only: true

@@ -25,7 +25,6 @@ import (
 	"html"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -193,7 +192,7 @@ func (s *Sync) prune(now time.Time) {
 }
 
 func (s *Sync) login(w http.ResponseWriter, r *http.Request) {
-	if !s.loginIP.allow(callerIP(r)) {
+	if !s.loginIP.allow(clientIP(r)) {
 		page(w, http.StatusTooManyRequests, "Too many sign-ins from here. Wait a few minutes, then try again from Glorp.")
 		return
 	}
@@ -227,7 +226,7 @@ func (s *Sync) login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Sync) callback(w http.ResponseWriter, r *http.Request) {
-	if !s.callbackIP.allow(callerIP(r)) {
+	if !s.callbackIP.allow(clientIP(r)) {
 		page(w, http.StatusTooManyRequests, "Too many sign-ins from here. Wait a few minutes, then try again from Glorp.")
 		return
 	}
@@ -348,7 +347,7 @@ func (s *Sync) getJSON(u string, into any) error {
 }
 
 func (s *Sync) claim(w http.ResponseWriter, r *http.Request) {
-	if !s.claimIP.allow(callerIP(r)) {
+	if !s.claimIP.allow(clientIP(r)) {
 		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
 		return
 	}
@@ -403,7 +402,7 @@ type device struct {
 
 func (s *Sync) authed(h func(*Sync, http.ResponseWriter, *http.Request, device)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.apiIP.allow(callerIP(r)) {
+		if !s.apiIP.allow(clientIP(r)) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
 			return
 		}
@@ -493,21 +492,6 @@ func (s *Sync) logout(w http.ResponseWriter, r *http.Request, d device) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
-}
-
-// callerIP is who is asking, for rate limits only (never stored or logged). Behind
-// the Cloudflare tunnel that is CF-Connecting-IP, which Cloudflare sets itself; this
-// trusts that every request comes through the tunnel (compose publishes the port for
-// the tunnel only). Without the header it is the connection's address.
-func callerIP(r *http.Request) string {
-	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
-		return ip
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
 }
 
 // page is the small plain page the browser shows after signing in, or when it went wrong.

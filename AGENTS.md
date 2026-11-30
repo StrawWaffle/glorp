@@ -43,9 +43,17 @@
   for testing sign-in providers. Anything it writes then hits the real site, so
   use it with care. Only `https://` origins are accepted.
 - The Glorp API service (`server/`, `compose.yaml`; `glorp.apiUrl` in
-  `gradle.properties`) serves mentions, movie-night votes and settings sync.
+  `gradle.properties`) serves mentions, movie-night votes, settings sync,
+  the daily update check (`GET /latest`, GitHub's JSON or the userscript's
+  version, cached 15 minutes; with `count=1` it counts the version per UTC
+  day, public at `GET /stats`) and problem reports (`POST /report`, a
+  `GLORP-XXXXXX` code back, kept 90 days, read on the VPS with
+  `docker compose exec glorp-api /glorp-api reports list|show|delete`).
   Every build uses it for votes and sync (sync signs in with destiny.gg's
-  OAuth even in dev builds); only releases use its mentions. A push to `main`
+  OAuth even in dev builds); only releases use its mentions. It sits
+  directly behind the Cloudflare tunnel: the caller is `CF-Connecting-IP`,
+  used in memory for rate limits only, never stored or logged; nothing
+  else that names a caller (no ID, no address) is kept. A push to `main`
   rebuilds and deploys it on the VPS, so test `server/` first
   (server/README.md). Its OAuth app's ID and secret come from the VPS's
   `.env`, never the repo.

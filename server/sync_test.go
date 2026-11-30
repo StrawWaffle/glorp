@@ -113,7 +113,7 @@ func newSyncHarness(t *testing.T) *syncHarness {
 		t.Fatal(err)
 	}
 	h.sync = s
-	h.srv = httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, NewVotes(func(Vote) string { return "" }), s, newLimiter(60, time.Minute)))
+	h.srv = httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, NewVotes(func(Vote) string { return "" }), s, NewLatest(LatestConfig{}, nil), nil, newLimiter(60, time.Minute)))
 	t.Cleanup(h.srv.Close)
 	return h
 }
@@ -390,7 +390,7 @@ func TestSyncOffWithoutTheApp(t *testing.T) {
 	if s, err := NewSync(SyncConfig{DataDir: t.TempDir()}); s != nil || err == nil {
 		t.Fatal("sync should be off without a client id and secret")
 	}
-	srv := httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, NewVotes(func(Vote) string { return "" }), nil, newLimiter(60, time.Minute)))
+	srv := httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, NewVotes(func(Vote) string { return "" }), nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(60, time.Minute)))
 	defer srv.Close()
 	for _, path := range []string{"/sync", "/sync/login?claim=" + claimFor(secretA)} {
 		resp, err := noRedirects.Get(srv.URL + path)

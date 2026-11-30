@@ -9,8 +9,12 @@
 //	GET /health                           →  {"connected":true,"messages":n,"since":ms}
 //	GET /votes, GET /votes/live           →  dinkdonk.mov movie-night votes (votes.go)
 //	/sync/...                             →  settings sync, signed in with destiny.gg (sync.go)
+//	GET /latest?app&version[&tests][&count]  →  the newest release, counting versions (latest.go, counts.go)
+//	GET /stats                            →  the version counts per day (counts.go)
+//	POST /report                          →  a problem report, kept 90 days (reports.go)
 //
-// Mentions and votes keep nothing about who asks.
+// Mentions and votes keep nothing about who asks. `glorp-api reports list|show|delete`
+// reads the stored reports.
 package main
 
 import (
@@ -31,6 +35,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "reports" {
+		os.Exit(reportsCommand(os.Args[2:], env("DATA_DIR", "/data"), os.Stdout, os.Stderr, time.Now()))
+	}
 	listen := flag.String("listen", env("LISTEN", ":8080"), "address to serve on")
 	keep := flag.Duration("keep", envDuration("KEEP", 2*time.Hour), "how long messages are kept")
 	chatURL := flag.String("chat", env("CHAT_URL", "wss://chat.destiny.gg/ws"), "destiny.gg chat socket")
@@ -65,16 +72,47 @@ func main() {
 	} else {
 		log.Printf("sync: on, %d devices", syncer.store.devices())
 	}
+	versionCounts, err := openCounts(*dataDir)
+	if err != nil {
+		log.Printf("counts: off (%v)", err)
+	}
+	latest := NewLatest(LatestConfig{
+		RepoAPI:       "https://api.github.com/repos/StrawWaffle/glorp",
+		UserscriptURL: "https://strawwaffle.dev/glorp/userscript/glorp.user.js",
+	}, versionCounts)
+	var reports *Reports
+	if reportFiles, err := openReportStore(*dataDir); err != nil {
+		log.Printf("reports: off (%v)", err)
+	} else {
+		reports = NewReports(reportFiles, nil)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go chat.Run(ctx)
 	if syncer != nil {
 		go syncer.Sweep(ctx.Done())
 	}
+	if reports != nil {
+		go reports.Sweep(ctx.Done())
+	}
+	if versionCounts != nil {
+		go func() {
+			t := time.NewTicker(time.Hour)
+			defer t.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case now := <-t.C:
+					versionCounts.sweep(now)
+				}
+			}
+		}()
+	}
 
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           routes(store, chat, votes, syncer, newLimiter(60, time.Minute)),
+		Handler:           routes(store, chat, votes, syncer, latest, reports, newLimiter(60, time.Minute)),
 		ReadHeaderTimeout: 5 * time.Second,
 		// A sync sign-in waits on destiny.gg twice (8 s each at most).
 		WriteTimeout: 20 * time.Second,
@@ -95,9 +133,12 @@ var nickShape = regexp.MustCompile(`^\w{3,20}$`)
 
 const maxMentions = 50
 
-func routes(store *Store, chat *Chat, votes *Votes, syncer *Sync, limit *limiter) http.Handler {
+func routes(store *Store, chat *Chat, votes *Votes, syncer *Sync, latest *Latest, reports *Reports, limit *limiter) http.Handler {
 	mux := http.NewServeMux()
 	syncer.Mount(mux)
+	mux.HandleFunc("GET /latest", latest.serve)
+	mux.HandleFunc("GET /stats", latest.counts.serveStats(limit, latest.cfg.Now))
+	mux.HandleFunc("POST /report", reports.serve)
 	mux.HandleFunc("GET /votes", func(w http.ResponseWriter, r *http.Request) {
 		if !limit.allow(clientIP(r)) {
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
@@ -140,23 +181,14 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// clientIP is the caller, behind a reverse proxy or Cloudflare's tunnel if there is one. Used only
-// to slow down one caller asking too often; never stored or logged.
+// clientIP is who is asking, for rate limits only: never stored or logged. The service sits
+// directly behind the Cloudflare tunnel, which sets CF-Connecting-IP itself (overwriting one a
+// caller sends), so that is trusted; compose publishes the port for the tunnel only. Headers a
+// caller can set through the tunnel (X-Real-IP, X-Forwarded-For) are ignored. Without the header
+// it is the connection's address.
 func clientIP(r *http.Request) string {
-	if ip := r.Header.Get("X-Real-IP"); ip != "" {
-		return ip
-	}
-	// Behind the Cloudflare tunnel, which sets no X-Real-IP.
 	if ip := r.Header.Get("CF-Connecting-IP"); ip != "" {
 		return ip
-	}
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		for i := 0; i < len(fwd); i++ {
-			if fwd[i] == ',' {
-				return fwd[:i]
-			}
-		}
-		return fwd
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

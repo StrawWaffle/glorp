@@ -67,7 +67,7 @@ func TestEndpoints(t *testing.T) {
 	now := time.Now()
 	s.Add(Message{Nick: "Friend", Text: "hi Glorp", At: now.UnixMilli()}, now)
 	chat := &Chat{}
-	h := routes(s, chat, NewVotes(func(Vote) string { return "" }), nil, newLimiter(2, time.Minute))
+	h := routes(s, chat, NewVotes(func(Vote) string { return "" }), nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(2, time.Minute))
 
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -88,6 +88,15 @@ func TestEndpoints(t *testing.T) {
 	if w := get("/health"); w.Code != 503 {
 		t.Fatalf("health while not connected: %d", w.Code)
 	}
+	// Without a data folder: no stats and no reports, the rest as usual.
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/report", nil))
+	if w.Code != 503 {
+		t.Fatalf("report without a data folder: %d", w.Code)
+	}
+	if w := get("/latest?app=ios"); w.Code != 400 {
+		t.Fatalf("latest: %d", w.Code)
+	}
 }
 
 func TestRetryDelayStaysInItsWindow(t *testing.T) {
@@ -103,8 +112,14 @@ func TestClientIPBehindCloudflare(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/votes", nil)
 	r.RemoteAddr = "172.18.0.5:41234"
 	r.Header.Set("CF-Connecting-IP", "203.0.113.7")
-	r.Header.Set("X-Forwarded-For", "203.0.113.7, 172.18.0.1")
+	// Headers a caller can send through the tunnel themselves count for nothing.
+	r.Header.Set("X-Real-IP", "198.51.100.1")
+	r.Header.Set("X-Forwarded-For", "198.51.100.2, 172.18.0.1")
 	if got := clientIP(r); got != "203.0.113.7" {
 		t.Fatalf("clientIP: %q", got)
+	}
+	r.Header.Del("CF-Connecting-IP")
+	if got := clientIP(r); got != "172.18.0.5" {
+		t.Fatalf("without CF-Connecting-IP: %q", got)
 	}
 }
