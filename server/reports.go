@@ -21,6 +21,7 @@ import (
 )
 
 // Problem reports, sent from the app's and the userscript's "Report a problem".
+// The iPhone build (branch ios) reports too, though `/latest` doesn't count it yet.
 // One file per report in the data folder, written whole (to a temporary file,
 // then renamed), deleted after 90 days:
 //
@@ -248,8 +249,8 @@ func (rs *Reports) serve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the report isn't the JSON expected"})
 		return
 	}
-	if !slices.Contains(countedApps, in.App) || !validVersion(in.Version) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "app: android or userscript, and its version"})
+	if !slices.Contains(reportApps, in.App) || !validVersion(in.Version) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "app: android, ios or userscript, and its version"})
 		return
 	}
 	if strings.TrimSpace(in.What) == "" && strings.TrimSpace(in.Details) == "" {

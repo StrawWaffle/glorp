@@ -46,6 +46,8 @@ const (
 var (
 	versionShape = regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,3}(-[0-9A-Za-z.]+)?$`)
 	countedApps  = []string{"android", "userscript"}
+	// Problem reports also come from the iPhone build, which isn't counted yet.
+	reportApps = []string{"android", "ios", "userscript"}
 )
 
 func validVersion(v string) bool {

@@ -90,7 +90,8 @@ func TestReportLimitsAndBadBodies(t *testing.T) {
 		want int
 	}{
 		"not JSON":         {"{nope", 400},
-		"other app":        {reportJSON(map[string]any{"app": "ios"}), 400},
+		"other app":        {reportJSON(map[string]any{"app": "windows"}), 400},
+		"ios":              {reportJSON(map[string]any{"app": "ios", "version": "0.1.67", "device": "iPhone15,2, iOS 18.1"}), 200},
 		"bad version":      {reportJSON(map[string]any{"version": "latest"}), 400},
 		"empty":            {reportJSON(map[string]any{"what": " ", "details": ""}), 400},
 		"details only":     {reportJSON(map[string]any{"what": ""}), 200},
@@ -140,6 +141,28 @@ func TestReportLimitsAndBadBodies(t *testing.T) {
 	var off *Reports
 	if w := post(http.HandlerFunc(off.serve), reportJSON(nil), "x"); w.Code != 503 {
 		t.Fatalf("without a data folder: %d", w.Code)
+	}
+}
+
+// The iPhone build may send reports, but /latest doesn't count it yet.
+func TestIOSReportsButIsNotCounted(t *testing.T) {
+	c := newClock("2026-11-30T10:00:00Z")
+	rs, dir := newReportsForTest(t, c)
+	w := post(http.HandlerFunc(rs.serve), reportJSON(map[string]any{"app": "ios", "device": "iPhone15,2, iOS 18.1"}), "203.0.113.8")
+	var got struct{ Code string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil {
+		t.Fatalf("report: %d %s", w.Code, w.Body)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "reports", got.Code+".json"))
+	if err != nil || !strings.Contains(string(raw), `"app":"ios"`) {
+		t.Fatalf("stored: %s %v", raw, err)
+	}
+	counted, err := openCounts(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if counted.add("ios", "0.1.67", "a", c.Now()) || len(counted.days) != 0 {
+		t.Fatal("ios was counted")
 	}
 }
 

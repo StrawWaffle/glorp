@@ -128,7 +128,7 @@ writable data folder nothing is counted and `/stats` answers 503.
 
 ## Problem reports
 
-    POST /report   {"app":"android"|"userscript","version":"…","device":"…","what":"…","details":"…","nick":"…"|null}
+    POST /report   {"app":"android"|"ios"|"userscript","version":"…","device":"…","what":"…","details":"…","nick":"…"|null}
                    → {"code":"GLORP-7Q4KX2"}
 
 - `Content-Type: application/json`, the body 256 KB at most. `what` up to
