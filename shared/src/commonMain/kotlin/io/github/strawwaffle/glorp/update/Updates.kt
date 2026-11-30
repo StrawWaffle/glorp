@@ -136,7 +136,8 @@ class Updates(
         if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
         _state.value = UpdateState.Checking
         scope.launch {
-            val release = latest(count = counts && checking)
+            // Nothing is counted until the note saying so has been seen and answered.
+            val release = latest(count = counts && checking && !noteDue)
             if (release == null) {
                 _state.value = if (force) UpdateState.Failed(null, "Couldn't reach GitHub. Try again later.") else UpdateState.Idle
                 return@launch

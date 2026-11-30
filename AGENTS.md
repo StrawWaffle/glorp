@@ -93,6 +93,19 @@
   and publishes `glorp-<version>.apk` and its `.sha256` on GitHub. Release
   builds look for a newer release once a day and offer it in the menu; the
   download must match the checksum before Android's installer gets it.
+- The update check and problem reports (`update/Updates.kt`, `diag/Report.kt`;
+  the userscript's "Counting" block): the check asks the API's `/latest`
+  (GitHub's API, then github.com's redirect, uncounted, when it fails) and
+  adds `count=1` at most once per UTC day (the app keeps the day number in
+  prefs, the userscript the date in GM key `glorp-counted`), and only after
+  the note on counting has shown (the app's menu card, the userscript's
+  one-time chat line). "Check for updates" (app Settings → Updates,
+  userscript About, not synced) off means no check and no count; a manual
+  check still runs, uncounted. Counts are public at
+  https://strawwaffle.dev/glorp/stats/ (`pages/stats/`). Report a problem
+  sends to `POST /report` only when "Send to Glorp" is pressed; GitHub and
+  Copy stay as the other ways. Never add an ID or anything else to these
+  requests: the wording people were shown says there's nothing else.
 - Put **dev** builds on phones (`./gradlew :androidApp:assembleDev`): optimised
   like a release, signed with the debug key, named "Glorp (dev)", talking to the
   test site. Debug builds are for the debugger only: Compose runs several times

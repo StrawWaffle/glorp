@@ -79,6 +79,13 @@ class UpdateCountTest {
     fun theFirstCheckOfTheDayCountsAndTheNextDoesNot() = runTest {
         val f = Fixture()
         val updates = f.updates(this)
+        // Before the note on counting has been answered, nothing counts.
+        assertTrue(updates.checked() is UpdateState.Available)
+        assertEquals("https://api.glorp/latest?app=android&version=0.1.0", f.asked.single())
+        assertNull(f.prefs.get(Updates.COUNTED))
+        updates.noteAnswered(off = false)
+
+        f.asked.clear()
         assertTrue(updates.checked() is UpdateState.Available)
         assertEquals("https://api.glorp/latest?app=android&version=0.1.0&count=1", f.asked.single())
         assertEquals("20000", f.prefs.get(Updates.COUNTED))

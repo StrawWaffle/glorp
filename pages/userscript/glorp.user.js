@@ -1396,7 +1396,10 @@
    * is on); if the API can't answer, reads the published script's @version, uncounted.
    */
   function checkUpdate() {
-    return apiLatest(apiIo(), installed, autoCheck(), Date.now()).catch(function () {
+    // Nothing is counted until the chat line saying so has shown.
+    return GM.getValue(NOTICE_KEY, false).then(function (told) {
+      return apiLatest(apiIo(), installed, autoCheck() && !!told, Date.now());
+    }).catch(function () {
       return request("GET", SCRIPT_URL + "?t=" + Date.now()).then(function (r) {
         var m = r.status === 200 && /@version\s+(\S+)/.exec(r.text);
         if (!m) throw new Error("no version");
