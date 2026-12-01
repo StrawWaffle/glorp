@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.32
+// @version      3.33
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -2795,8 +2795,8 @@
   // jsDelivr the first time a video is edited on a page and pinned by SHA-256.
   // destiny.gg's CSP allows workers from blob: URLs, so it runs in one made
   // for the dialog and ended with it. Nothing is encoded again: the copied
-  // part starts at the first key frame at or after the chosen start (the
-  // dialog says where), and taking the sound out drops its track entirely, so
+  // part starts at a key frame, the one before the chosen start or the one
+  // after (the dialog offers both), ends exactly, and taking the sound out drops its track entirely, so
   // none of it is left in the file. The result is cleaned again like any video.
   var MEDIABUNNY = ["https://cdn.jsdelivr.net/npm/mediabunny@1.66.0/dist/bundles/mediabunny.min.cjs", "515308bfb924787acc9247f3f9da759ec78cce93b67a5037ed08f9ae46849ea1"];
   // The largest video the dialog takes: bigger than an upload may be, so a long one can be cut down to fit.
@@ -2869,8 +2869,16 @@
       };
     });
   }
-  /** Where a copied part starts: the first key frame at or after [start] (seconds), or null if there's none before [end]. */
-  function cutStart(keys, start, end) {
+  /**
+   * Where a copied part starts: with [early], the last key frame at or before [start] (seconds), so
+   * nothing chosen is left out; otherwise the first at or after it, or null if there's none before [end].
+   */
+  function cutStart(keys, start, end, early) {
+    if (early) {
+      var before = null;
+      for (var j = 0; j < keys.length && keys[j] <= start + 0.001; j++) before = keys[j];
+      if (before !== null) return before;
+    }
     for (var k = 0; k < keys.length; k++) if (keys[k] >= start - 0.001) return keys[k] < end ? keys[k] : null;
     return null;
   }
@@ -3620,6 +3628,20 @@
   function videoTrimmer(pic, shown, onChange) {
     var dur = 0, keys = null, tools = null, probing = null, problem = "";
     var start = 0, end = 0, mute = pic.sound && state.local.uploadMute === true;
+    // Whether a start between key frames moves back (keeping a little more) or forward; as last time, back at first.
+    var early = state.local.uploadCutLater !== true;
+    var pickEarly = el("input", { type: "radio", name: "glorp-up-from" }), pickLate = el("input", { type: "radio", name: "glorp-up-from" });
+    var earlyText = el("span"), lateText = el("span");
+    var picks = el("div", { "class": "glorp-up-from", hidden: "" }, [
+      el("label", {}, [pickEarly, earlyText]),
+      el("label", {}, [pickLate, lateText]),
+    ]);
+    [pickEarly, pickLate].forEach(function (r) {
+      r.addEventListener("change", function () {
+        early = pickEarly.checked; state.local.uploadCutLater = !early; save();
+        render();
+      });
+    });
     var a = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0", "aria-label": "Start of the part to upload", disabled: "" });
     var b = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1", "aria-label": "End of the part to upload", disabled: "" });
     var sel = el("div", { "class": "glorp-up-sel" });
@@ -3637,7 +3659,7 @@
         render();
       });
     }
-    var node = el("div", { "class": "glorp-up-video" }, [el("div", { "class": "glorp-up-trim" }, [sel, a, b]), times, note, sound]);
+    var node = el("div", { "class": "glorp-up-video" }, [el("div", { "class": "glorp-up-trim" }, [sel, a, b]), times, picks, note, sound]);
     function grabThumb() {
       try {
         var scale = Math.min(1, 96 / Math.max(shown.videoWidth, shown.videoHeight));
@@ -3656,17 +3678,28 @@
     }
     function trimmed() { return start > 0.05 || (dur && end < dur - 0.05); }
     function changed() { return trimmed() || (mute && pic.sound); }
-    function from() { return keys && trimmed() ? cutStart(keys, start, end) : start; }
-    function estimate() { return dur ? pic.bytes.length * ((end - (from() || start)) / dur) : pic.bytes.length; }
+    function from() { return keys && trimmed() ? cutStart(keys, start, end, early) : start; }
+    function estimate() { var f = from(); return dur ? pic.bytes.length * ((end - (f === null ? start : f)) / dur) : pic.bytes.length; }
     function render() {
       var at = dur ? start / dur * 100 : 0, to = dur ? end / dur * 100 : 100;
       sel.style.left = at + "%"; sel.style.width = Math.max(0, to - at) + "%";
       if (!dur) { onChange(); return; }
       var cut = from();
+      // A start between key frames: say both places it can start, and let either be picked.
+      var back = keys && trimmed() ? cutStart(keys, start, end, true) : null, on = keys && trimmed() ? cutStart(keys, start, end, false) : null;
+      var between = back !== null && start - back > 0.05;
+      picks.hidden = !between;
+      if (between) {
+        earlyText.textContent = " From " + clock(back) + ", keeping " + (start - back).toFixed(1) + " s before your start";
+        lateText.textContent = on === null ? " No later point to start at in this part" : " From " + clock(on) + ", leaving out " + (on - start).toFixed(1) + " s after your start";
+        pickLate.disabled = on === null;
+        if (on === null && !early) { early = true; cut = back; }
+        pickEarly.checked = early; pickLate.checked = !early;
+      }
       times.textContent = trimmed() ? "Part: " + clock(start) + " to " + clock(end) + " (" + (end - start).toFixed(1) + " s)" : "The whole video, " + clock(dur);
       note.textContent = problem
         || (trimmed() && keys && cut === null ? "There's no point to cut at in this part. Choose a longer part." : "")
-        || (trimmed() && keys && cut - start > 0.05 ? "It starts at " + clock(cut) + ", the first point it can be cut at without encoding it again." : "")
+        || (between ? "A video can only start at a key frame without encoding it again. The end is exact." : "")
         || (trimmed() && !keys ? "Finding where it can be cut…" : "")
         || (estimate() > UPLOAD_MAX ? (changed() ? "About " + sizeText(estimate()) + ": still over 50 MB. Choose a shorter part." : "Over 50 MB. Choose a shorter part to upload it.") : "")
         || (trimmed() ? "About " + sizeText(estimate()) + " once cut." : "");
@@ -3717,7 +3750,7 @@
         say("Cutting the video…");
         return load().then(function () {
           // From the key frame itself, so the file's first frame is at 0.
-          var at = trimmed() ? cutStart(keys, start, end) : 0;
+          var at = trimmed() ? from() : 0;
           if (at === null) throw new StripError("There's no point to cut at in this part. Choose a longer part.");
           return tools.ask({ op: "edit", file: new Blob([pic.bytes], { type: MIME[pic.format] }), format: pic.format, start: at, end: trimmed() ? end : dur, mute: !!(mute && pic.sound) });
         }).then(function (r) {
@@ -3947,6 +3980,8 @@
     "#glorp-upload .glorp-up-trim input::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:12px;height:22px;margin-top:1px;border-radius:3px;background:#ddd;border:1px solid #2a74c6;cursor:ew-resize}" +
     "#glorp-upload .glorp-up-trim input::-moz-range-thumb{pointer-events:auto;width:10px;height:20px;border-radius:3px;background:#ddd;border:1px solid #2a74c6;cursor:ew-resize}" +
     "#glorp-upload .glorp-up-trim input:disabled::-webkit-slider-thumb{display:none}#glorp-upload .glorp-up-trim input:disabled::-moz-range-thumb{visibility:hidden}" +
+    "#glorp-upload .glorp-up-from{margin:.3em 0}#glorp-upload .glorp-up-from label{display:flex;align-items:center;gap:.4em;margin:.15em 0;font-weight:normal;cursor:pointer}" +
+    "#glorp-upload .glorp-up-from[hidden]{display:none}" +
     "#glorp-upload .glorp-up-mute{display:flex;align-items:center;gap:.4em;margin:.3em 0;font-weight:normal;cursor:pointer}" +
     "#glorp-drop{position:fixed;inset:0;z-index:10000;pointer-events:none;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55)}" +
     "#glorp-drop div{padding:1.2em 2em;border:2px dashed #888;border-radius:8px;background:#1b1b1b;color:#eee;font-size:1.1em}";
