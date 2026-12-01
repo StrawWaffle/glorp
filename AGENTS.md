@@ -114,6 +114,14 @@
   picked on the card (beside QUEUE, from `GET /api/stations`); a switch
   restarts the card on the new station but keeps the tab it holds, and tells
   a live tab `set-station` so it follows without a reload.
+- Userscript uploads take pictures by paste and pictures or videos (WebM,
+  MP4) by paste or by a drop on chat. Videos are never encoded again: the
+  "Video cleaning" block blanks the blocks holding location, make, model,
+  dates, titles and tags in place, refuses QuickTime and tracks other than
+  picture, sound and subtitles, and a second pass must find nothing left
+  (`scripts/userscript-test/videos.test.cjs`, fixtures made with ffmpeg).
+  Firefox on Linux pastes a file copied in a file manager as its location
+  only, which a page can't open; the userscript then says to drag it in.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is
