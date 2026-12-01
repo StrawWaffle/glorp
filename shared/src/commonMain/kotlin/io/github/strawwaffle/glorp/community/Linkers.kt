@@ -11,6 +11,7 @@ import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.encodeURLParameter
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
@@ -35,6 +36,8 @@ data class LinkPost(
     val flairs: List<String>,
     val message: String,
     val url: String,
+    /** The picture to show for an image post, when it isn't the link itself (a Reddit post's picture). */
+    val previewUrl: String? = null,
     /** image, video, youtube, reddit, imgur, twitter or audio. */
     val kind: String,
     val nsfw: Boolean,
@@ -67,8 +70,10 @@ data class LinksQuery(
  * chat and the reactions to them. Read without a login, a page at a time
  * as the list is scrolled. It allows 60 requests a minute and says so in
  * `X-RateLimit-*` headers; once they're used up, nothing more is asked
- * until it says they've refilled. Pictures load from where they're hosted,
- * not through linkers.ooo's own proxy.
+ * until it says they've refilled. Pictures load through linkers.ooo's
+ * proxy ([savedPicture]), which serves the copy it saved when the post was
+ * logged, so they still show after the original is deleted or its link
+ * expires (Discord's do within a day).
  */
 class Linkers(private val client: HttpClient) {
     suspend fun page(query: LinksQuery, offset: Int): LinksPage? = ask("$BASE/api/media-links", {
@@ -118,6 +123,9 @@ class Linkers(private val client: HttpClient) {
         const val BASE = "https://linkers.ooo"
         const val PAGE = 20
 
+        /** linkers.ooo's saved copy of a picture it logged: a redirect to its own storage, or the picture fetched for it. */
+        fun savedPicture(url: String): String = "$BASE/api/media-proxy?url=${url.encodeURLParameter()}"
+
         @kotlin.concurrent.Volatile
         private var waitUntil = 0L
     }
@@ -135,7 +143,7 @@ private fun JsonObject.str(key: String) = (this[key] as? JsonPrimitive)?.content
 private fun JsonElement?.names(): List<String> = (this as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
 private fun time(text: String?): Long? = text?.let { runCatching { Instant.parse(it).toEpochMilliseconds() }.getOrNull() }
 
-/** `{links: [{id, timestamp, user, message, user_flairs, url, mediaType, nsfw, reactions: {name: {count, users}}}], offset, hasMore}`. */
+/** `{links: [{id, timestamp, user, message, user_flairs, url, previewUrl?, mediaType, nsfw, reactions: {name: {count, users}}}], offset, hasMore}`. */
 internal fun parseLinksPage(body: String, asked: Int): LinksPage? = runCatching {
     val o = chatJson.parseToJsonElement(body) as JsonObject
     val links = (o["links"] as? JsonArray ?: return null).mapNotNull { item ->
@@ -147,6 +155,7 @@ internal fun parseLinksPage(body: String, asked: Int): LinksPage? = runCatching 
             flairs = l["user_flairs"].names(),
             message = l.str("message").orEmpty(),
             url = l.str("url")?.takeIf { it.startsWith("http") } ?: return@mapNotNull null,
+            previewUrl = l.str("previewUrl")?.takeIf { it.startsWith("https://") },
             kind = l.str("mediaType").orEmpty(),
             nsfw = (l["nsfw"] as? JsonPrimitive)?.booleanOrNull ?: false,
             reactions = (l["reactions"] as? JsonObject)?.mapNotNull { (name, r) ->

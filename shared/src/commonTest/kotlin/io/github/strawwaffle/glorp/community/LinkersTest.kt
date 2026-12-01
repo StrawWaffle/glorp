@@ -30,6 +30,17 @@ class LinkersTest {
     }
 
     @Test
+    fun picturesComeFromLinkersSavedCopy() {
+        val body = """{"links":[{"id":21,"timestamp":"2026-11-25T01:44:48.000Z","user":"Kettle","message":"x","user_flairs":[],
+            "url":"https://www.reddit.com/r/x/comments/abc/","previewUrl":"https://i.redd.it/abc.jpeg","mediaType":"image","nsfw":false,"reactions":{}}],"hasMore":false}"""
+        assertEquals("https://i.redd.it/abc.jpeg", parseLinksPage(body, 0)!!.posts[0].previewUrl)
+        assertEquals(
+            "https://linkers.ooo/api/media-proxy?url=https%3A%2F%2Fcdn.discordapp.com%2Fa%2Fb.png%3Fex%3D1%26is%3D2",
+            Linkers.savedPicture("https://cdn.discordapp.com/a/b.png?ex=1&is=2"),
+        )
+    }
+
+    @Test
     fun withoutAnOffsetTheNextPageFollowsThisOne() {
         assertEquals(40, parseLinksPage("""{"links":[],"hasMore":false}""", asked = 20)!!.next)
     }

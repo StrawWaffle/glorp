@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.29
+// @version      3.30
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -4518,6 +4518,24 @@
     Object.keys(change).forEach(function (k) { linkQuery[k] = change[k]; });
     reloadLinks();
   }
+  /**
+   * An image post as linkers.ooo saved it when it was logged, through its own
+   * proxy, so it still shows once the original is deleted or its link expires
+   * (Discord's do within a day). If linkers.ooo can't serve it, the original;
+   * if that fails too, nothing.
+   */
+  function savedPicture(l) {
+    var shown = /^https:\/\//.test(l.previewUrl || "") ? l.previewUrl : l.url;
+    if (!/^https?:\/\//.test(shown)) return null;
+    var a = previewImage(LINKERS + "/api/media-proxy?url=" + encodeURIComponent(shown), l.url);
+    var img = a.querySelector("img");
+    img.addEventListener("error", function retry(e) {
+      img.removeEventListener("error", retry, true);
+      e.stopImmediatePropagation();
+      img.src = shown; delete img.dataset.glorpFull;
+    }, true);
+    return a;
+  }
   function ago(ms) {
     var m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
     return m < 60 ? m + "m" : m < 48 * 60 ? Math.floor(m / 60) + "h" : Math.floor(m / 1440) + "d";
@@ -4536,7 +4554,7 @@
       nick.style.cursor = "pointer";
       nick.addEventListener("click", function (e) { e.stopPropagation(); setLinkQuery({ user: l.user }); });
     }
-    var media = youtubeCard(l.url) || redditCard(l.url) || linkPreview(l.url);
+    var media = youtubeCard(l.url) || redditCard(l.url) || (l.mediaType === "image" ? savedPicture(l) : linkPreview(l.url));
     if (media) {
       var row = el("div", { "class": "glorp-inline-row" });
       if (l.nsfw) {

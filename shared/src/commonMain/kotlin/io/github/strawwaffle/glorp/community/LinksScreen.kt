@@ -255,7 +255,7 @@ private fun Post(
 }
 
 /**
- * A picture as posted, a YouTube video's thumbnail to play here (from where
+ * A picture as linkers.ooo saved it (so one deleted since still shows), a YouTube video's thumbnail to play here (from where
  * the link starts), or a Reddit or X post as a card; other kinds are the
  * link in the message. Posts marked NSFW wait for a tap.
  */
@@ -263,13 +263,15 @@ private fun Post(
 private fun Media(env: CommunityEnv, post: LinkPost, open: () -> Unit) {
     var shown by remember(post.id) { mutableStateOf(!post.nsfw) }
     var failed by remember(post.id) { mutableStateOf(false) }
+    // linkers.ooo's saved copy first; the original if linkers.ooo can't serve it.
+    var original by remember(post.id) { mutableStateOf(false) }
     val youtube = remember(post.url) { mediaOf(post.url)?.takeIf { it.platform == "youtube" }?.key?.removePrefix("youtube:") }
     val xPost = remember(post.url) { if (youtube == null) xPostId(post.url) else null }
     val reddit = remember(post.url) { youtube == null && xPost == null && titledOf(post.url)?.platform == "reddit" }
     val inline = LocalInlinePictures.current
     val titles = env.titles
     val picture = when {
-        post.kind == "image" -> post.url
+        post.kind == "image" -> if (original) post.url else Linkers.savedPicture(post.previewUrl ?: post.url)
         youtube != null -> "https://i.ytimg.com/vi/$youtube/hqdefault.jpg"
         else -> null
     }
@@ -301,7 +303,7 @@ private fun Media(env: CommunityEnv, post: LinkPost, open: () -> Unit) {
                 picture,
                 contentDescription = if (youtube != null) "YouTube video" else "Picture posted by ${post.nick}",
                 contentScale = if (youtube != null) ContentScale.Crop else ContentScale.Fit,
-                onError = { failed = true },
+                onError = { if (youtube == null && !original) original = true else failed = true },
                 modifier = if (youtube != null) Modifier.fillMaxWidth().aspectRatio(16f / 9f) else Modifier.fillMaxWidth().heightIn(max = 300.dp),
             )
             if (youtube != null) {
