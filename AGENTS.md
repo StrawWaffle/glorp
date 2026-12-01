@@ -122,6 +122,14 @@
   (`scripts/userscript-test/videos.test.cjs`, fixtures made with ffmpeg).
   Firefox on Linux pastes a file copied in a file manager as its location
   only, which a page can't open; the userscript then says to drag it in.
+  The dialog (and the drop cover) goes on bigscreen's own page, as the
+  lightbox does. Its video part ("Video editing") cuts and mutes with
+  Mediabunny 1.66.0 (MPL-2.0, unchanged, from jsDelivr pinned by SHA-256,
+  loaded on the first cut and run in a blob: worker since destiny.gg's CSP
+  has no 'unsafe-eval'): copy only, never encoded again, cut from the first
+  key frame at or after the chosen start (so the file starts at 0), sound
+  dropped as a whole track, and the result goes through the cleaning again.
+  Videos up to 300 MB open in it, so one can be cut down to 50 MB.
 - Release builds are signed with the key in the owner's secrets folder,
   `%USERPROFILE%\.secrets\glorp\release.jks`, described by `release.properties`
   there. Every release must use it, or installed copies can't update; it is

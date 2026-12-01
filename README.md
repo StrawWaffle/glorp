@@ -120,8 +120,8 @@ Glorp is a phone app, and the app is where to start. If you also use
 destiny.gg's chat in a browser, the
 [Glorp userscript](https://strawwaffle.dev/glorp/userscript/glorp.user.js)
 brings a few of Glorp's own things there: pasting a picture, or dropping a
-picture or WebM/MP4 video on chat, to upload it (metadata removed first, the
-link put in your message), pictures and X posts shown in
+picture or WebM/MP4 video on chat, to upload it (metadata removed first, a
+video cut to a part or its sound taken out if you like, the link put in your message), pictures and X posts shown in
 chat (optional; NSFW and NSFL only when turned on; click one to see it large), YouTube links shown as
 their title, linkers.ooo's links (YouTube plays in the list), the
 themes, name icons, hiding

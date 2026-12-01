@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.31
+// @version      3.32
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -2618,7 +2618,7 @@
     if (b.length >= 12 && ascii(b, 4, 4) === "ftyp") return ascii(b, 8, 4) === "qt  " ? "MOV" : "MP4";
     return null;
   }
-  function videoFinding() { return { location: false, camera: false, other: false, changed: 0, refused: null }; }
+  function videoFinding() { return { location: false, camera: false, other: false, changed: 0, refused: null, sound: false }; }
   function hasText(b, from, to, text) {
     var t = []; for (var k = 0; k < text.length; k++) t.push(text.charCodeAt(k) & 255);
     return indexOf(b, t, from, to) >= 0;
@@ -2662,6 +2662,7 @@
         for (var k = at; k < at + n; k++) if (b[k]) { f.other = true; f.changed++; if (blank) zero(b, at, at + n); break; }
       } else if (type === "hdlr" && parent === "mdia") {
         if (size < head + 12) throw damaged("video");
+        if (ascii(b, i + head + 8, 4) === "soun") f.sound = true;
         if (!MP4_TRACKS[ascii(b, i + head + 8, 4)]) f.refused = "This video has a data track (" + ascii(b, i + head + 8, 4).replace(/[^\x20-\x7e]/g, "?") + ") that can't be removed, so it won't be uploaded.";
       } else if (MP4_INTO[type]) mp4Walk(b, i + head, end, f, blank, type);
       i = end;
@@ -2698,7 +2699,7 @@
     zero(b, start + 1 + m, end);
   }
   var EBML = { header: 0x1A45DFA3, docType: 0x4282, segment: 0x18538067, seekHead: 0x114D9B74, seek: 0x4DBB, seekId: 0x53AB,
-    info: 0x1549A966, title: 0x7BA9, dateUtc: 0x4461, tracks: 0x1654AE6B, trackEntry: 0xAE, trackName: 0x536E,
+    info: 0x1549A966, title: 0x7BA9, dateUtc: 0x4461, tracks: 0x1654AE6B, trackEntry: 0xAE, trackName: 0x536E, trackType: 0x83,
     tags: 0x1254C367, attachments: 0x1941A469, chapters: 0x1043A770, cluster: 0x1F43B675, crc: 0xBF };
   var WEBM_GONE = [EBML.tags, EBML.attachments, EBML.chapters];
   var CLUSTER_PARTS = [0xE7, 0xA3, 0xA0, 0xA7, 0xAB, 0x5854, 0xAF, 0xBF, 0xEC];
@@ -2747,7 +2748,13 @@
       if (WEBM_GONE.indexOf(c.id) >= 0) { noteHeld(b, c.data, c.end, f); f.changed++; if (blank) ebmlVoid(b, c.start, c.end); }
       else if (c.id === EBML.info) ebmlBlankChildren(b, c, [EBML.title, EBML.dateUtc], f, blank);
       else if (c.id === EBML.tracks) ebmlBlankChildren(b, c, [], f, blank, function (t) {
-        return t.id === EBML.trackEntry && ebmlBlankChildren(b, t, [EBML.trackName], f, blank);
+        if (t.id !== EBML.trackEntry) return false;
+        for (var k = t.data; k < t.end;) {
+          var e = ebmlAt(b, k, t.end);
+          if (e.id === EBML.trackType && e.end - e.data === 1 && b[e.data] === 2) f.sound = true;
+          k = e.end;
+        }
+        return ebmlBlankChildren(b, t, [EBML.trackName], f, blank);
       });
       else if (c.id === EBML.seekHead) ebmlBlankChildren(b, c, [], f, blank, function (s) {
         if (s.id !== EBML.seek) return false;
@@ -2765,7 +2772,7 @@
       i = c.end;
     }
   }
-  /** A promise of { bytes, format, video: true, removed }, cleaned and checked, from the file's [bytes] (changed in place). */
+  /** A promise of { bytes, format, video: true, sound, removed }, cleaned and checked, from the file's [bytes] (changed in place). */
   function cleanVideo(bytes) {
     return new Promise(function (resolve) {
       var fmt = videoFormat(bytes);
@@ -2777,10 +2784,102 @@
       var again = videoFinding();
       walk(again, false);
       if (again.changed) throw new StripError("Some hidden details couldn't be removed, so this video won't be uploaded.");
-      resolve({ bytes: bytes, format: fmt, video: true, removed: { location: f.location, camera: f.camera, other: f.other } });
+      resolve({ bytes: bytes, format: fmt, video: true, sound: f.sound, removed: { location: f.location, camera: f.camera, other: f.other } });
     });
   }
   // ---- end of video cleaning
+
+  // ---- Video editing
+  // The upload dialog can cut a video to a part and take its sound out, with
+  // Mediabunny (MPL-2.0, Vanilagy and contributors), loaded unchanged from
+  // jsDelivr the first time a video is edited on a page and pinned by SHA-256.
+  // destiny.gg's CSP allows workers from blob: URLs, so it runs in one made
+  // for the dialog and ended with it. Nothing is encoded again: the copied
+  // part starts at the first key frame at or after the chosen start (the
+  // dialog says where), and taking the sound out drops its track entirely, so
+  // none of it is left in the file. The result is cleaned again like any video.
+  var MEDIABUNNY = ["https://cdn.jsdelivr.net/npm/mediabunny@1.66.0/dist/bundles/mediabunny.min.cjs", "515308bfb924787acc9247f3f9da759ec78cce93b67a5037ed08f9ae46849ea1"];
+  // The largest video the dialog takes: bigger than an upload may be, so a long one can be cut down to fit.
+  var VIDEO_EDIT_MAX = 300 * 1024 * 1024;
+  var mediabunnyCode = null; // the checked bundle, once per page
+  /** In the worker, with Mediabunny loaded: answers "probe" and "edit". */
+  function videoWorker() {
+    var M = Mediabunny;
+    function open(file) { return new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS }); }
+    function probe(m) {
+      var input = open(m.file);
+      return input.getPrimaryVideoTrack().then(function (v) {
+        if (!v) throw new Error("it has no picture");
+        var sink = new M.EncodedPacketSink(v), keys = [];
+        function more(p) {
+          if (!p || keys.length >= 20000) return;
+          keys.push(p.timestamp);
+          return sink.getNextKeyPacket(p, { metadataOnly: true }).then(more);
+        }
+        return sink.getFirstPacket({ metadataOnly: true }).then(function (p) {
+          return p && p.type !== "key" ? sink.getNextKeyPacket(p, { metadataOnly: true }) : p;
+        }).then(more).then(function () {
+          return Promise.all([input.computeDuration(), input.getAudioTracks()]);
+        }).then(function (r) { return { duration: r[0], keys: keys, sound: r[1].length > 0 }; });
+      });
+    }
+    function edit(m) {
+      var input = open(m.file);
+      var output = new M.Output({ format: m.format === "MP4" ? new M.Mp4OutputFormat({ fastStart: "in-memory" }) : new M.WebMOutputFormat(), target: new M.BufferTarget() });
+      return M.Conversion.init({
+        input: input, output: output, tracks: "primary",
+        trim: { start: m.start, end: m.end },
+        audio: { discard: !!m.mute },
+        copy: { mode: "forced", boundaryPolicy: "shrink", shiftTolerance: Infinity },
+      }).then(function (c) {
+        if (!c.isValid || c.discardedTracks.some(function (d) { return d.track.isVideoTrack() || !m.mute; })) throw new Error("it can't be cut without encoding it again");
+        return c.execute().then(function () { return { bytes: output.target.buffer }; });
+      });
+    }
+    self.onmessage = function (e) {
+      var m = e.data;
+      (m.op === "probe" ? probe(m) : edit(m)).then(function (r) {
+        r.id = m.id;
+        self.postMessage(r, r.bytes ? [r.bytes] : []);
+      }, function (err) { self.postMessage({ id: m.id, error: String((err && err.message) || err) }); });
+    };
+  }
+  /** A worker running Mediabunny: { ask(message), end() }; ask answers with a promise. */
+  function videoEditor() {
+    if (!mediabunnyCode) mediabunnyCode = ccFetchChecked(MEDIABUNNY).catch(function (e) { mediabunnyCode = null; throw e; });
+    return mediabunnyCode.then(function (code) {
+      var url = URL.createObjectURL(new Blob([code, "\n;(" + videoWorker.toString() + ")();\n"], { type: "text/javascript" }));
+      var worker;
+      try { worker = new Worker(url); } catch (e) { URL.revokeObjectURL(url); throw new Error("the video tools couldn't start in this browser"); }
+      var waiting = {}, next = 1, broken = null;
+      function failAll(err) { broken = err; Object.keys(waiting).forEach(function (k) { waiting[k].reject(err); delete waiting[k]; }); }
+      worker.onerror = function (e) { if (e && e.preventDefault) e.preventDefault(); failAll(new Error("the video tools stopped" + (e && e.message ? ": " + e.message : ""))); };
+      worker.onmessage = function (e) {
+        var r = e.data || {}, w = waiting[r.id];
+        if (!w) return;
+        delete waiting[r.id];
+        r.error ? w.reject(new Error(r.error)) : w.resolve(r);
+      };
+      return {
+        ask: function (m) {
+          if (broken) return Promise.reject(broken);
+          return new Promise(function (resolve, reject) { m.id = next++; waiting[m.id] = { resolve: resolve, reject: reject }; worker.postMessage(m); });
+        },
+        end: function () { worker.terminate(); URL.revokeObjectURL(url); failAll(new Error("closed")); },
+      };
+    });
+  }
+  /** Where a copied part starts: the first key frame at or after [start] (seconds), or null if there's none before [end]. */
+  function cutStart(keys, start, end) {
+    for (var k = 0; k < keys.length; k++) if (keys[k] >= start - 0.001) return keys[k] < end ? keys[k] : null;
+    return null;
+  }
+  function clock(t) {
+    t = Math.max(0, t);
+    var m = Math.floor(t / 60), sec = t - m * 60;
+    return m + ":" + (sec < 10 ? "0" : "") + sec.toFixed(1);
+  }
+  // ---- end of video editing
 
   // ---- Uploading a pasted picture ----------------------------------------------------
   // Off until turned on. With it on, pasting a picture into chat's message box asks
@@ -2861,7 +2960,7 @@
       var head = new Uint8Array(buf);
       if (pictureFormat(head)) return preparePicture(file);
       if (!videoFormat(head)) throw new StripError("Only pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4) can be uploaded.");
-      if (file.size > UPLOAD_MAX) throw new StripError("That video is over 50 MB.");
+      if (file.size > VIDEO_EDIT_MAX) throw new StripError("That video is over 300 MB, too big to cut down here.");
       return file.arrayBuffer().then(function (all) { return cleanVideo(new Uint8Array(all)); });
     });
   }
@@ -3513,8 +3612,146 @@
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.focus();
   }
+  /**
+   * The video part of the upload dialog: where to cut it, and whether to keep
+   * its sound. [onChange] runs whenever what Upload would do changes.
+   * { node, ready(): false while it can't upload as set, changed(), make(say): a promise of the edited, cleaned video, end() }.
+   */
+  function videoTrimmer(pic, shown, onChange) {
+    var dur = 0, keys = null, tools = null, probing = null, problem = "";
+    var start = 0, end = 0, mute = pic.sound && state.local.uploadMute === true;
+    var a = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "0", "aria-label": "Start of the part to upload", disabled: "" });
+    var b = el("input", { type: "range", min: "0", max: "1", step: "0.05", value: "1", "aria-label": "End of the part to upload", disabled: "" });
+    var sel = el("div", { "class": "glorp-up-sel" });
+    var times = el("p", { "class": "glorp-up-times", text: "Reading the video…" });
+    var note = el("p", { "class": "glorp-note" });
+    var sound = pic.sound
+      ? el("label", { "class": "glorp-up-mute" }, [el("input", { type: "checkbox" }), " Take the sound out"])
+      : el("p", { "class": "glorp-note", text: "No sound" });
+    if (pic.sound) {
+      var box = sound.querySelector("input");
+      box.checked = mute;
+      box.addEventListener("change", function () {
+        mute = box.checked; state.local.uploadMute = mute; save();
+        if (mute) shown.muted = true;
+        render();
+      });
+    }
+    var node = el("div", { "class": "glorp-up-video" }, [el("div", { "class": "glorp-up-trim" }, [sel, a, b]), times, note, sound]);
+    function grabThumb() {
+      try {
+        var scale = Math.min(1, 96 / Math.max(shown.videoWidth, shown.videoHeight));
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(shown.videoWidth * scale)); c.height = Math.max(1, Math.round(shown.videoHeight * scale));
+        c.getContext("2d").drawImage(shown, 0, 0, c.width, c.height);
+        pic.thumb = c.toDataURL("image/jpeg", 0.7);
+      } catch (e) { /* no thumbnail, then */ }
+    }
+    function setDuration(d) {
+      if (!(d > 0) || !isFinite(d)) return;
+      dur = d; end = end && end < d ? end : d;
+      [a, b].forEach(function (r) { r.max = String(d); r.removeAttribute("disabled"); });
+      b.value = String(end);
+      render();
+    }
+    function trimmed() { return start > 0.05 || (dur && end < dur - 0.05); }
+    function changed() { return trimmed() || (mute && pic.sound); }
+    function from() { return keys && trimmed() ? cutStart(keys, start, end) : start; }
+    function estimate() { return dur ? pic.bytes.length * ((end - (from() || start)) / dur) : pic.bytes.length; }
+    function render() {
+      var at = dur ? start / dur * 100 : 0, to = dur ? end / dur * 100 : 100;
+      sel.style.left = at + "%"; sel.style.width = Math.max(0, to - at) + "%";
+      if (!dur) { onChange(); return; }
+      var cut = from();
+      times.textContent = trimmed() ? "Part: " + clock(start) + " to " + clock(end) + " (" + (end - start).toFixed(1) + " s)" : "The whole video, " + clock(dur);
+      note.textContent = problem
+        || (trimmed() && keys && cut === null ? "There's no point to cut at in this part. Choose a longer part." : "")
+        || (trimmed() && keys && cut - start > 0.05 ? "It starts at " + clock(cut) + ", the first point it can be cut at without encoding it again." : "")
+        || (trimmed() && !keys ? "Finding where it can be cut…" : "")
+        || (estimate() > UPLOAD_MAX ? (changed() ? "About " + sizeText(estimate()) + ": still over 50 MB. Choose a shorter part." : "Over 50 MB. Choose a shorter part to upload it.") : "")
+        || (trimmed() ? "About " + sizeText(estimate()) + " once cut." : "");
+      onChange();
+    }
+    function load() {
+      if (!probing) {
+        probing = videoEditor().then(function (t) {
+          tools = t;
+          return t.ask({ op: "probe", file: new Blob([pic.bytes], { type: MIME[pic.format] }) });
+        }).then(function (r) {
+          keys = r.keys;
+          if (!dur) setDuration(r.duration);
+          render();
+        }, function (e) {
+          problem = "The video tools couldn't load (" + ((e && e.message) || e) + "), so it can only be uploaded whole.";
+          a.disabled = b.disabled = true;
+          start = 0; end = dur;
+          render();
+          throw e;
+        });
+      }
+      return probing;
+    }
+    a.addEventListener("input", function () {
+      start = Math.min(Number(a.value), end - 0.5); a.value = String(start);
+      shown.currentTime = start; load().catch(function () { /* said in the note */ }); render();
+    });
+    b.addEventListener("input", function () {
+      end = Math.max(Number(b.value), start + 0.5); b.value = String(end);
+      shown.currentTime = Math.max(start, end - 1); load().catch(function () { /* said in the note */ }); render();
+    });
+    // The preview plays only the part, and the list's thumbnail is its first frame.
+    shown.addEventListener("timeupdate", function () { if (trimmed() && (shown.currentTime > end || shown.currentTime < start - 0.3)) shown.currentTime = start; });
+    shown.addEventListener("seeked", function () { if (Math.abs(shown.currentTime - start) < 0.2) grabThumb(); });
+    shown.addEventListener("loadeddata", grabThumb, { once: true });
+    shown.addEventListener("loadedmetadata", function () { if (isFinite(shown.duration)) setDuration(shown.duration); else load().catch(function () {}); });
+    if (mute) shown.muted = true;
+    return {
+      node: node,
+      changed: changed,
+      ready: function () {
+        if (!dur) return pic.bytes.length <= UPLOAD_MAX;
+        if (trimmed() && keys && from() === null) return false;
+        return estimate() <= UPLOAD_MAX * 1.1 && (!changed() || !problem);
+      },
+      make: function (say) {
+        say("Cutting the video…");
+        return load().then(function () {
+          // From the key frame itself, so the file's first frame is at 0.
+          var at = trimmed() ? cutStart(keys, start, end) : 0;
+          if (at === null) throw new StripError("There's no point to cut at in this part. Choose a longer part.");
+          return tools.ask({ op: "edit", file: new Blob([pic.bytes], { type: MIME[pic.format] }), format: pic.format, start: at, end: trimmed() ? end : dur, mute: !!(mute && pic.sound) });
+        }).then(function (r) {
+          return cleanVideo(new Uint8Array(r.bytes));
+        }).then(function (out) {
+          if (out.bytes.length > UPLOAD_MAX) throw new StripError("It's " + sizeText(out.bytes.length) + " once cut, still over 50 MB. Choose a shorter part.");
+          out.thumb = pic.thumb;
+          out.removed = pic.removed;
+          return out;
+        });
+      },
+      end: function () { if (tools) tools.end(); },
+    };
+  }
   var uploadDialog = null;
-  function closeUploadDialog() { if (uploadDialog) { if (uploadDialog._url) URL.revokeObjectURL(uploadDialog._url); uploadDialog.remove(); uploadDialog = null; } }
+  function closeUploadDialog() {
+    if (!uploadDialog) return;
+    if (uploadDialog._url) URL.revokeObjectURL(uploadDialog._url);
+    if (uploadDialog._close) uploadDialog._close();
+    uploadDialog.remove(); uploadDialog = null;
+  }
+  /** The page the dialog and the drop cover go on: bigscreen's own around chat's frame (as the lightbox), else chat's. */
+  function uploadDoc() {
+    try { if (window.top !== window && window.top.document.body && window.top.location.hostname === location.hostname) return window.top.document; } catch (e) { /* another site's page */ }
+    return document;
+  }
+  function showUploadDialog(dialog) {
+    var doc = uploadDoc();
+    if (doc !== document && !doc.getElementById("glorp-upload-style")) {
+      var st = doc.createElement("style"); st.id = "glorp-upload-style"; st.textContent = UPLOAD_CSS;
+      (doc.head || doc.documentElement).appendChild(st);
+    }
+    doc.body.appendChild(dialog);
+  }
   function askToUpload(file, input) {
     closeUploadDialog();
     var host = uploadHostId();
@@ -3525,7 +3762,7 @@
       el("div", { "class": "glorp-up-card" }, [title, body, buttons]),
     ]);
     uploadDialog.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); closeUploadDialog(); input.focus(); } });
-    document.body.appendChild(uploadDialog);
+    showUploadDialog(uploadDialog);
     var cancel = el("button", { type: "button", "class": "btn btn-dark", text: "Cancel", onclick: function () { closeUploadDialog(); input.focus(); } });
     buttons.appendChild(cancel);
     prepareUpload(file).then(function (pic) {
@@ -3537,23 +3774,11 @@
       uploadDialog._url = url;
       var dims = el("span", { text: "" });
       var shown;
+      var trim = null;
       if (pic.video) {
         shown = el("video", { "class": "glorp-up-img", src: url, controls: "", muted: "", loop: "", playsinline: "", preload: "auto", "aria-label": "The video to upload" });
         shown.muted = true;
-        shown.addEventListener("loadedmetadata", function () {
-          var t = Math.round(shown.duration);
-          dims.textContent = shown.videoWidth + "×" + shown.videoHeight + (isFinite(t) ? ", " + Math.floor(t / 60) + ":" + String(t % 60).padStart(2, "0") : "") + " ";
-        });
-        // The first frame, for the recent uploads list.
-        shown.addEventListener("loadeddata", function () {
-          try {
-            var scale = Math.min(1, 96 / Math.max(shown.videoWidth, shown.videoHeight));
-            var c = document.createElement("canvas");
-            c.width = Math.max(1, Math.round(shown.videoWidth * scale)); c.height = Math.max(1, Math.round(shown.videoHeight * scale));
-            c.getContext("2d").drawImage(shown, 0, 0, c.width, c.height);
-            pic.thumb = c.toDataURL("image/jpeg", 0.7);
-          } catch (e) { /* no thumbnail, then */ }
-        }, { once: true });
+        shown.addEventListener("loadedmetadata", function () { dims.textContent = shown.videoWidth + "×" + shown.videoHeight + " "; });
       } else {
         shown = el("img", { "class": "glorp-up-img", src: url, alt: "The picture to upload" });
         shown.addEventListener("load", function () { dims.textContent = shown.naturalWidth + "×" + shown.naturalHeight + " "; });
@@ -3562,6 +3787,12 @@
       body.appendChild(shown);
       body.appendChild(el("p", {}, [dims, el("span", { text: pic.format + ", " + sizeText(pic.bytes.length) })]));
       body.appendChild(el("p", { text: removedText(pic.removed) }));
+      var go = el("button", { type: "button", "class": "btn btn-dark glorp-up-go", text: "Upload" });
+      if (pic.video && host !== "controlc") {
+        trim = videoTrimmer(pic, shown, function () { if (go.textContent === "Upload" || go.textContent === "Retry") go.disabled = !trim.ready(); });
+        uploadDialog._close = trim.end;
+        body.insertBefore(trim.node, body.children[1]);
+      }
       body.appendChild(el("p", { text: "To " + UPLOAD_HOSTS[host].label + ": " + retention(host) + ". Anyone with the link can see it." }));
       if (host === "litterbox") body.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
       if (host === "controlc" && pic.video) {
@@ -3578,18 +3809,22 @@
       body.appendChild(el("p", { "class": "glorp-note", text: "The link goes into your message. Nothing is sent until you send it." }));
       var status = el("p", { "class": "glorp-note" });
       body.appendChild(status);
-      var go = el("button", { type: "button", "class": "btn btn-dark glorp-up-go", text: "Upload" });
       go.addEventListener("click", function () {
         go.disabled = true; go.textContent = "Uploading…"; status.textContent = "";
         var say = function (text) { status.textContent = text; };
         var kept = host === "litterbox" ? Number(litterTime().slice(0, -1)) * 3600000 : host === "controlc" ? ccTime() * 1000 : null;
         var size = sizeBucket((pic.bytes && pic.bytes.byteLength) || 0);
-        diag("upload", host + ", " + what + ", " + size + ": started");
-        (host === "controlc" ? controlcUpload(pic, say).then(function (link) { return { link: link }; }) : uploadPicture(pic, host)).then(function (up) {
+        var edited = !!(trim && trim.changed());
+        diag("upload", host + ", " + what + (edited ? " (cut)" : "") + ", " + size + ": started");
+        (edited ? trim.make(say) : Promise.resolve(pic)).then(function (final) {
+          if (edited) say("Uploading…");
+          if (host === "controlc") return controlcUpload(final, say).then(function (link) { return { link: link, pic: final }; });
+          return uploadPicture(final, host).then(function (up) { up.pic = final; return up; });
+        }).then(function (up) {
           diag("upload", host + ", " + size + ": ok");
           closeUploadDialog();
           insertIntoInput(input, up.link);
-          addRecent(host, up, kept, pic);
+          addRecent(host, up, kept, up.pic);
         }).catch(function (e) {
           diag("upload", host + ", " + size + ": failed" + (e && e.status ? " (" + e.status + ")" : e && e.final ? " (refused by the host's check)" : ""));
           status.textContent = e.message || "The upload failed.";
@@ -3599,7 +3834,7 @@
         });
       });
       buttons.insertBefore(go, cancel);
-      go.focus();
+      if (!go.disabled) go.focus(); else cancel.focus();
     }).catch(function (e) {
       body.textContent = "";
       body.appendChild(el("p", { text: (e && e.message) || "This can't be uploaded." }));
@@ -3627,7 +3862,7 @@
       ]),
     ]);
     uploadDialog.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); closeUploadDialog(); input.focus(); } });
-    document.body.appendChild(uploadDialog);
+    showUploadDialog(uploadDialog);
     ok.focus();
   }
   function watchPaste() {
@@ -3651,45 +3886,68 @@
       if (isFileLocation(data.getData("text/uri-list") || data.getData("text/plain"))) { e.preventDefault(); askToDrag(input); }
     });
   }
-  // A file dragged over chat (only with uploads on) shows "Drop to upload"; dropped,
-  // it's offered like a paste. One file at a time; the rest of a drop is ignored.
-  // Nothing runs until something is dragged over the page.
+  // A file dragged over chat, or over bigscreen around it (only with uploads on),
+  // shows "Drop to upload" over the whole page; dropped, it's offered like a paste.
+  // One file at a time; the rest of a drop is ignored. Nothing runs until
+  // something is dragged over the page. Bigscreen's own page keeps only the
+  // listeners of the chat frame that set them last (a reloaded frame takes over).
   function watchDrop() {
     if (document._glorpDrop || !document.getElementById("chat-input-control")) return;
     document._glorpDrop = true;
-    var depth = 0, cover = null;
+    var top = uploadDoc(), me = {}, depth = 0, cover = null, hide = 0;
+    if (top !== document) top._glorpDropOwner = me;
     function files(e) {
       var types = e.dataTransfer && e.dataTransfer.types;
       return state.local.upload === true && !!types && Array.prototype.indexOf.call(types, "Files") >= 0;
     }
     function show(on) {
-      if (on && !cover) {
+      clearTimeout(hide);
+      if (on) {
+        if (cover && cover.isConnected) return;
         cover = el("div", { id: "glorp-drop" }, [el("div", { text: "Drop to upload" })]);
-        document.body.appendChild(cover);
-      } else if (!on && cover) { cover.remove(); cover = null; }
+        showUploadDialog.call(null, cover);
+      } else {
+        // Moving between bigscreen and chat's frame leaves one before entering the other.
+        hide = setTimeout(function () { if (!depth && cover) { cover.remove(); cover = null; } }, 80);
+      }
     }
-    document.addEventListener("dragenter", function (e) { if (!files(e)) return; e.preventDefault(); depth++; show(true); });
-    document.addEventListener("dragover", function (e) { if (!files(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!cover) show(true); });
-    document.addEventListener("dragleave", function (e) { if (!files(e)) return; depth = Math.max(0, depth - 1); if (!depth) show(false); });
-    document.addEventListener("drop", function (e) {
-      if (!files(e)) return;
-      e.preventDefault();
-      depth = 0; show(false);
-      var file = e.dataTransfer.files && e.dataTransfer.files[0];
-      var input = document.getElementById("chat-input-control");
-      if (file && input) askToUpload(file, input);
-    });
+    function listen(doc) {
+      var mine = function () { return doc === document || doc._glorpDropOwner === me; };
+      doc.addEventListener("dragenter", function (e) { if (!mine() || !files(e)) return; e.preventDefault(); depth++; show(true); });
+      doc.addEventListener("dragover", function (e) { if (!mine() || !files(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = "copy"; if (!cover) show(true); });
+      doc.addEventListener("dragleave", function (e) { if (!mine() || !files(e)) return; depth = Math.max(0, depth - 1); if (!depth) show(false); });
+      doc.addEventListener("drop", function (e) {
+        if (!mine() || !files(e)) return;
+        e.preventDefault();
+        depth = 0; show(false);
+        var file = e.dataTransfer.files && e.dataTransfer.files[0];
+        var input = document.getElementById("chat-input-control");
+        if (file && input) askToUpload(file, input);
+      });
+    }
+    listen(document);
+    if (top !== document) listen(top);
   }
   var UPLOAD_CSS =
     "#glorp-upload{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6)}" +
-    "#glorp-upload .glorp-up-card{background:#1b1b1b;color:#ddd;border:1px solid #333;border-radius:8px;padding:1em;width:min(26em,92vw);max-height:90vh;overflow:auto}" +
+    "#glorp-upload .glorp-up-card{background:#1b1b1b;color:#ddd;border:1px solid #333;border-radius:8px;padding:1em;width:min(40em,94vw);max-height:94vh;overflow:auto;box-sizing:border-box;font-size:14px}" +
     "#glorp-upload h4{margin:0 0 .6em;font-size:1.05em}#glorp-upload p{margin:.35em 0}" +
-    "#glorp-upload .glorp-up-img{display:block;max-width:100%;max-height:40vh;margin:0 auto .5em;border-radius:6px;background:repeating-conic-gradient(#2a2a2a 0 25%,#222 0 50%) 0 0/16px 16px}" +
+    "#glorp-upload .glorp-up-img{display:block;max-width:100%;max-height:55vh;margin:0 auto .5em;border-radius:6px;background:repeating-conic-gradient(#2a2a2a 0 25%,#222 0 50%) 0 0/16px 16px}" +
     "#glorp-upload .glorp-up-buttons{display:flex;justify-content:flex-end;gap:.5em;margin-top:.8em}" +
     "#glorp-upload .glorp-up-buttons .btn{color:#eee;background:#2b2b2b;border:1px solid #444;border-radius:4px;padding:.35em 1em}" +
     "#glorp-upload .glorp-up-buttons .btn:hover,#glorp-upload .glorp-up-buttons .btn:focus{color:#fff;background:#3a3a3a}" +
     "#glorp-upload .glorp-up-buttons .glorp-up-go{background:#1d5fa8;border-color:#2a74c6}#glorp-upload .glorp-up-buttons .glorp-up-go:hover,#glorp-upload .glorp-up-buttons .glorp-up-go:focus{background:#2a74c6}" +
     "#glorp-upload .glorp-up-buttons .btn:disabled{opacity:.6;cursor:default}" +
+    "#glorp-upload .glorp-up-trim{position:relative;height:24px;margin:.2em 0 .1em}" +
+    "#glorp-upload .glorp-up-trim::before{content:'';position:absolute;left:6px;right:6px;top:10px;height:4px;border-radius:2px;background:#3a3a3a}" +
+    "#glorp-upload .glorp-up-sel{position:absolute;top:10px;height:4px;background:#2a74c6;margin-left:6px;max-width:calc(100% - 12px)}" +
+    "#glorp-upload .glorp-up-trim input{position:absolute;inset:0;width:100%;height:24px;margin:0;padding:0;background:none;pointer-events:none;-webkit-appearance:none;appearance:none}" +
+    "#glorp-upload .glorp-up-trim input::-webkit-slider-runnable-track{background:none;height:24px}" +
+    "#glorp-upload .glorp-up-trim input::-moz-range-track{background:none}" +
+    "#glorp-upload .glorp-up-trim input::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:12px;height:22px;margin-top:1px;border-radius:3px;background:#ddd;border:1px solid #2a74c6;cursor:ew-resize}" +
+    "#glorp-upload .glorp-up-trim input::-moz-range-thumb{pointer-events:auto;width:10px;height:20px;border-radius:3px;background:#ddd;border:1px solid #2a74c6;cursor:ew-resize}" +
+    "#glorp-upload .glorp-up-trim input:disabled::-webkit-slider-thumb{display:none}#glorp-upload .glorp-up-trim input:disabled::-moz-range-thumb{visibility:hidden}" +
+    "#glorp-upload .glorp-up-mute{display:flex;align-items:center;gap:.4em;margin:.3em 0;font-weight:normal;cursor:pointer}" +
     "#glorp-drop{position:fixed;inset:0;z-index:10000;pointer-events:none;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55)}" +
     "#glorp-drop div{padding:1.2em 2em;border:2px dashed #888;border-radius:8px;background:#1b1b1b;color:#eee;font-size:1.1em}";
 
@@ -7137,7 +7395,7 @@
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-controlc-time", text: "Delete after" }), ccSel]));
       form.appendChild(el("div", { id: "glorp-controlc", "class": "form-group" }));
     }
-    form.appendChild(el("p", { "class": "glorp-note", text: "Pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4; not ControlC), up to 50 MB. Hidden details are always removed first, and nothing is uploaded if any are left. If pasting a file copied in your file manager doesn't work (Firefox on Linux pastes only where it is), drag it onto chat instead." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4; not ControlC), up to 50 MB; a longer video can be cut to a part that fits, and its sound taken out, in the upload dialog. Hidden details are always removed first, and nothing is uploaded if any are left. If pasting a file copied in your file manager doesn't work (Firefox on Linux pastes only where it is), drag it onto chat instead. Cutting and muting use Mediabunny (MPL-2.0), downloaded unchanged from jsDelivr (about 760 KB) the first time you cut a video on a page." }));
     form.appendChild(foldable("recent-uploads", "Recent uploads", "h5", function (box) {
       box.appendChild(el("div", { id: "glorp-recent" }));
     }, renderRecent));
