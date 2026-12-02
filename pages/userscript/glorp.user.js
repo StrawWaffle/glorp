@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.38
+// @version      3.39
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -6380,7 +6380,7 @@
     box.addEventListener("dragstart", function (e) { if (!e.target.closest || !e.target.closest("a,input")) e.preventDefault(); });
     box.addEventListener("pointerdown", function (e) {
       if (!radio || (e.pointerType === "mouse" && e.button !== 0)) return;
-      if (box === radio.card && e.target.closest("button,a,input,label,select,textarea,.glorp-radio-pick,.glorp-radio-pop,.glorp-radio-stations")) return;
+      if (box === radio.card && e.target.closest("button,[role=button],a,input,label,select,textarea,.glorp-radio-pick,.glorp-radio-pop,.glorp-radio-stations")) return;
       var r = radio, start = box.getBoundingClientRect(), sx = e.clientX, sy = e.clientY, id = e.pointerId, moved = false;
       var root = r.doc.documentElement;
       function move(ev) {
