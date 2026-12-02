@@ -31,6 +31,9 @@ import io.github.strawwaffle.glorp.video.ExoController
 import io.github.strawwaffle.glorp.video.Playable
 import io.github.strawwaffle.glorp.video.Playback
 
+/** Media3 plays all three. */
+internal actual val nativeFormats: Set<Playable.Format> = Playable.Format.entries.toSet()
+
 @OptIn(UnstableApi::class)
 @Composable
 internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload: () -> Unit) {

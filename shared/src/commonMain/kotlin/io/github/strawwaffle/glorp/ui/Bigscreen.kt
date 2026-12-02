@@ -155,7 +155,9 @@ private fun Player(embed: Embed, playerUrl: String, origin: String, resolve: sus
     }
     when (val found = looked?.takeIf { it.first == embed }?.second) {
         null -> CircularProgressIndicator(color = Palette.Glorp)
-        is Resolution.Native -> NativePlayer(found.playable, Modifier.fillMaxSize().background(Color.Black), reload = { lookups++ })
+        // A stream the platform's player can't play (DASH on iOS) goes to the web player.
+        is Resolution.Native -> if (found.playable.format !in nativeFormats) EmbedPlayer(playerUrl, origin, Modifier.fillMaxSize().background(Color.Black))
+        else NativePlayer(found.playable, Modifier.fillMaxSize().background(Color.Black), reload = { lookups++ })
         is Resolution.Offline -> Note("${found.name} is offline.")
         Resolution.Web -> EmbedPlayer(playerUrl, origin, Modifier.fillMaxSize().background(Color.Black))
     }
@@ -256,3 +258,6 @@ internal expect fun EmbedPlayer(url: String, origin: String, modifier: Modifier)
 /** Plays [playable] in the platform's own video player, only while the app is on screen. */
 @Composable
 internal expect fun NativePlayer(playable: Playable, modifier: Modifier, reload: () -> Unit)
+
+/** The stream formats [NativePlayer] plays on this platform. */
+internal expect val nativeFormats: Set<Playable.Format>

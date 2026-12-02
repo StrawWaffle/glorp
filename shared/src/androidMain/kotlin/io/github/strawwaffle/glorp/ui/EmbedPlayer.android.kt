@@ -99,7 +99,7 @@ private fun EmbedWebView(url: String, origin: String, modifier: Modifier, onGone
         if (!dead[0]) view.onResume()
         // Loaded once the view has its size: a page loaded into a view that
         // hasn't been laid out yet keeps a zero-height viewport for `vh`.
-        val load = { if (!dead[0]) view.loadDataWithBaseURL("$origin/bigscreen", frame(url), "text/html", "utf-8", null) }
+        val load = { if (!dead[0]) view.loadDataWithBaseURL("$origin/bigscreen", embedFrame(url), "text/html", "utf-8", null) }
         val waitForSize = object : android.view.View.OnLayoutChangeListener {
             override fun onLayoutChange(v: android.view.View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
                 if (v.height > 0) {
@@ -119,11 +119,3 @@ private fun EmbedWebView(url: String, origin: String, modifier: Modifier, onGone
     }
 }
 
-private fun frame(url: String): String {
-    val src = url.replace("&", "&amp;").replace("\"", "&quot;")
-    return """<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>html,body{margin:0;background:#000;overflow:hidden}iframe{position:fixed;left:0;top:0;border:0}</style>
-</head><body><iframe src="$src" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe>
-<script>(function(){var f=document.querySelector('iframe');function fit(){f.style.width=innerWidth+'px';f.style.height=innerHeight+'px'}fit();addEventListener('resize',fit)})()</script>
-</body></html>"""
-}
