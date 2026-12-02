@@ -30,7 +30,7 @@
       <li><b>New and least tested:</b> streams. Kick and Twitch play in the iPhone's own video player; everything else in the platform's web player.</li>
       <li><b>Not yet:</b> notifications, uploading pictures, and checking for new versions inside the app (SideStore does that part).</li>
     </ul>
-    <p>Expect rough edges. Reports help a lot (see the end of this page).</p>
+    <p>One more thing to know: I (StrawWaffle) don't own an iPhone, an iPad or a Mac. The iPhone version is built on GitHub's Macs from the same code as the Android app, and until testers try it, nobody has seen it run on a real device. Expect rough edges; your reports are how it gets fixed (see the end of this page).</p>
   </section>
 
   <section class="panel">
@@ -41,7 +41,7 @@
       <li><b>Other app marketplaces</b> are allowed only in the EU, and still need the same paid program and Apple's approval of each version.</li>
       <li><b>A web page you add to the Home Screen</b> would need no install, but a web page can't do what Glorp does: its own video player, keeping your login safe, background sound.</li>
     </ul>
-    <p>What's left is the route Apple gives every developer for testing their own apps: anyone with a free Apple ID can sign an app and run it on their own phone. SideStore does that signing for you, on your phone.</p>
+    <p>Someone else could publish it, though: see "Help wanted" below. Until then, what's left is the route Apple gives every developer for testing their own apps: anyone with a free Apple ID can sign an app and run it on their own phone. SideStore does that signing for you, on your phone.</p>
   </section>
 
   <section class="panel">
@@ -75,6 +75,17 @@
       <li><b>What Glorp keeps:</b> once you're in, it takes the site's login cookie, keeps it in the iPhone's Keychain (only on this device), and wipes everything the login page stored.</li>
       <li><b>Passkeys don't work</b> in a login page inside an app: iOS only lets apps use passkeys for their own websites. Use your password, or a code from your authenticator app.</li>
     </ul>
+  </section>
+
+  <section class="panel">
+    <h2>Help wanted</h2>
+    <p>The iPhone version needs people with Apple devices more than anything else.</p>
+    <ul class="checks">
+      <li><b>Testers:</b> install it, use it, and send reports. That's the biggest help there is, since I can't run it myself.</li>
+      <li><b>A publisher:</b> if you have an Apple developer account, or would get one, and would like Glorp on TestFlight or in the App Store, get in touch. You'd be the one Apple lists and deals with (your name on it, its review, renewing the $99 a year); I'd keep writing the app, and we'd agree on how it's published before anything goes out.</li>
+      <li><b>Someone with a Mac:</b> running it in Xcode on a real device catches things GitHub's builds can't.</li>
+    </ul>
+    <p>About the licence: Glorp's code is public, under the <a href="https://polyformproject.org/licenses/noncommercial/1.0.0/">PolyForm Noncommercial License 1.0.0</a>. It lets anyone build Glorp, change it and share it for non-commercial use, as long as the licence and its notice go along. That already covers making and sharing your own test builds. It doesn't allow selling it or any other commercial use, so a published Glorp stays free. For a store release under your name, talk to me first, so we agree on the details. Whisper <b>StrawWaffle</b> in destiny.gg chat, or open an issue on <a href="https://github.com/StrawWaffle/glorp/issues">GitHub</a>.</p>
   </section>
 
   <section class="panel">
