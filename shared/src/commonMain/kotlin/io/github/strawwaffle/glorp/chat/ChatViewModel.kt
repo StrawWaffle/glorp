@@ -419,6 +419,18 @@ class ChatViewModel(
         prefs.put(PREFERRED_PLATFORM, platform)
     }
 
+    /**
+     * What happens when Destiny goes live or hosts and nothing was picked: [AutoPlay.Play] plays
+     * it, [AutoPlay.Ask] shows it with a Play button (the default), [AutoPlay.Off] shows no player.
+     */
+    var autoPlay by mutableStateOf(AutoPlay.of(prefs.get(AUTO_PLAY)))
+        private set
+
+    fun chooseAutoPlay(mode: AutoPlay) {
+        autoPlay = mode
+        prefs.put(AUTO_PLAY, mode.key)
+    }
+
     /** Whether nukes, mutelinks and banned phrases are fetched to warn the input (on unless turned off). */
     var warnings by mutableStateOf(prefs.get(WARNINGS) != "false")
         private set
@@ -1270,6 +1282,7 @@ class ChatViewModel(
         /** chat-gui's `chat.settings.synced`: the user this device's settings last synced for. */
         const val WARNINGS = "warnings"
         const val PREFERRED_PLATFORM = "preferred-platform"
+        const val AUTO_PLAY = "auto-play"
         const val SETTINGS_SYNCED = "settings.synced"
         /** chat-gui's `chat.settings.pending`: the user with changes here the account's copy lacks. */
         const val SETTINGS_PENDING = "settings.pending"

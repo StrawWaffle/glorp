@@ -56,6 +56,11 @@ fun Bigscreen(
     origin: String,
     live: LiveState,
     resolve: suspend (Embed) -> Resolution,
+    /** What bigscreen shows, offered with a Play button instead of playing (the player setting). */
+    offered: Embed? = null,
+    /** What bigscreen shows now, when something else was picked: offered as a switch. */
+    switchTo: Embed? = null,
+    onPlay: (Embed) -> Unit = {},
 ) {
     val pip = LocalPictureInPicture.current
     val fullscreen = LocalFullscreen.current
@@ -76,10 +81,15 @@ fun Bigscreen(
             contentAlignment = Alignment.Center,
         ) {
             when {
+                embed == null && offered != null -> Offered(offered, live) { onPlay(offered) }
                 embed == null -> Offline(live)
                 embed.let(live::isBanned) -> Note("This embed is banned on the site.")
                 playerUrl == null -> Note("${PlatformIcons.name(embed.platform)} can't be embedded.")
                 else -> Player(embed, playerUrl, origin, resolve)
+            }
+            if (switchTo != null && !videoOnly) {
+                var dismissed by remember(switchTo) { mutableStateOf(false) }
+                if (!dismissed) SwitchChip(switchTo, live, Modifier.align(Alignment.TopCenter).padding(8.dp), { onPlay(switchTo) }) { dismissed = true }
             }
             val lock = LocalPlayerLock.current
             if (lock != null && embed != null) {
@@ -153,6 +163,40 @@ private fun Player(embed: Embed, playerUrl: String, origin: String, resolve: sus
 
 /** Text in the video area when nothing plays, on the theme's background (black in full screen). */
 private val VideoText: Color @Composable get() = if (LocalFullscreen.current.active || LocalPictureInPicture.current.active) Color(0xFFB4B8C0) else Palette.TextDim
+
+/** What's live or hosted, with a Play button: nothing loads until it's pressed. */
+@Composable
+private fun Offered(embed: Embed, live: LiveState, onPlay: () -> Unit) {
+    val stream = live.streams.firstOrNull { it.embed == embed }
+    Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            if (stream != null) "Destiny is live on ${PlatformIcons.name(embed.platform)}" else "Destiny is hosting ${hostName(embed, live)}",
+            color = Palette.Glorp, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        val title = stream?.title ?: live.embeds.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.title
+        title?.let { Text(it, color = VideoText, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        TextButton(onClick = onPlay, modifier = Modifier.padding(top = 4.dp)) {
+            Text("▶  Play", color = Palette.Glorp, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        }
+    }
+}
+
+/** Over a stream that was picked: what bigscreen shows now, to switch to, or dismiss. */
+@Composable
+private fun SwitchChip(embed: Embed, live: LiveState, modifier: Modifier, onSwitch: () -> Unit, onDismiss: () -> Unit) {
+    val what = if (live.streams.any { it.embed == embed }) "Destiny is live" else "Hosting ${hostName(embed, live)}"
+    Row(
+        modifier.background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(16.dp)).padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(what, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+        TextButton(onClick = onSwitch) { Text("Switch", color = Palette.Glorp, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+        TextButton(onClick = onDismiss) { Text("✕", color = Color.White, fontSize = 13.sp) }
+    }
+}
+
+private fun hostName(embed: Embed, live: LiveState): String =
+    live.embeds.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.displayName ?: embed.id
 
 @Composable
 private fun Note(text: String) = Text(text, color = VideoText, fontSize = 13.sp, modifier = Modifier.padding(16.dp))

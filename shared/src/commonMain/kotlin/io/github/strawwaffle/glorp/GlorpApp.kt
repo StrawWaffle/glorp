@@ -1,5 +1,6 @@
 package io.github.strawwaffle.glorp
 
+import io.github.strawwaffle.glorp.chat.AutoPlay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -224,7 +225,18 @@ fun GlorpApp(
             opening?.let { communityArg = it; screen = "whispers"; chat.conversationShown() }
         }
         var playerShown by rememberSaveable { mutableStateOf(true) }
-        val embed = picked ?: live.defaultEmbed(chat.preferredPlatform)
+        // What bigscreen shows (Destiny live, else the host). Whether it plays by itself is the
+        // player setting (chat.autoPlay); "Follow bigscreen" or a live notification follows it anyway.
+        val auto = live.defaultEmbed(chat.preferredPlatform)
+        var following by rememberSaveable { mutableStateOf(false) }
+        val autoPlay = chat.autoPlay
+        val embed = picked ?: auto?.takeIf { autoPlay == AutoPlay.Play || following }
+        // Shown with a Play button instead of playing.
+        val offered = auto?.takeIf { picked == null && embed == null && autoPlay == AutoPlay.Ask }
+        // What bigscreen showed when the stream playing was picked; a later change is offered to switch to.
+        var autoAtPick by rememberSaveable { mutableStateOf<String?>(null) }
+        LaunchedEffect(picked) { if (picked != null) autoAtPick = auto?.key }
+        val switchTo = auto?.takeIf { autoPlay != AutoPlay.Play && picked != null && it != picked && it.key != autoAtPick }
         // Sideways cinema mode: video and chat without the bottom row.
         var cinema by rememberSaveable { mutableStateOf(false) }
         // Leaving the app shrinks it to the video only while there is one.
@@ -260,7 +272,7 @@ fun GlorpApp(
             val target = openRequest ?: return@LaunchedEffect
             OpenRequests.pending.value = null
             when {
-                target == AlertCheck.OPEN_LIVE -> { chat.watch(null); playerShown = true; screen = "chat" }
+                target == AlertCheck.OPEN_LIVE -> { chat.watch(null); following = true; playerShown = true; screen = "chat" }
                 target == AlertCheck.OPEN_CHAT -> { fullscreenWanted = false; screen = "chat" }
                 target.startsWith(AlertCheck.OPEN_EMBED) -> {
                     io.github.strawwaffle.glorp.site.Embed.parse(target.removePrefix(AlertCheck.OPEN_EMBED))?.let { chat.watch(it) }
@@ -503,7 +515,8 @@ fun GlorpApp(
             pinned = pinned,
             onShowPin = chat::showPin,
             // The login page takes the whole screen; the player stops meanwhile.
-            player = if (!playerShown || siteSignIn != null) null else {
+            // Set to show nothing until a stream is picked, there's no player area until then.
+            player = if (!playerShown || siteSignIn != null || (embed == null && autoPlay == AutoPlay.Off)) null else {
                 {
                     Bigscreen(
                         embed = embed,
@@ -511,6 +524,9 @@ fun GlorpApp(
                         origin = chat.playerOrigin,
                         live = live,
                         resolve = chat::resolve,
+                        offered = offered,
+                        switchTo = switchTo,
+                        onPlay = { chat.watch(it) },
                     )
                 }
             },
@@ -526,7 +542,7 @@ fun GlorpApp(
                         unreadWhispers = if (account != null) inbox.unread else null,
                         updateReady = update is io.github.strawwaffle.glorp.update.UpdateState.Available,
                         onMenu = { screen = if (screen == "chat") "menu" else "chat" },
-                        onPick = { chat.watch(it); playerShown = true },
+                        onPick = { chat.watch(it); if (it == null) following = true; playerShown = true },
                         onTogglePlayer = { playerShown = !playerShown },
                         onFullscreen = { fullscreenWanted = true },
                         onWhispers = { communityArg = inbox.sorted.firstOrNull { it.unread > 0 }?.nick; screen = "whispers" },
@@ -602,6 +618,8 @@ fun GlorpApp(
                             onTags = { screen = "tags" },
                             preferredPlatform = chat.preferredPlatform,
                             onPreferredPlatform = chat::preferPlatform,
+                            autoPlay = chat.autoPlay,
+                            onAutoPlay = chat::chooseAutoPlay,
                             appFont = appFont,
                             onAppFont = { appFont = it; prefs.put(APP_FONT, it.name) },
                             textScale = textScale,

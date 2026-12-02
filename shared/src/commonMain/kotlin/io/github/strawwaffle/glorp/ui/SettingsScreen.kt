@@ -98,6 +98,9 @@ fun SettingsScreen(
     /** Where Destiny's stream plays when he's live on several platforms. */
     preferredPlatform: String = "kick",
     onPreferredPlatform: (String) -> Unit = {},
+    /** What the player does when Destiny goes live or hosts. */
+    autoPlay: io.github.strawwaffle.glorp.chat.AutoPlay = io.github.strawwaffle.glorp.chat.AutoPlay.Ask,
+    onAutoPlay: (io.github.strawwaffle.glorp.chat.AutoPlay) -> Unit = {},
     appFont: AppFont = AppFont.Phone,
     onAppFont: (AppFont) -> Unit = {},
     textScale: Float = 1f,
@@ -405,6 +408,16 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Player) {
+        item {
+            Choices(
+                "When Destiny is live or hosting",
+                "What the player does with it when you haven't picked a stream. A stream you pick always plays",
+                io.github.strawwaffle.glorp.chat.AutoPlay.entries,
+                autoPlay,
+                label = { it.label },
+                onPick = onAutoPlay,
+            )
+        }
         item {
             Choices(
                 "Destiny's stream on",
