@@ -79,6 +79,39 @@
   </section>
 
   <section class="panel">
+    <h2>What to test</h2>
+    <p>If you're testing, go through these in order. For each, what should happen is in brackets; anything else is worth a report.</p>
+    <ol class="steps">
+      <li><b>Installing.</b> Add the source in SideStore and install Glorp. (It installs without errors, and the Glorp icon shows on the Home Screen.)</li>
+      <li><b>First start.</b> Open Glorp. (Chat appears within a few seconds, signed out, and new messages keep arriving.)</li>
+      <li><b>Reading chat.</b> Scroll up and back down, tap a link, watch a few animated emotes, turn the phone sideways and back. On an iPad, try it next to another app too. (Nothing jumps, freezes or overlaps; emotes move as on the website.)</li>
+      <li><b>Signing in.</b> Menu → Sign in, with the provider you normally use. (You land back in chat with your name; tell me which provider you used either way.)</li>
+      <li><b>Chatting.</b> Send a message and a whisper. (Both arrive, as on the website.)</li>
+      <li><b>Staying signed in.</b> Close Glorp fully (swipe it away) and open it again. (Still signed in, settings as you left them.)</li>
+      <li><b>Streams.</b> When Destiny is live or hosting, tap Play. Try with the ring switch on silent, lock the phone, and swipe home while it plays. (It plays with sound; Kick and Twitch in the iPhone's own player, others in the web player; leaving the app makes it a small floating video.)</li>
+      <li><b>Full screen.</b> Turn the phone sideways while a stream plays. (Video and chat fit the screen.)</li>
+      <li><b>Sync</b> (if you use Glorp on Android or the userscript too). Settings → Sync → connect. (Safari opens destiny.gg's sign-in, and afterwards your settings from the other Glorp show up.)</li>
+      <li><b>Report a problem.</b> Send one report even if everything worked, saying so. (You get a GLORP- code.) This tells me which iPhones and iOS versions it runs on.</li>
+      <li><b>After a week.</b> Let SideStore refresh Glorp, or tap Refresh All. (Glorp still opens, still signed in.)</li>
+      <li><b>Updates.</b> When a new test build is out, update it in SideStore. (You stay signed in and keep your settings.)</li>
+    </ol>
+    <p>When something goes wrong, the report already says which iPhone and iOS version you have. What helps most is the step number, what you did, and what you saw; a screenshot or screen recording helps even more.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Not expected to work yet</h2>
+    <p>No need to report these; they're known and not built for iPhone yet:</p>
+    <ul class="checks">
+      <li><b>Notifications</b> (Destiny going live, mentions, whispers): nothing arrives while Glorp is closed.</li>
+      <li><b>Uploading pictures</b>: the option isn't there.</li>
+      <li><b>Checking for new versions</b> inside Glorp: SideStore does that.</li>
+      <li><b>Passkeys</b> when signing in: use a password or an authenticator code.</li>
+      <li><b>Streams in the web player</b> (anything that isn't Kick or Twitch) stop when you lock the phone or leave the app.</li>
+      <li><b>ControlC</b>: paused everywhere, not just on iPhone.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
     <h2>Help wanted</h2>
     <p>The iPhone version needs people with Apple devices more than anything else.</p>
     <ul class="checks">
