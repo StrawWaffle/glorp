@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'">
+<title>Glorp on iPhone</title>
+<meta name="description" content="How to install Glorp, an unofficial destiny.gg chat app, on an iPhone or iPad with SideStore, and why it works this way.">
+<link rel="icon" href="../glorp.png">
+<link rel="stylesheet" href="../signin/style.css?v=2">
+<link rel="stylesheet" href="../home.css?v=5">
+<script src="../theme.js"></script>
+</head>
+<body>
+<main class="wide">
+  <header class="intro">
+    <img src="../glorp.png" alt="Glorp, a green furry alien with antennae" class="mascot">
+    <div>
+      <h1>Glorp on iPhone</h1>
+      <p class="lede">Glorp is a destiny.gg chat app. The iPhone and iPad version is the same app as on <a href="../">Android</a>, and it's in early testing. It isn't in the App Store: you install it yourself with a free app called SideStore. This page explains how, and why it has to be done this way.</p>
+      <p class="quiet">Glorp is an unofficial community app, not affiliated with destiny.gg or Destiny.</p>
+    </div>
+  </header>
+
+  <section class="panel">
+    <h2>Where things stand</h2>
+    <p>The first test build isn't out yet. When it is, this page will have the link to add it to SideStore. Until then, here's what to expect.</p>
+    <ul class="checks">
+      <li><b>Works:</b> chat, emotes, the menu and settings, signing in, and Menu → Report a problem.</li>
+      <li><b>New and least tested:</b> streams. Kick and Twitch play in the iPhone's own video player; everything else in the platform's web player.</li>
+      <li><b>Not yet:</b> notifications, uploading pictures, and checking for new versions inside the app (SideStore does that part).</li>
+    </ul>
+    <p>Expect rough edges. Reports help a lot (see the end of this page).</p>
+  </section>
+
+  <section class="panel">
+    <h2>Why not the App Store?</h2>
+    <p>Every way of putting an app on iPhones through Apple goes through its paid developer program, and that program publishes the developer's legal name with the app. That's the main reason. Glorp is a free hobby project made under a pseudonym, and it stays that way.</p>
+    <ul class="checks">
+      <li><b>App Store and TestFlight</b> (Apple's beta channel) both need the paid program, $99 a year, with the name shown, and Apple's review of every version. An unofficial client for someone else's site may not get through that review at all.</li>
+      <li><b>Other app marketplaces</b> are allowed only in the EU, and still need the same paid program and Apple's approval of each version.</li>
+      <li><b>A web page you add to the Home Screen</b> would need no install, but a web page can't do what Glorp does: its own video player, keeping your login safe, background sound.</li>
+    </ul>
+    <p>What's left is the route Apple gives every developer for testing their own apps: anyone with a free Apple ID can sign an app and run it on their own phone. SideStore does that signing for you, on your phone.</p>
+  </section>
+
+  <section class="panel">
+    <h2>What SideStore is</h2>
+    <p><a href="https://sidestore.io">SideStore</a> is a free, open source app store for apps you install yourself. It signs each app with your own Apple ID, the way Xcode would for a developer, and keeps it working. No jailbreak, nothing paid. It comes with a few rules from Apple's side, and here's why each is there:</p>
+    <ul class="checks">
+      <li><b>7 days.</b> Apple's free signing lasts 7 days, so apps signed with it stop opening after that. SideStore refreshes them before then, over Wi-Fi. Open SideStore now and then and tap Refresh All, or let its background refresh do it. If Glorp stops opening, a refresh brings it back, settings and login intact.</li>
+      <li><b>3 apps.</b> A free Apple ID can have 3 such apps at once, and SideStore is one of them, so there's room for 2 more.</li>
+      <li><b>Developer Mode.</b> iOS runs apps signed this way only with Developer Mode on (Settings → Privacy &amp; Security → Developer Mode, then restart). Apple added that switch so test apps can't run on a phone by surprise.</li>
+      <li><b>Your Apple ID.</b> SideStore signs in to Apple with it to get the free signing certificate. It goes to Apple, not to Glorp. If you'd rather keep your main account out of it, a second Apple ID made just for this works the same.</li>
+      <li><b>A computer, once.</b> The first setup needs a computer to pair SideStore with your phone. After that SideStore installs and refreshes apps on the phone itself, using a small local VPN app that only talks to the phone.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>Installing it</h2>
+    <ol class="steps">
+      <li>Set up SideStore with its own guide, <a href="https://docs.sidestore.io">docs.sidestore.io</a>. This is the part that needs a computer, once.</li>
+      <li>Add Glorp to SideStore with the link on this page (once the first test build is out). New versions then show up in SideStore as updates.</li>
+      <li>The first time, turn on Developer Mode if iOS asks, and restart the phone.</li>
+      <li>Open Glorp. Chat works straight away, signed out.</li>
+    </ol>
+    <p class="quiet">AltStore (<a href="https://altstore.io">altstore.io</a>) works much the same, with a helper program on a computer that has to be on the same Wi-Fi to refresh.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Signing in</h2>
+    <p>Menu → Sign in opens destiny.gg's own login page inside Glorp, and you sign in there with Twitch, Google, Kick, Reddit, Discord or X as on the website. "Remember me" is ticked for you.</p>
+    <ul class="checks">
+      <li><b>Why the site's own page:</b> destiny.gg doesn't give apps a way to sign in on your behalf with full chat access, so Glorp uses the login the website itself uses. Your password goes only to destiny.gg or to the provider you pick, never to Glorp.</li>
+      <li><b>What Glorp keeps:</b> once you're in, it takes the site's login cookie, keeps it in the iPhone's Keychain (only on this device), and wipes everything the login page stored.</li>
+      <li><b>Passkeys don't work</b> in a login page inside an app: iOS only lets apps use passkeys for their own websites. Use your password, or a code from your authenticator app.</li>
+    </ul>
+  </section>
+
+  <section class="panel">
+    <h2>Problems and ideas</h2>
+    <p>In Glorp, Menu → Report a problem. Say what happened, keep the app's recent log included, and press Send to Glorp. You get a code like GLORP-7Q4KX2; whisper it to <b>StrawWaffle</b> in destiny.gg chat if you'd like a reply. The report holds the version, your iPhone model and iOS version, the app's recent log (no messages, names or logins) and the last crash if there was one; nothing else, and it's deleted after 90 days.</p>
+    <p>If the app closes and offers nothing on the next start, the crash happened outside Glorp's own code, so say what you were doing. You can also open an issue on <a href="https://github.com/StrawWaffle/glorp/issues">GitHub</a>.</p>
+  </section>
+
+  <p class="quiet"><a href="../">Back to Glorp</a></p>
+</main>
+</body>
+</html>
