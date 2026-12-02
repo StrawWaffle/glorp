@@ -1,7 +1,9 @@
 # Builds the iPhone app on Mac runners (there's no Mac otherwise): an unsigned
 # .ipa for SideStore or AltStore to re-sign (docs/IOS.md), and on a simulator
 # the shared tests, a run with a screenshot and its log, and a crash test.
-# Only for the ios branch; it deploys nothing.
+# Only for the ios branch. Run by hand with "publish", it also puts the .ipa
+# and a SideStore/AltStore source on the rolling pre-release `ios-latest`
+# (see the publish job); otherwise it deploys nothing.
 #
 # Two jobs because of the runners: Compose has no Intel simulator target, so
 # the simulator needs an arm64 Mac, and on 30 Nov arm64 jobs (macos-15,
@@ -17,6 +19,10 @@ on:
       simulator_runner:
         description: "Runner for the simulator job (an arm64 Mac: macos-15, macos-26, macos-14)"
         default: macos-15
+      publish:
+        description: "Publish the .ipa for SideStore (replaces the ios-latest pre-release)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -151,3 +157,37 @@ jobs:
             shared/build/reports/tests/
           retention-days: 14
           if-no-files-found: ignore
+
+  # The test build for SideStore and AltStore: a pre-release with no APK, so
+  # no Android version takes it for an update (they skip pre-releases, and
+  # any release without glorp-*.apk). One rolling release, `ios-latest`,
+  # replaced each time, so the source's address never changes and iOS builds
+  # don't crowd Android's test versions out of the release list.
+  publish:
+    if: ${{ inputs.publish }}
+    needs: ipa
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        run: echo "VERSION=$(sed -n 's/^glorp\.version=//p' gradle.properties | tr -d '\r')" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: Glorp-${{ env.VERSION }}-b${{ env.BUILD }}-unsigned-ipa
+
+      - name: Source
+        run: |
+          mv Glorp-*-unsigned.ipa Glorp.ipa
+          python3 scripts/ios-source.py Glorp.ipa "$VERSION" "$BUILD"             "https://github.com/${{ github.repository }}/releases/download/ios-latest/Glorp.ipa" > source.json
+          cat source.json
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-latest --cleanup-tag --yes || true
+          gh release create ios-latest Glorp.ipa source.json --prerelease --target "$GITHUB_SHA"             --title "Glorp for iPhone, test build $VERSION (build $BUILD)"             --notes "A test build of Glorp for iPhone and iPad, for SideStore or AltStore: https://strawwaffle.dev/glorp/ios/ . Unsigned; SideStore signs it with your own Apple ID. Not an Android release. Glorp is an unofficial community app, not affiliated with destiny.gg or Destiny."
