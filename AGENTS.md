@@ -183,8 +183,11 @@
   and wipes the web views' cookies and storage. All six providers (Twitch,
   Google, Kick, Reddit, Discord, X) sign in there on the real site. It is the
   only way in; where there's no sign-in web view (`siteLoginAvailable`
-  false: iOS, for now) the sign-in screen says signing in isn't available
-  yet, and chat works signed out. `pages/signin/` itself only redirects to
+  false) the sign-in screen says signing in isn't available yet, and chat
+  works signed out. On iOS (branch `ios`) it is a WKWebView with a
+  non-persistent website data store of its own (`SiteLogin.ios.kt`), and the
+  login and tokens are kept in the Keychain (`auth/Keychain.kt`, this device
+  only, after first unlock). `pages/signin/` itself only redirects to
   the home page, and `pages/index.html` uses its `style.css`. Sign-in steps are logged as
   `signin:` lines (method, provider, hosts and paths without queries, errors,
   cookies present yes/no, the result), never values.

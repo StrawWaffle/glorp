@@ -5,10 +5,10 @@ Android (the shared Kotlin and Compose code); only a thin iOS shell is new.
 Glorp is an unofficial community app, not affiliated with destiny.gg or
 Destiny.
 
-What works so far: chat, signed out (reading, emotes, the menu, settings,
-which are kept between launches), and Menu → Report a problem.
-Not yet: signing in (the sign-in screen says it isn't available), video,
-picture uploads, update checks. A crash in Glorp's Kotlin code is saved and
+What works so far: chat (reading, emotes, the menu, settings, which are kept
+between launches), Menu → Report a problem, and signing in: the site's login
+page opens inside the app, as on Android, and the login is kept in the
+iPhone's Keychain. Not yet: video, picture uploads, update checks. A crash in Glorp's Kotlin code is saved and
 offered for a report on the next start; a crash deeper down (in iOS itself or
 Swift) isn't, so if the app closes and nothing is offered, say what you did.
 
@@ -57,8 +57,8 @@ computer.
 
 In Glorp: **Menu → Report a problem**. Say what happened, keep "Include the app's
 recent log" on, and press **Send to Glorp**. You get a code like `GLORP-7Q4KX2`.
-Whisper that code to **StrawWaffle** in destiny.gg chat (on the website, since
-the app can't sign in yet) if you'd like a reply. The report has the version,
+Whisper that code to **StrawWaffle** in destiny.gg chat if you'd like a
+reply. The report has the version,
 the iPhone model and iOS version, the app's recent log (no messages, names or
 logins) and the last crash, if there was one; nothing else.
 
