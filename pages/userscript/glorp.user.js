@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.37
+// @version      3.38
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -5976,7 +5976,34 @@
     }
     var site = names(body.nicks), stream = names(body.watching);
     var lower = function (n) { return n.toLowerCase(); };
-    return { names: site.concat(stream), set: new Set(site.concat(stream).map(lower)), watching: new Set(stream.map(lower)) };
+    var num = function (v, or) { return typeof v === "number" && isFinite(v) && v >= 0 ? Math.floor(v) : or; };
+    // The counts take each person once (DGG Radio's "Who's listening"): `site` has the page
+    // open, named or not; `stream` watches the stream and isn't on the site.
+    var onSite = num(body.site, site.length), onStream = num(body.stream, stream.length);
+    return {
+      names: site.concat(stream), set: new Set(site.concat(stream).map(lower)), watching: new Set(stream.map(lower)),
+      nicks: site, watchers: stream, site: onSite, stream: onStream, count: num(body.count, onSite + onStream),
+    };
+  }
+  /** "a, b and c", or the first few and how many more. */
+  function radioNameList(list) {
+    var shown = list.slice(0, 12), rest = list.length - shown.length;
+    if (rest > 0) return shown.join(", ") + " and " + rest + " more";
+    return shown.length > 1 ? shown.slice(0, -1).join(", ") + " and " + shown[shown.length - 1] : shown[0] || "";
+  }
+  /** Who is with a station, in full, for the count's tooltip: the same words as the station page's. */
+  function radioListenersSummary(l, station) {
+    var lines = [l.count + " with " + station];
+    var unnamed = Math.max(0, l.site - l.nicks.length);
+    var onSite = l.site + " on the site";
+    if (l.nicks.length) onSite += ": " + radioNameList(l.nicks);
+    if (unnamed) onSite += (l.nicks.length ? ", and " : ": ") + unnamed + " not named (signed out, paused, or not shown as listening)";
+    lines.push(onSite);
+    if (l.watchers.length) {
+      var both = l.watchers.length - l.stream;
+      lines.push(l.stream + " watching its stream in destiny.gg chat: " + radioNameList(l.watchers) + (both > 0 ? " (" + both + " of them also on the site, counted once)" : ""));
+    } else lines.push("Nobody watching its stream in destiny.gg chat");
+    return lines.join("\n");
   }
   // ---- end of DGG Radio: chat
 
@@ -6030,7 +6057,7 @@
     ".glorp-radio-sub{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;color:var(--r-muted);font-size:11.5px;letter-spacing:.04em;white-space:nowrap}" +
     ".glorp-radio-req{min-width:0;overflow:hidden;text-overflow:ellipsis}.glorp-radio-req b{font-weight:400;color:var(--r-accent-soft)}" +
     ".glorp-radio-clock{flex:none;font-variant-numeric:tabular-nums}" +
-    ".glorp-radio-count{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--r-muted);font-variant-numeric:tabular-nums}.glorp-radio-count[hidden]{display:none}" +
+    ".glorp-radio-count{flex:none;display:inline-flex;align-items:center;gap:4px;color:var(--r-muted);font-variant-numeric:tabular-nums;cursor:pointer}.glorp-radio-count:hover{color:var(--r-text)}.glorp-radio-count[hidden]{display:none}" +
     ".glorp-radio .glorp-radio-lamp{flex:none;gap:5px;height:18px;margin:0 -4px 0 0;padding:0 4px;border-color:transparent;background:transparent;color:var(--r-faint);font-size:11.5px;letter-spacing:.04em}" +
     ".glorp-radio .glorp-radio-lamp:hover:not(:disabled){border-color:var(--r-line-strong);background:transparent}" +
     ".glorp-radio-lamp i{width:6px;height:6px;border-radius:50%;background:currentColor}" +
@@ -6442,15 +6469,24 @@
     b.classList.toggle("is-asking", asking);
   }
 
-  /** How many listen, on the display's second line: hidden when it's none or not known. */
+  /**
+   * How many are with the station, on the display's second line: hidden when it's none or
+   * not known. A click shows the site and the stream apart ("8+5") or together.
+   */
   function radioRenderCount() {
     var c = radio && radio.head && radio.head.count;
     if (!c) return;
-    var n = radio.listeners ? radio.listeners.names.length : 0;
+    var l = radio.listeners, n = l ? l.count : 0;
+    var short = function (k) { return k > 999 ? "999+" : String(k); };
+    var split = state.local.radioCountSplit === true;
     c.hidden = n === 0;
-    c.lastChild.textContent = n > 999 ? "999+" : String(n);
-    c.title = n + " listening to " + radioStationName() + " (on the site or its stream)";
+    c.lastChild.textContent = !l ? "" : split ? short(l.site) + "+" + short(l.stream) : short(n);
+    c.title = !l ? "" : radioListenersSummary(l, radioStationName()) + "\nClick to show them " + (split ? "together." : "apart: on the site + watching the stream.");
     c.setAttribute("aria-label", c.title);
+  }
+  function radioToggleCount() {
+    state.local.radioCountSplit = state.local.radioCountSplit !== true;
+    save(); radioRenderCount();
   }
 
   // ---- DGG Radio: who's listening
@@ -6660,7 +6696,9 @@
     var clock = el("span", { "class": "glorp-radio-clock" });
     var lamp = el("button", { type: "button", "class": "glorp-radio-lamp", "aria-haspopup": "dialog", "aria-expanded": "false",
       onclick: function (e) { e.stopPropagation(); r.pop = !r.pop; r.pick = false; renderRadio(); } }, [el("i"), el("span")]);
-    var count = el("span", { "class": "glorp-radio-count", role: "img", hidden: "" }, [radioIcon("listeners"), el("span")]);
+    var count = el("span", { "class": "glorp-radio-count", role: "button", tabindex: "0", hidden: "", onclick: radioToggleCount, onkeydown: function (e) {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); radioToggleCount(); }
+    } }, [radioIcon("listeners"), el("span")]);
     var lcd = el("div", { "class": "glorp-radio-lcd", role: "status" }, [dots, el("div", { "class": "glorp-radio-sub" }, [req, clock, count, lamp])]);
     r.head = { lcd: lcd, req: req, clock: clock, count: count, lamp: lamp };
     r.card.appendChild(el("div", { "class": "glorp-radio-head" }, [el("span", { "class": "glorp-radio-grip", title: "Drag to move" }, [radioIcon("grip")]), lcd]));

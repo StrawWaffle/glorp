@@ -484,7 +484,7 @@ const dEnd = src.indexOf("  // ---- end of DGG Radio: chat\n");
 assert(dStart > 0 && dEnd > dStart, "the display and chat blocks are in the userscript");
 const D = new Function(src.slice(dStart, dEnd) +
   "\nreturn { RADIO_PIXELS, RADIO_FONT, RADIO_GLYPH_MISSING, RADIO_DOT, RADIO_STEP, RADIO_NOTE_FRESH, radioPixelPath, radioPixelSvg," +
-  " radioDisplayText, radioDisplayLine, radioGlyph, radioStrip, radioWindow, radioTruncate, radioLamp, radioNotices, radioNoticeParts, radioListening, radioListeners };")();
+  " radioDisplayText, radioDisplayLine, radioGlyph, radioStrip, radioWindow, radioTruncate, radioLamp, radioNotices, radioNoticeParts, radioListening, radioListeners, radioListenersSummary };")();
 const text = (parts) => parts.map((p) => typeof p === "string" ? p : p.b).join("");
 
 test("pixel icons: whole grids of lit squares, crisp, in the text's colour", () => {
@@ -630,6 +630,21 @@ test("listening: the linked tab's word first (snoozed counts), else your name on
   assert(both.set.has("zebra") && both.set.has("moonpie"));
   assert(both.watching.has("acorn") && !both.watching.has("moonpie"));
   assert.strictEqual(D.radioListening(null, both.set, "Zebra"), true, "watching the stream counts as listening");
+  assert.strictEqual(both.count, 3, "the API's count");
+});
+
+test("the count: each person once, the site and the stream apart, everything in the tooltip", () => {
+  const l = D.radioListeners({ count: 7, site: 5, stream: 2, nicks: ["MoonPie", "Kettle"], watching: ["Acorn", "Zebra", "Pine"] });
+  assert.deepStrictEqual([l.count, l.site, l.stream], [7, 5, 2]);
+  assert.strictEqual(D.radioListenersSummary(l, "DGG Radio"), [
+    "7 with DGG Radio",
+    "5 on the site: MoonPie and Kettle, and 3 not named (signed out, paused, or not shown as listening)",
+    "2 watching its stream in destiny.gg chat: Acorn, Zebra and Pine (1 of them also on the site, counted once)",
+  ].join("\n"));
+  const old = D.radioListeners({ nicks: ["MoonPie"], watching: ["Acorn"] });
+  assert.deepStrictEqual([old.count, old.site, old.stream], [2, 1, 1], "without the counts, the names");
+  assert.strictEqual(D.radioListenersSummary(D.radioListeners({ count: 1, site: 1, stream: 0, nicks: [], watching: [] }), "X"),
+    "1 with X\n1 on the site: 1 not named (signed out, paused, or not shown as listening)\nNobody watching its stream in destiny.gg chat");
 });
 
 test("chat: notices only while listening and as each switch says; marks a set lookup per line; the button by chat", () => {
@@ -765,7 +780,8 @@ test("the listener count is on the display's second line, not on the tower butto
   assert(/\[req, clock, count, lamp\]/.test(build), "between the time and the lamp");
   const count = src.slice(src.indexOf("  function radioRenderCount() {"), src.indexOf("  // ---- DGG Radio: who's listening"));
   assert(/c\.hidden = n === 0/.test(count), "hidden at none or unknown");
-  assert(/n \+ " listening to " \+ radioStationName\(\)/.test(count), "its title");
+  assert(/radioListenersSummary\(l, radioStationName\(\)\)/.test(count), "its title, in full");
+  assert(/state\.local\.radioCountSplit/.test(src.slice(src.indexOf("  function radioToggleCount() {"))), "a click shows them apart or together");
   assert(D.RADIO_PIXELS.listeners.length === 12 && D.RADIO_PIXELS.listeners.every((row) => row.length === 12), "a 12x12 mark");
   const short = new Function(src.slice(src.indexOf("  function radioShortNick(nick) {"), src.indexOf("  function radioNoteOn(kind) {")) + "return radioShortNick;")();
   assert.strictEqual(short("Pinecone42"), "Pinecone42");
