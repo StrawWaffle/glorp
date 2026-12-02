@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.35
+// @version      3.36
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -793,6 +793,11 @@
         // An open whisper's tabs (shown only then) sit at chat's top too, and so does
         // the bar of subscriptions and donations: see-through, its tiles dimmed glass.
         "#chat-windows-select,#chat-event-bar{margin-top:" + barsBelow() + "px}" +
+        // A poll, and the pinned message with its close and show buttons, come next:
+        // whichever is topmost starts below the bar too (whisper tabs are hidden by
+        // an inline display:none, the event bar is hidden while empty).
+        "#chat:not(:has(>#chat-windows-select:not([style*=none]):not(:empty),>#chat-event-bar:not(:empty)))>#chat-poll-frame{margin-top:" + barsBelow() + "px}" +
+        "#chat:not(:has(>#chat-windows-select:not([style*=none]):not(:empty),>#chat-event-bar:not(:empty),>#chat-poll-frame.active)) #chat-pinned-message{top:" + barsBelow() + "px}" +
         "#chat-event-bar{background:transparent !important}" +
         ".event-bar-event:not(.rainbow-border) .event-contents{background-color:rgba(0,0,0,.5)}" +
         ".event-bar-event .user,.event-bar-event .event-info{text-shadow:" + OUTLINE + "}" +
