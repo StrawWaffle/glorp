@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.33
+// @version      3.34
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -5909,11 +5909,19 @@
     if (tabState) return tabState.state === "playing" || tabState.snoozed === true;
     return !!(myNick && names && names.has(String(myNick).toLowerCase()));
   }
-  /** The listeners list from the API, checked: names as given, and a set of them in lower case. */
+  /**
+   * The listeners list from the API, checked: names as given (listening on the site, then
+   * watching the station's stream in chat, which a station that follows one adds), a set of
+   * all of them in lower case, and a set of the stream watchers alone.
+   */
   function radioListeners(body) {
     if (!body || !Array.isArray(body.nicks)) return null;
-    var names = body.nicks.filter(function (n) { return typeof n === "string" && n.length > 0 && n.length <= 64; }).slice(0, 500);
-    return { names: names, set: new Set(names.map(function (n) { return n.toLowerCase(); })) };
+    function names(list) {
+      return (Array.isArray(list) ? list : []).filter(function (n) { return typeof n === "string" && n.length > 0 && n.length <= 64; }).slice(0, 500);
+    }
+    var site = names(body.nicks), stream = names(body.watching);
+    var lower = function (n) { return n.toLowerCase(); };
+    return { names: site.concat(stream), set: new Set(site.concat(stream).map(lower)), watching: new Set(stream.map(lower)) };
   }
   // ---- end of DGG Radio: chat
 
@@ -6386,7 +6394,7 @@
     var n = radio.listeners ? radio.listeners.names.length : 0;
     c.hidden = n === 0;
     c.lastChild.textContent = n > 999 ? "999+" : String(n);
-    c.title = n + " listening to " + radioStationName();
+    c.title = n + " listening to " + radioStationName() + " (on the site or its stream)";
     c.setAttribute("aria-label", c.title);
   }
 
@@ -6417,8 +6425,11 @@
     var user = msg.querySelector(":scope > .user");
     var old = msg.querySelector(":scope > .glorp-radio-mark");
     var set = radio && radio.listeners ? radio.listeners.set : null;
-    if (!user || !set || !set.has((user.textContent || "").trim().toLowerCase())) { if (old) old.remove(); return; }
-    var title = "Listening to " + radioStationName() + " on DGG Radio";
+    var nick = (user ? user.textContent || "" : "").trim().toLowerCase();
+    if (!user || !set || !set.has(nick)) { if (old) old.remove(); return; }
+    var title = radio.listeners.watching.has(nick)
+      ? "Watching the stream of " + radioStationName() + " (DGG Radio)"
+      : "Listening to " + radioStationName() + " on DGG Radio";
     if (old) { old.title = title; return; }
     var m = el("span", { "class": "glorp-radio-mark", title: title, role: "img", "aria-label": title });
     m.innerHTML = radioPixelSvg(RADIO_PIXELS.tower);

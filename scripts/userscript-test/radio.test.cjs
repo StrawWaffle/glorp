@@ -624,6 +624,12 @@ test("listening: the linked tab's word first (snoozed counts), else your name on
   assert.strictEqual(D.radioListening(null, null, "Kettle"), false);
   assert.strictEqual(D.radioListeners({ nicks: "x" }), null);
   assert.deepStrictEqual(D.radioListeners({ nicks: ["a", 3, "", "b".repeat(65), "c"] }).names, ["a", "c"], "names only");
+  // A station that follows a stream adds the chatters watching it: counted, marked, told apart.
+  const both = D.radioListeners({ count: 3, nicks: ["MoonPie"], watching: ["Zebra", 7, "Acorn"] });
+  assert.deepStrictEqual(both.names, ["MoonPie", "Zebra", "Acorn"]);
+  assert(both.set.has("zebra") && both.set.has("moonpie"));
+  assert(both.watching.has("acorn") && !both.watching.has("moonpie"));
+  assert.strictEqual(D.radioListening(null, both.set, "Zebra"), true, "watching the stream counts as listening");
 });
 
 test("chat: notices only while listening and as each switch says; marks a set lookup per line; the button by chat", () => {

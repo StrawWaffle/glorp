@@ -105,7 +105,9 @@
   the listener count is on the display's second line) opens and closes it: in bigscreen's bar above chat
   (`#chat-controls`, after Glorp's overlay button), else in chat's tools. Who's listening comes from DGG
   Radio's `GET /api/stations/:slug/listeners`, fetched only when the
-  revision's `listeners.tag` moves; marks after names are one set lookup per
+  revision's `listeners.tag` moves (its `nicks` listen on the site, its
+  `watching` watch the stream the station follows in chat; both count, are
+  marked and count as listening, with their own tooltip); marks after names are one set lookup per
   new line, and every line again only when the list changes. Chat lines
   about the track (now playing, skipped and by whom, as the snapshot's
   `previous` says, your request) show only while the
