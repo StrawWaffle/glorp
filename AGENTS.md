@@ -128,9 +128,13 @@
   lightbox does. Its video part ("Video editing") cuts and mutes with
   Mediabunny 1.66.0 (MPL-2.0, unchanged, from jsDelivr pinned by SHA-256,
   loaded on the first cut and run in a blob: worker since destiny.gg's CSP
-  has no 'unsafe-eval'): copy only, never encoded again, cut from the key
-  frame before or after the chosen start, as picked in the dialog (so the
-  file starts at 0), ending exactly where chosen, sound
+  has no 'unsafe-eval'): by default a copy, never encoded again, cut from
+  the key frame before or after the chosen start, as picked in the dialog
+  (so the file starts at 0), ending exactly where chosen; or, when the start
+  falls between key frames, an exact cut that encodes the picture again
+  (same container, the first codec the browser can encode: avc/vp9/av1 for
+  MP4, vp9/vp8/av1 for WebM, QUALITY_HIGH; sound copied when it can be),
+  the default for a part up to 60 s (`EXACT_CUT_AUTO`) until picked; sound
   dropped as a whole track, and the result goes through the cleaning again.
   Videos up to 300 MB open in it, so one can be cut down to 50 MB.
 - Release builds are signed with the key in the owner's secrets folder,

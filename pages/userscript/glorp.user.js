@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.34
+// @version      3.35
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -2794,13 +2794,17 @@
   // Mediabunny (MPL-2.0, Vanilagy and contributors), loaded unchanged from
   // jsDelivr the first time a video is edited on a page and pinned by SHA-256.
   // destiny.gg's CSP allows workers from blob: URLs, so it runs in one made
-  // for the dialog and ended with it. Nothing is encoded again: the copied
-  // part starts at a key frame, the one before the chosen start or the one
-  // after (the dialog offers both), ends exactly, and taking the sound out drops its track entirely, so
+  // for the dialog and ended with it. A cut copies the video without encoding
+  // it again, so the part starts at a key frame, the one before the chosen
+  // start or the one after, and ends exactly; or, picked in the dialog (and
+  // the default for a part up to EXACT_CUT_AUTO seconds), the picture is
+  // encoded again so it starts exactly where chosen. Taking the sound out drops its track entirely, so
   // none of it is left in the file. The result is cleaned again like any video.
   var MEDIABUNNY = ["https://cdn.jsdelivr.net/npm/mediabunny@1.66.0/dist/bundles/mediabunny.min.cjs", "515308bfb924787acc9247f3f9da759ec78cce93b67a5037ed08f9ae46849ea1"];
   // The largest video the dialog takes: bigger than an upload may be, so a long one can be cut down to fit.
   var VIDEO_EDIT_MAX = 300 * 1024 * 1024;
+  // A part this long or shorter (seconds) is cut exactly, by converting, unless picked otherwise.
+  var EXACT_CUT_AUTO = 60;
   var mediabunnyCode = null; // the checked bundle, once per page
   /** In the worker, with Mediabunny loaded: answers "probe" and "edit". */
   function videoWorker() {
@@ -2823,9 +2827,10 @@
         }).then(function (r) { return { duration: r[0], keys: keys, sound: r[1].length > 0 }; });
       });
     }
-    function edit(m) {
+    function edit(m, progress) {
       var input = open(m.file);
       var output = new M.Output({ format: m.format === "MP4" ? new M.Mp4OutputFormat({ fastStart: "in-memory" }) : new M.WebMOutputFormat(), target: new M.BufferTarget() });
+      if (m.exact) return convert(m, input, output, progress);
       return M.Conversion.init({
         input: input, output: output, tracks: "primary",
         trim: { start: m.start, end: m.end },
@@ -2836,9 +2841,34 @@
         return c.execute().then(function () { return { bytes: output.target.buffer }; });
       });
     }
+    // An exact cut: the picture is encoded again (in the same container, with the first codec this
+    // browser can encode for it), so the part can start on any frame. The sound is copied when it can be.
+    function convert(m, input, output, progress) {
+      return input.getPrimaryVideoTrack().then(function (v) {
+        if (!v) throw new Error("it has no picture");
+        var codecs = m.format === "MP4" ? ["avc", "vp9", "av1"] : ["vp9", "vp8", "av1"];
+        return M.getFirstEncodableVideoCodec(codecs, { width: v.displayWidth, height: v.displayHeight, quality: M.QUALITY_HIGH });
+      }).then(function (codec) {
+        if (!codec) throw new Error("this browser can't encode video, so it can only be cut at a key frame");
+        return M.Conversion.init({
+          input: input, output: output, tracks: "primary",
+          trim: { start: m.start, end: m.end },
+          video: { codec: codec, quality: M.QUALITY_HIGH, forceTranscode: true },
+          audio: { discard: !!m.mute },
+        });
+      }).then(function (c) {
+        var lost = c.discardedTracks.filter(function (d) { return d.track.isVideoTrack() || !m.mute; });
+        if (!c.isValid || lost.length) {
+          throw new Error(lost.some(function (d) { return !d.track.isVideoTrack(); }) ? "its sound can't be kept when converting in this browser; take the sound out or start at a key frame" : "this browser can't convert it");
+        }
+        c.onProgress = function (p) { progress(p); };
+        return c.execute().then(function () { return { bytes: output.target.buffer }; });
+      });
+    }
     self.onmessage = function (e) {
       var m = e.data;
-      (m.op === "probe" ? probe(m) : edit(m)).then(function (r) {
+      var progress = function (p) { self.postMessage({ id: m.id, progress: p }); };
+      (m.op === "probe" ? probe(m) : edit(m, progress)).then(function (r) {
         r.id = m.id;
         self.postMessage(r, r.bytes ? [r.bytes] : []);
       }, function (err) { self.postMessage({ id: m.id, error: String((err && err.message) || err) }); });
@@ -2857,13 +2887,14 @@
       worker.onmessage = function (e) {
         var r = e.data || {}, w = waiting[r.id];
         if (!w) return;
+        if (typeof r.progress === "number") { if (w.progress) w.progress(r.progress); return; }
         delete waiting[r.id];
         r.error ? w.reject(new Error(r.error)) : w.resolve(r);
       };
       return {
-        ask: function (m) {
+        ask: function (m, progress) {
           if (broken) return Promise.reject(broken);
-          return new Promise(function (resolve, reject) { m.id = next++; waiting[m.id] = { resolve: resolve, reject: reject }; worker.postMessage(m); });
+          return new Promise(function (resolve, reject) { m.id = next++; waiting[m.id] = { resolve: resolve, reject: reject, progress: progress }; worker.postMessage(m); });
         },
         end: function () { worker.terminate(); URL.revokeObjectURL(url); failAll(new Error("closed")); },
       };
@@ -3630,14 +3661,21 @@
     var start = 0, end = 0, mute = pic.sound && state.local.uploadMute === true;
     // Whether a start between key frames moves back (keeping a little more) or forward; as last time, back at first.
     var early = state.local.uploadCutLater !== true;
+    // Or exactly where chosen, by converting the video: on by default for a part up to
+    // EXACT_CUT_AUTO seconds, until picked either way in this dialog.
+    var exactPick = null;
+    var pickExact = el("input", { type: "radio", name: "glorp-up-from" });
     var pickEarly = el("input", { type: "radio", name: "glorp-up-from" }), pickLate = el("input", { type: "radio", name: "glorp-up-from" });
-    var earlyText = el("span"), lateText = el("span");
+    var exactText = el("span"), earlyText = el("span"), lateText = el("span");
     var picks = el("div", { "class": "glorp-up-from", hidden: "" }, [
+      el("label", {}, [pickExact, exactText]),
       el("label", {}, [pickEarly, earlyText]),
       el("label", {}, [pickLate, lateText]),
     ]);
+    pickExact.addEventListener("change", function () { exactPick = true; render(); });
     [pickEarly, pickLate].forEach(function (r) {
       r.addEventListener("change", function () {
+        exactPick = false;
         early = pickEarly.checked; state.local.uploadCutLater = !early; save();
         render();
       });
@@ -3678,7 +3716,13 @@
     }
     function trimmed() { return start > 0.05 || (dur && end < dur - 0.05); }
     function changed() { return trimmed() || (mute && pic.sound); }
-    function from() { return keys && trimmed() ? cutStart(keys, start, end, early) : start; }
+    /** The start falls between key frames, so copying can't start exactly there. */
+    function between() {
+      var back = keys && trimmed() ? cutStart(keys, start, end, true) : null;
+      return back !== null && start - back > 0.05;
+    }
+    function exact() { return between() && (exactPick !== null ? exactPick : end - start <= EXACT_CUT_AUTO); }
+    function from() { return keys && trimmed() && !exact() ? cutStart(keys, start, end, early) : start; }
     function estimate() { var f = from(); return dur ? pic.bytes.length * ((end - (f === null ? start : f)) / dur) : pic.bytes.length; }
     function render() {
       var at = dur ? start / dur * 100 : 0, to = dur ? end / dur * 100 : 100;
@@ -3687,19 +3731,21 @@
       var cut = from();
       // A start between key frames: say both places it can start, and let either be picked.
       var back = keys && trimmed() ? cutStart(keys, start, end, true) : null, on = keys && trimmed() ? cutStart(keys, start, end, false) : null;
-      var between = back !== null && start - back > 0.05;
-      picks.hidden = !between;
-      if (between) {
+      var apart = between(), exactly = exact();
+      picks.hidden = !apart;
+      if (apart) {
+        exactText.textContent = " Exactly from " + clock(start) + ", by converting the video (slower, a little quality lost)";
         earlyText.textContent = " From " + clock(back) + ", keeping " + (start - back).toFixed(1) + " s before your start";
         lateText.textContent = on === null ? " No later point to start at in this part" : " From " + clock(on) + ", leaving out " + (on - start).toFixed(1) + " s after your start";
         pickLate.disabled = on === null;
-        if (on === null && !early) { early = true; cut = back; }
-        pickEarly.checked = early; pickLate.checked = !early;
+        if (on === null && !early) { early = true; if (!exactly) cut = back; }
+        pickExact.checked = exactly; pickEarly.checked = !exactly && early; pickLate.checked = !exactly && !early;
       }
       times.textContent = trimmed() ? "Part: " + clock(start) + " to " + clock(end) + " (" + (end - start).toFixed(1) + " s)" : "The whole video, " + clock(dur);
       note.textContent = problem
         || (trimmed() && keys && cut === null ? "There's no point to cut at in this part. Choose a longer part." : "")
-        || (between ? "A video can only start at a key frame without encoding it again. The end is exact." : "")
+        || (apart && !exactly ? "Without converting, a video can only start at a key frame. The end is exact." : "")
+        || (exactly ? "Converting takes a while for a long or large video. About " + sizeText(estimate()) + " once cut, roughly." : "")
         || (trimmed() && !keys ? "Finding where it can be cut…" : "")
         || (estimate() > UPLOAD_MAX ? (changed() ? "About " + sizeText(estimate()) + ": still over 50 MB. Choose a shorter part." : "Over 50 MB. Choose a shorter part to upload it.") : "")
         || (trimmed() ? "About " + sizeText(estimate()) + " once cut." : "");
@@ -3747,12 +3793,16 @@
         return estimate() <= UPLOAD_MAX * 1.1 && (!changed() || !problem);
       },
       make: function (say) {
-        say("Cutting the video…");
+        var converting = exact();
+        say(converting ? "Converting the video…" : "Cutting the video…");
         return load().then(function () {
-          // From the key frame itself, so the file's first frame is at 0.
+          // From the key frame itself, so the file's first frame is at 0 (or exactly, when converting).
           var at = trimmed() ? from() : 0;
           if (at === null) throw new StripError("There's no point to cut at in this part. Choose a longer part.");
-          return tools.ask({ op: "edit", file: new Blob([pic.bytes], { type: MIME[pic.format] }), format: pic.format, start: at, end: trimmed() ? end : dur, mute: !!(mute && pic.sound) });
+          return tools.ask(
+            { op: "edit", file: new Blob([pic.bytes], { type: MIME[pic.format] }), format: pic.format, start: at, end: trimmed() ? end : dur, mute: !!(mute && pic.sound), exact: converting },
+            converting ? function (p) { say("Converting the video… " + Math.round(p * 100) + "%"); } : null
+          );
         }).then(function (r) {
           return cleanVideo(new Uint8Array(r.bytes));
         }).then(function (out) {
