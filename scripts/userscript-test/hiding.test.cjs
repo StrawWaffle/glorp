@@ -65,4 +65,12 @@ test("alert words: chat only, whispers and commands aren't checked (WarningsTest
   assert.strictEqual(alertIn("secret", []), null);
 });
 
+test("whisper conversations: their windows' lines are watched like main chat's, and never hidden", () => {
+  const hides = src.slice(src.indexOf("  function hidesLine(msg) {"), src.indexOf("  function markRunHead(msg) {"));
+  assert(/closest\(".chat-output-whisper"\)\) return false/.test(hides), "a conversation's lines aren't hidden");
+  const watch = src.slice(src.indexOf("    function watchWindow(out) {"), src.indexOf("    watchLines();"));
+  assert(/observe\(frame, \{ childList: true \}\)/.test(watch), "windows are noticed as chat-gui adds them");
+  assert(/seen\.observe\(lines, \{ childList: true \}\)/.test(watch), "and each one's lines watched");
+});
+
 console.log(tests + " tests passed");

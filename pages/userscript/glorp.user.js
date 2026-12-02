@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.39
+// @version      3.40
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1227,9 +1227,14 @@
     return out;
   }
   function nickOf(msg) { var u = msg.querySelector(":scope > .user"); return u ? u.textContent.trim().toLowerCase() : null; }
-  /** Whether a hidden phrase leaves [msg] out: other people's messages only, not whispers. */
+  /**
+   * Whether a hidden phrase leaves [msg] out: other people's messages only, not whispers,
+   * whether in main chat (msg-whisper) or in a conversation's own window, whose lines
+   * chat-gui doesn't mark.
+   */
   function hidesLine(msg) {
     if (!msg.classList.contains("msg-user") || msg.classList.contains("msg-own") || msg.classList.contains("msg-whisper")) return false;
+    if (msg.closest(".chat-output-whisper")) return false;
     var traps = trapsOf("hiddenPhrases");
     if (!traps.length) return false;
     var text = messageText(msg);
@@ -7837,22 +7842,36 @@
     ]);
     if (output) { output.style.position = output.style.position || "relative"; output.appendChild(stuck); }
 
-    // New lines: name icons, and mentions of you to keep in view.
+    // New lines: name icons, pictures, link titles, and mentions of you to keep in view.
+    // Main chat's, and each whisper conversation's: chat-gui gives a conversation a
+    // window of its own (.chat-output beside main chat's), made when it's first opened,
+    // its lines loaded then and added as they come, and dropped when it's closed.
+    function fresh(n) {
+      if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
+      hideLine(n);
+      if (n.classList.contains("msg-user")) { decorate(n); radioMark(n); inline(n); if (titlesOn()) n._glorpFresh = true; titleLinks(n); }
+      if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user") && !n.classList.contains("glorp-hidden") && !n.closest(".chat-output-whisper")) latestMention = n;
+    }
     var seen = new MutationObserver(function (records) {
-      records.forEach(function (r) {
-        r.addedNodes.forEach(function (n) {
-          if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
-          hideLine(n);
-          if (n.classList.contains("msg-user")) { decorate(n); radioMark(n); inline(n); if (titlesOn()) n._glorpFresh = true; titleLinks(n); }
-          if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user") && !n.classList.contains("glorp-hidden")) latestMention = n;
-        });
-      });
+      records.forEach(function (r) { r.addedNodes.forEach(fresh); });
       checkSticky();
     });
+    function watchWindow(out) {
+      var lines = out && out.nodeType === 1 && out.classList.contains("chat-output") && out.querySelector(":scope > .chat-lines");
+      if (!lines || lines._glorpWatched) return;
+      lines._glorpWatched = true;
+      seen.observe(lines, { childList: true });
+      // A conversation's window may already hold lines when it's seen.
+      if (out.classList.contains("chat-output-whisper")) Array.prototype.forEach.call(lines.children, fresh);
+    }
     var watchLines = function () {
       var lines = document.querySelector("#chat-output-frame .chat-lines");
       if (!lines) return setTimeout(watchLines, 500);
-      seen.observe(lines, { childList: true });
+      var frame = document.getElementById("chat-output-frame");
+      new MutationObserver(function (records) {
+        records.forEach(function (r) { r.addedNodes.forEach(watchWindow); });
+      }).observe(frame, { childList: true });
+      Array.prototype.forEach.call(frame.children, watchWindow);
       lines.addEventListener("scroll", checkSticky, { passive: true });
       // Lines already there came in with the setting as it is now.
       if (titlesOn()) lines.querySelectorAll(":scope > .msg-user").forEach(function (m) { m._glorpFresh = true; });
