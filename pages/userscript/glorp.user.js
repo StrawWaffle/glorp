@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.36
+// @version      3.37
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -6846,14 +6846,25 @@
     var w = null;
     try { w = r.win.open("", RADIO_WINDOW); } catch (e) { diag("radio", "open: refused, " + diagError(e)); }
     if (!w) { diag("radio", "open: blocked by the browser"); radioSay("The browser blocked the radio's tab. Allow pop-ups for destiny.gg, or open DGG Radio yourself."); return; }
-    var fresh = false;
-    try { fresh = w.location.href === "about:blank"; } catch (e) { /* the station's page: another site */ }
+    var fresh = false, seen = "";
+    try { seen = String(w.location.href); fresh = seen === "about:blank" || seen === ""; } catch (e) { seen = "unreadable"; /* the station's page: another site */ }
     if (fresh) w.location.href = radioStationUrl(r.slug);
-    diag("radio", fresh ? "open: new tab, station " + r.slug + (r.win === window ? "" : ", opened from the top page") : "open: found the tab by name");
+    diag("radio", fresh ? "open: new tab, station " + r.slug + (r.win === window ? "" : ", opened from the top page") : "open: found the tab by name (" + (seen === "unreadable" ? "address unreadable" : "at " + seen.split(/[?#]/)[0].slice(0, 60)) + ")");
     radioRemoteOpen(rem, w);
     r.watched = { gone: false, live: false };
     // A tab that was already open answers now; a new one says hello once it has loaded.
-    if (!fresh) radioRemoteSend(rem, "get-state");
+    if (!fresh) {
+      radioRemoteSend(rem, "get-state");
+      // Some userscript managers (Tampermonkey) can't read even a new, empty tab's address,
+      // so a tab taken for the station's may be blank: one that hasn't answered in a few
+      // seconds is pointed at the station.
+      var slug = r.slug;
+      setTimeout(function () {
+        if (rem.handle !== w || rem.heard > 0 || radioRemoteGone(rem)) return;
+        diag("radio", "open: no answer from the tab found by name, pointing it at station " + slug);
+        try { w.location.href = radioStationUrl(slug); } catch (e) { diag("radio", "open: couldn't point it, " + diagError(e)); }
+      }, 3000);
+    }
     renderRadioRemote();
   }
   function radioRemoteMessage(e) {
