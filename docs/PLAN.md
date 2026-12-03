@@ -323,8 +323,10 @@ in `DvrTest`. Fetched when the screen opens, nothing kept after.
    Destiny's before the upload), with All / Destiny / anythingelse filters
    (`DVR_CHANNELS`), and pictures: YouTube's `mqdefault` for uploads, Kick's
    own for recordings.
-2. Play it here: Kick's copy when Kick still has it (HLS, native), else the
-   YouTube upload (the Grayjay plugin), at the chosen time.
+2. **Done:** play it here: Kick's copy when Kick still has it (HLS, native), else the
+   YouTube upload (the Grayjay plugin), at the chosen time. A replay goes to the
+   player as a `dvr/<id>` embed (`DvrReplays`), which bigscreen doesn't know, so
+   it's never reported as watched.
 3. Replayed chat in the chat pane, behind one `ReplayChat` source: vyneer's
    `/tools/logs` for now (vyneer knows; plans to shut it down, probably in
    2027, with a heads-up), fetched in windows ahead of the player into the
