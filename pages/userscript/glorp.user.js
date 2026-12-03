@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.40
+// @version      3.41
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1084,6 +1084,23 @@
       stuck.querySelector(".glorp-stuck-line").appendChild(copy);
     }
     stuck.hidden = false;
+    placeSticky();
+  }
+  // Chat's pinned message lies over the top of chat too, above everything else there:
+  // the bar goes under it while it's open, and leaves room on the right for chat's pin
+  // button (which opens it again) once it's closed, so both close buttons stay in reach.
+  function placeSticky() {
+    if (!stuck || stuck.hidden) return;
+    var pinned = document.getElementById("chat-pinned-message");
+    var top = 0, pin = false;
+    if (pinned) {
+      top = parseFloat(getComputedStyle(pinned).top) || 0;
+      var msg = pinned.querySelector(".msg-pinned");
+      if (msg && msg.offsetHeight > 0) top = pinned.offsetTop + pinned.offsetHeight;
+      else { var show = document.getElementById("chat-pinned-show-btn"); pin = !!(show && show.offsetHeight > 0); }
+    }
+    stuck.style.top = top + "px";
+    stuck.classList.toggle("glorp-stuck-pin", pin);
   }
 
   // ---- Hidden phrases, hidden flairs, alert words ---------------------------------
@@ -7799,7 +7816,7 @@
       "#glorp-settings .glorp-note{color:#999;font-size:.9em;margin:.3em .9em}" +
       "#glorp-settings .btn{margin:.2em .4em .2em 0}" +
       "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333;display:flex;align-items:flex-start}#glorp-stuck[hidden]{display:none}" +
-      "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}";
+      "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}#glorp-stuck.glorp-stuck-pin{padding-right:2.2em}";
     document.head.appendChild(style);
 
     var button = el("a", { id: "chat-glorp-btn", "class": "chat-tool-btn", title: "Glorp", "aria-label": "Glorp" }, [el("i", { "class": "btn-icon" })]);
@@ -7841,6 +7858,8 @@
       el("span", { "class": "glorp-stuck-close", title: "Close", text: "✕", onclick: function () { closedMention = latestMention; stuck.hidden = true; } }),
     ]);
     if (output) { output.style.position = output.style.position || "relative"; output.appendChild(stuck); }
+    var pinnedFrame = document.getElementById("chat-pinned-message");
+    if (pinnedFrame) new MutationObserver(placeSticky).observe(pinnedFrame, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 
     // New lines: name icons, pictures, link titles, and mentions of you to keep in view.
     // Main chat's, and each whisper conversation's: chat-gui gives a conversation a
