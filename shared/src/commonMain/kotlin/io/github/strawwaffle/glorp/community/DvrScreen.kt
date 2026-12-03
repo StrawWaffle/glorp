@@ -95,6 +95,16 @@ fun DvrScreen(env: CommunityEnv) {
     val shown = remember(all, searched, channel) {
         all?.let { list -> searchReplays(if (channel == null) list else list.filter { it.channel == channel }, searched) }
     }
+    // Replays left part way, newest first; only on the plain list (not while searching or filtered).
+    val places = remember(DvrReplays.placesVersion) { DvrReplays.places() }
+    val placeOf = remember(places) { places.associate { it.first to it.second } }
+    val going = remember(all, places, searched, channel) {
+        if (all == null || searched.isNotEmpty() || channel != null) emptyList()
+        else {
+            val byId = all.associateBy(DvrReplays::idOf)
+            places.mapNotNull { byId[it.first] }.filter { DvrReplays.resumeAt(it) != null }
+        }
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(searched, channel) { listState.scrollToItem(0) }
 
@@ -112,16 +122,37 @@ fun DvrScreen(env: CommunityEnv) {
                 }
                 shown == null -> item { Dim("Loading streams…", Modifier.fillMaxWidth().padding(16.dp)) }
                 shown.isEmpty() -> item { Dim("No stream or chapter matches.", Modifier.fillMaxWidth().padding(16.dp)) }
-                else -> items(shown, key = { it.first.key }) { (item, matched) ->
-                    ReplayCard(
-                        item = item,
-                        matched = matched,
-                        showChannel = channel == null,
-                        expanded = item.key in open,
-                        onToggle = { if (item.key in open) open.remove(item.key) else open.add(item.key) },
-                        now = now,
-                        onPlay = { t -> env.onWatch(DvrReplays.embed(item, t)) },
-                    )
+                else -> {
+                    if (going.isNotEmpty()) {
+                        item(key = "h:going") { Section("Continue watching") }
+                        items(going, key = { "c:" + it.key }) { item ->
+                            val k = "c:" + item.key
+                            ReplayCard(
+                                item = item,
+                                matched = emptyList(),
+                                showChannel = true,
+                                expanded = k in open,
+                                onToggle = { if (k in open) open.remove(k) else open.add(k) },
+                                now = now,
+                                place = placeOf[DvrReplays.idOf(item)],
+                                onPlay = { t -> env.onWatch(DvrReplays.embed(item, t)) },
+                                onForget = { DvrReplays.forget(DvrReplays.idOf(item)) },
+                            )
+                        }
+                        item(key = "h:all") { Section("All streams") }
+                    }
+                    items(shown, key = { it.first.key }) { (item, matched) ->
+                        ReplayCard(
+                            item = item,
+                            matched = matched,
+                            showChannel = channel == null,
+                            expanded = item.key in open,
+                            onToggle = { if (item.key in open) open.remove(item.key) else open.add(item.key) },
+                            now = now,
+                            place = placeOf[DvrReplays.idOf(item)],
+                            onPlay = { t -> env.onWatch(DvrReplays.embed(item, t)) },
+                        )
+                    }
                 }
             }
         }
@@ -190,6 +221,15 @@ private fun Channels(picked: String?, onPick: (String?) -> Unit) {
     }
 }
 
+@Composable
+private fun Section(title: String) = Text(
+    title,
+    color = Palette.White,
+    fontSize = 13.sp,
+    fontWeight = FontWeight.Bold,
+    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+)
+
 private fun channelName(channel: String) = if (channel == "destiny") "Destiny" else channel
 
 /**
@@ -205,18 +245,29 @@ private fun ReplayCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     now: Long,
+    /** Seconds into it when last watched, for the bar under its picture. */
+    place: Double? = null,
     /** Plays it in Glorp's player from [t] seconds in. */
     onPlay: (t: Double) -> Unit,
+    /** Takes it off Continue watching; null where it isn't on it. */
+    onForget: (() -> Unit)? = null,
 ) {
     val uri = LocalUriHandler.current
+    val resume = DvrReplays.resumeAt(item)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
             .background(Palette.Navy, RoundedCornerShape(6.dp))
             .clickable(onClick = onToggle).padding(10.dp),
     ) {
         Row {
-            Box(Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Black).clickable(onClickLabel = "Play") { onPlay(0.0) }) {
+            Box(Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Black).clickable(onClickLabel = if (resume != null) "Continue" else "Play") { onPlay(resume ?: 0.0) }) {
                 item.thumbnail?.let { AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                if (place != null && item.duration > 0) {
+                    val done = (place / item.duration).toFloat().coerceIn(0.02f, 1f)
+                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f))) {
+                        Box(Modifier.fillMaxWidth(done).height(3.dp).background(Palette.Glorp))
+                    }
+                }
                 Text(
                     dvrDuration(item.duration),
                     color = Palette.White,
@@ -230,7 +281,7 @@ private fun ReplayCard(
                 Text(
                     buildList {
                         if (showChannel) add(channelName(item.channel))
-                        add(item.stream?.date?.let(::dayText) ?: utcDate(item.start * 1000))
+                        add(replayDay(item))
                         if (item.chapters.isNotEmpty()) add(if (item.chapters.size == 1) "1 chapter" else "${item.chapters.size} chapters")
                     }.joinToString(" · "),
                     color = Palette.TextDim,
@@ -267,15 +318,26 @@ private fun ReplayCard(
         }
         if (expanded) {
             Row(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
-                Text("Play", color = Palette.Blue, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onPlay(0.0) }.padding(end = 24.dp))
+                if (resume != null) {
+                    Text("Continue · ${dvrClock(resume.toInt())}", color = Palette.Blue, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onPlay(resume) }.padding(end = 20.dp))
+                    Text("From the start", color = Palette.Blue, fontSize = 14.sp, modifier = Modifier.clickable { onPlay(0.0) }.padding(end = 20.dp))
+                } else {
+                    Text("Play", color = Palette.Blue, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onPlay(0.0) }.padding(end = 24.dp))
+                }
                 // Chat as it happened is only on the site, until Glorp replays it too.
-                Text("On DGG DVR, with chat", color = Palette.Blue, fontSize = 14.sp, modifier = Modifier.clickable { runCatching { uri.openUri(item.link()) } })
+                Text("On DGG DVR, with chat", color = Palette.Blue, fontSize = 14.sp, modifier = Modifier.clickable { runCatching { uri.openUri(item.link(resume ?: 0.0)) } })
+            }
+            onForget?.let { forget ->
+                Text("Remove from Continue watching", color = Palette.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).clickable(onClick = forget))
             }
         }
     }
 }
 
 private val monthNames = listOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+/** The replay's day, as "2 Dec 2026". */
+internal fun replayDay(item: DvrItem): String = item.stream?.date?.let(::dayText) ?: utcDate(item.start * 1000)
 
 /** "2026-12-02" as "2 Dec 2026". */
 private fun dayText(date: String): String {

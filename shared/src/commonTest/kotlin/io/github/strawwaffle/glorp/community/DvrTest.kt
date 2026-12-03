@@ -1,5 +1,6 @@
 package io.github.strawwaffle.glorp.community
 
+import io.ktor.client.engine.mock.respond
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -138,6 +139,87 @@ class DvrTest {
         DvrReplays.embed(items[0])
         DvrReplays.picked(io.github.strawwaffle.glorp.site.Embed("kick", "destiny"))
         assertNull(DvrReplays.restore(1796300100L))
+        DvrReplays.prefs = null
+    }
+
+    @Test
+    fun keepsPlacesForContinueWatching() {
+        val prefs = io.github.strawwaffle.glorp.chat.MemoryChatPrefs()
+        DvrReplays.prefs = prefs
+        val items = dvrItems(streams, recordings, 1796300000L)
+        val chillin = items[0] // with Kick's copy
+        val old = items.first { it.key == "old" }
+        DvrReplays.savePlace(DvrReplays.playerKey(DvrReplays.embed(old)), 1_200_000)
+        // Kick's copy starts at the same moment here, so its time is the upload's, through the corrections (none).
+        DvrReplays.savePlace(DvrReplays.playerKey(DvrReplays.embed(chillin)), 3_600_000)
+        assertEquals(listOf("tjbAO_t8B5U", "old"), DvrReplays.places().map { it.first }, "newest first")
+        assertEquals(3600.0, DvrReplays.resumeAt(chillin))
+        assertEquals(1200.0, DvrReplays.resumeAt(old))
+        // Watched to the end: nothing to carry on with.
+        DvrReplays.savePlace(DvrReplays.playerKey(DvrReplays.embed(old)), 3_590_000)
+        assertNull(DvrReplays.resumeAt(old))
+        DvrReplays.forget("tjbAO_t8B5U")
+        assertEquals(listOf("old"), DvrReplays.places().map { it.first })
+        // One place per replay, whatever chapter it was started from.
+        for (i in 1..25) DvrReplays.savePlace(DvrReplays.playerKey(DvrReplays.embed(old, i.toDouble())), 100_000L + i)
+        assertEquals(1, DvrReplays.places().size)
+        DvrReplays.prefs = null
+    }
+
+    @Test
+    fun marksChaptersInThePlayersTime() {
+        val item = dvrItems(streams, recordings, 1796300000L)[1] // Minecraft, Kick's copy 37 s early
+        val key = DvrReplays.playerKey(DvrReplays.embed(item))
+        assertEquals(listOf((KickTime(minecraft, item.recording!!).inner(160.0) * 1000).toLong() to "HaSLOP: cope"), DvrReplays.marks(key))
+        assertTrue(DvrReplays.marks("youtube/x").isEmpty())
+        assertTrue(DvrReplays.marks(null).isEmpty())
+    }
+
+    @Test
+    fun readsDvrLinks() {
+        val e = dvrLinkEmbed("https://strawwaffle.dev/dgg-dvr/watch.html?v=D33I_U6f7iM&t=1h2m3s")
+        assertEquals(io.github.strawwaffle.glorp.site.Embed("dvr", "D33I_U6f7iM", 3723), e)
+        assertEquals(io.github.strawwaffle.glorp.site.Embed("dvr", "D33I_U6f7iM", null), dvrLinkEmbed("https://strawwaffle.dev/dgg-dvr/?v=D33I_U6f7iM"))
+        assertNull(dvrLinkEmbed("https://strawwaffle.dev/dgg-dvr/"))
+        assertNull(dvrLinkEmbed("https://strawwaffle.dev/dgg-dvr/watch.html?v=short"))
+        assertNull(dvrLinkEmbed("https://example.com/dgg-dvr/watch.html?v=D33I_U6f7iM"))
+        assertNull(dvrLinkEmbed("https://strawwaffle.dev/dgg-dvr/watch.html?kick=https%3A%2F%2Fevil.example%2Fa.m3u8"))
+        val link = dvrItems(streams, recordings + KickRecording("anythingelse", 1796100000, 1796110000, 1798842000, "https://stream.kick.com/d/master.m3u8", "hi there", null), 1796300000L)
+            .first { it.channel == "anythingelse" }.link(60.0)
+        val kick = dvrLinkEmbed(link)!!
+        assertEquals(60, kick.startSeconds)
+        val item = DvrReplays.item(kick.id)!!
+        assertEquals("https://stream.kick.com/d/master.m3u8", item.recording?.playlist)
+        assertEquals("hi there", item.title)
+        assertEquals(1796100000L, item.start)
+        assertEquals(3723, readLinkTime("1h2m3s"))
+        assertEquals(754, readLinkTime("754"))
+        assertEquals(720, readLinkTime("12m"))
+        assertNull(readLinkTime("abc"))
+    }
+
+    @Test
+    fun looksUpAReplayFromALink() = kotlinx.coroutines.test.runTest {
+        DvrReplays.forgetItems()
+        val asked = ArrayList<String>()
+        val http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { request ->
+            asked += request.url.toString()
+            respond(if (request.url.encodedPath.endsWith("kick-vods.json")) kick else vods, io.ktor.http.HttpStatusCode.OK)
+        })
+        val item = DvrReplays.lookup(http, "D33I_U6f7iM")
+        assertEquals("Let's Play MINECRAFT", item?.title)
+        assertEquals(item, DvrReplays.item("D33I_U6f7iM"))
+        assertEquals(setOf("https://strawwaffle.dev/dgg-dvr/data/vods.json", "https://strawwaffle.dev/dgg-dvr/data/kick-vods.json"), asked.toSet())
+        // Known now: no second fetch.
+        DvrReplays.lookup(http, "D33I_U6f7iM")
+        assertEquals(2, asked.size)
+        assertNull(DvrReplays.lookup(http, "nonexistent1"))
+        // Kept once looked up, as one picked from the list is.
+        val prefs = io.github.strawwaffle.glorp.chat.MemoryChatPrefs()
+        DvrReplays.prefs = prefs
+        val linked = io.github.strawwaffle.glorp.site.Embed("dvr", "D33I_U6f7iM", 3723)
+        DvrReplays.picked(linked)
+        assertEquals(linked, DvrReplays.restore())
         DvrReplays.prefs = null
     }
 

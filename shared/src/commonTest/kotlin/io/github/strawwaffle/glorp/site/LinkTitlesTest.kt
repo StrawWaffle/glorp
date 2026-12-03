@@ -111,9 +111,10 @@ class LinkTitlesTest {
         assertEquals("Never Gonna Give You Up", reads("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"))
         assertEquals("The New Vimeo Player (You Know, For Videos) · Vimeo", reads("https://vimeo.com/76979871"))
         assertEquals("Scout, Suki & Stella: Scramble up ur name & I’ll try to guess it😍❤️ #foryoupage", reads("https://www.tiktok.com/@scout2015/video/6718335390845095173"))
-        assertEquals("just memein' and streamin' · Destiny", reads("https://kick.com/destiny/videos/37d74a91-efc7-4dd2-901d-1c1f178757e6"))
+        assertEquals("just memein' and streamin' · destiny", reads("https://kick.com/destiny/videos/37d74a91-efc7-4dd2-901d-1c1f178757e6"))
 
-        // Every request names the app, asks as JSON and carries no cookie; the oEmbeds get the link itself.
+        assertEquals("text/html", fake.asked.first { it.url.host == "kick.com" }.headers[HttpHeaders.Accept])
+        // Every request names the app, asks as JSON (Kick's page: HTML) and carries no cookie; the oEmbeds get the link itself.
         for (request in fake.asked) {
             assertEquals(ChatSocket.USER_AGENT, request.headers[HttpHeaders.UserAgent])
             assertNull(request.headers[HttpHeaders.Cookie])
@@ -130,7 +131,7 @@ class LinkTitlesTest {
         // TikTok's answer recorded for its own example link has no caption or author any more.
         assertNull(parseTiktok(LinkTitleAnswers.TIKTOK))
         assertNull(parseOembed("""{"html":"<iframe>"}""", "vimeo"))
-        assertNull(parseKickVideo("""{"message":"No query results for model [App\\Models\\Video]."}"""))
+        assertNull(parseKickVideo("<html><title>Kick</title></html>", "destiny"))
         assertNull(parseXTitle("""{"code":404,"message":"NOT_FOUND"}"""))
     }
 

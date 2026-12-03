@@ -31,11 +31,12 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             "angelthump" -> "https://player.angelthump.com/?channel=$id"
             LinkersStream.PLATFORM -> LinkersStream.playerUrl(id)
             PicartoStream.PLATFORM -> PicartoStream.playerUrl(id)
-            // A replay whose own player failed: YouTube's, for an upload; DGG DVR's page for a Kick recording.
+            // A replay whose own player failed: YouTube's, for an upload; DGG DVR's page for a Kick recording,
+            // or for a link from chat not looked up yet (the resolver looks it up first).
             io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM -> io.github.strawwaffle.glorp.community.DvrReplays.item(this.id)?.let { item ->
                 item.stream?.let { "https://www.youtube.com/embed/${it.id.encodeURLParameter()}?autoplay=1&playsinline=1" + (startSeconds?.let { s -> "&start=$s" } ?: "") }
                     ?: item.link((startSeconds ?: 0).toDouble())
-            }
+            } ?: (io.github.strawwaffle.glorp.community.DvrApi.SITE + "watch.html?v=${this.id.encodeURLParameter()}")
             else -> null
         }
     }

@@ -19,5 +19,6 @@ internal object LinkTitleAnswers {
 
     const val TIKTOK = """{"version":"1.0","type":"video","width":"325","height":"578","html":"<iframe height=\"578\" width=\"325\" src=\"https://www.tiktok.com/player/v1/6718335390845095173?embed_from=oembed&music_info=1&description=1&autoplay=1&muted=1\" frameborder=\"0\" allow=\"accelerometer; autoplay; clipboard-write; encrypted-media; fullscreen; gyroscope; picture-in-picture; web-share\" allowfullscreen loading=\"lazy\"></iframe>","provider_url":"https://www.tiktok.com","provider_name":"TikTok","embed_product_id":"6718335390845095173","embed_type":"video"}"""
 
-    const val KICK = """{"id":136531803,"uuid":"37d74a91-efc7-4dd2-901d-1c1f178757e6","status":"public","livestream":{"id":140833984,"session_title":"just memein' and streamin'","is_live":false,"channel":{"id":1772249,"slug":"destiny","user":{"username":"Destiny"}}}}"""
+    // Trimmed from the video's page on kick.com: its VideoObject (Kick's own video lookup no longer answers).
+    const val KICK = """<html><script>{"name":"KICK"}</script><script type="application/ld+json">{"@graph":[{"@type":"VideoObject","name":"just memein' and streamin'","contentUrl":"https://stream.kick.com/x/media/hls/master.m3u8"}]}</script></html>"""
 }

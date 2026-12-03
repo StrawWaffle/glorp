@@ -466,8 +466,10 @@ fun GlorpApp(
                 when {
                     rustleLinkOf(url) != null -> { communityArg = url; screen = "rustle"; true }
                     io.github.strawwaffle.glorp.community.polecatLinkOf(url) != null -> { communityArg = url; screen = "mentions"; true }
-                    // kick.com channels and recordings play here, as from other apps (LinkActivity).
-                    else -> io.github.strawwaffle.glorp.site.kickLinkEmbed(url)?.let { chat.watch(it); playerShown = true; true } ?: false
+                    // kick.com channels and recordings play here, as from other apps (LinkActivity);
+                    // so do DGG DVR's replays, at the moment linked.
+                    else -> (io.github.strawwaffle.glorp.site.kickLinkEmbed(url) ?: io.github.strawwaffle.glorp.community.dvrLinkEmbed(url))
+                        ?.let { chat.watch(it); playerShown = true; true } ?: false
                 }
             },
             LocalChatLook provides ChatLook(

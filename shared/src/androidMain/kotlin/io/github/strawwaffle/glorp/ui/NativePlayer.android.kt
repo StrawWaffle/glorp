@@ -107,7 +107,14 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
             }
         }
         DisposableEffect(current, replayKey) {
-            onDispose { current?.let { io.github.strawwaffle.glorp.community.DvrReplays.savePlace(replayKey, it.state.value.positionMs) } }
+            val replays = io.github.strawwaffle.glorp.community.DvrReplays
+            // The bar's chapters seek this player, and its timeline marks them.
+            val mine = current?.let { replayKey to it }
+            if (mine != null) replays.player = mine
+            onDispose {
+                current?.let { replays.savePlace(replayKey, it.state.value.positionMs) }
+                if (replays.player === mine) replays.player = null
+            }
         }
     }
 

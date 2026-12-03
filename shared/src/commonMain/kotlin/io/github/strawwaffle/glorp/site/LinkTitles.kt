@@ -103,7 +103,8 @@ class LinkTitles(private val client: HttpClient, private val scope: CoroutineSco
         try {
             val response = client.get(media.request) {
                 header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-                header(HttpHeaders.Accept, "application/json")
+                // Kick's video lookup is gone; its video page names the video instead.
+                header(HttpHeaders.Accept, if (media.platform == "kick") "text/html" else "application/json")
             }
             if (response.status == HttpStatusCode.TooManyRequests) {
                 rest(media.host, response)
@@ -168,7 +169,7 @@ private val soundcloud = Regex("""^https?://(?:www\.|m\.)?soundcloud\.com/([\w-]
 private val spotify = Regex("""^https?://open\.spotify\.com/(?:intl-[\w-]+/)?(track|album|playlist|episode|show|artist)/([A-Za-z0-9]{22})""")
 private val vimeo = Regex("""^https?://(?:www\.|player\.)?vimeo\.com/(?:video/|channels/[\w-]+/)?(\d{6,12})(?:/([0-9a-f]{6,20}))?(?:[/?#]|$)""", RegexOption.IGNORE_CASE)
 private val tiktok = Regex("""^https?://(?:www\.|m\.)?tiktok\.com/@([\w.-]{2,24})/video/(\d{8,20})""", RegexOption.IGNORE_CASE)
-private val kickVideo = Regex("""^https?://(?:www\.)?kick\.com/(?:[\w-]+/videos|video)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})""", RegexOption.IGNORE_CASE)
+private val kickVideo = Regex("""^https?://(?:www\.)?kick\.com/([\w-]+)/videos/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})""", RegexOption.IGNORE_CASE)
 
 // A profile's own pages on SoundCloud, not a track or a set.
 private val soundcloudPages = setOf(
@@ -221,8 +222,11 @@ internal fun titledOf(url: String): Media? {
         return Media("tiktok:$id", "tiktok", page, oembed("https://www.tiktok.com/oembed", page))
     }
     kickVideo.find(url)?.let {
-        val id = it.groupValues[1].lowercase()
-        return Media("kick:$id", "kick", url, "https://kick.com/api/v1/video/$id")
+        val channel = it.groupValues[1].lowercase()
+        val id = it.groupValues[2].lowercase()
+        // The video's page (about 0.5 MB): Kick's video lookup no longer answers.
+        val page = "https://kick.com/$channel/videos/$id"
+        return Media("kick:$id", "kick", page, page)
     }
     return null
 }
@@ -231,7 +235,7 @@ internal fun parseTitle(media: Media, body: String): LinkTitles.Title? = when (m
     "reddit" -> parseReddit(body, reddit.find(media.page)?.groupValues?.get(1)?.takeIf { it.isNotEmpty() })
     "x" -> parseXTitle(body)
     "tiktok" -> parseTiktok(body)
-    "kick" -> parseKickVideo(body)
+    "kick" -> parseKickVideo(body, kickVideo.find(media.page)?.groupValues?.get(1))
     "soundcloud" -> parseOembed(body, "soundcloud")?.let { t ->
         // SoundCloud titles say "Track by Author" already.
         val by = t.channel?.let { " by $it" }
@@ -272,14 +276,11 @@ internal fun parseTiktok(body: String): LinkTitles.Title? = runCatching {
     LinkTitles.Title(caption, author, "tiktok", o.str("thumbnail_url")?.takeIf { it.startsWith("https://") })
 }.getOrNull()
 
-/** kick.com's video lookup: `{livestream: {session_title, channel: {slug, user: {username}}}}`. */
-internal fun parseKickVideo(body: String): LinkTitles.Title? = runCatching {
-    val stream = chatJson.parseToJsonElement(body).jsonObject["livestream"] as? JsonObject ?: return null
-    val title = stream.str("session_title") ?: return null
-    val channel = stream["channel"] as? JsonObject
-    val name = (channel?.get("user") as? JsonObject)?.str("username") ?: channel?.str("slug")
-    LinkTitles.Title(title, name, "kick")
-}.getOrNull()
+/** A Kick video page's VideoObject name; [channel] from the link. */
+internal fun parseKickVideo(html: String, channel: String?): LinkTitles.Title? {
+    val title = io.github.strawwaffle.glorp.video.kickVideoPage(html)?.second?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return LinkTitles.Title(title, channel, "kick")
+}
 
 /** How long an X post's or a TikTok's text may run in a title, as the userscript cuts it. */
 internal const val TITLE_CHARS = 80

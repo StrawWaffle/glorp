@@ -6,6 +6,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.http.decodeURLQueryComponent
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.isSuccess
 import kotlinx.serialization.json.Json
@@ -16,6 +17,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.longOrNull
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 /** A chapter of a stream: seconds into the upload, and what happened. */
 data class DvrChapter(val at: Int, val title: String)
@@ -277,25 +280,37 @@ class DvrApi(private val http: HttpClient) {
 
 /**
  * Replays handed to the player: the player plays embeds, so a replay goes as
- * `dvr/<id>` and the player's resolver finds it here. Not on bigscreen, so
- * never reported as watched.
+ * `dvr/<id>` and the player's resolver finds it here (or looks it up on DGG
+ * DVR, for a link). Not on bigscreen, so never reported as watched.
  *
- * The replay being watched and its place are kept in [prefs] (the replay
- * when picked, the place every few seconds while it plays), so when Android
- * closes Glorp in the background, Glorp opens on it again where it was, for
- * a day. Picking anything else forgets it.
+ * Kept in [prefs]: the replay being watched and its place (the replay when
+ * picked, the place every few seconds while it plays), so when Android closes
+ * Glorp, Glorp opens on it again where it was, for a day; and the places in
+ * the last [PLACES_KEPT] replays, for Continue watching. Picking anything
+ * else forgets the first, not the second.
  */
 object DvrReplays {
     const val PLATFORM = "dvr"
     private const val SAVED = "dvr.replay"
+    private const val PLACES = "dvr.places"
     private const val KEEP_SECONDS = 86_400L
+    private const val PLACES_KEPT = 20
 
     /** Set by the chat view model; null keeps nothing. */
     var prefs: io.github.strawwaffle.glorp.chat.ChatPrefs? = null
 
-    private val picked = LinkedHashMap<String, DvrItem>()
+    // Observed, so the player bar names a replay that was looked up late.
+    private val items = androidx.compose.runtime.mutableStateMapOf<String, DvrItem>()
+    private val order = ArrayDeque<String>()
     /** The watched replay's player key and place (ms), as last saved. */
     private var place: Pair<String, Long>? = null
+
+    /** The native player now playing a replay, with that replay's player key: the bar's chapters seek it. */
+    var player by androidx.compose.runtime.mutableStateOf<Pair<String, io.github.strawwaffle.glorp.video.VideoController>?>(null)
+
+    /** Bumped when a place is saved, so Continue watching redraws. */
+    var placesVersion by androidx.compose.runtime.mutableIntStateOf(0)
+        private set
 
     /** The embed that plays [item] from [t] seconds into it (upload time for Destiny's streams). */
     fun embed(item: DvrItem, t: Double = 0.0): io.github.strawwaffle.glorp.site.Embed {
@@ -305,7 +320,12 @@ object DvrReplays {
         return embed
     }
 
-    fun item(id: String): DvrItem? = picked[id]
+    fun item(id: String): DvrItem? = items[id]
+
+    /** Forgets the replays picked in this run (tests start from none). */
+    internal fun forgetItems() { items.clear(); order.clear() }
+
+    fun idOf(item: DvrItem): String = item.stream?.id ?: "${item.channel}-${item.start}"
 
     /**
      * The player's key for [embed]: with its start, so picking another
@@ -313,21 +333,102 @@ object DvrReplays {
      */
     fun playerKey(embed: io.github.strawwaffle.glorp.site.Embed): String = "$PLATFORM/${embed.id}@${embed.startSeconds ?: 0}"
 
-    /** Where the player was in the replay with [key], if it was saved. */
+    private fun itemOfKey(key: String): DvrItem? =
+        key.takeIf { it.startsWith("$PLATFORM/") }?.removePrefix("$PLATFORM/")?.substringBeforeLast('@')?.let { items[it] }
+
+    /** Seconds into what the player plays (Kick's copy when there is one) at [t] seconds into the replay. */
+    fun playerSeconds(item: DvrItem, t: Double): Double {
+        val r = item.recording ?: return t
+        return item.stream?.let { KickTime(it, r).inner(t) } ?: t
+    }
+
+    /** The other way: seconds into the replay at [k] seconds into what the player plays. */
+    fun replaySeconds(item: DvrItem, k: Double): Double {
+        val r = item.recording ?: return k
+        return item.stream?.let { KickTime(it, r).outer(k) } ?: k
+    }
+
+    /** The replay's chapters in the player's own time (ms), for marks on its timeline. */
+    fun marks(key: String?): List<Pair<Long, String>> {
+        val item = key?.let(::itemOfKey) ?: return emptyList()
+        return item.chapters.map { (playerSeconds(item, it.at.toDouble()) * 1000).toLong().coerceAtLeast(0) to it.title }
+    }
+
+    /** The replay now playing, and where in it (replay seconds), for the bar's chapters. */
+    fun nowPlaying(): Pair<DvrItem, Double>? {
+        val (key, controller) = player ?: return null
+        val item = itemOfKey(key) ?: return null
+        return item to replaySeconds(item, controller.state.value.positionMs / 1000.0)
+    }
+
+    /** Moves the playing replay to [t] seconds into it. */
+    fun seek(t: Double) {
+        val (key, controller) = player ?: return
+        val item = itemOfKey(key) ?: return
+        controller.seekTo((playerSeconds(item, t) * 1000).toLong().coerceAtLeast(0))
+    }
+
+    /** Where the player was in the replay with [key], if Glorp was closed while it played. */
     fun placeOf(key: String): Long? = place?.takeIf { it.first == key }?.second
 
     /** The player's place in [key], every few seconds while a replay plays. */
     fun savePlace(key: String, positionMs: Long) {
         if (positionMs <= 0 || place == key to positionMs) return
         place = key to positionMs
+        itemOfKey(key)?.let { savePlaceIn(it, replaySeconds(it, positionMs / 1000.0)) }
         val saved = prefs?.get(SAVED)?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return
         if ((saved["key"] as? JsonPrimitive)?.contentOrNull != key) return
         prefs?.put(SAVED, JsonObject(saved + ("ms" to JsonPrimitive(positionMs))).toString())
     }
 
-    /** Something else was picked (or bigscreen followed): forget the replay. */
+    /** Seconds into each replay last watched, with when (newest first), for Continue watching. */
+    fun places(): List<Triple<String, Double, Long>> {
+        val o = prefs?.get(PLACES)?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return emptyList()
+        return o.mapNotNull { (id, v) ->
+            val a = v as? JsonArray ?: return@mapNotNull null
+            val t = (a.getOrNull(0) as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+            val at = (a.getOrNull(1) as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null
+            Triple(id, t, at)
+        }.sortedByDescending { it.third }
+    }
+
+    /** Where to carry on in [item]: its saved place, unless it was watched to (nearly) the end. */
+    fun resumeAt(item: DvrItem): Double? {
+        val id = idOf(item)
+        val t = places().firstOrNull { it.first == id }?.second ?: return null
+        return t.takeIf { it > 30 && (item.duration <= 0 || t < item.duration - 60) }
+    }
+
+    /** Forgets [id]'s place (Continue watching's ✕). */
+    fun forget(id: String) {
+        val kept = places().filter { it.first != id }
+        writePlaces(kept)
+    }
+
+    private fun savePlaceIn(item: DvrItem, t: Double) {
+        val id = idOf(item)
+        val now = nowSeconds()
+        val kept = listOf(Triple(id, t, now)) + places().filter { it.first != id }
+        writePlaces(kept.take(PLACES_KEPT))
+    }
+
+    private fun writePlaces(list: List<Triple<String, Double, Long>>) {
+        val store = prefs ?: return
+        store.put(PLACES, JsonObject(list.associate { (id, t, at) ->
+            id to JsonArray(listOf(JsonPrimitive(kotlin.math.round(t * 10) / 10), JsonPrimitive(at)))
+        }).toString())
+        placesVersion++
+    }
+
+    /**
+     * Something was picked: a replay is kept (one from a link once it's been
+     * looked up, see [lookup]); anything else, or bigscreen followed, forgets it.
+     */
     fun picked(embed: io.github.strawwaffle.glorp.site.Embed?) {
-        if (embed?.platform != PLATFORM) prefs?.put(SAVED, null)
+        if (embed?.platform != PLATFORM) { prefs?.put(SAVED, null); return }
+        val item = items[embed.id] ?: return
+        val saved = prefs?.get(SAVED)?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+        if ((saved?.get("key") as? JsonPrimitive)?.contentOrNull != playerKey(embed)) save(item, embed, nowSeconds())
     }
 
     /** The replay Glorp was showing when it was closed, if within a day; its place comes back too. */
@@ -339,20 +440,33 @@ object DvrReplays {
     }
 
     /**
+     * A replay not picked in this run (a DGG DVR link from chat): looked up
+     * in DGG DVR's lists, about 750 kB, once per link opened.
+     */
+    suspend fun lookup(http: HttpClient, id: String): DvrItem? {
+        items[id]?.let { return it }
+        val api = DvrApi(http)
+        val recordings = runCatching { api.recordings() }.getOrDefault(emptyList())
+        val found = dvrItems(api.streams(), recordings, nowSeconds()).firstOrNull { idOf(it) == id } ?: return null
+        remember(found)
+        return found
+    }
+
+    /**
      * What to play and from where: Kick's recording when there is one (its own
      * time, through the stream's corrections), else null for the YouTube upload.
      */
     fun kickStart(item: DvrItem, t: Double): Pair<String, Int>? {
         val r = item.recording ?: return null
-        val k = item.stream?.let { KickTime(it, r).inner(t) } ?: t
-        return r.playlist to k.toInt().coerceAtLeast(0)
+        return r.playlist to playerSeconds(item, t).toInt().coerceAtLeast(0)
     }
 
     private fun remember(item: DvrItem): String {
-        val id = item.stream?.id ?: "${item.channel}-${item.start}"
-        picked.remove(id)
-        picked[id] = item
-        while (picked.size > 10) picked.remove(picked.keys.first())
+        val id = idOf(item)
+        order.remove(id)
+        order.addLast(id)
+        items[id] = item
+        while (order.size > 10) items.remove(order.removeFirst())
         return id
     }
 
@@ -373,7 +487,7 @@ object DvrReplays {
                     "id" to JsonPrimitive(st.id), "title" to JsonPrimitive(st.title), "date" to JsonPrimitive(st.date),
                     "duration" to JsonPrimitive(st.duration), "start" to JsonPrimitive(st.start), "source" to JsonPrimitive(st.source),
                     "fixes" to JsonArray(st.fixes.map { (at, by) -> JsonArray(listOf(JsonPrimitive(at), JsonPrimitive(by))) }),
-                    "chapters" to JsonArray(emptyList()),
+                    "chapters" to JsonArray(st.chapters.map { JsonArray(listOf(JsonPrimitive(it.at), JsonPrimitive(it.title))) }),
                 )))
             }
             item.recording?.let { r ->
@@ -405,4 +519,35 @@ object DvrReplays {
         if (!sameCopy) save(item, embed, at)
         return embed
     }
+}
+
+/**
+ * What Glorp plays for a DGG DVR link posted in chat: one of Destiny's
+ * streams (`…/dgg-dvr/watch.html?v=<upload>&t=1h2m3s`, or the overview with
+ * `?v=`), looked up in DGG DVR's lists when it plays; or a Kick recording the
+ * link carries itself (`?kick=<playlist>&start=&title=&exp=`). Null otherwise.
+ */
+fun dvrLinkEmbed(url: String): io.github.strawwaffle.glorp.site.Embed? {
+    val m = Regex("""^https?://(?:www\.)?strawwaffle\.dev/dgg-dvr/(?:watch\.html|index\.html)?(?:\?([^#]*))?""", RegexOption.IGNORE_CASE).find(url.trim()) ?: return null
+    val q = m.groupValues[1].split('&').filter { it.isNotEmpty() }.associate {
+        it.substringBefore('=') to it.substringAfter('=', "").decodeURLQueryComponent(plusIsSpace = true)
+    }
+    val t = q["t"]?.let(::readLinkTime) ?: 0
+    q["v"]?.takeIf { Regex("""[\w-]{11}""").matches(it) }?.let {
+        return io.github.strawwaffle.glorp.site.Embed(DvrReplays.PLATFORM, it, t.takeIf { s -> s > 0 })
+    }
+    val playlist = q["kick"]?.takeIf { Regex("""https://stream\.kick\.com/[^\s"]+\.m3u8""").matches(it) } ?: return null
+    val start = q["start"]?.toLongOrNull() ?: 0
+    val expires = q["exp"]?.toLongOrNull() ?: (start + 30 * 86_400L)
+    val title = q["title"].orEmpty().take(200)
+    val recording = KickRecording("kick", start, start, expires, playlist, title, null)
+    return DvrReplays.embed(DvrItem("kick", null, recording), t.toDouble())
+}
+
+/** "1h2m3s", "754" or "12m" as seconds. */
+internal fun readLinkTime(text: String): Int? {
+    text.toIntOrNull()?.let { return it }
+    val m = Regex("""^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$""").find(text) ?: return null
+    if (m.value.isEmpty()) return null
+    return (m.groupValues[1].toIntOrNull() ?: 0) * 3600 + (m.groupValues[2].toIntOrNull() ?: 0) * 60 + (m.groupValues[3].toIntOrNull() ?: 0)
 }

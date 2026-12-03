@@ -87,6 +87,9 @@ fun PlayerBar(
     linkersFeatured: (suspend () -> LinkersStream.Info?)? = null,
 ) {
     var listOpen by remember { mutableStateOf(false) }
+    var replayOpen by remember { mutableStateOf(false) }
+    val replays = io.github.strawwaffle.glorp.community.DvrReplays
+    val replay = embed?.takeIf { it.platform == replays.PLATFORM }?.let { replays.item(it.id) }
     Row(
         // At least 48 dp; sideways, as tall as chat's input beside it.
         Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Palette.Bar),
@@ -105,7 +108,9 @@ fun PlayerBar(
         }
         if (embed != null) PlatformIcon(embed.platform, 18.dp, Modifier.padding(end = 8.dp))
         Column(
-            Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "What chat is watching") { listOpen = true },
+            Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = if (replay != null) "The replay's chapters" else "What chat is watching") {
+                if (replay != null) replayOpen = true else listOpen = true
+            },
             verticalArrangement = Arrangement.Center,
         ) {
             Text(
@@ -116,7 +121,7 @@ fun PlayerBar(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                barNote(picked, if (embed == null) OtherStreams.Show else otherStreams),
+                replay?.let { replayNote(it) } ?: barNote(picked, if (embed == null) OtherStreams.Show else otherStreams),
                 color = Palette.OnBar,
                 fontSize = 11.sp,
                 maxLines = 1,
@@ -133,6 +138,15 @@ fun PlayerBar(
         }
         if (embed != null && playerShown) BarIcon(GlorpIcons.Fullscreen, "Full screen", onFullscreen)
         BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)
+    }
+    if (replayOpen && replay != null && embed != null) {
+        ReplaySheet(
+            replay,
+            embed,
+            onPick = { replayOpen = false; onPick(it) },
+            onWhatChat = { replayOpen = false; listOpen = true },
+            onDismiss = { replayOpen = false },
+        )
     }
     if (listOpen) {
         EmbedList(live, picked, otherStreams, onOtherStreams, follows, linkersFeatured, onPick = { listOpen = false; onPick(it) }, onDismiss = { listOpen = false })
@@ -251,6 +265,72 @@ private fun EmbedList(
             }
             if (streams.isEmpty() && embeds.isEmpty() && featured == null) {
                 item { Text("Nothing right now.", color = Palette.TextDim, modifier = Modifier.padding(16.dp)) }
+            }
+        }
+    }
+}
+
+private fun replayNote(item: io.github.strawwaffle.glorp.community.DvrItem): String =
+    // The title is the line above; a tap opens the chapters (or the way back), as on any stream.
+    "Replay · " + io.github.strawwaffle.glorp.community.replayDay(item)
+
+/**
+ * A replay's sheet, from the bar: its chapters (the one playing marked; a
+ * tap moves the player there), the DVR's page with chat at this moment, and
+ * the way back to what chat is watching.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReplaySheet(
+    item: io.github.strawwaffle.glorp.community.DvrItem,
+    embed: Embed,
+    onPick: (Embed?) -> Unit,
+    onWhatChat: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val replays = io.github.strawwaffle.glorp.community.DvrReplays
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    // Where the player is in the replay, read once a second while the sheet is open.
+    val at by produceState<Double?>(null, item) {
+        while (true) {
+            value = replays.nowPlaying()?.takeIf { it.first === item }?.second
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val current = at?.let { t -> item.chapters.lastOrNull { it.at <= t } }
+    fun go(t: Double) {
+        val playing = replays.player?.first == replays.playerKey(embed)
+        if (playing) { replays.seek(t); onDismiss() } else onPick(replays.embed(item, t))
+    }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = Palette.Navy) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Text(item.title, color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+                listOf(
+                    if (item.channel == "destiny") "Destiny" else item.channel,
+                    io.github.strawwaffle.glorp.community.replayDay(item),
+                    io.github.strawwaffle.glorp.community.dvrDuration(item.duration),
+                ).joinToString(" · "),
+                color = Palette.TextDim,
+                fontSize = 12.sp,
+            )
+        }
+        LazyColumn(Modifier.navigationBarsPadding()) {
+            item { Entry("On DGG DVR, with chat", "Chat as it happened, in the browser", null) { runCatching { uri.openUri(item.link(at ?: 0.0)) } } }
+            item { Entry("What chat is watching", "Destiny's streams and the embeds", null, onClick = onWhatChat) }
+            item { Entry("Follow bigscreen", "Back to what destiny.gg shows", null) { onPick(null) } }
+            if (item.chapters.isNotEmpty()) {
+                item { HorizontalDivider(color = Palette.NavyLight) }
+                items(item.chapters, key = { "c:${it.at}" }) { c ->
+                    val on = c == current
+                    Row(
+                        Modifier.fillMaxWidth().background(if (on) Palette.NavyLight else Palette.Navy)
+                            .clickable { go(c.at.toDouble()) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(io.github.strawwaffle.glorp.community.dvrClock(c.at), color = Palette.Blue, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                        Text(c.title, color = Palette.White, fontSize = 13.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal)
+                    }
+                }
             }
         }
     }

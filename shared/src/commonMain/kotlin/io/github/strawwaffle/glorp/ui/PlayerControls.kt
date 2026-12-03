@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +90,9 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
     }
 
     val lock = LocalPlayerLock.current
+    // A replay's chapters, in this player's time: marks on the timeline, named while scrubbing.
+    val replayKey = io.github.strawwaffle.glorp.community.DvrReplays.player?.takeIf { it.second === controller }?.first
+    val marks = remember(replayKey) { io.github.strawwaffle.glorp.community.DvrReplays.marks(replayKey) }
     val timeline = state.durationMs > 0 && (!state.live || state.durationMs >= REWINDABLE_MS)
     // Double-tap jumps where there's a timeline; holding speeds up where
     // there's somewhere to speed to (not at the live edge).
@@ -229,7 +233,7 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 40.dp, start = 12.dp, end = 12.dp)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { touched++ },
             ) {
-                ScrubBar(state, touched = { touched++ }, seek = controller::seekTo)
+                ScrubBar(state, marks, touched = { touched++ }, seek = controller::seekTo)
             }
         }
         Row(
@@ -408,7 +412,7 @@ private data class Jump(val side: Int, val seconds: Long, val n: Int)
  * moment in hours of stream. The time being picked shows above it.
  */
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.ScrubBar(state: VideoState, touched: () -> Unit, seek: (Long) -> Unit) {
+private fun androidx.compose.foundation.layout.ColumnScope.ScrubBar(state: VideoState, marks: List<Pair<Long, String>>, touched: () -> Unit, seek: (Long) -> Unit) {
     var target by remember { mutableStateOf<Long?>(null) }
     var fine by remember { mutableStateOf(false) }
     val duration by rememberUpdatedState(state.durationMs)
@@ -417,13 +421,17 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScrubBar(state: Video
     val shown = target?.let { (it.toFloat() / state.durationMs).coerceIn(0f, 1f) } ?: playing
     target?.let { ms ->
         val time = if (state.live) "−${clock((state.durationMs - ms).coerceAtLeast(0))}" else clock(ms)
+        val chapter = marks.lastOrNull { it.first <= ms }?.second
         Text(
-            if (fine) "$time · fine" else time,
+            listOfNotNull(time, chapter, "fine".takeIf { fine }).joinToString(" · "),
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             color = Color.White,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.CenterHorizontally)
                 .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                .widthIn(max = 320.dp)
                 .padding(horizontal = 8.dp, vertical = 2.dp),
         )
     }
@@ -487,6 +495,19 @@ private fun androidx.compose.foundation.layout.ColumnScope.ScrubBar(state: Video
         val thick = (if (fine) 6.dp else 4.dp).toPx()
         drawLine(Color.White.copy(alpha = 0.3f), Offset(0f, y), Offset(size.width, y), thick, androidx.compose.ui.graphics.StrokeCap.Round)
         drawLine(Palette.Glorp, Offset(0f, y), Offset(size.width * shown, y), thick, androidx.compose.ui.graphics.StrokeCap.Round)
+        if (state.durationMs > 0) {
+            // A gap in the line where each chapter starts; chapters closer than a few dp share one.
+            val gap = 1.5.dp.toPx()
+            val apart = 4.dp.toPx()
+            var last = -apart
+            for ((ms, _) in marks) {
+                if (ms <= 0 || ms >= state.durationMs) continue
+                val x = size.width * (ms.toFloat() / state.durationMs)
+                if (x - last < apart) continue
+                last = x
+                drawLine(Color.Black.copy(alpha = 0.6f), Offset(x, y - thick / 2), Offset(x, y + thick / 2), gap)
+            }
+        }
         drawCircle(Palette.Glorp, (if (target != null) 9.dp else 7.dp).toPx(), Offset(size.width * shown, y))
     }
 }

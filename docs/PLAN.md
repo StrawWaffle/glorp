@@ -332,11 +332,21 @@ in `DvrTest`. Fetched when the screen opens, nothing kept after.
    Android closes Glorp, Glorp opens on it again where it was, for a day;
    picking anything else forgets it. The player's key carries the start
    (`dvr/<id>@<start>`), so another chapter of the same replay starts there.
+   Continue watching: the places in the last 20 replays (`dvr.places`, in
+   the replay's own time so Kick's copy and the upload agree), a bar on each
+   card, a "Continue watching" section above the list, and Play carries on.
+   While one plays, the bar says "Replay · <day>" and opens its sheet: the
+   chapters (the one playing marked; a tap seeks the same player), DGG DVR
+   with chat at this moment, and the way back to what chat is watching. The
+   timeline marks the chapters and names them while scrubbing.
 3. Parked (owner unsure it's needed, 2026-12-03): replayed chat in the chat pane, behind one `ReplayChat` source: vyneer's
    `/tools/logs` for now (vyneer knows; plans to shut it down, probably in
    2027, with a heads-up), fetched in windows ahead of the player into the
    fixed-size `ChatLog`; the live socket closes while a replay plays.
-4. DGG DVR links in chat open here.
+4. **Done:** DGG DVR links in chat open here: `watch.html?v=<upload>&t=`
+   (and the overview's `?v=`) is looked up in the lists when it plays, once
+   per link; a Kick recording's link (`?kick=&start=&title=&exp=`) carries
+   all it needs.
 
 **kick.com links from other apps** (`LinkActivity`, 2026-12-03): a channel
 opens its live player, a recording (`/<channel>/videos/<id>`, `?t=`) the
@@ -344,8 +354,15 @@ native VOD player; anything else goes on to the browser by name. Kick can't
 name Glorp in its `assetlinks.json`, so Android sends kick.com links here only
 after the owner adds kick.com under Glorp's "Open by default".
 
-The lists' formats are a contract once installed apps read them: a change
-of shape needs a version (a `data/app.json`) so older apps can say to update.
+The lists' formats are a contract once installed apps read them. The app
+fetches them fresh every time, and its parsers skip fields they don't know,
+so adding fields is always safe; renaming, removing or reshaping one would
+break installed copies. So: only add. A list that needs a new shape goes in
+a new file, and the old one is kept up until older apps are gone.
+
+Kick video titles (links in chat, the player's bar) come from the video's
+page (its VideoObject `name`, about 0.5 MB), since Kick's video lookup no
+longer answers.
 
 ## Notifications (0.1.21)
 

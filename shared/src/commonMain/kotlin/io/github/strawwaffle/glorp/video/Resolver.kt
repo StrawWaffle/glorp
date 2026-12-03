@@ -93,6 +93,18 @@ internal fun kickVideoPage(html: String): Pair<String, String?>? {
     return url to title
 }
 
+/** Titles found while looking up what to play, by embed key, for the player's bar (the last few). */
+object PlayerTitles {
+    private val titles = androidx.compose.runtime.mutableStateMapOf<String, String>()
+
+    fun put(key: String, title: String) {
+        if (titles.size >= 20) titles.keys.firstOrNull()?.let(titles::remove)
+        titles[key] = title
+    }
+
+    operator fun get(key: String): String? = titles[key]
+}
+
 class Resolver(private val client: HttpClient, private val youtube: YouTubePlugin? = null) {
     suspend fun resolve(embed: Embed): Resolution = try {
         when (embed.platform) {
@@ -233,7 +245,8 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
      */
     private suspend fun dvr(embed: Embed): Resolution {
         val replays = io.github.strawwaffle.glorp.community.DvrReplays
-        val item = replays.item(embed.id) ?: return Resolution.Web
+        // A link from chat names a replay this run hasn't listed: looked up on DGG DVR.
+        val item = replays.item(embed.id) ?: replays.lookup(client, embed.id)?.also { replays.picked(embed) } ?: return Resolution.Web
         val t = (embed.startSeconds ?: 0).toDouble()
         // Keyed with its start (see DvrReplays.playerKey); where it was, if Glorp was closed while it played.
         val key = replays.playerKey(embed)
@@ -262,6 +275,7 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
         }
         if (!response.status.isSuccess()) return Resolution.Web
         val (url, title) = kickVideoPage(response.bodyAsText()) ?: return Resolution.Web
+        title?.let { PlayerTitles.put("kick-vod/$id", it) }
         return Resolution.Native(Playable(url, title, live = false, startSeconds = startSeconds))
     }
 
