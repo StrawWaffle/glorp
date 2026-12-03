@@ -306,6 +306,31 @@ open, and fall back to a link to the site when something changes.
   Mitch registers a client for it. Plan: read-only schedule, history and
   results screens first; voting once there's a client or API key.
 
+## Stream replays (DGG DVR, started 2026-12-03)
+
+DGG DVR (https://strawwaffle.dev/dgg-dvr/, StrawWaffle's own) replays
+Destiny's past streams with chat. Its lists are static files on Pages:
+`data/vods.json` (every stream: upload id, go-live, duration, the hourly
+`fixes` between the upload's clock and the wall clock, chapters; about
+750 kB gzipped) and `data/kick-vods.json` (Kick's recordings from the last
+30 days). `community/Dvr.kt` reads them and ports the site's time mapping
+(`fixAt`, Kick's copy and its time), checked against the site's own numbers
+in `DvrTest`. Fetched when the screen opens, nothing kept after.
+
+1. **Done:** "Stream replays" in the menu: newest first, search over titles
+   and chapters, chapters per stream, Kick's copy noted. A stream or chapter
+   opens on the DVR's site for now.
+2. Play it here: Kick's copy when Kick still has it (HLS, native), else the
+   YouTube upload (the Grayjay plugin), at the chosen time.
+3. Replayed chat in the chat pane, behind one `ReplayChat` source: vyneer's
+   `/tools/logs` for now (vyneer knows; plans to shut it down, probably in
+   2027, with a heads-up), fetched in windows ahead of the player into the
+   fixed-size `ChatLog`; the live socket closes while a replay plays.
+4. DGG DVR links in chat open here.
+
+The lists' formats are a contract once installed apps read them: a change
+of shape needs a version (a `data/app.json`) so older apps can say to update.
+
 ## Notifications (0.1.21)
 
 No chat connection is kept for them. Android's job scheduler runs

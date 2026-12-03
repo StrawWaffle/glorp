@@ -73,7 +73,7 @@ fun MainMenu(
     onSignIn: () -> Unit,
     onSignOut: () -> Unit,
     onSettings: () -> Unit,
-    /** Opens a community screen: "rustle", "polls", "dinkdonk", "mentions" or "links". */
+    /** Opens a community screen: "rustle", "polls", "dinkdonk", "mentions", "links" or "dvr". */
     onCommunity: (String) -> Unit = {},
     /** For the emote polecat.me uses as its icon; a plain @ until they've loaded. */
     emotes: Emotes? = null,
@@ -146,6 +146,7 @@ fun MainMenu(
         item { Item("Links", "Posted in chat, from linkers.ooo", { onCommunity("links") }) { Picture(Res.drawable.menu_linkers) } }
         item { Item("Poll archive", "mitchdev.net", { onCommunity("polls") }) { Vector(GlorpIcons.Poll) } }
         item { Item("Movie nights", "dinkdonk.mov", { onCommunity("dinkdonk") }) { Picture(Res.drawable.menu_dinkdonk) } }
+        item { Item("Stream replays", "Destiny's past streams, from DGG DVR", { onCommunity("dvr") }) { Vector(GlorpIcons.Replay) } }
 
         item { Heading("App") }
         item { Item("Settings", "Timestamps, highlights and tags, the player", onSettings) { Vector(GlorpIcons.Settings) } }

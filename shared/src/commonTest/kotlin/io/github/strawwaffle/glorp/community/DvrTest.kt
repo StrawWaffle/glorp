@@ -1,0 +1,96 @@
+package io.github.strawwaffle.glorp.community
+
+import kotlin.math.abs
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class DvrTest {
+    // Trimmed from strawwaffle.dev/dgg-dvr/data/vods.json on 2026-12-03.
+    private val vods = """[
+      {"id":"tjbAO_t8B5U","title":"2026-12-02 destiny chillin' breh","date":"2026-12-02","duration":31966,"start":1796239213,"source":"live","fixes":[],"chapters":[[0,"AFK: Intro screen (made by mrGemzar)"],[430,"Chatting: Twitch ban update"]]},
+      {"id":"D33I_U6f7iM","title":"2026-11-30 destiny Let's Play MINECRAFT","date":"2026-11-30","duration":10834,"start":1795999974,"source":"kick","fixes":[[1800,-2],[5400,-2],[9000,-1],[12600,-13]],"chapters":[[160,"HaSLOP: cope"]],"extra":1},
+      {"id":"old","title":"2022 08 30 The Great Purge II","date":"2022-08-30","duration":3600,"start":1661900000,"source":"live","fixes":[],"chapters":[]},
+      {"title":"no id"}
+    ]"""
+
+    // Trimmed from kick-vods.json: [channel, start, end, expires, playlist, title, thumbnail].
+    private val kick = """[
+      ["prsek",1796287954,1796300558,1798879954,"https://stream.kick.com/a/master.m3u8","chiller mornin stream","https://web.kick.com/t.jpeg"],
+      ["destiny",1795999937,1796010900,1798591974,"https://stream.kick.com/b/master.m3u8","Let's Play MINECRAFT",""],
+      ["destiny",1796239213,1796271179,1798831213,"https://stream.kick.com/c/master.m3u8","chillin' breh"]
+    ]"""
+
+    private val streams = DvrApi.parseStreams(vods)
+    private val recordings = DvrApi.parseRecordings(kick)
+    private val minecraft = streams[1]
+
+    private fun near(expected: Double, actual: Double) = assertTrue(abs(expected - actual) < 1e-6, "expected $expected, got $actual")
+
+    @Test
+    fun readsTheLists() {
+        assertEquals(listOf("tjbAO_t8B5U", "D33I_U6f7iM", "old"), streams.map { it.id })
+        assertEquals("chillin' breh", streams[0].shortTitle)
+        assertEquals("The Great Purge II", streams[2].shortTitle)
+        assertEquals(listOf(1800 to -2.0, 5400 to -2.0, 9000 to -1.0, 12600 to -13.0), minecraft.fixes)
+        assertEquals(DvrChapter(430, "Chatting: Twitch ban update"), streams[0].chapters[1])
+        assertEquals(3, recordings.size)
+        assertNull(recordings[1].thumbnail)
+        assertNull(recordings[2].thumbnail)
+        assertEquals("https://web.kick.com/t.jpeg", recordings[0].thumbnail)
+    }
+
+    // The same moments in DGG DVR's player (site/app.js fixAt, site/kick.js kickMap), run in Node.
+    @Test
+    fun mapsTimeAsTheSiteDoes() {
+        val expected = listOf(0 to -2.0, 1000 to -2.0, 1800 to -2.0, 3600 to -2.0, 7000 to -2.0, 9000 to -2.0,
+            11000 to -1.4444444444444444, 12600 to -1.0, 20000 to -1.0)
+        for ((t, fix) in expected) near(fix, fixAt(minecraft.fixes, t.toDouble()))
+        // The -13 at 12600 is a stray: the median of its neighbours drops it.
+        val rec = recordings[1].copy(start = minecraft.start - 37)
+        val time = KickTime(minecraft, rec)
+        near(35.0, time.inner(0.0))
+        near(11035.555555582047, time.inner(11000.0))
+        near(12636.0, time.inner(12600.0))
+        for (t in listOf(0.0, 3600.0, 11000.0, 20000.0)) assertTrue(abs(time.outer(time.inner(t)) - t) < 1e-3)
+        val spike = listOf(1800 to 5.0, 5400 to -40.0, 9000 to 6.0)
+        near(5.0, fixAt(spike, 5400.0))
+        near(5.5, fixAt(spike, 7200.0))
+        near(0.0, fixAt(emptyList(), 100.0))
+    }
+
+    @Test
+    fun findsKicksCopy() {
+        val now = 1796300000L
+        assertEquals("https://stream.kick.com/b/master.m3u8", kickCopy(minecraft, recordings, now)?.playlist)
+        assertEquals("https://stream.kick.com/c/master.m3u8", kickCopy(streams[0], recordings, now)?.playlist)
+        assertNull(kickCopy(streams[2], recordings, now), "older than Kick keeps")
+        assertNull(kickCopy(minecraft, recordings, 1798591974L), "deleted by then")
+        val short = recordings[1].copy(end = minecraft.start + 5000) // under half the stream
+        assertNull(kickCopy(minecraft, listOf(short), now))
+        assertNull(kickCopy(minecraft, listOf(recordings[1].copy(channel = "prsek")), now))
+    }
+
+    @Test
+    fun writesTimesAndLinks() {
+        assertEquals("0s", dvrLinkTime(0.0))
+        assertEquals("10m0s", dvrLinkTime(600.0))
+        assertEquals("1h1m40s", dvrLinkTime(3700.9))
+        assertEquals("https://strawwaffle.dev/dgg-dvr/watch.html?v=D33I_U6f7iM&t=2m40s", dvrWatchLink(minecraft, 160.0))
+        assertEquals("8h 52m", dvrDuration(31966))
+        assertEquals("45m", dvrDuration(2700))
+        assertEquals("1:02:03", dvrClock(3723))
+        assertEquals("7:10", dvrClock(430))
+    }
+
+    @Test
+    fun searchesTitlesAndChapters() {
+        assertEquals(listOf("D33I_U6f7iM"), searchStreams(streams, "minecraft").map { it.first.id })
+        val twitch = searchStreams(streams, "twitch BAN")
+        assertEquals(listOf("tjbAO_t8B5U"), twitch.map { it.first.id })
+        assertEquals(listOf(430), twitch[0].second.map { it.at })
+        assertEquals(3, searchStreams(streams, "  ").size)
+        assertTrue(searchStreams(streams, "nothing like this").isEmpty())
+    }
+}
