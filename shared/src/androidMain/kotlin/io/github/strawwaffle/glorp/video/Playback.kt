@@ -213,11 +213,23 @@ object Playback {
             )
             .build()
         val start = playable.startSeconds
+        // Live HLS reads its playlists rewritten to stay closer to live (see lowLatencyPlaylist).
+        val liveSource = { HlsMediaSource.Factory(dataSources).setPlaylistParserFactory(LowLatencyPlaylists()).createMediaSource(item) }
+        // A broadcast recorded as it goes (Kick): rewinding past the live
+        // playlist's reach switches to the recording, and back on reaching
+        // live. The recording's speed is only ever the one picked.
+        val rewind = if (playable.recording != null && playable.live && playable.format == Playable.Format.Hls) RewindSources(
+            live = liveSource,
+            recording = { url ->
+                HlsMediaSource.Factory(dataSources).createMediaSource(
+                    item.buildUpon().setUri(url)
+                        .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+                        .build(),
+                )
+            },
+        ) else null
         when {
-            // Live HLS reads its playlists rewritten to stay closer to live (see lowLatencyPlaylist).
-            playable.live && playable.format == Playable.Format.Hls -> player.setMediaSource(
-                HlsMediaSource.Factory(dataSources).setPlaylistParserFactory(LowLatencyPlaylists()).createMediaSource(item),
-            )
+            playable.live && playable.format == Playable.Format.Hls -> player.setMediaSource(liveSource())
             playable.live -> player.setMediaItem(item)
             resumeAt != null -> player.setMediaItem(item, resumeAt)
             start != null -> player.setMediaItem(item, start * 1000L)
@@ -229,7 +241,7 @@ object Playback {
         // the notification play and pause.
         val session = MediaSession.Builder(app, player).setId("glorp").build()
         if (logLive) { ticker.removeCallbacks(logTick); ticker.postDelayed(logTick, 1_000) }
-        return Active(playable.hlsUrl, playable.key, player, ExoController(player, edges), session, edges).also {
+        return Active(playable.hlsUrl, playable.key, player, ExoController(player, edges, rewind), session, edges).also {
             active = it
             start(context, background)
         }

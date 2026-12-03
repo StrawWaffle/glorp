@@ -111,6 +111,30 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
         reload()
     }
 
+    // A broadcast recorded as it goes (Kick): look for the recording once
+    // playback is under way, so the timeline can reach back to the start. A
+    // new broadcast's recording can take a while to appear: tried again after
+    // a minute, then less and less often, up to every 15 minutes.
+    LaunchedEffect(controller, playable.hlsUrl) {
+        val current = controller ?: return@LaunchedEffect
+        val find = playable.recording ?: return@LaunchedEffect
+        if (current.hasRecording) return@LaunchedEffect
+        var wait = 60_000L
+        while (true) {
+            val found = try {
+                find()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                io.github.strawwaffle.glorp.diag.AppLog.note("player", "couldn't look for the broadcast's recording", e)
+                null
+            }
+            if (found != null) return@LaunchedEffect current.offerRecording(found)
+            delay(wait)
+            wait = minOf(wait * 2, 15 * 60_000L)
+        }
+    }
+
     // On screen: attach to the player (the one already playing this stream,
     // picked up without buffering again, or a new one). Off screen: keep only
     // the sound going, if that's on and it was playing; otherwise release.

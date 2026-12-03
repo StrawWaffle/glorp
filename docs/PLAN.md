@@ -131,7 +131,13 @@ with memory and battery throughout.
    lookup gives `playback_url`, an IVS playlist up to 1080p60 (the embedded
    Kick player is held to 360p). Quality is capped at the screen's size, the
    screen stays on only while playing, and the player is released when the
-   app leaves the screen. Live controls (LIVE / GO LIVE, quality menu).
+   app leaves the screen. Live controls (LIVE, grey when behind and a tap
+   back, quality menu). Kick's timeline reaches back to the broadcast's
+   start: past the live playlist's half minute the player switches to the
+   broadcast's recording (its `dvr` address from Kick's playback API, as
+   kickstiny finds it) and back to live on arriving there. Rewound, "Catch
+   up" plays at 1.25×, 1.5× or 2× until live, on any live stream that can
+   be rewound (YouTube's reaches back an hour).
    Picture in picture: leaving the app while a player shows shrinks it to
    the video (auto-enter on Android 12+, on leaving before that), chat stays
    connected, and a media session gives the window play and pause. Twitch

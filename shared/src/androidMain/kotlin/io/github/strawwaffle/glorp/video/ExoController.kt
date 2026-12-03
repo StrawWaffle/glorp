@@ -13,15 +13,28 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MediaSource
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlin.math.roundToInt
 
+/**
+ * A live stream's two sources, for a stream whose broadcast is recorded as it
+ * goes (Kick): its live playlist, which reaches back half a minute, and the
+ * recording, which reaches back to the start.
+ */
+@OptIn(UnstableApi::class)
+class RewindSources(val live: () -> MediaSource, val recording: (String) -> MediaSource)
+
 /** [VideoController] over an ExoPlayer. Call [release] instead of releasing the player. */
 @OptIn(UnstableApi::class)
-class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice? = null) : VideoController {
+class ExoController(
+    private val player: ExoPlayer,
+    private val edges: EdgeChoice? = null,
+    private val sources: RewindSources? = null,
+) : VideoController {
     private val _state = MutableStateFlow(VideoState().withServer())
 
     /** AngelThump's servers and the one in use, when the stream comes from them. */
@@ -59,9 +72,12 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
             } else {
                 handler.removeCallbacks(steady)
             }
+            // The recording played to its end (the broadcast ended, or it
+            // caught up): live again, which says offline if it is.
+            if (playbackState == Player.STATE_ENDED && onRecording) backToLive()
             // A live stream that ended (its playlist closed): as good as gone,
             // so it's looked up again and shows as offline.
-            if (playbackState == Player.STATE_ENDED && wasLive) fail()
+            else if (playbackState == Player.STATE_ENDED && wasLive) fail()
             watchLoading()
         }
 
@@ -85,13 +101,24 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
                 retries++
                 retrying = true
                 handler.postDelayed(retry, 2_000L * retries)
+            } else if (onRecording) {
+                // The recording failed: back to live, rewinding only as far as its playlist reaches.
+                AppLog.note("player", "the recording failed; back to live")
+                recording = null
+                backToLive()
             } else {
                 fail()
             }
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            _state.update { it.copy(qualities = qualities(tracks), live = player.isCurrentMediaItemLive) }
+            val found = qualities(tracks)
+            _state.update { it.copy(qualities = found, live = player.isCurrentMediaItemLive) }
+            // Switched between live and the recording: the quality picked by hand, if the other has it.
+            val wanted = rechoose ?: return
+            if (found.isEmpty()) return
+            rechoose = null
+            choose(found.firstOrNull { it.label == wanted.label })
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -148,7 +175,13 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
         handler.removeCallbacks(retry)
         retrying = false
         retries = 0
+        stopCatchUp()
         _state.update { it.copy(failed = false) }
+        if (onRecording) {
+            backToLive()
+            player.playWhenReady = true
+            return
+        }
         player.stop()
         if (player.isCurrentMediaItemLive || player.isCurrentMediaItemDynamic) player.seekToDefaultPosition()
         player.playWhenReady = true
@@ -166,9 +199,99 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
     override fun pause() = player.pause()
 
     override fun goLive() {
-        player.seekToDefaultPosition()
+        stopCatchUp()
+        if (onRecording) backToLive() else player.seekToDefaultPosition()
         player.play()
         refresh()
+    }
+
+    // ---- Rewinding a live stream, and catching up ----
+
+    /** The broadcast's recording, once found. */
+    private var recording: LiveRecording? = null
+
+    val hasRecording: Boolean get() = recording != null
+
+    /** Playing the recording rather than the live playlist. */
+    private var onRecording = false
+
+    /** A quality picked by hand, to pick again once the other source's tracks are known. */
+    private var rechoose: Quality? = null
+
+    /** The broadcast's recording is there: the timeline reaches back to its start. */
+    fun offerRecording(found: LiveRecording) {
+        if (sources == null || recording?.url == found.url) return
+        recording = found
+        AppLog.note("player", "the broadcast's recording is there; rewinding reaches its start")
+        refresh()
+    }
+
+    /** How much of the broadcast the recording holds by now, by the clock. */
+    private fun recordedMs(found: LiveRecording): Long =
+        (System.currentTimeMillis() - found.startedAtMs - RECORDING_LAG_MS).coerceAtLeast(0)
+
+    private fun switchToRecording(atMs: Long) {
+        val found = recording ?: return
+        val made = sources ?: return
+        AppLog.note("player", "rewinding into the recording, ${atMs / 1000} s from the start")
+        rechoose = _state.value.chosen
+        onRecording = true
+        // The recording's start is sought just after 0: some players take 0 in a growing playlist as its end.
+        player.setMediaSource(made.recording(found.url), atMs.coerceAtLeast(100))
+        player.prepare()
+        watchCatchUp()
+    }
+
+    private fun backToLive() {
+        val made = sources ?: return
+        stopCatchUp()
+        onRecording = false
+        rechoose = _state.value.chosen
+        player.setMediaSource(made.live())
+        player.prepare()
+    }
+
+    override fun catchUp(speed: Float) {
+        if (speed <= 1f) return stopCatchUp()
+        val s = speed.coerceAtMost(MAX_CATCH_UP)
+        // A speed of its own turns off Media3's live speed control until it's back to 1.
+        player.setPlaybackSpeed(s)
+        _state.update { it.copy(catchUpSpeed = s) }
+        watchCatchUp()
+    }
+
+    private fun stopCatchUp() {
+        handler.removeCallbacks(catchUpTick)
+        if (player.playbackParameters.speed != 1f) player.setPlaybackSpeed(1f)
+        _state.update { it.copy(catchUpSpeed = 1f) }
+    }
+
+    private fun watchCatchUp() {
+        handler.removeCallbacks(catchUpTick)
+        handler.postDelayed(catchUpTick, 1_000)
+    }
+
+    /**
+     * Once a second, only while catching up or on the recording: arrived at
+     * live? Then normal speed, and the live playlist again. On the recording
+     * that's a few seconds from its end, which trails live by ten or more.
+     */
+    private val catchUpTick = object : Runnable {
+        override fun run() {
+            if (_state.value.catchUpSpeed <= 1f && !onRecording) return
+            if (player.isPlaying && caughtUp()) return goLive()
+            handler.postDelayed(this, 1_000)
+        }
+    }
+
+    private fun caughtUp(): Boolean {
+        if (onRecording) {
+            val end = player.duration.takeIf { it != C.TIME_UNSET } ?: return false
+            return player.currentPosition >= end - RECORDING_END_MS
+        }
+        if (!player.isCurrentMediaItemLive || player.currentTimeline.isEmpty) return true
+        player.currentTimeline.getWindow(player.currentMediaItemIndex, window)
+        return player.currentPosition >= window.defaultPositionMs - CAUGHT_UP_MS
     }
 
     override fun choose(quality: Quality?) {
@@ -183,7 +306,25 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
     }
 
     override fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs)
+        val found = recording
+        when {
+            found == null || sources == null -> player.seekTo(positionMs)
+            onRecording -> {
+                val end = player.duration.takeIf { it != C.TIME_UNSET } ?: recordedMs(found)
+                if (positionMs >= end - RECORDING_END_MS) goLive() else player.seekTo(positionMs.coerceAtLeast(100))
+            }
+            else -> {
+                // On the live playlist: as far back as it reaches, stay on it; further, the recording.
+                val back = recordedMs(found) - positionMs
+                val reach = if (player.currentTimeline.isEmpty) 0
+                else player.currentTimeline.getWindow(player.currentMediaItemIndex, window).defaultPositionMs
+                when {
+                    back <= LIVE_EDGE_MS -> goLive()
+                    back < reach - LIVE_EDGE_MS -> player.seekTo(reach - back)
+                    else -> switchToRecording(positionMs)
+                }
+            }
+        }
         refresh()
     }
 
@@ -192,16 +333,28 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
         // measured in the stream's own time. (`currentLiveOffset` compares the
         // stream's timestamps with the phone's clock, and is off by however
         // much the clock is.)
-        val live = player.isCurrentMediaItemLive
+        val live = player.isCurrentMediaItemLive || onRecording
         var atEdge = true
-        if (live && !player.currentTimeline.isEmpty) {
-            player.currentTimeline.getWindow(player.currentMediaItemIndex, window)
-            atEdge = player.currentPosition >= window.defaultPositionMs - LIVE_EDGE_MS
-        }
         // For a live stream this is how far back its playlist reaches; for a
         // recording, its length.
-        val duration = player.duration.takeIf { it != C.TIME_UNSET && player.isCurrentMediaItemSeekable } ?: 0
-        _state.update { it.copy(atLiveEdge = atEdge, live = live, positionMs = player.currentPosition, durationMs = duration, catchingUp = catchingUp(live)).withServer() }
+        var duration = player.duration.takeIf { it != C.TIME_UNSET && player.isCurrentMediaItemSeekable } ?: 0
+        var position = player.currentPosition
+        val found = recording
+        if (onRecording && found != null) {
+            // The broadcast so far, of which the recording holds all but the last few seconds.
+            atEdge = false
+            duration = maxOf(recordedMs(found), duration)
+        } else if (live && !player.currentTimeline.isEmpty) {
+            player.currentTimeline.getWindow(player.currentMediaItemIndex, window)
+            atEdge = player.currentPosition >= window.defaultPositionMs - LIVE_EDGE_MS
+            if (found != null) {
+                // The whole broadcast, with the live playlist's half minute at its end.
+                val behind = (window.defaultPositionMs - player.currentPosition).coerceAtLeast(0)
+                duration = recordedMs(found)
+                position = (duration - behind).coerceAtLeast(0)
+            }
+        }
+        _state.update { it.copy(atLiveEdge = atEdge, live = live, positionMs = position, durationMs = duration, catchingUp = catchingUp(live)).withServer() }
     }
 
     private val window = androidx.media3.common.Timeline.Window()
@@ -255,6 +408,18 @@ class ExoController(private val player: ExoPlayer, private val edges: EdgeChoice
         // A few seconds of slack: buffering stalls put a stream a little behind
         // without it being worth a "go live".
         const val LIVE_EDGE_MS = 8_000L
+
+        /** How far a recording's end trails the broadcast (kickstiny measured 0-13 s on Kick). */
+        const val RECORDING_LAG_MS = 10_000L
+
+        /** This close to the recording's end counts as caught up. */
+        const val RECORDING_END_MS = 6_000L
+
+        /** This close to the live edge, catching up stops. */
+        const val CAUGHT_UP_MS = 2_000L
+
+        /** The fastest catch-up offered. */
+        const val MAX_CATCH_UP = 2f
 
         /** Tries of the same address after an error, before looking the stream up again. */
         const val IN_PLACE_RETRIES = 2

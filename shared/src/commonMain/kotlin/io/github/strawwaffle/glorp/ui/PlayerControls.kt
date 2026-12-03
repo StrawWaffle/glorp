@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.strawwaffle.glorp.video.AngelThumpEdges
 import io.github.strawwaffle.glorp.video.VideoController
@@ -137,20 +139,47 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
             if (timeline && !state.live) {
                 Text("${clock(state.positionMs)} / ${clock(state.durationMs)}", color = Color.White, fontSize = 12.sp)
             }
+            // Rewound on a live stream with a timeline: how far behind live.
+            if (timeline && state.live && !state.atLiveEdge) {
+                Text("−${clock((state.durationMs - state.positionMs).coerceAtLeast(0))}", color = Color.White, fontSize = 12.sp)
+            }
             if (state.live) {
                 val atEdge = state.atLiveEdge && state.playing
-                TextButton(onClick = { touched++; controller.goLive() }) {
+                // Behind live it greys out, as other players' do; a tap goes back.
+                TextButton(
+                    onClick = { touched++; controller.goLive() },
+                    contentPadding = BarPadding,
+                    modifier = Modifier.semantics { contentDescription = if (atEdge) "Live" else "Behind live: go to live" },
+                ) {
                     Box(Modifier.size(8.dp).background(if (atEdge) LiveRed else Palette.TextDim, CircleShape))
                     Spacer(Modifier.size(6.dp))
                     Text(
-                        if (atEdge) "LIVE" else "GO LIVE",
+                        "LIVE",
                         color = if (atEdge) Color.White else Palette.TextDim,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
                     )
                 }
-                // Catching up: how much faster than normal it's playing.
-                if (state.catchingUp) {
+                // Rewound: a speed to catch up at, each tap the next
+                // (normal, 1.25×, 1.5×, 2×); back at live it plays normally again.
+                if (!state.atLiveEdge || state.catchUpSpeed > 1f) {
+                    val next = CATCH_UP_SPEEDS.firstOrNull { it > state.catchUpSpeed } ?: 1f
+                    TextButton(
+                        onClick = { touched++; controller.catchUp(next) },
+                        contentPadding = BarPadding,
+                        modifier = Modifier.semantics {
+                            contentDescription = if (state.catchUpSpeed > 1f) "Catching up at ${speedLabel(state.catchUpSpeed)}, tap for ${if (next > 1f) speedLabel(next) else "normal speed"}" else "Catch up with live"
+                        },
+                    ) {
+                        Text(
+                            // Catching up: just the speed, in Glorp's colour, so the bar still fits beside chat.
+                            if (state.catchUpSpeed > 1f) speedLabel(state.catchUpSpeed) else "Catch up",
+                            color = if (state.catchUpSpeed > 1f) Palette.Glorp else Color.White,
+                            fontSize = 12.sp,
+                        )
+                    }
+                } else if (state.catchingUp) {
+                    // Catching up by itself after a pause or a stall.
                     Text("Catching up", color = Palette.Glorp, fontSize = 12.sp)
                 }
             }
@@ -161,15 +190,21 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
                 }
             }
             val fullscreen = LocalFullscreen.current
-            TextButton(onClick = { touched++; fullscreen.set(!fullscreen.active) }) {
-                Text(if (fullscreen.active) "Exit full screen" else "Full screen", color = Color.White, fontSize = 12.sp)
+            // An icon, so the bar has room for the time and catching up beside chat.
+            androidx.compose.material3.IconButton(onClick = { touched++; fullscreen.set(!fullscreen.active) }) {
+                androidx.compose.material3.Icon(
+                    if (fullscreen.active) GlorpIcons.FullscreenExit else GlorpIcons.Fullscreen,
+                    contentDescription = if (fullscreen.active) "Exit full screen" else "Full screen",
+                    tint = Color.White,
+                    modifier = Modifier.size(22.dp),
+                )
             }
             // One button for the stream's quality and, on AngelThump, its server.
             if (state.qualities.isNotEmpty() || state.servers.isNotEmpty()) {
                 Box {
-                    TextButton(onClick = { touched++; menuOpen = true }) {
+                    TextButton(onClick = { touched++; menuOpen = true }, contentPadding = BarPadding) {
                         Text(
-                            streamLabel(state),
+                            streamLabel(state, short = state.live && !state.atLiveEdge),
                             color = Color.White,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -220,11 +255,12 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
  * "Auto (1080p)" or "720p"; on AngelThump the quality and server, short
  * enough to fit beside chat ("1080p · fra1"), the menu saying which is picked.
  */
-private fun streamLabel(state: VideoState): String {
+private fun streamLabel(state: VideoState, short: Boolean = false): String {
     val server = state.server?.takeIf { state.servers.isNotEmpty() }?.let(AngelThumpEdges::shortName)
     val quality = when {
         state.qualities.isEmpty() -> null
-        server != null -> (state.chosen ?: state.current)?.label ?: "Auto"
+        // Rewound, the bar also holds how far behind and the catch-up speed: the quality alone.
+        server != null || short -> (state.chosen ?: state.current)?.label ?: "Auto"
         else -> state.chosen?.label ?: ("Auto" + (state.current?.let { " (${it.label})" } ?: ""))
     }
     return listOfNotNull(quality, server).joinToString(" · ")
@@ -235,7 +271,20 @@ private fun MenuHeading(text: String) =
     Text(text, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
 private const val HIDE_AFTER_SECONDS = 4
+
+/** The bar's text buttons, closer together than Material's, so a rewound live stream's fit beside chat. */
+private val BarPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 8.dp)
 private const val REWINDABLE_MS = 10 * 60 * 1000L
+
+/** The speeds "Catch up" goes through; after the last, back to normal. */
+private val CATCH_UP_SPEEDS = listOf(1.25f, 1.5f, 2f)
+
+/** 1.25×, 1.5×, 2×. */
+internal fun speedLabel(speed: Float): String {
+    val hundredths = kotlin.math.round(speed * 100).toInt()
+    val text = if (hundredths % 100 == 0) "${hundredths / 100}" else if (hundredths % 10 == 0) "${hundredths / 100}.${hundredths % 100 / 10}" else "${hundredths / 100}.${(hundredths % 100).toString().padStart(2, '0')}"
+    return "$text×"
+}
 
 /** 1:02:03 or 2:03. */
 internal fun clock(ms: Long): String {

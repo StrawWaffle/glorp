@@ -48,9 +48,22 @@ data class Playable(
      * real time rather than three segments behind the playlist's end.
      */
     val lowLatency: Boolean = false,
+    /**
+     * A live stream whose broadcast is recorded as it goes (Kick): finds that
+     * recording, so the player can rewind further than the live playlist
+     * reaches. Asked for once playback has started; null when it isn't there (yet).
+     */
+    val recording: (suspend () -> LiveRecording?)? = null,
 ) {
     enum class Format { Hls, Mp4, Dash }
 }
+
+/**
+ * The current broadcast recorded so far: an HLS playlist that grows as the
+ * stream goes on (`#EXT-X-PLAYLIST-TYPE:EVENT`), whose start is the
+ * broadcast's.
+ */
+data class LiveRecording(val url: String, val startedAtMs: Long)
 
 /** What looking up an embed found. */
 sealed interface Resolution {
@@ -123,8 +136,51 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
         return when {
             live == null || !live.is_live -> Resolution.Offline(channel.user?.username ?: slug)
             url.isNullOrEmpty() -> Resolution.Web
-            else -> Resolution.Native(Playable(url, live.session_title, live = true, lowLatency = true))
+            else -> Resolution.Native(
+                Playable(url, live.session_title, live = true, lowLatency = true, recording = { kickRecording(slug) }),
+            )
         }
+    }
+
+    @Serializable
+    private data class KickInfo(val livestream: KickInfoLive? = null)
+
+    @Serializable
+    private data class KickInfoLive(val vod_id: String? = null, val start_time: String? = null)
+
+    @Serializable
+    private data class KickPlayback(val playback_url: KickPlaybackUrls? = null)
+
+    @Serializable
+    private data class KickPlaybackUrls(val dvr: String? = null)
+
+    /**
+     * The broadcast's recording so far, as Kick's own player finds it (and
+     * kickstiny, which does the same in the browser): the channel's `/info`
+     * names the broadcast's `vod_id`, and Kick's playback API answers with
+     * its addresses, `dvr` among them. Neither is a published API; null when
+     * either doesn't answer as expected, and the player keeps to the live
+     * playlist's last half minute.
+     */
+    suspend fun kickRecording(slug: String): LiveRecording? {
+        val info = client.get("https://kick.com/api/v2/channels/${slug.encodeURLPathPart()}/info") {
+            header(HttpHeaders.UserAgent, BROWSER_USER_AGENT)
+            header(HttpHeaders.Accept, "application/json")
+        }
+        if (!info.status.isSuccess()) return null
+        val live = chatJson.decodeFromString<KickInfo>(info.bodyAsText()).livestream ?: return null
+        val vod = live.vod_id?.takeIf { it.isNotBlank() } ?: return null
+        val startedAt = kickTime(live.start_time) ?: return null
+        val playback = client.post("https://web.kick.com/api/v1/stream/${vod.encodeURLPathPart()}/playback") {
+            header(HttpHeaders.UserAgent, BROWSER_USER_AGENT)
+            header(HttpHeaders.Accept, "application/json")
+            contentType(ContentType.Application.Json)
+            // Kick's player describes itself here; only these objects are required.
+            setBody("""{"video_player":{"player":{}},"video_session":{},"user_session":{}}""")
+        }
+        if (!playback.status.isSuccess()) return null
+        val url = chatJson.decodeFromString<KickPlayback>(playback.bodyAsText()).playback_url?.dvr
+        return url?.takeIf { it.startsWith("https://") }?.let { LiveRecording(it, startedAt) }
     }
 
     /**
@@ -277,4 +333,11 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
         const val BROWSER_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36"
     }
+}
+
+/** Kick's times, "2026-12-02 19:20:13", are UTC. Milliseconds since 1970, or null. */
+internal fun kickTime(text: String?): Long? {
+    val t = text?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val iso = if (' ' in t && !t.endsWith("Z") && '+' !in t) t.replace(' ', 'T') + "Z" else t.replace(' ', 'T')
+    return runCatching { kotlin.time.Instant.parse(iso).toEpochMilliseconds() }.getOrNull()
 }

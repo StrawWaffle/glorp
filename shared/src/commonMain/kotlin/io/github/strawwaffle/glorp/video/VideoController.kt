@@ -26,11 +26,21 @@ data class VideoState(
     val chosen: Quality? = null,
     /** What is playing right now. */
     val current: Quality? = null,
-    /** For recordings: where it is and how long it is, in milliseconds. */
+    /**
+     * For recordings: where it is and how long it is, in milliseconds. For a
+     * live stream, how far back it can go (its playlist, or the broadcast's
+     * recording when there is one) and where in that it is; at the live edge
+     * the position is the end.
+     */
     val positionMs: Long = 0,
     val durationMs: Long = 0,
     /** A live stream that fell behind is playing faster to get back. */
     val catchingUp: Boolean = false,
+    /**
+     * Rewound on a live stream: the speed picked to get back to live, which
+     * drops to normal on arriving there. 1 is normal speed.
+     */
+    val catchUpSpeed: Float = 1f,
     /**
      * Stopped by an error, or stuck loading, and not coming back by itself:
      * the stream needs looking up again (its address may have expired, or
@@ -53,8 +63,10 @@ interface VideoController {
     fun goLive()
     /** Null goes back to choosing automatically. */
     fun choose(quality: Quality?)
-    /** Recordings only: jump to a point. */
+    /** Jump to a point: in a recording, or back in a live stream that can be rewound (see [VideoState.durationMs]). */
     fun seekTo(positionMs: Long)
+    /** Rewound on a live stream: play at [speed] until back at live, then at normal speed. 1 stops. */
+    fun catchUp(speed: Float) {}
     /** Reads the position and how far behind live the player is. Called only while the controls are on screen. */
     fun refresh()
     /** Starts the same stream again, from live, after it [VideoState.failed]. */
