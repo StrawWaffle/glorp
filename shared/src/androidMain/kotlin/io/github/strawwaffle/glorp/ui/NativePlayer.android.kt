@@ -95,6 +95,22 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
         ZoomChip(zoom, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
     }
 
+    // A replay's place, kept every few seconds and when the player goes, so
+    // Glorp can open on it again if Android closes it (see DvrReplays).
+    val replayKey = playable.key?.takeIf { it.startsWith(io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM + "/") }
+    if (replayKey != null) {
+        val current = controller
+        LaunchedEffect(current, replayKey) {
+            while (current != null) {
+                io.github.strawwaffle.glorp.community.DvrReplays.savePlace(replayKey, current.state.value.positionMs)
+                delay(10_000)
+            }
+        }
+        DisposableEffect(current, replayKey) {
+            onDispose { current?.let { io.github.strawwaffle.glorp.community.DvrReplays.savePlace(replayKey, it.state.value.positionMs) } }
+        }
+    }
+
     // Failed: start it again and look the stream up again (its address may
     // have expired), waiting longer each time it fails again, up to a minute
     // between tries, so a stream that's gone isn't asked for over and over.

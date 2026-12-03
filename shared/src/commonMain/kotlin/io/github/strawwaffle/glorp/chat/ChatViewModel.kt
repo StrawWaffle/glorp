@@ -277,6 +277,7 @@ class ChatViewModel(
 
     fun watch(embed: Embed?) {
         _picked.value = embed
+        io.github.strawwaffle.glorp.community.DvrReplays.picked(embed)
     }
 
     private val youtube = YouTubePlugin(client, ::createPluginHttpClient, viewModelScope)
@@ -319,6 +320,9 @@ class ChatViewModel(
 
     init {
         settings.onChange = ::settingsChanged
+        // A replay Android closed Glorp on comes back, where it was (see DvrReplays).
+        io.github.strawwaffle.glorp.community.DvrReplays.prefs = prefs
+        io.github.strawwaffle.glorp.community.DvrReplays.restore()?.let { _picked.value = it }
         // The AngelThump server picked in the player, kept here.
         io.github.strawwaffle.glorp.video.AngelThumpEdges.preferred = input.options.angelThumpServer
         io.github.strawwaffle.glorp.video.AngelThumpEdges.onPreferred = input.options::pickAngelThumpServer

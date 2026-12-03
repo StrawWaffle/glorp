@@ -327,7 +327,12 @@ in `DvrTest`. Fetched when the screen opens, nothing kept after.
    YouTube upload (the Grayjay plugin), at the chosen time. A replay goes to the
    player as a `dvr/<id>` embed (`DvrReplays`), which bigscreen doesn't know, so
    it's never reported as watched.
-3. Replayed chat in the chat pane, behind one `ReplayChat` source: vyneer's
+   The replay being watched and its place are kept in prefs (`dvr.replay`:
+   the replay when picked, the place every 10 s while it plays), so when
+   Android closes Glorp, Glorp opens on it again where it was, for a day;
+   picking anything else forgets it. The player's key carries the start
+   (`dvr/<id>@<start>`), so another chapter of the same replay starts there.
+3. Parked (owner unsure it's needed, 2026-12-03): replayed chat in the chat pane, behind one `ReplayChat` source: vyneer's
    `/tools/logs` for now (vyneer knows; plans to shut it down, probably in
    2027, with a heads-up), fetched in windows ahead of the player into the
    fixed-size `ChatLog`; the live socket closes while a replay plays.

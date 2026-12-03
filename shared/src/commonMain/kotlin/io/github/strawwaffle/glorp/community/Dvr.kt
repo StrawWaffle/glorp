@@ -277,23 +277,66 @@ class DvrApi(private val http: HttpClient) {
 
 /**
  * Replays handed to the player: the player plays embeds, so a replay goes as
- * `dvr/<id>` and the player's resolver finds it here. Kept in memory for the
- * last few picked; not on bigscreen, so never reported as watched.
+ * `dvr/<id>` and the player's resolver finds it here. Not on bigscreen, so
+ * never reported as watched.
+ *
+ * The replay being watched and its place are kept in [prefs] (the replay
+ * when picked, the place every few seconds while it plays), so when Android
+ * closes Glorp in the background, Glorp opens on it again where it was, for
+ * a day. Picking anything else forgets it.
  */
 object DvrReplays {
     const val PLATFORM = "dvr"
+    private const val SAVED = "dvr.replay"
+    private const val KEEP_SECONDS = 86_400L
+
+    /** Set by the chat view model; null keeps nothing. */
+    var prefs: io.github.strawwaffle.glorp.chat.ChatPrefs? = null
+
     private val picked = LinkedHashMap<String, DvrItem>()
+    /** The watched replay's player key and place (ms), as last saved. */
+    private var place: Pair<String, Long>? = null
 
     /** The embed that plays [item] from [t] seconds into it (upload time for Destiny's streams). */
     fun embed(item: DvrItem, t: Double = 0.0): io.github.strawwaffle.glorp.site.Embed {
-        val id = item.stream?.id ?: "${item.channel}-${item.start}"
-        picked.remove(id)
-        picked[id] = item
-        while (picked.size > 10) picked.remove(picked.keys.first())
-        return io.github.strawwaffle.glorp.site.Embed(PLATFORM, id, t.toInt().takeIf { it > 0 })
+        val embed = io.github.strawwaffle.glorp.site.Embed(PLATFORM, remember(item), t.toInt().takeIf { it > 0 })
+        place = null
+        save(item, embed, nowSeconds())
+        return embed
     }
 
     fun item(id: String): DvrItem? = picked[id]
+
+    /**
+     * The player's key for [embed]: with its start, so picking another
+     * chapter of the same replay starts there instead of carrying on.
+     */
+    fun playerKey(embed: io.github.strawwaffle.glorp.site.Embed): String = "$PLATFORM/${embed.id}@${embed.startSeconds ?: 0}"
+
+    /** Where the player was in the replay with [key], if it was saved. */
+    fun placeOf(key: String): Long? = place?.takeIf { it.first == key }?.second
+
+    /** The player's place in [key], every few seconds while a replay plays. */
+    fun savePlace(key: String, positionMs: Long) {
+        if (positionMs <= 0 || place == key to positionMs) return
+        place = key to positionMs
+        val saved = prefs?.get(SAVED)?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return
+        if ((saved["key"] as? JsonPrimitive)?.contentOrNull != key) return
+        prefs?.put(SAVED, JsonObject(saved + ("ms" to JsonPrimitive(positionMs))).toString())
+    }
+
+    /** Something else was picked (or bigscreen followed): forget the replay. */
+    fun picked(embed: io.github.strawwaffle.glorp.site.Embed?) {
+        if (embed?.platform != PLATFORM) prefs?.put(SAVED, null)
+    }
+
+    /** The replay Glorp was showing when it was closed, if within a day; its place comes back too. */
+    fun restore(nowSeconds: Long = nowSeconds()): io.github.strawwaffle.glorp.site.Embed? {
+        val text = prefs?.get(SAVED) ?: return null
+        val restored = runCatching { decode(text, nowSeconds) }.getOrNull()
+        if (restored == null) prefs?.put(SAVED, null)
+        return restored
+    }
 
     /**
      * What to play and from where: Kick's recording when there is one (its own
@@ -303,5 +346,63 @@ object DvrReplays {
         val r = item.recording ?: return null
         val k = item.stream?.let { KickTime(it, r).inner(t) } ?: t
         return r.playlist to k.toInt().coerceAtLeast(0)
+    }
+
+    private fun remember(item: DvrItem): String {
+        val id = item.stream?.id ?: "${item.channel}-${item.start}"
+        picked.remove(id)
+        picked[id] = item
+        while (picked.size > 10) picked.remove(picked.keys.first())
+        return id
+    }
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private fun nowSeconds() = kotlin.time.Clock.System.now().epochSeconds
+
+    private fun save(item: DvrItem, embed: io.github.strawwaffle.glorp.site.Embed, now: Long) {
+        val store = prefs ?: return
+        val fields = buildMap {
+            put("key", JsonPrimitive(playerKey(embed)))
+            put("start", JsonPrimitive(embed.startSeconds ?: 0))
+            put("at", JsonPrimitive(now))
+            put("channel", JsonPrimitive(item.channel))
+            // The same shapes as DGG DVR's lists, read back with their parsers.
+            item.stream?.let { st ->
+                put("stream", JsonObject(mapOf(
+                    "id" to JsonPrimitive(st.id), "title" to JsonPrimitive(st.title), "date" to JsonPrimitive(st.date),
+                    "duration" to JsonPrimitive(st.duration), "start" to JsonPrimitive(st.start), "source" to JsonPrimitive(st.source),
+                    "fixes" to JsonArray(st.fixes.map { (at, by) -> JsonArray(listOf(JsonPrimitive(at), JsonPrimitive(by))) }),
+                    "chapters" to JsonArray(emptyList()),
+                )))
+            }
+            item.recording?.let { r ->
+                put("recording", JsonArray(listOf(r.channel, r.start, r.end, r.expires, r.playlist, r.title, r.thumbnail.orEmpty()).map {
+                    if (it is String) JsonPrimitive(it) else JsonPrimitive(it as Long)
+                }))
+            }
+        }
+        store.put(SAVED, JsonObject(fields).toString())
+    }
+
+    private fun decode(text: String, now: Long): io.github.strawwaffle.glorp.site.Embed? {
+        val o = json.parseToJsonElement(text) as? JsonObject ?: return null
+        val at = (o["at"] as? JsonPrimitive)?.longOrNull ?: return null
+        if (now - at > KEEP_SECONDS) return null
+        val stream = (o["stream"] as? JsonObject)?.let { DvrApi.parseStreams(JsonArray(listOf(it)).toString()).firstOrNull() }
+        // Kick deletes its recordings: past that, Destiny's upload still plays, a recording alone doesn't.
+        val recording = (o["recording"] as? JsonArray)?.let { DvrApi.parseRecordings(JsonArray(listOf(it)).toString()).firstOrNull() }
+            ?.takeIf { it.expires > now }
+        if (stream == null && recording == null) return null
+        val item = DvrItem((o["channel"] as? JsonPrimitive)?.contentOrNull ?: "destiny", stream, recording)
+        val start = (o["start"] as? JsonPrimitive)?.longOrNull?.toInt() ?: 0
+        val embed = io.github.strawwaffle.glorp.site.Embed(PLATFORM, remember(item), start.takeIf { it > 0 })
+        val key = playerKey(embed)
+        // The place counts only for the copy it was in: a Kick place means nothing on YouTube.
+        val ms = (o["ms"] as? JsonPrimitive)?.longOrNull
+        val sameCopy = (o["recording"] != null) == (recording != null)
+        place = if (ms != null && sameCopy && (o["key"] as? JsonPrimitive)?.contentOrNull == key) key to ms else null
+        if (!sameCopy) save(item, embed, at)
+        return embed
     }
 }

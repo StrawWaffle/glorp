@@ -116,4 +116,43 @@ class DvrTest {
         assertEquals(3, searchReplays(items, "  ").size)
         assertTrue(searchReplays(items, "destiny").isEmpty(), "the uploads' 'destiny' prefix isn't searched")
     }
+
+    @Test
+    fun aReplayComesBackWhereItWas() {
+        val prefs = io.github.strawwaffle.glorp.chat.MemoryChatPrefs()
+        DvrReplays.prefs = prefs
+        val items = dvrItems(streams, recordings, 1796300000L)
+        val embed = DvrReplays.embed(items[0], 160.0)
+        val key = DvrReplays.playerKey(embed)
+        assertEquals("dvr/tjbAO_t8B5U@160", key)
+        DvrReplays.savePlace(key, 3_600_000)
+        DvrReplays.savePlace("dvr/other@0", 5) // another replay's place isn't this one's
+        // Glorp closed by Android and opened again: the replay, Kick's copy and the place come back.
+        DvrReplays.picked(embed)
+        val back = DvrReplays.restore(1796300100L)
+        assertEquals(embed, back)
+        assertEquals("https://stream.kick.com/c/master.m3u8", DvrReplays.item(back!!.id)?.recording?.playlist)
+        assertEquals(3_600_000L, DvrReplays.placeOf(key))
+        // A day later it's let go; picking something else forgets it at once.
+        assertNull(DvrReplays.restore(1796300100L + 2 * 86_400))
+        DvrReplays.embed(items[0])
+        DvrReplays.picked(io.github.strawwaffle.glorp.site.Embed("kick", "destiny"))
+        assertNull(DvrReplays.restore(1796300100L))
+        DvrReplays.prefs = null
+    }
+
+    @Test
+    fun aReplayPastKicksCopyGoesBackToYouTube() {
+        val prefs = io.github.strawwaffle.glorp.chat.MemoryChatPrefs()
+        DvrReplays.prefs = prefs
+        val item = dvrItems(streams, recordings, 1796300000L)[0]
+        val embed = DvrReplays.embed(item)
+        DvrReplays.savePlace(DvrReplays.playerKey(embed), 60_000)
+        // Restored after Kick deleted its copy (saved that day, for the test): the upload, from the start.
+        prefs.put("dvr.replay", prefs.get("dvr.replay")!!.replace(Regex(""""at":\d+"""), "\"at\":${recordings[2].expires}"))
+        val again = DvrReplays.restore(recordings[2].expires + 10)!!
+        assertNull(DvrReplays.item(again.id)?.recording)
+        assertNull(DvrReplays.placeOf(DvrReplays.playerKey(again)), "a Kick place means nothing on YouTube")
+        DvrReplays.prefs = null
+    }
 }

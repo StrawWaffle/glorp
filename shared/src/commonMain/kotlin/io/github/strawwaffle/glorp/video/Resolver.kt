@@ -232,13 +232,18 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
      * OmniBased's YouTube upload, from the chosen moment.
      */
     private suspend fun dvr(embed: Embed): Resolution {
-        val item = io.github.strawwaffle.glorp.community.DvrReplays.item(embed.id) ?: return Resolution.Web
+        val replays = io.github.strawwaffle.glorp.community.DvrReplays
+        val item = replays.item(embed.id) ?: return Resolution.Web
         val t = (embed.startSeconds ?: 0).toDouble()
-        io.github.strawwaffle.glorp.community.DvrReplays.kickStart(item, t)?.let { (playlist, start) ->
-            return Resolution.Native(Playable(playlist, item.title, live = false, startSeconds = start))
+        // Keyed with its start (see DvrReplays.playerKey); where it was, if Glorp was closed while it played.
+        val key = replays.playerKey(embed)
+        val saved = replays.placeOf(key)?.let { (it / 1000).toInt() }
+        replays.kickStart(item, t)?.let { (playlist, start) ->
+            return Resolution.Native(Playable(playlist, item.title, live = false, startSeconds = saved ?: start, key = key))
         }
         val stream = item.stream ?: return Resolution.Web
-        return youtube(stream.id, embed.startSeconds)
+        val found = youtube(stream.id, embed.startSeconds)
+        return if (found is Resolution.Native) Resolution.Native(found.playable.copy(key = key, startSeconds = saved ?: found.playable.startSeconds)) else found
     }
 
     /**
