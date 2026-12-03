@@ -98,6 +98,7 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
         when (embed.platform) {
             "kick" -> kick(embed.id)
             "kick-vod" -> kickVod(embed.id, embed.startSeconds)
+            io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM -> dvr(embed)
             "twitch" -> twitch(embed.id, vod = false)
             "twitch-vod" -> twitch(embed.id, vod = true, startSeconds = embed.startSeconds)
             "twitch-clip" -> twitchClip(embed.id)
@@ -224,6 +225,20 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
                 key = "youtube/$id",
             ),
         )
+    }
+
+    /**
+     * A replay from Stream replays: Kick's recording while Kick has it, else
+     * OmniBased's YouTube upload, from the chosen moment.
+     */
+    private suspend fun dvr(embed: Embed): Resolution {
+        val item = io.github.strawwaffle.glorp.community.DvrReplays.item(embed.id) ?: return Resolution.Web
+        val t = (embed.startSeconds ?: 0).toDouble()
+        io.github.strawwaffle.glorp.community.DvrReplays.kickStart(item, t)?.let { (playlist, start) ->
+            return Resolution.Native(Playable(playlist, item.title, live = false, startSeconds = start))
+        }
+        val stream = item.stream ?: return Resolution.Web
+        return youtube(stream.id, embed.startSeconds)
     }
 
     /**

@@ -274,3 +274,34 @@ class DvrApi(private val http: HttpClient) {
             }
     }
 }
+
+/**
+ * Replays handed to the player: the player plays embeds, so a replay goes as
+ * `dvr/<id>` and the player's resolver finds it here. Kept in memory for the
+ * last few picked; not on bigscreen, so never reported as watched.
+ */
+object DvrReplays {
+    const val PLATFORM = "dvr"
+    private val picked = LinkedHashMap<String, DvrItem>()
+
+    /** The embed that plays [item] from [t] seconds into it (upload time for Destiny's streams). */
+    fun embed(item: DvrItem, t: Double = 0.0): io.github.strawwaffle.glorp.site.Embed {
+        val id = item.stream?.id ?: "${item.channel}-${item.start}"
+        picked.remove(id)
+        picked[id] = item
+        while (picked.size > 10) picked.remove(picked.keys.first())
+        return io.github.strawwaffle.glorp.site.Embed(PLATFORM, id, t.toInt().takeIf { it > 0 })
+    }
+
+    fun item(id: String): DvrItem? = picked[id]
+
+    /**
+     * What to play and from where: Kick's recording when there is one (its own
+     * time, through the stream's corrections), else null for the YouTube upload.
+     */
+    fun kickStart(item: DvrItem, t: Double): Pair<String, Int>? {
+        val r = item.recording ?: return null
+        val k = item.stream?.let { KickTime(it, r).inner(t) } ?: t
+        return r.playlist to k.toInt().coerceAtLeast(0)
+    }
+}

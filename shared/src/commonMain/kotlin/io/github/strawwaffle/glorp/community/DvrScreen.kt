@@ -57,9 +57,9 @@ import kotlin.time.Clock
 /**
  * Past streams from DGG DVR: Destiny's (YouTube uploads, and Kick's copies
  * while Kick has them) and anythingelse's Kick recordings, newest first,
- * filtered by channel and searchable by title and chapter. For now a replay
- * or chapter opens on the DVR's site; playing it here with its chat comes
- * next. Fetches only while open; pictures load as cards come on screen.
+ * filtered by channel and searchable by title and chapter. A replay or
+ * chapter plays in Glorp's player (chat stays live for now; the DVR's site
+ * has it as it happened). Fetches only while open; pictures load as cards come on screen.
  */
 @Composable
 fun DvrScreen(env: CommunityEnv) {
@@ -120,6 +120,7 @@ fun DvrScreen(env: CommunityEnv) {
                         expanded = item.key in open,
                         onToggle = { if (item.key in open) open.remove(item.key) else open.add(item.key) },
                         now = now,
+                        onPlay = { t -> env.onWatch(DvrReplays.embed(item, t)) },
                     )
                 }
             }
@@ -192,8 +193,9 @@ private fun Channels(picked: String?, onPick: (String?) -> Unit) {
 private fun channelName(channel: String) = if (channel == "destiny") "Destiny" else channel
 
 /**
- * A replay: its picture, day, length and title; a tap shows its chapters.
- * While searching, the chapters that matched show at once.
+ * A replay: its picture (a tap plays it here), day, length and title; a tap
+ * elsewhere shows its chapters, each playing from its moment. While
+ * searching, the chapters that matched show at once.
  */
 @Composable
 private fun ReplayCard(
@@ -203,16 +205,17 @@ private fun ReplayCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     now: Long,
+    /** Plays it in Glorp's player from [t] seconds in. */
+    onPlay: (t: Double) -> Unit,
 ) {
     val uri = LocalUriHandler.current
-    fun watch(t: Double) { runCatching { uri.openUri(item.link(t)) } }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
             .background(Palette.Navy, RoundedCornerShape(6.dp))
             .clickable(onClick = onToggle).padding(10.dp),
     ) {
         Row {
-            Box(Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Black)) {
+            Box(Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Black).clickable(onClickLabel = "Play") { onPlay(0.0) }) {
                 item.thumbnail?.let { AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                 Text(
                     dvrDuration(item.duration),
@@ -256,19 +259,18 @@ private fun ReplayCard(
         if (chapters.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             for (c in chapters) {
-                Row(Modifier.fillMaxWidth().clickable { watch(c.at.toDouble()) }.padding(vertical = 4.dp)) {
+                Row(Modifier.fillMaxWidth().clickable { onPlay(c.at.toDouble()) }.padding(vertical = 4.dp)) {
                     Text(dvrClock(c.at), color = Palette.Blue, fontSize = 13.sp, modifier = Modifier.width(64.dp))
                     Text(c.title, color = Palette.White, fontSize = 13.sp)
                 }
             }
         }
         if (expanded) {
-            Text(
-                "Watch on DGG DVR",
-                color = Palette.Blue,
-                fontSize = 14.sp,
-                modifier = Modifier.clickable { watch(0.0) }.padding(top = 8.dp, bottom = 2.dp),
-            )
+            Row(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
+                Text("Play", color = Palette.Blue, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { onPlay(0.0) }.padding(end = 24.dp))
+                // Chat as it happened is only on the site, until Glorp replays it too.
+                Text("On DGG DVR, with chat", color = Palette.Blue, fontSize = 14.sp, modifier = Modifier.clickable { runCatching { uri.openUri(item.link()) } })
+            }
         }
     }
 }

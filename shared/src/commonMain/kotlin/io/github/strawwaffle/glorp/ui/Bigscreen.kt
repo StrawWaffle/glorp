@@ -206,6 +206,9 @@ internal fun label(embed: Embed, live: LiveState): String {
     live.embeds.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.let { listing ->
         return (listing.displayName ?: embed.key) + (listing.title?.let { ": $it" } ?: "")
     }
+    if (embed.platform == io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM) {
+        return io.github.strawwaffle.glorp.community.DvrReplays.item(embed.id)?.let { "Replay: ${it.title}" } ?: "Replay"
+    }
     // Picked from a link to a platform bigscreen doesn't have (Linkers, Picarto): its key would read as a path.
     if (!embed.onBigscreen) return "${embed.id} on ${PlatformIcons.name(embed.platform)}"
     return embed.key
