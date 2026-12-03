@@ -218,6 +218,14 @@ class DvrApi(private val http: HttpClient) {
 
     suspend fun recordings(): List<KickRecording> = parseRecordings(get("kick-vods.json"))
 
+    /**
+     * Whether this Glorp reads the lists' format (`data/app.json`, see the
+     * DVR's README): false means they changed shape, so say to update instead
+     * of reading them wrong. True when it can't be fetched, so a hiccup there
+     * doesn't hide the replays.
+     */
+    suspend fun readable(): Boolean = runCatching { parseFormat(get("app.json")) }.getOrNull()?.let { it <= FORMAT } ?: true
+
     private suspend fun get(file: String): String {
         val response = http.get("${SITE}data/$file") { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
         if (!response.status.isSuccess()) error("DGG DVR answered ${response.status.value}")
@@ -226,6 +234,13 @@ class DvrApi(private val http: HttpClient) {
 
     companion object {
         const val SITE = "https://strawwaffle.dev/dgg-dvr/"
+
+        /** The lists' format this version reads; DGG DVR raises it only when a field changes shape. */
+        const val FORMAT = 1
+
+        /** app.json's `format`, or null if it has none. */
+        internal fun parseFormat(text: String): Int? =
+            ((json.parseToJsonElement(text) as? JsonObject)?.get("format") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
 
         private val json = Json { ignoreUnknownKeys = true }
 
@@ -446,6 +461,7 @@ object DvrReplays {
     suspend fun lookup(http: HttpClient, id: String): DvrItem? {
         items[id]?.let { return it }
         val api = DvrApi(http)
+        if (!api.readable()) return null
         val recordings = runCatching { api.recordings() }.getOrDefault(emptyList())
         val found = dvrItems(api.streams(), recordings, nowSeconds()).firstOrNull { idOf(it) == id } ?: return null
         remember(found)

@@ -202,17 +202,23 @@ class DvrTest {
     fun looksUpAReplayFromALink() = kotlinx.coroutines.test.runTest {
         DvrReplays.forgetItems()
         val asked = ArrayList<String>()
+        var format = """{"format":1}"""
         val http = io.ktor.client.HttpClient(io.ktor.client.engine.mock.MockEngine { request ->
             asked += request.url.toString()
-            respond(if (request.url.encodedPath.endsWith("kick-vods.json")) kick else vods, io.ktor.http.HttpStatusCode.OK)
+            val path = request.url.encodedPath
+            respond(when {
+                path.endsWith("app.json") -> format
+                path.endsWith("kick-vods.json") -> kick
+                else -> vods
+            }, io.ktor.http.HttpStatusCode.OK)
         })
         val item = DvrReplays.lookup(http, "D33I_U6f7iM")
         assertEquals("Let's Play MINECRAFT", item?.title)
         assertEquals(item, DvrReplays.item("D33I_U6f7iM"))
-        assertEquals(setOf("https://strawwaffle.dev/dgg-dvr/data/vods.json", "https://strawwaffle.dev/dgg-dvr/data/kick-vods.json"), asked.toSet())
+        assertEquals(setOf("app.json", "vods.json", "kick-vods.json").map { "https://strawwaffle.dev/dgg-dvr/data/$it" }.toSet(), asked.toSet())
         // Known now: no second fetch.
         DvrReplays.lookup(http, "D33I_U6f7iM")
-        assertEquals(2, asked.size)
+        assertEquals(3, asked.size)
         assertNull(DvrReplays.lookup(http, "nonexistent1"))
         // Kept once looked up, as one picked from the list is.
         val prefs = io.github.strawwaffle.glorp.chat.MemoryChatPrefs()
@@ -221,6 +227,14 @@ class DvrTest {
         DvrReplays.picked(linked)
         assertEquals(linked, DvrReplays.restore())
         DvrReplays.prefs = null
+        // Lists in a newer shape aren't read: the link falls back to DGG DVR's page.
+        DvrReplays.forgetItems()
+        format = """{"format":2}"""
+        assertNull(DvrReplays.lookup(http, "D33I_U6f7iM"))
+        assertTrue(DvrApi(http).readable().not())
+        // An app.json that can't be read doesn't hide the replays.
+        format = "<html>404</html>"
+        assertTrue(DvrApi(http).readable())
     }
 
     @Test

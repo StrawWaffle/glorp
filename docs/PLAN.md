@@ -356,9 +356,11 @@ after the owner adds kick.com under Glorp's "Open by default".
 
 The lists' formats are a contract once installed apps read them. The app
 fetches them fresh every time, and its parsers skip fields they don't know,
-so adding fields is always safe; renaming, removing or reshaping one would
-break installed copies. So: only add. A list that needs a new shape goes in
-a new file, and the old one is kept up until older apps are gone.
+so adding fields is always safe. A field renamed, removed or reshaped raises
+`format` in the DVR's `data/app.json` (`DvrApi.FORMAT` here, 1 now): it's
+fetched alongside the lists, and a Glorp that knows only an older format
+says to update instead of reading them (a link from chat then opens the
+DVR's page). If app.json can't be fetched the lists are read as before.
 
 Kick video titles (links in chat, the player's bar) come from the video's
 page (its VideoObject `name`, about 0.5 MB), since Kick's video lookup no

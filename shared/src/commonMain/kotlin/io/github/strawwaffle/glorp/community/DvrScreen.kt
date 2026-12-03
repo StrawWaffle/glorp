@@ -65,6 +65,8 @@ import kotlin.time.Clock
 fun DvrScreen(env: CommunityEnv) {
     var items by remember { mutableStateOf<List<DvrItem>?>(null) }
     var failed by remember { mutableStateOf(false) }
+    /** DGG DVR's lists are in a newer format than this Glorp reads. */
+    var outdated by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
     /** Null: every channel. */
@@ -74,13 +76,18 @@ fun DvrScreen(env: CommunityEnv) {
 
     LaunchedEffect(env.http, attempt) {
         failed = false
+        outdated = false
         val api = DvrApi(env.http)
         runCatching {
             coroutineScope {
+                // Asked alongside the lists, so it costs no time; the lists are read only if it allows.
+                val readable = async { api.readable() }
                 // Without Kick's list Destiny's streams still show, just without the recordings.
                 val kick = async { runCatching { api.recordings() }.getOrDefault(emptyList()) }
-                val streams = api.streams()
-                items = dvrItems(streams, kick.await(), now)
+                // Held until the format is known: a list in a newer shape may not read at all.
+                val streams = async { runCatching { api.streams() } }
+                if (!readable.await()) { outdated = true; return@coroutineScope }
+                items = dvrItems(streams.await().getOrThrow(), kick.await(), now)
             }
         }.onFailure { failed = true }
     }
@@ -114,6 +121,13 @@ fun DvrScreen(env: CommunityEnv) {
         Channels(channel) { channel = it }
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             when {
+                outdated -> item {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Dim("DGG DVR's lists have changed. Update Glorp to see the replays here.")
+                        val uri = LocalUriHandler.current
+                        Text("Open DGG DVR", color = Palette.Blue, fontSize = 14.sp, modifier = Modifier.clickable { runCatching { uri.openUri(DvrApi.SITE) } }.padding(8.dp))
+                    }
+                }
                 failed -> item {
                     Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Dim("Couldn't load the streams.")
