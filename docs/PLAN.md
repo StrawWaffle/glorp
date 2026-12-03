@@ -135,9 +135,14 @@ with memory and battery throughout.
    back, quality menu). Kick's timeline reaches back to the broadcast's
    start: past the live playlist's half minute the player switches to the
    broadcast's recording (its `dvr` address from Kick's playback API, as
-   kickstiny finds it) and back to live on arriving there. Rewound, "Catch
-   up" plays at 1.25×, 1.5× or 2× until live, on any live stream that can
-   be rewound (YouTube's reaches back an hour).
+   kickstiny finds it) and back to live on arriving there. YouTube's live
+   HLS reaches back an hour; past it the player reads the stream's live MP4
+   pieces (`&sq=N`, as yt-dlp's `--live-from-start` does) through a DASH
+   manifest of its own, twelve hours back, and keeps to the hour if that
+   lookup fails. Rewound, "Catch up" plays at 1.25×, 1.5×, 2× or 3× until
+   live. Touch: a double-tap jumps ten seconds, holding plays at 2× (sliding
+   sideways for 1× to 3×), and holding still on the timeline turns it fine
+   (its width a minute).
    Picture in picture: leaving the app while a player shows shrinks it to
    the video (auto-enter on Android 12+, on leaving before that), chat stays
    connected, and a media session gives the window play and pause. Twitch

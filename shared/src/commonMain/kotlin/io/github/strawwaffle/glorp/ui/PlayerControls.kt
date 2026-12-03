@@ -16,8 +16,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,17 +40,35 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.strawwaffle.glorp.video.AngelThumpEdges
 import io.github.strawwaffle.glorp.video.VideoController
 import io.github.strawwaffle.glorp.video.VideoState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 private val LiveRed = Color(0xFFE5322D)
 
 /**
  * Controls made for live streams: play and pause, a LIVE mark that shows
  * whether you're at the live edge and takes you back there, and the stream's
- * qualities. No timeline: a live stream has no end to scrub towards.
+ * qualities. A timeline only where there's something to scrub: recordings,
+ * and live streams that rewind a long way.
  *
  * They appear on a tap and hide after a few seconds. While hidden nothing is
- * polled.
+ * polled. Touch as video apps do: a double-tap jumps ten seconds back (left
+ * half) or on (right), and holding plays faster (2×, sliding sideways for
+ * 1× to 3×).
  */
 @Composable
 fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, retry: () -> Unit = controller::restart) {
@@ -72,11 +88,94 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
         shown = false
     }
 
+    val lock = LocalPlayerLock.current
+    val timeline = state.durationMs > 0 && (!state.live || state.durationMs >= REWINDABLE_MS)
+    // Double-tap jumps where there's a timeline; holding speeds up where
+    // there's somewhere to speed to (not at the live edge).
+    val canJump by rememberUpdatedState(timeline && !state.failed && lock?.locked != true)
+    val canHold by rememberUpdatedState(state.durationMs > 0 && (!state.live || !state.atLiveEdge) && !state.failed && lock?.locked != true)
+    var jump by remember { mutableStateOf<Jump?>(null) }
+    var held by remember { mutableStateOf<Float?>(null) }
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
     Box(
-        modifier.fillMaxSize().clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-        ) { shown = !shown; touched++ },
+        modifier.fillMaxSize().pointerInput(controller) {
+            fun toggle() { shown = !shown; touched++ }
+            var lastUp = 0L
+            var lastAt = Offset.Zero
+            var pending: Job? = null
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                var upAt = 0L
+                val press = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                    var result: Press? = null
+                    while (result == null) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
+                        result = when {
+                            change == null || change.isConsumed -> Press.Gone
+                            !change.pressed -> Press.Tap.also { upAt = change.uptimeMillis }
+                            (change.position - down.position).getDistance() > viewConfiguration.touchSlop -> Press.Gone
+                            else -> null
+                        }
+                    }
+                    result
+                } ?: Press.Held
+                when (press) {
+                    Press.Tap -> {
+                        val again = upAt - lastUp < viewConfiguration.doubleTapTimeoutMillis &&
+                            (down.position - lastAt).getDistance() < 100.dp.toPx()
+                        lastUp = upAt
+                        lastAt = down.position
+                        when {
+                            // A second tap (and each quick one after): ten seconds back on the left half, on on the right.
+                            canJump && again -> {
+                                pending?.cancel()
+                                val side = if (down.position.x < size.width / 2) -1 else 1
+                                controller.refresh()
+                                val now = controller.state.value
+                                controller.seekTo((now.positionMs + side * JUMP_MS).coerceIn(0, now.durationMs))
+                                val before = jump
+                                jump = Jump(side, if (before?.side == side) before.seconds + JUMP_MS / 1000 else JUMP_MS / 1000, (before?.n ?: 0) + 1)
+                            }
+                            // Waits to see whether a second tap comes.
+                            canJump -> pending = scope.launch { delay(viewConfiguration.doubleTapTimeoutMillis); toggle() }
+                            else -> toggle()
+                        }
+                    }
+                    Press.Held -> if (canHold) {
+                        // Held: faster while the finger stays down, sliding sideways for slower or faster.
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        var speed = HOLD_SPEED
+                        held = speed
+                        controller.holdSpeed(speed)
+                        val step = 40.dp.toPx()
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                change.consume()
+                                val next = (HOLD_SPEED + ((change.position.x - down.position.x) / step).toInt() * 0.25f).coerceIn(1f, MAX_SPEED)
+                                if (next != speed) {
+                                    speed = next
+                                    held = next
+                                    controller.holdSpeed(next)
+                                }
+                            }
+                        } finally {
+                            held = null
+                            controller.holdSpeed(null)
+                        }
+                    } else {
+                        do {
+                            val event = awaitPointerEvent()
+                        } while (event.changes.any { it.pressed })
+                        toggle()
+                    }
+                    Press.Gone -> {}
+                }
+            }
+        },
     ) {
         if (state.failed) {
             // It tries again by itself; this is for not waiting.
@@ -93,15 +192,36 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
         } else if (state.buffering) {
             CircularProgressIndicator(color = Palette.Glorp, modifier = Modifier.align(Alignment.Center).size(40.dp))
         }
+        jump?.let { j ->
+            LaunchedEffect(j) { delay(700); jump = null }
+            Text(
+                if (j.side < 0) "«  ${j.seconds} s" else "${j.seconds} s  »",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.align(if (j.side < 0) Alignment.CenterStart else Alignment.CenterEnd)
+                    .padding(horizontal = 32.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+        held?.let { speed ->
+            Text(
+                "${speedLabel(speed)}  ▸▸",
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 16.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+            )
+        }
         // The floating window has the system's own play and pause; locked, there are none.
-        val lock = LocalPlayerLock.current
         if (!shown || LocalPictureInPicture.current.active || lock?.locked == true) return@Box
-        val timeline = state.durationMs > 0 && (!state.live || state.durationMs >= REWINDABLE_MS)
         if (timeline) {
             // Recordings get a timeline, and so do live streams that can be
             // rewound a long way (a VOD still being recorded); a live stream
             // with only the last few seconds has nothing to scrub.
-            var dragging by remember { mutableStateOf<Float?>(null) }
             // A tap on the timeline seeks; it mustn't also reach the player
             // behind, which would hide the controls (and the timeline with
             // them) before the seek is made.
@@ -109,22 +229,7 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 40.dp, start = 12.dp, end = 12.dp)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { touched++ },
             ) {
-                // The same callbacks every time: the slider starts its state
-                // over when they change, which drops a tap halfway through.
-                val duration by rememberUpdatedState(state.durationMs)
-                val change = remember { { v: Float -> touched++; dragging = v } }
-                val finish = remember(controller) {
-                    {
-                        dragging?.let { controller.seekTo((it * duration).toLong()) }
-                        dragging = null
-                    }
-                }
-                Slider(
-                    value = dragging ?: (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f),
-                    onValueChange = change,
-                    onValueChangeFinished = finish,
-                    colors = SliderDefaults.colors(thumbColor = Palette.Glorp, activeTrackColor = Palette.Glorp),
-                )
+                ScrubBar(state, touched = { touched++ }, seek = controller::seekTo)
             }
         }
         Row(
@@ -277,7 +382,114 @@ private val BarPadding = androidx.compose.foundation.layout.PaddingValues(horizo
 private const val REWINDABLE_MS = 10 * 60 * 1000L
 
 /** The speeds "Catch up" goes through; after the last, back to normal. */
-private val CATCH_UP_SPEEDS = listOf(1.25f, 1.5f, 2f)
+private val CATCH_UP_SPEEDS = listOf(1.25f, 1.5f, 2f, 3f)
+
+/** Held, the player plays at this, sliding sideways between 1× and [MAX_SPEED] in quarters. */
+private const val HOLD_SPEED = 2f
+private const val MAX_SPEED = 3f
+
+/** How far a double-tap jumps. */
+private const val JUMP_MS = 10_000L
+
+/** Held still this long while scrubbing, the timeline turns fine. */
+private const val FINE_AFTER_MS = 500L
+
+/** Fine, the timeline's whole width is this much time. */
+private const val FINE_SPAN_MS = 60_000L
+
+private enum class Press { Tap, Held, Gone }
+
+/** A double-tap's jump, shown for a moment: which way, how far in all, and which tap. */
+private data class Jump(val side: Int, val seconds: Long, val n: Int)
+
+/**
+ * The timeline. Dragging follows the finger; holding still for a moment
+ * mid-drag turns it fine, the bar's width becoming a minute, for finding a
+ * moment in hours of stream. The time being picked shows above it.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.ScrubBar(state: VideoState, touched: () -> Unit, seek: (Long) -> Unit) {
+    var target by remember { mutableStateOf<Long?>(null) }
+    var fine by remember { mutableStateOf(false) }
+    val duration by rememberUpdatedState(state.durationMs)
+    val haptics = LocalHapticFeedback.current
+    val playing = (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f)
+    val shown = target?.let { (it.toFloat() / state.durationMs).coerceIn(0f, 1f) } ?: playing
+    target?.let { ms ->
+        val time = if (state.live) "−${clock((state.durationMs - ms).coerceAtLeast(0))}" else clock(ms)
+        Text(
+            if (fine) "$time · fine" else time,
+            color = Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.CenterHorizontally)
+                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+        )
+    }
+    Canvas(
+        Modifier.fillMaxWidth().height(40.dp)
+            .semantics {
+                contentDescription = "Timeline"
+                progressBarRangeInfo = ProgressBarRangeInfo(playing, 0f..1f)
+                setProgress { value -> seek((value * duration).toLong()); true }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    down.consume()
+                    touched()
+                    val width = size.width.toFloat().coerceAtLeast(1f)
+                    fun at(x: Float) = ((x / width).coerceIn(0f, 1f) * duration).toLong()
+                    var ms = at(down.position.x)
+                    target = ms
+                    fine = false
+                    var lastX = down.position.x
+                    var stillX = down.position.x
+                    var stillSince = down.uptimeMillis
+                    var lastTime = down.uptimeMillis
+                    try {
+                        while (true) {
+                            val event = if (fine) awaitPointerEvent()
+                            else withTimeoutOrNull((FINE_AFTER_MS - (lastTime - stillSince)).coerceAtLeast(1)) { awaitPointerEvent() }
+                            if (event == null) {
+                                fine = true
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                stillSince = lastTime
+                                continue
+                            }
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                seek(ms)
+                                break
+                            }
+                            change.consume()
+                            touched()
+                            val x = change.position.x
+                            lastTime = change.uptimeMillis
+                            if (!fine && abs(x - stillX) > viewConfiguration.touchSlop / 2) {
+                                stillX = x
+                                stillSince = lastTime
+                            }
+                            ms = if (fine) (ms + ((x - lastX) / width * FINE_SPAN_MS).toLong()).coerceIn(0, duration) else at(x)
+                            lastX = x
+                            target = ms
+                        }
+                    } finally {
+                        target = null
+                        fine = false
+                    }
+                }
+            },
+    ) {
+        val y = size.height / 2
+        val thick = (if (fine) 6.dp else 4.dp).toPx()
+        drawLine(Color.White.copy(alpha = 0.3f), Offset(0f, y), Offset(size.width, y), thick, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawLine(Palette.Glorp, Offset(0f, y), Offset(size.width * shown, y), thick, androidx.compose.ui.graphics.StrokeCap.Round)
+        drawCircle(Palette.Glorp, (if (target != null) 9.dp else 7.dp).toPx(), Offset(size.width * shown, y))
+    }
+}
 
 /** 1.25×, 1.5×, 2×. */
 internal fun speedLabel(speed: Float): String {

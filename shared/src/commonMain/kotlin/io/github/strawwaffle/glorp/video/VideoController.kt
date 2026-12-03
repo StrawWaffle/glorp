@@ -67,6 +67,11 @@ interface VideoController {
     fun seekTo(positionMs: Long)
     /** Rewound on a live stream: play at [speed] until back at live, then at normal speed. 1 stops. */
     fun catchUp(speed: Float) {}
+    /**
+     * A speed only while a finger holds the player; null lets go, back to the
+     * speed before. On a live stream it catches up as [catchUp] does.
+     */
+    fun holdSpeed(speed: Float?) {}
     /** Reads the position and how far behind live the player is. Called only while the controls are on screen. */
     fun refresh()
     /** Starts the same stream again, from live, after it [VideoState.failed]. */

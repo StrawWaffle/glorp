@@ -49,7 +49,7 @@ data class Playable(
      */
     val lowLatency: Boolean = false,
     /**
-     * A live stream whose broadcast is recorded as it goes (Kick): finds that
+     * A live stream whose broadcast is recorded as it goes (Kick, YouTube): finds that
      * recording, so the player can rewind further than the live playlist
      * reaches. Asked for once playback has started; null when it isn't there (yet).
      */
@@ -60,10 +60,11 @@ data class Playable(
 
 /**
  * The current broadcast recorded so far: an HLS playlist that grows as the
- * stream goes on (`#EXT-X-PLAYLIST-TYPE:EVENT`), whose start is the
- * broadcast's.
+ * stream goes on (`#EXT-X-PLAYLIST-TYPE:EVENT`, Kick), or a live DASH manifest
+ * reaching hours back (YouTube, see [YouTubeDvr]). [startedAtMs] is the wall
+ * clock at its first moment.
  */
-data class LiveRecording(val url: String, val startedAtMs: Long)
+data class LiveRecording(val url: String, val startedAtMs: Long, val format: Playable.Format = Playable.Format.Hls)
 
 /** What looking up an embed found. */
 sealed interface Resolution {
@@ -195,7 +196,8 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
         val details = plugin.details(id) ?: return Resolution.Web
         val live = details.live?.url
         if (details.isLive) {
-            return if (live != null) Resolution.Native(Playable(live, details.name, live = true)) else Resolution.Web
+            // Its HLS playlist reaches an hour back; YouTube's DVR, when found, twelve.
+            return if (live != null) Resolution.Native(Playable(live, details.name, live = true, recording = { YouTubeDvr.find(client, id) })) else Resolution.Web
         }
         val manifest = ytDashManifest(details) ?: return Resolution.Web
         return Resolution.Native(

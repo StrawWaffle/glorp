@@ -123,6 +123,8 @@ object Playback {
             // YouTube's recordings (a manifest of separate files) are read by byte range.
             if (playable.format == Playable.Format.Dash) YouTubeRangesDataSource.Factory(it, playable.headers) else it
         }.let { if (expiresAt != null) ExpiringDataSource.Factory(it, expiresAt) else it }
+            // A YouTube live stream's recording past the hour (see YouTubeDvr).
+            .let { if (playable.live && playable.recording != null) YouTubeDvrDataSource.Factory(it) else it }
         // Live HLS is read at the edge, where downloads wait on the stream (see LiveBandwidthMeter).
         val meter = if (playable.live && playable.format == Playable.Format.Hls) LiveBandwidthMeter(app) else null
         val player = ExoPlayer.Builder(app)
@@ -215,17 +217,20 @@ object Playback {
         val start = playable.startSeconds
         // Live HLS reads its playlists rewritten to stay closer to live (see lowLatencyPlaylist).
         val liveSource = { HlsMediaSource.Factory(dataSources).setPlaylistParserFactory(LowLatencyPlaylists()).createMediaSource(item) }
-        // A broadcast recorded as it goes (Kick): rewinding past the live
+        // A broadcast recorded as it goes (Kick, YouTube): rewinding past the live
         // playlist's reach switches to the recording, and back on reaching
         // live. The recording's speed is only ever the one picked.
         val rewind = if (playable.recording != null && playable.live && playable.format == Playable.Format.Hls) RewindSources(
             live = liveSource,
-            recording = { url ->
-                HlsMediaSource.Factory(dataSources).createMediaSource(
-                    item.buildUpon().setUri(url)
-                        .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
-                        .build(),
-                )
+            recording = { found ->
+                val recorded = item.buildUpon().setUri(found.url)
+                    .setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
+                if (found.format == Playable.Format.Dash) {
+                    androidx.media3.exoplayer.dash.DashMediaSource.Factory(dataSources)
+                        .createMediaSource(recorded.setMimeType(MimeTypes.APPLICATION_MPD).build())
+                } else {
+                    HlsMediaSource.Factory(dataSources).createMediaSource(recorded.build())
+                }
             },
         ) else null
         when {

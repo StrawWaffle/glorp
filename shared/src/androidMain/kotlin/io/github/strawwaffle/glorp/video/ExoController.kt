@@ -26,7 +26,7 @@ import kotlin.math.roundToInt
  * recording, which reaches back to the start.
  */
 @OptIn(UnstableApi::class)
-class RewindSources(val live: () -> MediaSource, val recording: (String) -> MediaSource)
+class RewindSources(val live: () -> MediaSource, val recording: (LiveRecording) -> MediaSource)
 
 /** [VideoController] over an ExoPlayer. Call [release] instead of releasing the player. */
 @OptIn(UnstableApi::class)
@@ -237,7 +237,7 @@ class ExoController(
         rechoose = _state.value.chosen
         onRecording = true
         // The recording's start is sought just after 0: some players take 0 in a growing playlist as its end.
-        player.setMediaSource(made.recording(found.url), atMs.coerceAtLeast(100))
+        player.setMediaSource(made.recording(found), atMs.coerceAtLeast(100))
         player.prepare()
         watchCatchUp()
     }
@@ -258,6 +258,21 @@ class ExoController(
         player.setPlaybackSpeed(s)
         _state.update { it.copy(catchUpSpeed = s) }
         watchCatchUp()
+    }
+
+    /** The speed before a finger started holding the player. */
+    private var heldFrom: Float? = null
+
+    override fun holdSpeed(speed: Float?) {
+        val live = _state.value.live
+        if (speed == null) {
+            val back = heldFrom ?: return
+            heldFrom = null
+            if (live) catchUp(back) else player.setPlaybackSpeed(back)
+            return
+        }
+        if (heldFrom == null) heldFrom = if (live) _state.value.catchUpSpeed else player.playbackParameters.speed
+        if (live) catchUp(speed) else player.setPlaybackSpeed(speed.coerceAtMost(MAX_CATCH_UP))
     }
 
     private fun stopCatchUp() {
@@ -418,8 +433,8 @@ class ExoController(
         /** This close to the live edge, catching up stops. */
         const val CAUGHT_UP_MS = 2_000L
 
-        /** The fastest catch-up offered. */
-        const val MAX_CATCH_UP = 2f
+        /** The fastest catch-up offered, and the fastest a held finger plays. */
+        const val MAX_CATCH_UP = 3f
 
         /** Tries of the same address after an error, before looking the stream up again. */
         const val IN_PLACE_RETRIES = 2
