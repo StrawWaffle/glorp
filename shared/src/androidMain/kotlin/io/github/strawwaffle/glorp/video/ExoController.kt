@@ -127,6 +127,20 @@ class ExoController(
 
         override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
             if (player.isCurrentMediaItemLive) wasLive = true
+            handOffAt?.let { wall ->
+                if (onRecording || timeline.isEmpty) return@let
+                timeline.getWindow(player.currentMediaItemIndex, window)
+                // The first timeline is a stand-in, without the playlist's times yet.
+                if (window.isPlaceholder) return@let
+                handOffAt = null
+                val start = window.windowStartTimeMs
+                if (start == C.TIME_UNSET) return@let
+                // Where the recording was; if the live playlist no longer
+                // holds that, its oldest moment (a second in, as the window moves on).
+                val at = (wall - start).coerceIn(1_000, window.defaultPositionMs)
+                player.seekTo(at)
+                AppLog.note("player", "back on the live playlist ${(wall - start - at) / 1000.0} s from where the recording was")
+            }
             _state.update { it.copy(live = player.isCurrentMediaItemLive) }
         }
     }
@@ -235,6 +249,7 @@ class ExoController(
         val made = sources ?: return
         AppLog.note("player", "rewinding into the recording, ${atMs / 1000} s from the start")
         rechoose = _state.value.chosen
+        handOffAt = null
         onRecording = true
         // The recording's start is sought just after 0: some players take 0 in a growing playlist as its end.
         player.setMediaSource(made.recording(found), atMs.coerceAtLeast(100))
@@ -242,9 +257,44 @@ class ExoController(
         watchCatchUp()
     }
 
+    /**
+     * The wall-clock moment the recording was at when it handed over to the
+     * live playlist, for that playlist to start from once it's loaded.
+     */
+    private var handOffAt: Long? = null
+
+    /**
+     * Where the recording plays, by the wall clock both playlists stamp
+     * their segments with (`#EXT-X-PROGRAM-DATE-TIME`); null without it.
+     */
+    private fun recordingWallMs(): Long? {
+        if (!onRecording || player.currentTimeline.isEmpty) return null
+        player.currentTimeline.getWindow(player.currentMediaItemIndex, window)
+        if (window.windowStartTimeMs == C.TIME_UNSET) return null
+        return window.windowStartTimeMs + player.currentPosition
+    }
+
+    /**
+     * Catching up on the recording, it hands over to the live playlist while
+     * that still holds the same moment, and carries on catching up there: no
+     * jump to the live point.
+     */
+    private fun handOff(wallMs: Long) {
+        val made = sources ?: return
+        AppLog.note("player", "catching up: handing over to the live playlist ${(System.currentTimeMillis() - wallMs) / 1000} s behind")
+        onRecording = false
+        handOffAt = wallMs
+        rechoose = _state.value.chosen
+        player.setMediaSource(made.live())
+        player.prepare()
+        player.play()
+        watchCatchUp()
+    }
+
     private fun backToLive() {
         val made = sources ?: return
         stopCatchUp()
+        handOffAt = null
         onRecording = false
         rechoose = _state.value.chosen
         player.setMediaSource(made.live())
@@ -294,7 +344,15 @@ class ExoController(
     private val catchUpTick = object : Runnable {
         override fun run() {
             if (_state.value.catchUpSpeed <= 1f && !onRecording) return
-            if (player.isPlaying && caughtUp()) return goLive()
+            val wall = recordingWallMs()
+            if (wall != null) {
+                // Close enough for the live playlist to hold this moment, or
+                // at the recording's very end (stalled there, perhaps): carry
+                // on there. The live playlist reaches only a few seconds further back.
+                val near = player.isPlaying && _state.value.catchUpSpeed > 1f && System.currentTimeMillis() - wall <= HAND_OFF_MS
+                val end = player.playWhenReady && player.duration != C.TIME_UNSET && player.currentPosition >= player.duration - 1_500
+                if (near || end) return handOff(wall)
+            } else if (player.isPlaying && caughtUp()) return goLive()
             handler.postDelayed(this, 1_000)
         }
     }
@@ -429,6 +487,13 @@ class ExoController(
 
         /** This close to the recording's end counts as caught up. */
         const val RECORDING_END_MS = 6_000L
+
+        /**
+         * Catching up on the recording, this close to live (by the wall clock)
+         * it moves to the live playlist, which holds about the last half
+         * minute. Kick's recording, as played, ends about 25 s behind.
+         */
+        const val HAND_OFF_MS = 26_000L
 
         /** This close to the live edge, catching up stops. */
         const val CAUGHT_UP_MS = 2_000L
