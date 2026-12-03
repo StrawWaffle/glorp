@@ -83,43 +83,33 @@
   (`scripts/userscript-test/controlc.test.cjs` checks it, with the userscript's
   ControlC code; `nudity-check.cjs` runs the check in Chromium). Never test
   against controlc.com without the owner.
-- The userscript's DGG Radio card controls the station's own tab by
-  postMessage, never through a server (DGG Radio's `docs/listen-embed.md`,
-  "Window mode"). Listen opens it with `window.open("", "dgg-radio")` from the
-  top page (so a bigscreen reload keeps the tab's opener) and keeps the
-  window. Messages count only with `event.origin === "https://strawwaffle.dev"`,
-  version 1 and a valid shape (`radioRemoteRead`), from that window; a `hello`
-  from another window is taken only when no tab is live, which is how a
-  reloaded or navigated page gets the tab back. A tab is live while it spoke
-  in the last 60 s; the card asks for state every 20 s and sends `set-volume`
-  at most every 100 ms. Never post to `"*"`. The controls (`radio.remoteBox`)
-  are built once and updated in place, so `renderRadio` must leave them in the
-  DOM. A `play` sent by message carries no click, so it can come back as
-  `state: "error"` with a reason: show it, don't retry.
-  The card's look is flat (1px lines, no gradients, shading or glow): a
-  dot-matrix display (canvas, `radioDisplay`) that scrolls only when the
-  title doesn't fit, only while the card and the tab show, and stands still
-  with reduced motion; pixel icons on a 12×12 grid (`RADIO_PIXELS`) shown
-  only at whole multiples (12 in the card; the bar's 16×16 tower at 16, the
-  tools row's 10×10 tower at 20). The radio tower button (just the tower;
-  the listener count is on the display's second line) opens and closes it: in bigscreen's bar above chat
-  (`#chat-controls`, after Glorp's overlay button), else in chat's tools. Who's listening comes from DGG
-  Radio's `GET /api/stations/:slug/listeners`, fetched only when the
-  revision's `listeners.tag` moves (its `nicks` listen on the site, its
+- The userscript's DGG Radio card is DGG Radio's own: `public/card/radio-card.js`
+  in the dgg-radio repo (`DggRadioCard`, its `docs/player-card.md`), loaded with
+  `@require` from jsDelivr at one commit and pinned by its SHA-256. Changes to the
+  card itself (its look, the Queue panel, controlling the station tab, its
+  requests) go there and are tested there; Glorp then moves the pin to the new
+  commit and hash (`radio.test.cjs` compares the hash with `../dgg-radio` at that
+  commit). Push dgg-radio before a userscript that pins a new commit is
+  published. The card controls the station's tab by postMessage, never through a
+  server (DGG Radio's `docs/listen-embed.md`, "Window mode"); it's started on the
+  top page on bigscreen, so a reload of bigscreen keeps the tab's opener.
+  Glorp's part (the "DGG Radio" block of the userscript): the card's requests
+  through the manager (`radioCall`, the only Glorp requests that send cookies),
+  where it sits (`radioPlace`, dragged, kept as `state.local.radioPos`), the
+  radio tower button that shows and hides it (just the tower, in bigscreen's
+  bar above chat, `#chat-controls`, after Glorp's overlay button, else in chat's
+  tools; its 16×16 and 10×10 pixel towers shown at 16 and 20 px), the station
+  kept in this browser (`state.local.radioStation`; a switch starts the card
+  again with `handOver()`, keeping the tab), Glorp's log, and chat. Who's
+  listening comes from the card (`radio.ui.listeners()`, DGG Radio's `GET
+  /api/stations/:slug/listeners`): its `nicks` listen on the site, its
   `watching` watch the stream the station follows in chat; both are marked
-  and count as listening, with their own tooltip). The count on the display is
-  the API's `count`, each person once: `site` (the page open, named or not)
-  plus `stream` (watchers not on the site); a click shows them apart
-  (`radioCountSplit`) and its tooltip says everything, in the station page's
-  words (DGG Radio's `src/shared/listeners.ts`). Marks after names are one set lookup per
-  new line, and every line again only when the list changes. Chat lines
-  about the track (now playing, skipped and by whom, as the snapshot's
-  `previous` says, your request) show only while the
+  after their names and count as listening, with their own tooltip. Marks
+  after names are one set lookup per new line, and every line again only when
+  the list changes. Chat lines about the track (now playing, skipped and by
+  whom, as the snapshot's `previous` says, your request) show only while the
   listener listens (the linked tab plays or is snoozed, or without one their
-  name is on the list), and each kind can be turned off. The station is
-  picked on the card (beside QUEUE, from `GET /api/stations`); a switch
-  restarts the card on the new station but keeps the tab it holds, and tells
-  a live tab `set-station` so it follows without a reload.
+  name is on the list), and each kind can be turned off.
 - Userscript uploads take pictures by paste and pictures or videos (WebM,
   MP4) by paste or by a drop on chat. Videos are never encoded again: the
   "Video cleaning" block blanks the blocks holding location, make, model,
