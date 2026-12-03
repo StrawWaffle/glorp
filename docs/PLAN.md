@@ -165,7 +165,7 @@ with memory and battery throughout.
    ten seconds behind live. Grayjay's Rumble plugin wasn't needed: it reads
    the same lookup, but through a browser-impersonating HTTP client the
    engine here doesn't have. Twitch clips (MP4)
-   and Kick VODs (HLS from kick.com's video lookup) are native.
+   and Kick VODs are native (HLS; since 2026-12-03 from the video page's VideoObject `contentUrl`, as kick.com's old `/api/v1/video/<id>` lookup no longer answers for current ids).
 
    **YouTube recordings (done, 0.1.8).** The plugin gives each quality and
    each audio track as a separate file with the byte ranges of its init and
@@ -319,7 +319,10 @@ in `DvrTest`. Fetched when the screen opens, nothing kept after.
 
 1. **Done:** "Stream replays" in the menu: newest first, search over titles
    and chapters, chapters per stream, Kick's copy noted. A stream or chapter
-   opens on the DVR's site for now.
+   opens on the DVR's site for now. Also anythingelse's Kick recordings (and
+   Destiny's before the upload), with All / Destiny / anythingelse filters
+   (`DVR_CHANNELS`), and pictures: YouTube's `mqdefault` for uploads, Kick's
+   own for recordings.
 2. Play it here: Kick's copy when Kick still has it (HLS, native), else the
    YouTube upload (the Grayjay plugin), at the chosen time.
 3. Replayed chat in the chat pane, behind one `ReplayChat` source: vyneer's
@@ -327,6 +330,12 @@ in `DvrTest`. Fetched when the screen opens, nothing kept after.
    2027, with a heads-up), fetched in windows ahead of the player into the
    fixed-size `ChatLog`; the live socket closes while a replay plays.
 4. DGG DVR links in chat open here.
+
+**kick.com links from other apps** (`LinkActivity`, 2026-12-03): a channel
+opens its live player, a recording (`/<channel>/videos/<id>`, `?t=`) the
+native VOD player; anything else goes on to the browser by name. Kick can't
+name Glorp in its `assetlinks.json`, so Android sends kick.com links here only
+after the owner adds kick.com under Glorp's "Open by default".
 
 The lists' formats are a contract once installed apps read them: a change
 of shape needs a version (a `data/app.json`) so older apps can say to update.

@@ -85,12 +85,35 @@ class DvrTest {
     }
 
     @Test
+    fun listsReplaysWithChannels() {
+        val now = 1796300000L
+        val withLoose = recordings + KickRecording("anythingelse", 1796100000, 1796110000, 1798842000, "https://stream.kick.com/d/master.m3u8", "", null) +
+            KickRecording("someoneelse", 1796250000, 1796260000, 1798842000, "https://stream.kick.com/e/master.m3u8", "x", null)
+        val items = dvrItems(streams, withLoose, now)
+        // Newest first; Kick's copies ride on their streams; other channels' recordings stand alone; unlisted channels are left out.
+        assertEquals(listOf("tjbAO_t8B5U", "https://stream.kick.com/d/master.m3u8", "D33I_U6f7iM", "old"), items.map { it.key })
+        assertEquals("https://stream.kick.com/c/master.m3u8", items[0].recording?.playlist)
+        assertEquals("https://i.ytimg.com/vi/tjbAO_t8B5U/mqdefault.jpg", items[0].thumbnail)
+        val loose = items[1]
+        assertEquals("anythingelse", loose.channel)
+        assertEquals("Untitled", loose.title)
+        assertEquals(10000, loose.duration)
+        assertEquals(
+            "https://strawwaffle.dev/dgg-dvr/watch.html?kick=https%3A%2F%2Fstream.kick.com%2Fd%2Fmaster.m3u8&start=1796100000&title=&exp=1798842000&t=1m0s",
+            loose.link(60.0),
+        )
+        // Once Kick deletes them, the copies go and the stream stays.
+        assertEquals(listOf("tjbAO_t8B5U", "D33I_U6f7iM", "old"), dvrItems(streams, withLoose, 1799000000L).map { it.key })
+    }
+
+    @Test
     fun searchesTitlesAndChapters() {
-        assertEquals(listOf("D33I_U6f7iM"), searchStreams(streams, "minecraft").map { it.first.id })
-        val twitch = searchStreams(streams, "twitch BAN")
-        assertEquals(listOf("tjbAO_t8B5U"), twitch.map { it.first.id })
+        val items = dvrItems(streams, recordings, 1796300000L)
+        assertEquals(listOf("D33I_U6f7iM"), searchReplays(items, "minecraft").map { it.first.key })
+        val twitch = searchReplays(items, "twitch BAN")
+        assertEquals(listOf("tjbAO_t8B5U"), twitch.map { it.first.key })
         assertEquals(listOf(430), twitch[0].second.map { it.at })
-        assertEquals(3, searchStreams(streams, "  ").size)
-        assertTrue(searchStreams(streams, "nothing like this").isEmpty())
+        assertEquals(3, searchReplays(items, "  ").size)
+        assertTrue(searchReplays(items, "destiny").isEmpty(), "the uploads' 'destiny' prefix isn't searched")
     }
 }

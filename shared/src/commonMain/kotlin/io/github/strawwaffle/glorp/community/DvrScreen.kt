@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -25,10 +26,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkAnnotation
@@ -39,9 +43,11 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
 import io.github.strawwaffle.glorp.ui.Palette
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -49,28 +55,32 @@ import kotlinx.coroutines.delay
 import kotlin.time.Clock
 
 /**
- * Destiny's past streams from DGG DVR: newest first, searchable by title and
- * chapter. For now a stream or chapter opens on the DVR's site; playing it
- * here with its chat comes next. Fetches only while open.
+ * Past streams from DGG DVR: Destiny's (YouTube uploads, and Kick's copies
+ * while Kick has them) and anythingelse's Kick recordings, newest first,
+ * filtered by channel and searchable by title and chapter. For now a replay
+ * or chapter opens on the DVR's site; playing it here with its chat comes
+ * next. Fetches only while open; pictures load as cards come on screen.
  */
 @Composable
 fun DvrScreen(env: CommunityEnv) {
-    var streams by remember { mutableStateOf<List<DvrStream>?>(null) }
-    var recordings by remember { mutableStateOf<List<KickRecording>>(emptyList()) }
+    var items by remember { mutableStateOf<List<DvrItem>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var attempt by remember { mutableStateOf(0) }
     var query by remember { mutableStateOf("") }
+    /** Null: every channel. */
+    var channel by rememberSaveable { mutableStateOf<String?>(null) }
     val open = remember { mutableStateListOf<String>() }
+    val now = remember { Clock.System.now().epochSeconds }
 
     LaunchedEffect(env.http, attempt) {
         failed = false
         val api = DvrApi(env.http)
         runCatching {
             coroutineScope {
-                // Kick's list only adds a note to recent streams: without it the list still shows.
+                // Without Kick's list Destiny's streams still show, just without the recordings.
                 val kick = async { runCatching { api.recordings() }.getOrDefault(emptyList()) }
-                streams = api.streams()
-                recordings = kick.await()
+                val streams = api.streams()
+                items = dvrItems(streams, kick.await(), now)
             }
         }.onFailure { failed = true }
     }
@@ -81,15 +91,17 @@ fun DvrScreen(env: CommunityEnv) {
         delay(400)
         searched = query.trim()
     }
-    val all = streams
-    val shown = remember(all, searched) { all?.let { searchStreams(it, searched) } }
+    val all = items
+    val shown = remember(all, searched, channel) {
+        all?.let { list -> searchReplays(if (channel == null) list else list.filter { it.channel == channel }, searched) }
+    }
     val listState = rememberLazyListState()
-    LaunchedEffect(searched) { listState.scrollToItem(0) }
-    val now = Clock.System.now().epochSeconds
+    LaunchedEffect(searched, channel) { listState.scrollToItem(0) }
 
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         Header(all?.size)
         SearchField(query, onChange = { query = it }, onSearch = { searched = query.trim() })
+        Channels(channel) { channel = it }
         LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
             when {
                 failed -> item {
@@ -100,13 +112,13 @@ fun DvrScreen(env: CommunityEnv) {
                 }
                 shown == null -> item { Dim("Loading streams…", Modifier.fillMaxWidth().padding(16.dp)) }
                 shown.isEmpty() -> item { Dim("No stream or chapter matches.", Modifier.fillMaxWidth().padding(16.dp)) }
-                else -> items(shown, key = { it.first.id }) { (stream, matched) ->
-                    StreamCard(
-                        stream = stream,
-                        kick = remember(stream, recordings) { kickCopy(stream, recordings, now) },
+                else -> items(shown, key = { it.first.key }) { (item, matched) ->
+                    ReplayCard(
+                        item = item,
                         matched = matched,
-                        expanded = stream.id in open,
-                        onToggle = { if (stream.id in open) open.remove(stream.id) else open.add(stream.id) },
+                        showChannel = channel == null,
+                        expanded = item.key in open,
+                        onToggle = { if (item.key in open) open.remove(item.key) else open.add(item.key) },
                         now = now,
                     )
                 }
@@ -137,7 +149,7 @@ private fun Header(count: Int?) {
 private fun SearchField(text: String, onChange: (String) -> Unit, onSearch: () -> Unit) {
     val focus = LocalFocusManager.current
     Box(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+        Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)
             .background(Palette.Navy, RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 9.dp),
     ) {
         if (text.isEmpty()) Text("Search titles and chapters", color = Palette.TextDim, fontSize = 14.sp)
@@ -157,47 +169,90 @@ private fun SearchField(text: String, onChange: (String) -> Unit, onSearch: () -
     }
 }
 
+/** All, Destiny, anythingelse: which channels the list shows. */
+@Composable
+private fun Channels(picked: String?, onPick: (String?) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        for ((value, label) in listOf<Pair<String?, String>>(null to "All") + DVR_CHANNELS.map { it to channelName(it) }) {
+            val on = picked == value
+            Text(
+                label,
+                color = if (on) Palette.White else Palette.TextDim,
+                fontSize = 13.sp,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                modifier = Modifier.padding(end = 8.dp)
+                    .background(if (on) Palette.NavyLight else Palette.Navy, RoundedCornerShape(4.dp))
+                    .clickable { onPick(value) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
+}
+
+private fun channelName(channel: String) = if (channel == "destiny") "Destiny" else channel
+
 /**
- * A stream: its day, length and title; a tap shows its chapters. While
- * searching, the chapters that matched show at once.
+ * A replay: its picture, day, length and title; a tap shows its chapters.
+ * While searching, the chapters that matched show at once.
  */
 @Composable
-private fun StreamCard(
-    stream: DvrStream,
-    kick: KickRecording?,
+private fun ReplayCard(
+    item: DvrItem,
     matched: List<DvrChapter>,
+    showChannel: Boolean,
     expanded: Boolean,
     onToggle: () -> Unit,
     now: Long,
 ) {
     val uri = LocalUriHandler.current
-    fun watch(t: Double) { runCatching { uri.openUri(dvrWatchLink(stream, t)) } }
+    fun watch(t: Double) { runCatching { uri.openUri(item.link(t)) } }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
             .background(Palette.Navy, RoundedCornerShape(6.dp))
-            .clickable(onClick = onToggle).padding(12.dp),
+            .clickable(onClick = onToggle).padding(10.dp),
     ) {
-        Text(
-            buildList {
-                add(dayText(stream.date))
-                add(dvrDuration(stream.duration))
-                if (stream.chapters.isNotEmpty()) add(if (stream.chapters.size == 1) "1 chapter" else "${stream.chapters.size} chapters")
-            }.joinToString(" · "),
-            color = Palette.TextDim,
-            fontSize = 12.sp,
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(stream.shortTitle, color = Palette.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        if (kick != null) {
-            val days = ((kick.expires - now) / 86_400).coerceAtLeast(0)
-            Text(
-                "Kick's copy too, for ${if (days == 1L) "1 more day" else "$days more days"}",
-                color = Palette.Glorp,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(top = 2.dp),
-            )
+        Row {
+            Box(Modifier.size(width = 128.dp, height = 72.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Black)) {
+                item.thumbnail?.let { AsyncImage(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+                Text(
+                    dvrDuration(item.duration),
+                    color = Palette.White,
+                    fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp)
+                        .background(Palette.Black.copy(alpha = 0.75f), RoundedCornerShape(2.dp)).padding(horizontal = 4.dp),
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    buildList {
+                        if (showChannel) add(channelName(item.channel))
+                        add(item.stream?.date?.let(::dayText) ?: utcDate(item.start * 1000))
+                        if (item.chapters.isNotEmpty()) add(if (item.chapters.size == 1) "1 chapter" else "${item.chapters.size} chapters")
+                    }.joinToString(" · "),
+                    color = Palette.TextDim,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    item.title,
+                    color = Palette.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = if (expanded) Int.MAX_VALUE else 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                item.recording?.let { r ->
+                    val days = ((r.expires - now) / 86_400).coerceAtLeast(0)
+                    val left = if (days == 1L) "1 day left" else "$days days left"
+                    Text(
+                        if (item.stream != null) "Kick's copy too · $left" else "On Kick · $left",
+                        color = Palette.Glorp,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
         }
-        val chapters = if (expanded) stream.chapters else matched
+        val chapters = if (expanded) item.chapters else matched
         if (chapters.isNotEmpty()) {
             Spacer(Modifier.height(6.dp))
             for (c in chapters) {

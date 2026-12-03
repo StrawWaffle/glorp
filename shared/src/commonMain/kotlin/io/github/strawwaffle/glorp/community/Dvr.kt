@@ -148,11 +148,53 @@ fun dvrClock(seconds: Int): String {
 fun dvrWatchLink(stream: DvrStream, t: Double = 0.0): String =
     "${DvrApi.SITE}watch.html?v=${stream.id.encodeURLParameter()}&t=${dvrLinkTime(t)}"
 
-/** Streams whose title or a chapter has every word of [query]; each with the chapters that matched. */
-fun searchStreams(streams: List<DvrStream>, query: String): List<Pair<DvrStream, List<DvrChapter>>> {
+/** The channels Stream replays shows, as DGG DVR lists them; Destiny first. */
+val DVR_CHANNELS = listOf("destiny", "anythingelse")
+
+/**
+ * One replay in the list: one of Destiny's streams (its YouTube upload, and
+ * Kick's copy while Kick has it), or a Kick recording with no upload (any
+ * channel's, or Destiny's before OmniBased uploads it).
+ */
+data class DvrItem(
+    val channel: String,
+    val stream: DvrStream?,
+    val recording: KickRecording?,
+) {
+    val key: String get() = stream?.id ?: recording!!.playlist
+    /** Go-live, seconds since the epoch. */
+    val start: Long get() = stream?.start ?: recording!!.start
+    val duration: Int get() = stream?.duration ?: (recording!!.end - recording.start).toInt()
+    val title: String get() = stream?.shortTitle ?: recording!!.title.ifBlank { "Untitled" }
+    val chapters: List<DvrChapter> get() = stream?.chapters.orEmpty()
+    /** YouTube's picture for an upload (320×180), else Kick's. */
+    val thumbnail: String? get() = stream?.let { "https://i.ytimg.com/vi/${it.id}/mqdefault.jpg" } ?: recording?.thumbnail
+
+    /** DGG DVR's player on this at [t] seconds in. */
+    fun link(t: Double = 0.0): String = stream?.let { dvrWatchLink(it, t) } ?: recording!!.let { r ->
+        "${DvrApi.SITE}watch.html?kick=${r.playlist.encodeURLParameter()}&start=${r.start}" +
+            "&title=${r.title.encodeURLParameter()}&exp=${r.expires}&t=${dvrLinkTime(t)}"
+    }
+}
+
+/**
+ * Every replay, newest first: Destiny's streams, each with Kick's copy if
+ * there is one, then the Kick recordings of [DVR_CHANNELS] that aren't
+ * already one of those copies.
+ */
+fun dvrItems(streams: List<DvrStream>, recordings: List<KickRecording>, nowSeconds: Long): List<DvrItem> {
+    val items = streams.map { DvrItem("destiny", it, kickCopy(it, recordings, nowSeconds)) }
+    val copies = items.mapNotNull { it.recording?.playlist }.toSet()
+    val loose = recordings.filter { it.channel in DVR_CHANNELS && it.expires > nowSeconds && it.playlist !in copies }
+        .map { DvrItem(it.channel, null, it) }
+    return (items + loose).sortedByDescending { it.start }
+}
+
+/** Replays whose title or a chapter has every word of [query]; each with the chapters that matched. */
+fun searchReplays(items: List<DvrItem>, query: String): List<Pair<DvrItem, List<DvrChapter>>> {
     val words = query.lowercase().split(' ').filter { it.isNotBlank() }
-    if (words.isEmpty()) return streams.map { it to emptyList() }
-    return streams.mapNotNull { s ->
+    if (words.isEmpty()) return items.map { it to emptyList() }
+    return items.mapNotNull { s ->
         val title = s.title.lowercase()
         val chapters = s.chapters.filter { c -> words.all { it in c.title.lowercase() || it in title } }
         when {

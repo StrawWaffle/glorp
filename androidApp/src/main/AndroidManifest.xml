@@ -49,6 +49,26 @@
                 <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
+        <!-- kick.com links from other apps (see LinkActivity): channels and recordings open in
+             Glorp, the rest go to the browser. Not verified (Kick's site can't name Glorp), so
+             Android only sends them here once "Open by default" for Glorp lists kick.com. -->
+        <activity
+            android:name=".LinkActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="kick.com" />
+                <data android:host="www.kick.com" />
+            </intent-filter>
+        </activity>
         <!-- Keeps a stream's sound going with the screen off (see Playback.kt). -->
         <service
             android:name="io.github.strawwaffle.glorp.video.PlaybackService"

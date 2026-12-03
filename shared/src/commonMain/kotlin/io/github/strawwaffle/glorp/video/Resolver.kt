@@ -80,11 +80,24 @@ sealed interface Resolution {
  * lookup is the one its own site does; none of them is a published API, so a
  * failure falls back to the platform's web player rather than to nothing.
  */
+/**
+ * The recording's HLS playlist and title from a Kick video page's VideoObject
+ * (`"contentUrl":"https://stream.kick.com/…/master.m3u8"`), or null.
+ */
+internal fun kickVideoPage(html: String): Pair<String, String?>? {
+    val url = Regex(""""contentUrl"\s*:\s*"(https://stream\.kick\.com/[^"]+?\.m3u8)"""").find(html)?.groupValues?.get(1) ?: return null
+    // The VideoObject's own name follows its "@type"; the page's first "name" is Kick's.
+    val obj = html.indexOf("\"VideoObject\"").takeIf { it >= 0 }
+    val title = obj?.let { Regex(""""name"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(html, it)?.groupValues?.get(1) }
+        ?.let { runCatching { chatJson.decodeFromString<String>("\"$it\"") }.getOrNull() }
+    return url to title
+}
+
 class Resolver(private val client: HttpClient, private val youtube: YouTubePlugin? = null) {
     suspend fun resolve(embed: Embed): Resolution = try {
         when (embed.platform) {
             "kick" -> kick(embed.id)
-            "kick-vod" -> kickVod(embed.id.substringAfter('/'), embed.startSeconds)
+            "kick-vod" -> kickVod(embed.id, embed.startSeconds)
             "twitch" -> twitch(embed.id, vod = false)
             "twitch-vod" -> twitch(embed.id, vod = true, startSeconds = embed.startSeconds)
             "twitch-clip" -> twitchClip(embed.id)
@@ -213,26 +226,23 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
         )
     }
 
-    @Serializable
-    private data class KickVideo(val source: String? = null, val livestream: KickVideoStream? = null)
-
-    @Serializable
-    private data class KickVideoStream(val session_title: String? = null)
-
     /**
-     * A Kick VOD (`channel/uuid` in the site's embed), from kick.com's own
-     * video lookup, whose `source` is the recording's HLS playlist.
+     * A Kick VOD (`channel/id` in the site's embed). kick.com's old video
+     * lookup (`/api/v1/video/<id>`) no longer answers for current ids, so the
+     * playlist comes from the video's own page, as its VideoObject
+     * (`contentUrl`), which is also how DGG DVR finds them. About 0.5 MB, once
+     * per tap.
      */
-    private suspend fun kickVod(uuid: String, startSeconds: Int?): Resolution {
-        if (!Regex("[0-9a-fA-F-]{36}").matches(uuid)) return Resolution.Web
-        val response = client.get("https://kick.com/api/v1/video/$uuid") {
-            header(HttpHeaders.UserAgent, BROWSER_USER_AGENT)
-            header(HttpHeaders.Accept, "application/json")
+    private suspend fun kickVod(id: String, startSeconds: Int?): Resolution {
+        val (channel, video) = id.split('/').takeIf { it.size == 2 } ?: return Resolution.Web
+        if (!Regex("[\\w-]{1,40}").matches(channel) || !Regex("[0-9a-fA-F-]{36}").matches(video)) return Resolution.Web
+        val response = client.get("https://kick.com/${channel.encodeURLPathPart()}/videos/$video") {
+            header(HttpHeaders.UserAgent, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
+            header(HttpHeaders.Accept, "text/html")
         }
         if (!response.status.isSuccess()) return Resolution.Web
-        val video = chatJson.decodeFromString<KickVideo>(response.bodyAsText())
-        val url = video.source?.takeIf { it.startsWith("https://") } ?: return Resolution.Web
-        return Resolution.Native(Playable(url, video.livestream?.session_title, live = false, startSeconds = startSeconds))
+        val (url, title) = kickVideoPage(response.bodyAsText()) ?: return Resolution.Web
+        return Resolution.Native(Playable(url, title, live = false, startSeconds = startSeconds))
     }
 
     @Serializable
