@@ -124,7 +124,7 @@ fun PlayerBar(
                 Box(Modifier.align(Alignment.TopEnd).offset(x = (-10).dp, y = 10.dp).size(10.dp).background(Palette.OnBar, CircleShape).padding(1.5.dp).background(Palette.Orange, CircleShape))
             }
         }
-        if (embed != null) PlatformIcon(embed.platform, 18.dp, Modifier.padding(end = 8.dp))
+        if (embed != null) PlatformIcon(embed.platform, 18.dp, Modifier.padding(end = 8.dp), on = Palette.Bar)
         Column(
             Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = if (replay != null) "The replay's chapters" else "What chat is watching") {
                 if (replay != null) replayOpen = true else listOpen = true

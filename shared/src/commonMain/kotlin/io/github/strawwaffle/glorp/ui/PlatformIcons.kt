@@ -1,6 +1,11 @@
 package io.github.strawwaffle.glorp.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -80,12 +85,43 @@ internal object PlatformIcons {
     /** The platform's name as it writes it: "Twitch", "YouTube"; unknown ones as given. */
     fun name(platform: String): String = markOf(platform)?.name ?: platform.substringBefore('-').replaceFirstChar { it.uppercase() }
 
+    /** Below this contrast with what's behind it (WCAG's for marks and controls), a mark gets a plate. */
+    private const val LEAST_CONTRAST = 3f
+
+    /** Kick's own near-black, which its green mark is shown on. */
+    private val DARK_PLATE = Color(0xFF0B0E0F)
+
+    /** The plate [mark] needs on [background]; null when it shows well enough there. */
+    internal fun plateFor(mark: Color, background: Color): Color? {
+        if (contrast(mark, background) >= LEAST_CONTRAST) return null
+        return if (contrast(mark, DARK_PLATE) >= contrast(mark, Color.White)) DARK_PLATE else Color.White
+    }
+
+    private fun contrast(a: Color, b: Color): Float {
+        val x = a.luminance()
+        val y = b.luminance()
+        return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+    }
+
     internal fun vectorOf(platform: String): Pair<ImageVector, Color> = (markOf(platform) ?: other).let { it.vector to (it.color ?: Palette.White) }
 }
 
-/** [platform]'s mark in its colour, named for screen readers. */
+/**
+ * [platform]'s mark in its colour, named for screen readers, drawn [on] a
+ * background. Where its colour hardly shows there (Kick's green on Glorp
+ * light's green bar, Twitch's purple on a blue one), it sits on a small
+ * plate, dark or white, whichever shows the mark better: the mark keeps
+ * the platform's own colour, as its brand shows it on dark or light.
+ */
 @Composable
-internal fun PlatformIcon(platform: String, size: Dp = 18.dp, modifier: Modifier = Modifier) {
+internal fun PlatformIcon(platform: String, size: Dp = 18.dp, modifier: Modifier = Modifier, on: Color = Palette.Black) {
     val (vector, color) = PlatformIcons.vectorOf(platform)
-    Icon(vector, contentDescription = PlatformIcons.name(platform), tint = color, modifier = modifier.size(size))
+    val plate = PlatformIcons.plateFor(color, on)
+    if (plate == null) {
+        Icon(vector, contentDescription = PlatformIcons.name(platform), tint = color, modifier = modifier.size(size))
+    } else {
+        Box(modifier.size(size).background(plate, RoundedCornerShape(size * 0.22f)), contentAlignment = Alignment.Center) {
+            Icon(vector, contentDescription = PlatformIcons.name(platform), tint = color, modifier = Modifier.size(size * 0.7f))
+        }
+    }
 }
