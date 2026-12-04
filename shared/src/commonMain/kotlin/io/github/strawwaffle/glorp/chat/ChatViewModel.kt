@@ -281,7 +281,8 @@ class ChatViewModel(
         io.github.strawwaffle.glorp.community.DvrReplays.picked(embed)
     }
 
-    private val youtube = YouTubePlugin(client, ::createPluginHttpClient, viewModelScope)
+    // Where plugins' signatures can't be checked yet (iOS), YouTube plays in its web player.
+    private val youtube = if (io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked) YouTubePlugin(client, ::createPluginHttpClient, viewModelScope) else null
     private val resolver = Resolver(client, youtube)
 
     /** Looks up a stream the app's own player can play, or says to use the web player. */
@@ -1315,7 +1316,7 @@ class ChatViewModel(
         if (_account.value != null && _socketState.value == SocketState.Connected) {
             io.github.strawwaffle.glorp.notify.AlertCheck.heardUntilNow(prefs, socket?.lastHeardMs ?: 0)
         }
-        youtube.close()
+        youtube?.close()
         client.close()
     }
 

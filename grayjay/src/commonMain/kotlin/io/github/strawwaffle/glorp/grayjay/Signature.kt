@@ -56,4 +56,7 @@ fun scriptUrl(config: String, configUrl: String): String {
 
 private fun JsonObject.string(name: String): String? = (this[name] as? JsonPrimitive)?.contentOrNull
 
+/** Whether this platform checks plugins' signatures. Where it can't, none is fetched or run. */
+expect val pluginSignaturesChecked: Boolean
+
 internal expect fun verifySha512Rsa(data: ByteArray, signatureBase64: String, publicKeyBase64: String): Boolean
