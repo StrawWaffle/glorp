@@ -3194,14 +3194,15 @@
       if (!list.length) {
         box.appendChild(el("p", { "class": "glorp-note", text: "Nothing uploaded from this browser yet. The last " + RECENT_MAX + " uploads show here, kept in this browser only." }));
       } else {
-        box.appendChild(el("p", { "class": "glorp-note", text: "The last " + RECENT_MAX + " uploads, kept in this browser only. Only femboy.beauty's can be deleted from here." }));
+        box.appendChild(el("p", { "class": "glorp-note", text: "The last " + RECENT_MAX + " uploads, kept in this browser only. Only femboy.beauty's can be deleted from here; ControlC's on its site." }));
       }
       list.forEach(function (u) {
         var label = u.host === "litterbox" ? "Litterbox" : u.host === "controlc" ? "ControlC" : UPLOAD_HOSTS[u.host].label;
         var fate = null;
         if (u.host === "femboy" && u.deleted) fate = "Deleted from femboy.beauty";
         else if (u.host === "femboy" && !femboyDeleteUrl(u.del)) fate = "No delete link was kept for it";
-        else if (u.host === "catbox") fate = "Can't be deleted";
+        else if (u.host === "catbox") fate = "Can't be deleted: catbox.moe deletes only uploads made with an account";
+        else if (u.host === "litterbox" && u.expires) fate = "Can't be deleted sooner: Litterbox deletes it after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
         else if (u.expires) fate = "Deleted after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
         var actions = el("div", { "class": "glorp-recent-actions" });
         if (!u.deleted) {
