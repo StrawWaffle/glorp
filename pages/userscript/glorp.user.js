@@ -3212,7 +3212,7 @@
         }
         var canDelete = u.host === "femboy" && !u.deleted && femboyDeleteUrl(u.del);
         if (canDelete && recentAsk === u.link && !recentBusy[u.link]) {
-          actions.appendChild(el("span", { "class": "glorp-recent-ask", text: "Delete it for everyone? The link stops working, also in messages already sent." }));
+          actions.appendChild(el("span", { "class": "glorp-recent-ask", text: "Delete it? femboy.beauty deletes it for everyone and the link stops working, also in messages already sent. This can't be undone." }));
           actions.appendChild(recentButton("Delete", function () { recentAsk = null; deleteRecent(u.link); }, { warn: true }));
           actions.appendChild(recentButton("Cancel", function () { recentAsk = null; renderRecent(); }));
         } else if (canDelete) {
