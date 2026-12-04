@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -198,10 +199,21 @@ fun ChatScreen(
                 bar = bar,
                 chat = { bodySlot() },
             )
-            else -> Column(Modifier.fillMaxSize().screenPadding().keyboardPadding()) {
-                playerSlot()
-                bar()
-                Box(Modifier.fillMaxWidth().weight(1f)) { bodySlot() }
+            else -> Box(Modifier.fillMaxSize()) {
+                // Whether chat's bottom row (its input) is at the bottom, to carry its
+                // background down under the home indicator or navigation bar.
+                var bottomRow by remember { mutableStateOf(false) }
+                val reportBottom = remember { { height: Int -> bottomRow = height > 0 } }
+                Column(Modifier.fillMaxSize().screenPadding().keyboardPadding()) {
+                    playerSlot()
+                    bar()
+                    Box(Modifier.fillMaxWidth().weight(1f)) {
+                        CompositionLocalProvider(LocalChatBottom provides reportBottom) { bodySlot() }
+                    }
+                }
+                if (bottomRow) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().windowInsetsBottomHeight(screenKeepOut()).background(Palette.Navy))
+                }
             }
         }
         }

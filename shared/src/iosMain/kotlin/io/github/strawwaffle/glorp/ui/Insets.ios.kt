@@ -38,7 +38,7 @@ internal actual fun Modifier.screenPadding(): Modifier {
 }
 
 @Composable
-internal actual fun sidewaysKeepOut(): WindowInsets {
+internal actual fun screenKeepOut(): WindowInsets {
     val safe = WindowInsets.systemBars.union(WindowInsets.displayCutout)
     val island = islandOnLeft()
     return remember(safe, island) { SafeArea(safe, island, keyboardTakesBottom = true) }

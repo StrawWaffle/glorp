@@ -103,6 +103,12 @@ or copy the report so you can send it another way.
   interface orientation, read again after each turn). The bar's and the
   message box's backgrounds go on to the screen's edges and bottom
   (`SidewaysLayout`, the same on Android).
+- iOS has no Back: every screen from the menu has a back row on top
+  (`ScreenWithBack`, `ui/BackBar.kt`; inside a page it goes to that page's
+  parent, `BackTo`), and the swipe in from the left edge goes back too
+  (`OnBack` is Compose's `BackHandler`), but not from chat itself.
+- Upright, the message box's background goes on under the home indicator;
+  its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the
   device, version and crash file; `net/` for the Darwin HTTP client, whose
   requests name Glorp in the User-Agent; `ui/` for the players, full screen,

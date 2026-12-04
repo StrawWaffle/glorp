@@ -23,13 +23,14 @@ internal expect fun Modifier.screenPadding(): Modifier
 internal expect fun Modifier.keyboardPadding(): Modifier
 
 /**
- * Sideways (see [SidewaysLayout]): how far buttons, text and the video keep
- * off each edge, the keyboard not counted (it takes room from the whole
- * layout first) but the bottom less what it covers. Android: the safe area as
+ * How far buttons, text and the video keep off each edge, for layouts that
+ * draw backgrounds on into the rest (sideways, [SidewaysLayout]; under the
+ * message box upright, ChatScreen): the keyboard not counted (it takes room
+ * from the whole layout first) but the bottom less what it covers. Android: the safe area as
  * it says (the cutout on its side only). iOS reports the safe area the same
  * on both sides; there the side away from the Dynamic Island keeps off only
  * the rounded corners. Read while measuring, so changes lay out again
  * without composing again.
  */
 @Composable
-internal expect fun sidewaysKeepOut(): WindowInsets
+internal expect fun screenKeepOut(): WindowInsets
