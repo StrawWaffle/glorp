@@ -69,7 +69,7 @@ class SidewaysChat(
 /** Chat's input left out (cinema mode); chat's lines run to the bottom. */
 val LocalChatInputHidden = staticCompositionLocalOf { false }
 
-/** Told chat's bottom row's height (its input, or the sign-in row), sideways only; 0 when it's gone. */
+/** Told chat's bottom row's height (its input, or the sign-in row); 0 when it's gone. */
 val LocalChatBottom = staticCompositionLocalOf<((Int) -> Unit)?> { null }
 
 /** The sideways layout's settings, given to the bar under the video there (its switch between beside and over). */
@@ -96,7 +96,7 @@ internal fun defaultChatWidth(screen: Dp): Dp = (screen * 0.38f).coerceIn(280.dp
  * placed differently: the video surface has to stay where it is in the
  * tree, or it keeps its old size and place when the layout changes.
  *
- * The pieces keep off the screen's edges as [sidewaysKeepOut] says (the
+ * The pieces keep off the screen's edges as [screenKeepOut] says (the
  * cutout or Dynamic Island, the rounded corners, the home indicator or
  * navigation bar); the bar's and chat's input's backgrounds go on to the
  * edges and the bottom, so no strip of black is left beside or under them.
@@ -124,7 +124,7 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
     var chatBottom by remember { mutableIntStateOf(0) }
     var chatBottomShown by remember { mutableStateOf(false) }
     val reportBottom = remember { { height: Int -> if (height > 0) chatBottom = height; chatBottomShown = height > 0 } }
-    val keep = sidewaysKeepOut()
+    val keep = screenKeepOut()
     Layout(
         // Drawn in this order: the backgrounds first, the edge last, over the line between video and chat.
         contents = listOf(

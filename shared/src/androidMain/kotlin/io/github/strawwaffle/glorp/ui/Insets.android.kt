@@ -18,4 +18,4 @@ internal actual fun Modifier.keyboardPadding(): Modifier = imePadding()
 // The same room safeDrawingPadding() made here before, the keyboard's part
 // taken first by keyboardPadding().
 @Composable
-internal actual fun sidewaysKeepOut(): WindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime)
+internal actual fun screenKeepOut(): WindowInsets = WindowInsets.safeDrawing.exclude(WindowInsets.ime)
