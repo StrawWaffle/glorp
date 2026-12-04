@@ -1,5 +1,6 @@
 package io.github.strawwaffle.glorp
 
+import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
 import io.github.strawwaffle.glorp.auth.KeychainSecretStore
 import io.github.strawwaffle.glorp.auth.KeychainSessionStore
@@ -7,6 +8,7 @@ import io.github.strawwaffle.glorp.chat.UserDefaultsChatPrefs
 import io.github.strawwaffle.glorp.diag.AppLog
 import io.github.strawwaffle.glorp.diag.Crashes
 import io.github.strawwaffle.glorp.diag.IosDiagnostics
+import io.github.strawwaffle.glorp.ui.KeyboardLog
 import io.github.strawwaffle.glorp.ui.SystemChrome
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -28,8 +30,13 @@ fun MainViewController(): UIViewController {
     NSProcessInfo.processInfo.environment["GLORP_TEST_LANDSCAPE"]?.let {
         MainScope().launch { delay(20_000); AppLog.note("app", "test: turning sideways"); SystemChrome.turnSideways() }
     }
+    KeyboardLog.install()
     val api = IosBuild.API_URL.ifBlank { null }
-    return ComposeUIViewController {
+    // The layouts make room for the keyboard themselves (imePadding), as on Android.
+    // Compose's default here also slid the whole view up to uncover the message box:
+    // twice the room, and after turning the phone with the keyboard up the view
+    // stayed slid up, the top cut off and black under it.
+    return ComposeUIViewController(configure = { onFocusBehavior = OnFocusBehavior.DoNothing }) {
         GlorpApp(
             origin = "https://www.destiny.gg",
             sessions = KeychainSessionStore(),
