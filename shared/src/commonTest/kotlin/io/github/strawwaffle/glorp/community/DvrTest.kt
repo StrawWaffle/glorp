@@ -135,7 +135,8 @@ class DvrTest {
         assertEquals("https://stream.kick.com/c/master.m3u8", DvrReplays.item(back!!.id)?.recording?.playlist)
         assertEquals(3_600_000L, DvrReplays.placeOf(key))
         // A day later it's let go; picking something else forgets it at once.
-        assertNull(DvrReplays.restore(1796300100L + 2 * 86_400))
+        // picked() saved it by the real clock.
+        assertNull(DvrReplays.restore(kotlin.time.Clock.System.now().epochSeconds + 2 * 86_400))
         DvrReplays.embed(items[0])
         DvrReplays.picked(io.github.strawwaffle.glorp.site.Embed("kick", "destiny"))
         assertNull(DvrReplays.restore(1796300100L))
