@@ -66,7 +66,7 @@ import io.github.strawwaffle.glorp.site.Embed
 import io.github.strawwaffle.glorp.site.Emote
 import io.github.strawwaffle.glorp.site.Emotes
 import io.github.strawwaffle.glorp.ui.EmoteImage
-import io.github.strawwaffle.glorp.ui.OnBack
+import io.github.strawwaffle.glorp.ui.BackTo
 import io.github.strawwaffle.glorp.ui.Palette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -100,7 +100,7 @@ fun PollArchiveScreen(env: CommunityEnv) {
         }
     }
 
-    OnBack(enabled = detail != null) { detail = null }
+    if (detail != null) BackTo("Polls") { detail = null }
 
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         val shown = detail
@@ -348,7 +348,7 @@ private fun percent(share: Float): String = "${round(share * 100).toInt()}%"
 @Composable
 private fun PollDetail(poll: Poll, env: CommunityEnv, onBack: () -> Unit, onStarter: (String) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("‹ Polls", color = Palette.Blue, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onBack).padding(12.dp))
+        Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
             ChatText(poll.question, env, poll.startedAt ?: 0, fontSize = 18.sp, bold = true)
             Spacer(Modifier.height(12.dp))

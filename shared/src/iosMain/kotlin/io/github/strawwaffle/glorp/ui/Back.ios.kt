@@ -1,7 +1,11 @@
 package io.github.strawwaffle.glorp.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
 
-// iOS has no back button; the iOS app will need a gesture or a button instead.
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal actual fun OnBack(enabled: Boolean, onBack: () -> Unit) = Unit
+internal actual fun OnBack(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
+
+internal actual val backFromChat: Boolean = false

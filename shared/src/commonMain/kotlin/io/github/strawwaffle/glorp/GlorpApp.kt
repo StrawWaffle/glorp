@@ -21,6 +21,8 @@ import io.github.strawwaffle.glorp.site.Embed
 import io.github.strawwaffle.glorp.chat.SocketState
 import io.github.strawwaffle.glorp.ui.Bigscreen
 import io.github.strawwaffle.glorp.ui.ChatScreen
+import io.github.strawwaffle.glorp.ui.ScreenWithBack
+import io.github.strawwaffle.glorp.ui.backFromChat
 import io.github.strawwaffle.glorp.ui.SidewaysChat
 import io.github.strawwaffle.glorp.ui.ChatLook
 import io.github.strawwaffle.glorp.ui.LocalChatLook
@@ -255,10 +257,12 @@ fun GlorpApp(
         LaunchedEffect(Unit) { if (chat.loginKeyCleared.value) screen = "signin" }
         // Back: from anywhere to the menu, from the menu out of the app.
         // Leaving sign-in with Back dismisses the login-key note, as its close button does.
-        OnBack(enabled = screen != "menu") {
+        // Tags opens from Settings and goes back there.
+        val back = {
             if (screen == "signin") chat.loginKeyNoted()
-            screen = "menu"
+            screen = if (screen == "tags") "settings" else "menu"
         }
+        OnBack(enabled = screen != "menu" && (screen != "chat" || backFromChat), onBack = back)
         // Full screen while a player shows; Back leaves it first.
         var fullscreenWanted by rememberSaveable { mutableStateOf(false) }
         val fullscreen = fullscreenWanted && playerShown && embed != null
@@ -573,7 +577,8 @@ fun GlorpApp(
                     WhisperBanner(heard.nick, heard.text, onOpen = { banner = null; communityArg = heard.nick; screen = "whispers" }, onClose = { banner = null })
                 }
             },
-            instead = when (screen) {
+            // Every screen but the menu with a back row on top (iOS has no Back of its own).
+            instead = withBackRow(screen, back, when (screen) {
                 "menu" -> {
                     {
                         MainMenu(
@@ -686,7 +691,6 @@ fun GlorpApp(
                         SignInScreen(
                             host = chat.host,
                             busy = signingIn,
-                            onClose = { chat.loginKeyNoted(); screen = "menu" },
                             onSiteSignIn = if (siteLoginAvailable) {
                                 { siteSignIn = "chat" }
                             } else null,
@@ -743,7 +747,7 @@ fun GlorpApp(
                     }
                 }
                 else -> null
-            },
+            }),
         )
         siteSignIn?.let { next ->
             SiteSignIn(
@@ -780,3 +784,14 @@ private const val TEXT_SCALE = "text-scale"
 
 /** Who a sent problem report's code can be whispered to. */
 private const val REPORTS_TO = "StrawWaffle"
+
+/**
+ * [body] (a screen in chat's place) with a back row on top, but for the menu,
+ * the screen everything else goes back to. Tags opens from Settings.
+ */
+private fun withBackRow(screen: String, back: () -> Unit, body: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
+    if (body == null || screen == "menu") return body
+    val label = if (screen == "tags") "Settings" else "Menu"
+    // Keyed by screen, so a page's place (a settings section) isn't carried to the next screen.
+    return { key(screen) { ScreenWithBack(label, back) { body() } } }
+}

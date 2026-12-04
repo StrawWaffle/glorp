@@ -138,7 +138,6 @@ fun RustleSearchScreen(env: CommunityEnv) {
             TextButton(onClick = { runCatching { uri.openUri(RustleQuery(username, words, channel, start, end).siteLink()) } }) {
                 Text("Open on site", color = Palette.Blue, fontSize = 13.sp)
             }
-            TextButton(onClick = env.onClose) { Text("Close", color = Palette.TextDim) }
         }
         if (!editing && search.query != null) {
             val dates = when {

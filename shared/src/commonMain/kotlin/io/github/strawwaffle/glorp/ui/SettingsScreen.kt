@@ -132,7 +132,7 @@ fun SettingsScreen(
     var choosingFlairs by remember { mutableStateOf(false) }
     // A list of categories, each its own page, as Android's settings are.
     var section by rememberSaveable { mutableStateOf(if (openAt == "uploads") SettingsSection.Uploads else null) }
-    OnBack(enabled = section != null) { section = null }
+    if (section != null) BackTo("Settings") { section = null }
     val sections = SettingsSection.entries.filter {
         when (it) {
             SettingsSection.Notifications -> notify != null && notifyOptions != null
@@ -145,13 +145,12 @@ fun SettingsScreen(
     LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
-                if (section != null) TextButton(onClick = { section = null }) { Text("‹ Settings", color = Palette.Blue) }
                 Text(
                     section?.title ?: "Settings",
                     color = Palette.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 20.sp,
-                    modifier = Modifier.padding(start = if (section == null) 12.dp else 4.dp),
+                    modifier = Modifier.padding(start = 12.dp),
                 )
             }
         }
@@ -668,10 +667,10 @@ private fun NotificationSettings(
     val bigscreen = options.bigscreen
     // The two lists are pages of their own; Back returns here.
     var page by remember { mutableStateOf<String?>(null) }
-    OnBack(enabled = page != null) { page = null }
+    if (page != null) BackTo("Notifications") { page = null }
     when (page) {
-        "following" -> return FollowingPage(bigscreen, onBack = { page = null }) { turn(true) {} }
-        "muted" -> return MutedPage(bigscreen, onBack = { page = null }) { onChanged() }
+        "following" -> return FollowingPage(bigscreen) { turn(true) {} }
+        "muted" -> return MutedPage(bigscreen) { onChanged() }
     }
     var hosts by remember { mutableStateOf(bigscreen.hosts) }
     var hostFilter by remember { mutableStateOf(bigscreen.hostFilter) }
@@ -844,9 +843,9 @@ private fun LinkRow(title: String, detail: String?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PageTop(title: String, onBack: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 4.dp)) {
-        TextButton(onClick = onBack) { Text("\u2039 Notifications", color = Palette.Blue) }
+private fun PageTop(title: String) {
+    // Back is the screen's back row (BackTo, above).
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, top = 4.dp, bottom = 4.dp)) {
         Text(title, color = Palette.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
     }
 }
@@ -856,7 +855,7 @@ private fun PageTop(title: String, onBack: () -> Unit) {
  * and a field to add one by its link or name.
  */
 @Composable
-private fun FollowingPage(options: BigscreenOptions, onBack: () -> Unit, onFollowed: () -> Unit) {
+private fun FollowingPage(options: BigscreenOptions, onFollowed: () -> Unit) {
     var list by remember { mutableStateOf(options.followed) }
     var draft by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
@@ -873,7 +872,7 @@ private fun FollowingPage(options: BigscreenOptions, onBack: () -> Unit, onFollo
         onFollowed()
     }
     Column {
-        PageTop("Channels I follow", onBack)
+        PageTop("Channels I follow")
         BasicTextField(
             draft,
             onValueChange = { draft = it; problem = null },
@@ -937,10 +936,10 @@ private fun ReachChips(current: Reach, onPick: (Reach) -> Unit) {
 
 /** Channels that never notify, with a way back for each. */
 @Composable
-private fun MutedPage(options: BigscreenOptions, onBack: () -> Unit, onChanged: () -> Unit) {
+private fun MutedPage(options: BigscreenOptions, onChanged: () -> Unit) {
     var list by remember { mutableStateOf(options.muted) }
     Column {
-        PageTop("Muted", onBack)
+        PageTop("Muted")
         if (list.isEmpty()) {
             Text(
                 "Nothing muted. Mute something from its notification, or by long-pressing it in \u201cWhat chat is watching\u201d.",

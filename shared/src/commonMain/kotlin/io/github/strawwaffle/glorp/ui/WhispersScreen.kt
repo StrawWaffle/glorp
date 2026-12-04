@@ -71,10 +71,10 @@ fun WhispersScreen(
     }
     val nick = open
     if (nick == null) {
-        OnBack(true, onBack)
+        BackTo("Menu", onBack)
         ConversationList(inbox, onPick = { open = it })
     } else {
-        OnBack(true) { open = null }
+        BackTo("Whispers") { open = null }
         ConversationView(inbox[nick] ?: Conversation(nick), account, connected, input, flairs, emotes, { onSend(nick, it) }, onEmbed)
     }
 }

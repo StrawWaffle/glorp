@@ -53,7 +53,7 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import io.github.strawwaffle.glorp.ui.OnBack
+import io.github.strawwaffle.glorp.ui.BackTo
 import io.github.strawwaffle.glorp.ui.Palette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -194,7 +194,7 @@ fun DinkDonkScreen(env: CommunityEnv) {
     var scheduleAttempt by remember { mutableStateOf(0) }
     val schedule = rememberLoad("schedule", scheduleAttempt) { state.client.schedule() }
 
-    OnBack(enabled = detail != null) { detail = null }
+    if (detail != null) BackTo("Movie nights") { detail = null }
 
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         Header(schedule, onRetry = { scheduleAttempt++ })
