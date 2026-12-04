@@ -142,7 +142,6 @@ fun LinksScreen(env: CommunityEnv) {
                 Credit()
             }
             TextButton(onClick = { runCatching { uri.openUri(Linkers.BASE) } }) { Text("Open on site", color = Palette.Blue, fontSize = 13.sp) }
-            TextButton(onClick = env.onClose) { Text("Close", color = Palette.TextDim) }
         }
         Chips {
             Chip("Newest", query.sort == "newest") { query = query.copy(sort = "newest") }

@@ -118,7 +118,6 @@ fun MentionsScreen(env: CommunityEnv) {
             TextButton(onClick = { runCatching { uri.openUri("${Polecat.BASE}/mentions") } }) {
                 Text("Open on site", color = Palette.Blue, fontSize = 13.sp)
             }
-            TextButton(onClick = env.onClose) { Text("Close", color = Palette.TextDim) }
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(

@@ -38,7 +38,6 @@ import androidx.compose.ui.unit.sp
 fun SignInScreen(
     host: String,
     busy: Boolean,
-    onClose: () -> Unit,
     /** Opens the site's login page in the app (full screen, over everything); null where there's none. */
     onSiteSignIn: (() -> Unit)?,
     /** Why the screen opened by itself (a login key an older version stored was cleared); null otherwise. */
@@ -46,10 +45,9 @@ fun SignInScreen(
 ) {
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         Row(
-            Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onClose) { Text("Back", color = Palette.Blue) }
             Text("Sign in to $host", color = Palette.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {

@@ -5,3 +5,5 @@ import androidx.compose.runtime.Composable
 
 @Composable
 internal actual fun OnBack(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
+
+internal actual val backFromChat: Boolean = true

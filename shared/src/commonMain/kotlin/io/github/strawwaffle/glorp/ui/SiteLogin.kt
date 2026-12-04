@@ -83,11 +83,11 @@ internal fun SiteSignIn(
     OnBack(enabled = true) { if (landed || !webBack()) close() }
     Column(Modifier.fillMaxSize().background(Palette.Black).screenPadding()) {
         Row(
-            Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 4.dp),
+            Modifier.fillMaxWidth().background(Palette.Navy),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = close) { Text("Close", color = Palette.Blue) }
-            Text("Sign in to $host", color = Palette.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            BackButton("Sign in", close)
+            Text(host, color = Palette.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
         }
         if (!landed && progress in 0..99) {
             LinearProgressIndicator(
