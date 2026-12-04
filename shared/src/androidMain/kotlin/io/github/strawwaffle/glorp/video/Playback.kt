@@ -100,6 +100,41 @@ object Playback {
     @Volatile
     var mobileDelayMs: Long? = null
 
+    private var speedControl: CappedSpeedControl? = null
+    private var mobileWatch: android.net.ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * A low-latency stream that moves to mobile data while it plays (walking out of Wi-Fi) eases
+     * back to [mobileDelayMs] by playing at 0.97x: no jump, nothing played twice, about 2 s more
+     * buffer a minute. Back on Wi-Fi, catching up returns it to the delay it opened with
+     * ([openedMs]). The listener is the system's default-network callback, held only while such
+     * a stream is loaded.
+     */
+    private fun followMobileData(context: Context, openedMs: Long) {
+        stopFollowingMobileData(context)
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        var mobile: Boolean? = null
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: android.net.Network, capabilities: android.net.NetworkCapabilities) {
+                val now = capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+                if (now == mobile) return
+                mobile = now
+                val floorMs = mobileDelayMs?.takeIf { now } ?: 0L
+                speedControl?.floorUs = floorMs * 1000
+                if (floorMs > openedMs) io.github.strawwaffle.glorp.diag.AppLog.note("player", "on mobile data: easing back to ${floorMs / 1000.0} s behind live")
+                else if (!now && openedMs < (mobileDelayMs ?: 0L)) io.github.strawwaffle.glorp.diag.AppLog.note("player", "off mobile data: back to ${openedMs / 1000.0} s behind live")
+            }
+        }
+        runCatching { connectivity.registerDefaultNetworkCallback(callback) }.onSuccess { mobileWatch = callback }
+    }
+
+    private fun stopFollowingMobileData(context: Context) {
+        val callback = mobileWatch ?: return
+        mobileWatch = null
+        speedControl?.floorUs = 0
+        context.getSystemService(android.net.ConnectivityManager::class.java)?.let { runCatching { it.unregisterNetworkCallback(callback) } }
+    }
+
     private fun onMobileData(context: Context): Boolean {
         val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
         val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
@@ -159,7 +194,7 @@ object Playback {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setLivePlaybackSpeedControl(catchUpControl())
+            .setLivePlaybackSpeedControl(catchUpControl().also { speedControl = it })
             // Keeps the network up while the screen is off, but only while playing.
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
@@ -218,6 +253,7 @@ object Playback {
                 if (it != LOW_LATENCY_TARGET_MS) io.github.strawwaffle.glorp.diag.AppLog.note("player", "holding ${it / 1000.0} s behind live" + if (mobile != null) " (mobile data)" else "")
             }
         }
+        if (delayMs != null) followMobileData(app, delayMs)
         val item = MediaItem.Builder().setUri(playable.hlsUrl)
             .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(title).setArtist("Glorp").build())
             .setMimeType(
@@ -524,7 +560,7 @@ object Playback {
      * same spot to stall again. A seek back on purpose sets a new target,
      * so a rewind isn't undone.
      */
-    private fun catchUpControl(): LivePlaybackSpeedControl = CappedSpeedControl(
+    private fun catchUpControl(): CappedSpeedControl = CappedSpeedControl(
         DefaultLivePlaybackSpeedControl.Builder()
             .setFallbackMaxPlaybackSpeed(FASTEST_CATCH_UP)
         .setProportionalControlFactor(0.1f)
@@ -541,11 +577,21 @@ object Playback {
      * ([catchUpMax] 1), it plays at normal speed.
      */
     private class CappedSpeedControl(private val inner: DefaultLivePlaybackSpeedControl) : LivePlaybackSpeedControl by inner {
+        /** The least delay while on mobile data (see followMobileData), 0 for none. Set from the network's thread. */
+        @Volatile
+        var floorUs = 0L
+
+        override fun getTargetLiveOffsetUs(): Long {
+            val target = inner.targetLiveOffsetUs
+            val floor = floorUs
+            return if (target == C.TIME_UNSET || floor <= 0) target else maxOf(target, floor)
+        }
+
         override fun getAdjustedPlaybackSpeed(liveOffsetUs: Long, bufferedDurationUs: Long): Float {
             val suggested = inner.getAdjustedPlaybackSpeed(liveOffsetUs, bufferedDurationUs)
             val cap = catchUpMax
             if (cap <= 1f) return 1f
-            val target = inner.targetLiveOffsetUs
+            val target = targetLiveOffsetUs
             if (target == C.TIME_UNSET) return minOf(suggested, cap)
             val behindUs = liveOffsetUs - target
             if (kotlin.math.abs(behindUs) < UNIT_SPEED_WITHIN_US) return 1f
@@ -591,6 +637,7 @@ object Playback {
         current.player.removeListener(reprepared)
         reprepared.player = null
         watchNetwork(context, false)
+        stopFollowingMobileData(context)
         beforeSoundOnly = null
         QualitySelection.lowestOnly = false
         current.player.removeListener(pausedOffScreen)

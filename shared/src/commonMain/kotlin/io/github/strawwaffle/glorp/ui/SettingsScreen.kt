@@ -466,7 +466,7 @@ fun SettingsScreen(
         item {
             SwitchRow(
                 "Steadiest on mobile data",
-                "A stream opened on mobile data plays about 15 s behind, to ride out dead spots. Catching up still brings it back after a stall",
+                "On mobile data, Kick and Twitch play about 15 s behind, to ride out dead spots. A stream already playing when Wi-Fi goes eases back over a few minutes, a touch slower, never skipping; back on Wi-Fi it catches up",
                 steadierOnMobile,
                 onSteadierOnMobile,
             )
