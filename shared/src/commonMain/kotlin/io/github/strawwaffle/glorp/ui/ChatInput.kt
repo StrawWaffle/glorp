@@ -73,6 +73,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
@@ -168,6 +170,8 @@ fun ChatInput(
     val alertWords = state.options.alertWords
     val warning = remember(draft.text, watch.nukes, watch.phrases, watch.mutelinks, alertWords) { watch.check(draft.text, alertWords) }
     val holdToSend = LocalHoldToSend.current
+    // How far a held Send has got: shown across the message box too, which the thumb doesn't cover.
+    val holdProgress = remember { Animatable(0f) }
     val send = {
         if (warning != null && state.armed != draft.text) {
             state.armed = draft.text
@@ -238,6 +242,13 @@ fun ChatInput(
                     }
                     .then(Palette.FieldBorder?.let { Modifier.border(if (Palette.Tile != null) 2.dp else 1.dp, it, fieldShape()) } ?: Modifier)
                     .background(if (warning != null) WarningTint else Palette.Field, fieldShape())
+                    .drawBehind {
+                        val held = holdProgress.value
+                        if (held > 0f) {
+                            val outline = fieldShape().createOutline(size, layoutDirection, this)
+                            clipRect(right = size.width * held) { drawOutline(outline, Palette.Blue.copy(alpha = 0.35f)) }
+                        }
+                    }
                     .padding(horizontal = 10.dp, vertical = 9.dp),
                 decorationBox = { field ->
                     Box {
@@ -261,7 +272,7 @@ fun ChatInput(
                 )
             }
             val canSend = draft.text.isNotBlank()
-            if (holdToSend) HoldToSendButton(canSend, connected) { send() }
+            if (holdToSend) HoldToSendButton(canSend, connected, holdProgress) { send() }
             else TextButton(onClick = { send() }, enabled = canSend) {
                 Text("Send", color = if (canSend && connected) Palette.Blue else Palette.TextDim)
             }
@@ -277,13 +288,18 @@ val LocalHoldToSend = compositionLocalOf { false }
 private const val HOLD_TO_SEND_MS = 600
 
 /**
- * Send, held: it fills while pressed and sends once full. Let go early and it says to hold.
+ * Send, held: it and the message box fill while pressed, and it sends once full, with a buzz. Let go early and it says to hold.
  * A screen reader's tap sends at once.
  */
 @Composable
-private fun HoldToSendButton(enabled: Boolean, connected: Boolean, onSend: () -> Unit) {
+private fun HoldToSendButton(
+    enabled: Boolean,
+    connected: Boolean,
+    progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    onSend: () -> Unit,
+) {
     val send by rememberUpdatedState(onSend)
-    val progress = remember { Animatable(0f) }
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     var hint by remember { mutableStateOf(false) }
     LaunchedEffect(hint) {
@@ -307,6 +323,8 @@ private fun HoldToSendButton(enabled: Boolean, connected: Boolean, onSend: () ->
                     val filling = scope.launch {
                         progress.snapTo(0f)
                         progress.animateTo(1f, tween(HOLD_TO_SEND_MS, easing = LinearEasing))
+                        // Felt, since the thumb is over the button.
+                        haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         send()
                     }
                     tryAwaitRelease()
