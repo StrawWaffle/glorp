@@ -39,6 +39,10 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
     // The catch-up setting applies to the playing stream at once.
     val catchUp = LocalCatchUp.current
     SideEffect { Playback.catchUpMax = catchUp }
+    // The delay applies to the next stream opened. Set as it opens: effects that start
+    // a stream run before SideEffects do.
+    val delay by rememberUpdatedState(LocalLiveDelay.current)
+    val steadierOnMobile by rememberUpdatedState(LocalSteadierOnMobile.current)
     val view = remember {
         // Only the video surface: the controls are Glorp's own, made for live.
         PlayerView(context).apply {
@@ -167,6 +171,8 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
     // starts now, while the app is on screen and allowed to start it.
     LaunchedEffect(background) { if (background) Playback.backgroundTurnedOn(context) }
     LifecycleStartEffect(playable.hlsUrl) {
+        Playback.liveDelayMs = delay.targetMs
+        Playback.mobileDelayMs = if (steadierOnMobile) LiveDelay.Steadiest.targetMs else null
         val active = Playback.attach(context, playable, background)
         view.player = active.player
         view.keepScreenOn = active.player.isPlaying

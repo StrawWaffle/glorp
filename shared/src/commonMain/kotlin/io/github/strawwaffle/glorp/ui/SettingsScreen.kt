@@ -101,6 +101,14 @@ fun SettingsScreen(
     /** What the player does when Destiny goes live or hosts. */
     autoPlay: io.github.strawwaffle.glorp.chat.AutoPlay = io.github.strawwaffle.glorp.chat.AutoPlay.Ask,
     onAutoPlay: (io.github.strawwaffle.glorp.chat.AutoPlay) -> Unit = {},
+    /** How far behind live Kick and Twitch play. */
+    liveDelay: LiveDelay = LiveDelay.Close,
+    onLiveDelay: (LiveDelay) -> Unit = {},
+    steadierOnMobile: Boolean = false,
+    onSteadierOnMobile: (Boolean) -> Unit = {},
+    /** Whether Send has to be held. */
+    holdToSend: Boolean = false,
+    onHoldToSend: (Boolean) -> Unit = {},
     appFont: AppFont = AppFont.Phone,
     onAppFont: (AppFont) -> Unit = {},
     textScale: Float = 1f,
@@ -226,6 +234,15 @@ fun SettingsScreen(
             }
         }
         item { SwitchRow("Show flair icons", null, !settings.hideFlairIcons) { settings.setBool("hideflairicons", !it) } }
+        item {
+            SwitchRow(
+                "Hold to send",
+                "Send sends once held for a moment, so a stray tap doesn't post a half-written message. " +
+                    "The keyboard's own send key does nothing then. Kept on this phone",
+                holdToSend,
+                onHoldToSend,
+            )
+        }
         item {
             SwitchRow("Animate emotes and names", "When off, emotes and Tier 5 names stand still, like the site's Disable animations", !settings.disableAnimations) {
                 settings.setBool("disableanimations", !it)
@@ -438,6 +455,24 @@ fun SettingsScreen(
         }
         item {
             Choices(
+                "Delay on Kick and Twitch",
+                "How far behind live they play. Further back keeps more buffered for a weak connection. From the next stream you open",
+                LiveDelay.entries,
+                liveDelay,
+                label = { it.label },
+                onPick = onLiveDelay,
+            )
+        }
+        item {
+            SwitchRow(
+                "Steadiest on mobile data",
+                "A stream opened on mobile data plays about 15 s behind, to ride out dead spots. Catching up still brings it back after a stall",
+                steadierOnMobile,
+                onSteadierOnMobile,
+            )
+        }
+        item {
+            Choices(
                 "Catch-up speed",
                 "How fast a live stream that fell behind plays until it's back",
                 catchUpSpeeds,
@@ -473,7 +508,7 @@ private enum class SettingsSection(val title: String, val summary: String) {
     Hiding("Hiding", "Hidden words, messages and flair icons, and chat from other streams"),
     Highlights("Highlights and tags", "Mentions, highlight words and tagged people"),
     Notifications("Notifications", "Destiny going live, mentions and whispers"),
-    Player("Player", "Destiny's platform, sound with the screen off, catching up"),
+    Player("Player", "Destiny's platform, sound with the screen off, delay, catching up"),
     Uploads("Uploading pictures", "Pictures from your phone, as a link in your message"),
     Updates("Updates", "Checking for updates, test versions"),
     Sync("Sync", "The same Glorp settings on your computer and other phones"),

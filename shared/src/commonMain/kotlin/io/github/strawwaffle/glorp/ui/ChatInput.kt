@@ -63,6 +63,21 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.github.strawwaffle.glorp.chat.ChatInputState
 import io.github.strawwaffle.glorp.chat.ModWatch
 import io.github.strawwaffle.glorp.chat.Suggestion
@@ -152,6 +167,7 @@ fun ChatInput(
     val watch = state.watch
     val alertWords = state.options.alertWords
     val warning = remember(draft.text, watch.nukes, watch.phrases, watch.mutelinks, alertWords) { watch.check(draft.text, alertWords) }
+    val holdToSend = LocalHoldToSend.current
     val send = {
         if (warning != null && state.armed != draft.text) {
             state.armed = draft.text
@@ -202,8 +218,9 @@ fun ChatInput(
                 textStyle = TextStyle(color = Palette.White, fontSize = 15.sp),
                 cursorBrush = SolidColor(Palette.Blue),
                 maxLines = 4,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { send() }),
+                // Holding to send, the keyboard's own key can't send: it was what got pressed by accident.
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = if (holdToSend) ImeAction.Done else ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }, onDone = {}),
                 modifier = Modifier.weight(1f)
                     .focusRequester(focus)
                     .onFocusChanged { focused = it.isFocused }
@@ -244,11 +261,69 @@ fun ChatInput(
                 )
             }
             val canSend = draft.text.isNotBlank()
-            TextButton(onClick = { send() }, enabled = canSend) {
+            if (holdToSend) HoldToSendButton(canSend, connected) { send() }
+            else TextButton(onClick = { send() }, enabled = canSend) {
                 Text("Send", color = if (canSend && connected) Palette.Blue else Palette.TextDim)
             }
         }
         if (picker) EmotePicker(emotes, account, state) { insert(it.prefix); completer.picked(it.prefix, Clock.System.now().toEpochMilliseconds()) }
+    }
+}
+
+/** Whether Send has to be held (Settings → Chat), so a stray tap doesn't post a half-written message. */
+val LocalHoldToSend = compositionLocalOf { false }
+
+/** How long Send is held to send, with Hold to send on. */
+private const val HOLD_TO_SEND_MS = 600
+
+/**
+ * Send, held: it fills while pressed and sends once full. Let go early and it says to hold.
+ * A screen reader's tap sends at once.
+ */
+@Composable
+private fun HoldToSendButton(enabled: Boolean, connected: Boolean, onSend: () -> Unit) {
+    val send by rememberUpdatedState(onSend)
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    var hint by remember { mutableStateOf(false) }
+    LaunchedEffect(hint) {
+        if (hint) {
+            delay(1_500)
+            hint = false
+        }
+    }
+    val color = if (enabled && connected) Palette.Blue else Palette.TextDim
+    Box(
+        Modifier.heightIn(min = 40.dp).widthIn(min = 64.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .semantics {
+                role = Role.Button
+                if (enabled) onClick(label = "Send") { send(); true }
+            }
+            .pointerInput(enabled) {
+                if (!enabled) return@pointerInput
+                detectTapGestures(onPress = {
+                    hint = false
+                    val filling = scope.launch {
+                        progress.snapTo(0f)
+                        progress.animateTo(1f, tween(HOLD_TO_SEND_MS, easing = LinearEasing))
+                        send()
+                    }
+                    tryAwaitRelease()
+                    if (progress.value < 1f) {
+                        filling.cancel()
+                        hint = true
+                    }
+                    progress.snapTo(0f)
+                })
+            }
+            .drawBehind {
+                if (progress.value > 0f) drawRect(color.copy(alpha = 0.3f), size = size.copy(width = size.width * progress.value))
+            }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (hint) "Hold" else "Send", color = color)
     }
 }
 

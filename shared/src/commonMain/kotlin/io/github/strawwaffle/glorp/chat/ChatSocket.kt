@@ -10,6 +10,8 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,9 +55,16 @@ class ChatSocket(
      */
     @kotlin.concurrent.Volatile
     var lastHeardMs = 0L
-        private set
+        internal set
     @kotlin.concurrent.Volatile
     private var halted = false
+
+    /**
+     * Ends the open connection at once. Not a close: that sends the close frame and waits for
+     * the server's (OkHttp up to a minute), which a dead connection never sends.
+     */
+    @kotlin.concurrent.Volatile
+    private var cut: (() -> Unit)? = null
 
     suspend fun run(onFrame: suspend (String) -> Unit) {
         var attempts = 0
@@ -64,6 +73,10 @@ class ChatSocket(
             _state.value = SocketState.Connecting
             var opened: TimeSource.Monotonic.ValueTimeMark? = null
             try {
+                // Each connection runs as a job of its own, so a dead one can be cut off
+                // (see cutOff) without a close, which waits for an answer that never comes.
+                supervisorScope {
+                val connection = async {
                 client.webSocket(urlString = url, request = {
                     header(HttpHeaders.UserAgent, USER_AGENT)
                     if (cookieHeader != null) header(HttpHeaders.Cookie, cookieHeader)
@@ -83,7 +96,8 @@ class ChatSocket(
                             delay(heartbeatCheck)
                             val idle = lastFrame.elapsedNow()
                             if (idle >= deadAfter) {
-                                close()
+                                AppLog.note("chat", "nothing heard for a minute; connecting again")
+                                cut?.invoke()
                                 break
                             }
                             if (idle >= quietAfter) {
@@ -106,8 +120,14 @@ class ChatSocket(
                         current = null
                     }
                 }
+                }
+                cut = { connection.cancel() }
+                try { connection.await() } finally { cut = null }
+                }
             } catch (e: CancellationException) {
-                throw e
+                // Chat closing stops here; a connection cut off (see checkNow) only ends this connection.
+                if (!currentCoroutineContext().isActive) throw e
+                AppLog.note("chat", "connection cut off")
             } catch (e: Exception) {
                 AppLog.note("chat", "connection ended", e)
             }
@@ -128,6 +148,24 @@ class ChatSocket(
     suspend fun halt() {
         halted = true
         current?.close()
+    }
+
+    /**
+     * Back on screen after chat stayed connected: a socket quiet for a few seconds is asked
+     * with a `PING` event, and one that doesn't answer within [answerWithin] is dropped,
+     * so [run] connects again (the backlog on connect fills the gap) instead of chat sitting
+     * still until the watchdog's minute is up.
+     */
+    suspend fun checkNow() {
+        val session = current ?: return
+        val heard = lastHeardMs
+        if (kotlin.time.Clock.System.now().toEpochMilliseconds() - heard < quietOnReturn.inWholeMilliseconds) return
+        runCatching { session.send(Frame.Text("PING {\"timestamp\":${kotlin.time.Clock.System.now().toEpochMilliseconds()}}")) }
+        delay(answerWithin)
+        if (current === session && lastHeardMs == heard) {
+            AppLog.note("chat", "no answer after coming back; connecting again")
+            cut?.invoke()
+        }
     }
 
     /** Sends a chat message. False when not connected. */
@@ -159,5 +197,7 @@ class ChatSocket(
         private val heartbeatCheck = 10.seconds
         private val quietAfter = 30.seconds
         private val deadAfter = 60.seconds
+        private val quietOnReturn = 3.seconds
+        private val answerWithin = 5.seconds
     }
 }

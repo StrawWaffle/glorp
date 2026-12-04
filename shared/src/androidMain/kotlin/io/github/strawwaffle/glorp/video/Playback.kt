@@ -92,6 +92,20 @@ object Playback {
     @Volatile
     var catchUpMax = 1.5f
 
+    /** How far behind live a low-latency stream (Kick, Twitch) is held, from the setting; read when one opens. */
+    @Volatile
+    var liveDelayMs = LOW_LATENCY_TARGET_MS
+
+    /** The delay for a stream opened on mobile data, if longer than [liveDelayMs]; null for the same. */
+    @Volatile
+    var mobileDelayMs: Long? = null
+
+    private fun onMobileData(context: Context): Boolean {
+        val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
+        return capabilities.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)
+    }
+
     fun attach(context: Context, playable: Playable, background: Boolean): Active {
         active?.let {
             if (it.url == playable.hlsUrl) {
@@ -197,6 +211,13 @@ object Playback {
         val title = playable.key?.split('/')?.takeIf { it.size == 2 }?.let { (platform, id) ->
             "$id on ${io.github.strawwaffle.glorp.ui.PlatformIcons.name(platform)}"
         } ?: "Glorp"
+        // Only low-latency streams have a delay to pick; the rest keep their playlist's own.
+        val delayMs = if (!playable.lowLatency) null else {
+            val mobile = mobileDelayMs?.takeIf { onMobileData(app) }
+            maxOf(liveDelayMs, mobile ?: 0L).also {
+                if (it != LOW_LATENCY_TARGET_MS) io.github.strawwaffle.glorp.diag.AppLog.note("player", "holding ${it / 1000.0} s behind live" + if (mobile != null) " (mobile data)" else "")
+            }
+        }
         val item = MediaItem.Builder().setUri(playable.hlsUrl)
             .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(title).setArtist("Glorp").build())
             .setMimeType(
@@ -208,7 +229,7 @@ object Playback {
             )
             .setLiveConfiguration(
                 MediaItem.LiveConfiguration.Builder()
-                    .apply { if (playable.lowLatency) setTargetOffsetMs(LOW_LATENCY_TARGET_MS) }
+                    .apply { if (delayMs != null) setTargetOffsetMs(delayMs) }
                     .setMaxPlaybackSpeed(FASTEST_CATCH_UP)
                     .setMinPlaybackSpeed(0.97f)
                     .build(),

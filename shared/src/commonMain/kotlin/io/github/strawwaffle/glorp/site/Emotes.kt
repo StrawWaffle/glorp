@@ -275,6 +275,10 @@ class Emotes private constructor(
     /** Every emote, in the order the site lists them. */
     val all: Collection<Emote> get() = byPrefix.values
 
+    /** Which copy of the site's two files this was read from (see [fetchIfChanged]); 0 for none. */
+    internal var source = 0
+        private set
+
     companion object {
         val None = Emotes(emptyMap())
 
@@ -336,13 +340,26 @@ class Emotes private constructor(
          * can start; the rules for emotes next to others come after, in what
          * this returns.
          */
-        suspend fun fetch(client: HttpClient, site: Site, onFirst: (Emotes) -> Unit = {}): Emotes = try {
+        suspend fun fetch(client: HttpClient, site: Site, onFirst: (Emotes) -> Unit = {}): Emotes =
+            load(client, site, onFirst, unless = null) ?: None
+
+        /**
+         * The list read again, or null when the site's files are the same as
+         * the ones [previous] came from (or couldn't be read): chat redraws
+         * every line for a new list, so an unchanged one isn't handed over.
+         */
+        suspend fun fetchIfChanged(client: HttpClient, site: Site, previous: Emotes): Emotes? =
+            load(client, site, {}, unless = previous.source)?.takeIf { it.all.isNotEmpty() }
+
+        private suspend fun load(client: HttpClient, site: Site, onFirst: (Emotes) -> Unit, unless: Int?): Emotes? = try {
             coroutineScope {
                 val json = async { get(client, "${site.cdn}/emotes/emotes.json") }
                 val css = async { get(client, "${site.cdn}/emotes/emotes.css") }
                 val body = json.await()
                 val cssText = css.await().orEmpty()
+                val stamp = (body + "\u0000" + cssText).hashCode().let { if (it == 0) 1 else it }
                 if (body == null) None
+                else if (stamp == unless) null
                 else withContext(Dispatchers.Default) {
                     val clean = withoutComments(cssText)
                     val context = async { runCatching { EmoteContext.parse(clean) }.getOrDefault(EmoteContext.None) }
@@ -350,15 +367,16 @@ class Emotes private constructor(
                     val keyframes = async { keyframeOffsets(cssText) }
                     val moving = async { motionKeyframes(clean) }
                     val first = assemble(body, rules.await(), keyframes.await(), moving.await(), EmoteContext.None)
+                    first.source = stamp
                     onFirst(first)
-                    first.withNeighbours(context.await())
+                    first.withNeighbours(context.await()).also { it.source = stamp }
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             AppLog.note("emotes", "list unavailable", e)
-            None
+            if (unless == null) None else null
         }
 
         private suspend fun get(client: HttpClient, url: String): String? {

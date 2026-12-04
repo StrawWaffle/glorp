@@ -40,6 +40,10 @@ class Flairs private constructor(
         return colored.firstOrNull { it.first in features }?.second
     }
 
+    /** Which copy of the site's list this was read from (see [fetchIfChanged]); 0 for none. */
+    internal var source = 0
+        private set
+
     /** Every badge, in chat's order, for choosing which to hide. */
     val allBadges: List<Badge> get() = badges.values.sortedBy { it.first }.map { it.second }
 
@@ -79,15 +83,33 @@ class Flairs private constructor(
             return Flairs(colored, badges, entries.filter { it.rainbowColor && it.name.isNotEmpty() }.map { it.name }.toSet())
         }
 
-        suspend fun fetch(client: HttpClient, site: Site): Flairs = try {
+        suspend fun fetch(client: HttpClient, site: Site): Flairs = load(client, site, unless = null) ?: None
+
+        /**
+         * The list read again, or null when it's the same as the one
+         * [previous] came from (or couldn't be read), so chat isn't redrawn
+         * for nothing.
+         */
+        suspend fun fetchIfChanged(client: HttpClient, site: Site, previous: Flairs): Flairs? =
+            load(client, site, unless = previous.source)
+
+        private suspend fun load(client: HttpClient, site: Site, unless: Int?): Flairs? = try {
             val response = client.get("${site.cdn}/flairs/flairs.json") {
                 header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+                // Conditional: with a caching client the site answers "not modified" until it changes.
+                if (unless != null) header(HttpHeaders.CacheControl, "no-cache")
             }
-            if (response.status.isSuccess()) response.bodyAsText().let { withContext(Dispatchers.Default) { parse(it) } } else None
+            if (!response.status.isSuccess()) { if (unless == null) None else null }
+            else {
+                val text = response.bodyAsText()
+                val stamp = text.hashCode().let { if (it == 0) 1 else it }
+                if (stamp == unless) null
+                else withContext(Dispatchers.Default) { parse(text) }.also { it.source = stamp }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
-            None
+            if (unless == null) None else null
         }
     }
 }

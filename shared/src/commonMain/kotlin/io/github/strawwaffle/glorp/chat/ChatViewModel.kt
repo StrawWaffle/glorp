@@ -53,6 +53,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -341,7 +342,8 @@ class ChatViewModel(
             launch {
                 // Chat starts with each emote's own rules; how emotes look beside others follows.
                 val emoteSite = io.github.strawwaffle.glorp.ui.ChatRendering.emoteCdn?.let { site.copy(cdn = it) } ?: site
-                _emotes.value = Emotes.fetch(io.github.strawwaffle.glorp.net.createCachingHttpClient(), emoteSite) { first -> _emotes.value = first; emotesLoaded.complete(Unit) }
+                listsReadAt = kotlin.time.TimeSource.Monotonic.markNow()
+                _emotes.value = Emotes.fetch(listClient, emoteSite) { first -> _emotes.value = first; emotesLoaded.complete(Unit) }
                 emotesLoaded.complete(Unit)
             }
             // Like chat-gui on page load: ask who the cookies belong to first,
@@ -369,7 +371,14 @@ class ChatViewModel(
         _lines.value = log.snapshot()
         wanted = true
         watchMods()
-        if (connection?.isActive == true) { startLive(); return }
+        watchLists()
+        if (connection?.isActive == true) {
+            startLive()
+            // Kept connected behind a playing stream: a network change meanwhile can leave a
+            // socket that looks open and hears nothing, which the watchdog takes a minute to drop.
+            socket?.let { chat -> viewModelScope.launch { chat.checkNow() } }
+            return
+        }
         connection = viewModelScope.launch {
             ready.await()
             fetchEmotesAgain()
@@ -403,6 +412,43 @@ class ChatViewModel(
     }
 
     private var emotesAgain: Job? = null
+
+    // Emotes and flairs, read conditionally: unchanged, the site answers "not modified".
+    private val listClient by lazy { io.github.strawwaffle.glorp.net.createCachingHttpClient() }
+    private var listsReadAt: kotlin.time.TimeSource.Monotonic.ValueTimeMark? = null
+    private var listsJob: Job? = null
+
+    /**
+     * New emotes and flairs are added on the site without an app update. While chat is on
+     * screen, the lists are read again when it comes back and every 10 minutes: two
+     * conditional requests, and a new list (which redraws chat) only when one changed.
+     */
+    private fun watchLists() {
+        if (listsJob?.isActive == true) return
+        listsJob = viewModelScope.launch {
+            ready.await()
+            emotesLoaded.await()
+            while (true) {
+                if (listsReadAt?.let { it.elapsedNow() >= LISTS_EVERY } != false && _emotes.value.all.isNotEmpty()) {
+                    listsReadAt = kotlin.time.TimeSource.Monotonic.markNow()
+                    val emoteSite = io.github.strawwaffle.glorp.ui.ChatRendering.emoteCdn?.let { site.copy(cdn = it) } ?: site
+                    launch {
+                        Emotes.fetchIfChanged(listClient, emoteSite, _emotes.value)?.let {
+                            AppLog.note("emotes", "the site's list changed: ${it.all.size} emotes")
+                            _emotes.value = it
+                        }
+                    }
+                    launch {
+                        Flairs.fetchIfChanged(listClient, site, _flairs.value)?.let {
+                            AppLog.note("emotes", "the site's flairs changed")
+                            _flairs.value = it
+                        }
+                    }
+                }
+                delay(1.minutes)
+            }
+        }
+    }
 
     // The list failed to load at launch (a bad connection): try again each time
     // chat comes back, rather than showing emotes as words all session.
@@ -1204,6 +1250,8 @@ class ChatViewModel(
      */
     fun stopWhenIdle(stillWanted: () -> Boolean) {
         inBackground = true
+        listsJob?.cancel()
+        listsJob = null
         watching?.cancel()
         watching = null
         liveJob?.cancel()
@@ -1287,6 +1335,7 @@ class ChatViewModel(
         const val WARNINGS = "warnings"
         const val PREFERRED_PLATFORM = "preferred-platform"
         const val AUTO_PLAY = "auto-play"
+        private val LISTS_EVERY = 10.minutes
         const val SETTINGS_SYNCED = "settings.synced"
         /** chat-gui's `chat.settings.pending`: the user with changes here the account's copy lacks. */
         const val SETTINGS_PENDING = "settings.pending"
