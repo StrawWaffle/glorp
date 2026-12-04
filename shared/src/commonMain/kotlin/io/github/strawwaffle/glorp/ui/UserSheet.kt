@@ -21,7 +21,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -102,7 +101,7 @@ fun UserSheet(
     val clipboard = LocalClipboardManager.current
 
     // Aerith's card: the chat's own colour under it, dashed lines between parts, buttons on tiles.
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = if (Palette.Tile != null) Palette.Black else Palette.Navy) {
+    GlorpSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = if (Palette.Tile != null) Palette.Black else Palette.Navy) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 8.dp)) {
             // Who.
             Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {

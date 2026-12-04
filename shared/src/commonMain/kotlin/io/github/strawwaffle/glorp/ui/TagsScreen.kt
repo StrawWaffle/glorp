@@ -26,7 +26,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -135,7 +134,7 @@ fun TagsScreen(tags: Tags, options: LocalOptions, synced: Boolean) {
     }
 
     editing?.let { nick ->
-        ModalBottomSheet(
+        GlorpSheet(
             onDismissRequest = { editing = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Palette.Navy,

@@ -1,5 +1,6 @@
 package io.github.strawwaffle.glorp.community
 
+import io.github.strawwaffle.glorp.ui.GlorpSheet
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -24,7 +25,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -400,7 +400,7 @@ private fun ReactionsSheet(env: CommunityEnv, api: Linkers, post: LinkPost, me: 
         val got = api.reactions(post)
         if (got == null) failed = true else messages = got.sortedBy { it.at }
     }
-    ModalBottomSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.Black) {
+    GlorpSheet(onDismissRequest = onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Palette.Black) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.8f)) {
             Text(
                 "Reactions to ${post.nick}'s link",

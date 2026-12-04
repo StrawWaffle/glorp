@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -49,7 +48,7 @@ fun EmoteSheet(emote: Emote, info: EmoteInfo?, account: Account?, input: ChatInp
     var heldAt by remember(emote.prefix) { androidx.compose.runtime.mutableLongStateOf(0L) }
     val favorite = emote.prefix in input.favoriteEmotes
     val usable = account != null && mayUse(emote, account.features, account.subTier, account.roles)
-    ModalBottomSheet(
+    GlorpSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Navy,
