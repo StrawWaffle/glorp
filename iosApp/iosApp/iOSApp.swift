@@ -2,13 +2,40 @@ import SwiftUI
 import UIKit
 import Shared
 
-// The whole app is Compose (shared/, MainViewController.kt); this only hosts it.
+// The whole app is Compose (shared/, MainViewController.kt); this only hosts it,
+// and hides the status bar and the home indicator while the video has the whole
+// screen (SystemChrome, Fullscreen.ios.kt).
 @main
 struct iOSApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+    @StateObject private var chrome = Chrome()
+
     var body: some Scene {
         WindowGroup {
-            ComposeView().ignoresSafeArea()
+            ComposeView()
+                .ignoresSafeArea()
+                .statusBarHidden(chrome.fullscreen)
+                .persistentSystemOverlays(chrome.fullscreen ? .hidden : .automatic)
         }
+    }
+}
+
+/** Kotlin's SystemChrome, for SwiftUI. */
+final class Chrome: ObservableObject {
+    @Published var fullscreen = false
+
+    init() {
+        SystemChrome.shared.observe { [weak self] on in
+            self?.fullscreen = on.boolValue
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    // Full screen is sideways only, either way up; otherwise as Info.plist allows.
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        if SystemChrome.shared.fullscreen { return .landscape }
+        return UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
     }
 }
 
