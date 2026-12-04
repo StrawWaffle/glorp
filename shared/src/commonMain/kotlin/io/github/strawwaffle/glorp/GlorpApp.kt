@@ -254,7 +254,11 @@ fun GlorpApp(
         // A login key an older version stored was cleared at launch: sign in again.
         LaunchedEffect(Unit) { if (chat.loginKeyCleared.value) screen = "signin" }
         // Back: from anywhere to the menu, from the menu out of the app.
-        OnBack(enabled = screen != "menu") { screen = "menu" }
+        // Leaving sign-in with Back dismisses the login-key note, as its close button does.
+        OnBack(enabled = screen != "menu") {
+            if (screen == "signin") chat.loginKeyNoted()
+            screen = "menu"
+        }
         // Full screen while a player shows; Back leaves it first.
         var fullscreenWanted by rememberSaveable { mutableStateOf(false) }
         val fullscreen = fullscreenWanted && playerShown && embed != null
