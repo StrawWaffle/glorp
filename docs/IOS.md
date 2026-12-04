@@ -97,6 +97,12 @@ or copy the report so you can send it another way.
   builds the static `Shared` framework and copies Compose's resources. The
   bundle id, name and version are in `iosApp/Configuration/Config.xcconfig`;
   set `TEAM_ID` there to run it on a phone from Xcode.
+- Sideways, iOS reports the same safe area on both sides; Glorp keeps the
+  whole of it only on the Dynamic Island's side and 20 pt (the rounded
+  corners) on the other (`ui/Insets.ios.kt`, from the window scene's
+  interface orientation, read again after each turn). The bar's and the
+  message box's backgrounds go on to the screen's edges and bottom
+  (`SidewaysLayout`, the same on Android).
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the
   device, version and crash file; `net/` for the Darwin HTTP client, whose
   requests name Glorp in the User-Agent; `ui/` for the players, full screen,

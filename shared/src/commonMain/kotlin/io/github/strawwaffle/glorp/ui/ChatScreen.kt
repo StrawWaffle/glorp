@@ -418,6 +418,8 @@ private fun ChatBody(
         val reportBottom = LocalChatBottom.current
         // Cinema mode: no input (the draft stays in ChatInputState).
         if (!LocalChatInputHidden.current) Box(if (reportBottom != null) Modifier.onSizeChanged { reportBottom(it.height) } else Modifier) {
+        // Gone (cinema mode, the menu in chat's place): the layout stops drawing its background on.
+        if (reportBottom != null) DisposableEffect(reportBottom) { onDispose { reportBottom(0) } }
         if (account != null) {
             ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend, onAttach = LocalAttachPicture.current)
         } else {
