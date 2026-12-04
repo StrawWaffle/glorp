@@ -235,7 +235,7 @@ internal fun Entry(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (platform != null) PlatformIcon(platform, 20.dp, Modifier.padding(end = 12.dp))
+        if (platform != null) PlatformIcon(platform, 20.dp, Modifier.padding(end = 12.dp), on = Palette.Navy)
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, color = Palette.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
