@@ -4292,6 +4292,10 @@
       e.preventDefault();
       if (!zoomable() || !natural.w) return;
       var dy = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+      // A trackpad pinch comes as the wheel with ctrl held, in small steps where 100 is a
+      // factor of e (as Chrome and Firefox send it), so the picture follows the fingers.
+      // Ctrl and a mouse wheel's notch (100 or so) is held to a step of about 1.3.
+      if (e.ctrlKey) dy = Math.max(-25, Math.min(25, dy)) / 0.15;
       zoomTo(view.s * Math.exp(-dy * 0.0015), view, e.clientX, e.clientY, e.clientX, e.clientY);
     }
     function onDown(e) {
