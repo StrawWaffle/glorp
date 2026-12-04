@@ -748,8 +748,15 @@
     markOverlayButton();
     // The button only where the overlay can be: chat beside the stream. Outside
     // cinema mode it's there but greyed out.
+    // The site's "Cinema Mode" button holds its label as bare text in a bar 2rem high, and
+    // with chat narrow (with Glorp's buttons in the bar too) it wrapped onto a second line
+    // that spilled out of the bar. It stays on one line; in a bar under 320px only its
+    // icon shows (its title still says what it is), and if even that is too wide it's
+    // cut off rather than pushing the bar's other buttons out.
     var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}" +
-      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}";
+      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}" +
+      "#chat-controls{container-type:inline-size}#chat-controls #theater-mode{white-space:nowrap;min-width:0;overflow:hidden}" +
+      "@container (max-width: 320px){#chat-controls #theater-mode{font-size:0}#chat-controls #theater-mode svg{margin-inline-end:0}}";
     if (!inFrame) applyAmbient();
     if (!on || !cinema) { overlayStyle.textContent = button; return; }
     var layout = document.getElementById("bigscreen-layout");
