@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -230,7 +229,7 @@ private fun EmbedList(
     val featured by produceState<LinkersStream.Info?>(null) { value = linkersFeatured?.invoke() }
     // Bumped when a follow or mute changes, to redraw the marks.
     var version by remember { mutableStateOf(0) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = Palette.Navy) {
+    GlorpSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = Palette.Navy) {
         Text(
             "What chat is watching",
             color = Palette.White,
@@ -302,7 +301,7 @@ private fun ReplaySheet(
         val playing = replays.player?.first == replays.playerKey(embed)
         if (playing) { replays.seek(t); onDismiss() } else onPick(replays.embed(item, t))
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = Palette.Navy) {
+    GlorpSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(), containerColor = Palette.Navy) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
             Text(item.title, color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
             Text(

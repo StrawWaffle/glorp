@@ -2,6 +2,7 @@ package io.github.strawwaffle.glorp.diag
 
 import kotlin.experimental.ExperimentalNativeApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.staticCFunction
 import kotlin.time.Clock
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
@@ -10,6 +11,8 @@ import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
 import platform.Foundation.NSApplicationSupportDirectory
+import platform.Foundation.NSException
+import platform.Foundation.NSSetUncaughtExceptionHandler
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSSearchPathForDirectoriesInDomains
@@ -23,12 +26,16 @@ import platform.Foundation.NSUserDomainMask
  * report it. Only the last one is kept, and nothing leaves the phone unless
  * the user sends it.
  *
- * Only Kotlin exceptions are caught (Kotlin/Native's unhandled exception hook:
- * a throw nothing catches, on any thread or in a coroutine). A crash in native
- * code (Objective-C, Swift, a signal) isn't saved: that's a known gap.
+ * Kotlin exceptions are caught by Kotlin/Native's unhandled exception hook
+ * (a throw nothing catches, on any thread or in a coroutine), and
+ * Objective-C exceptions nothing catches (UIKit's, AVFoundation's) by
+ * Foundation's uncaught exception handler, with their name, reason and call
+ * stack. A crash that is neither (a signal, Swift's own traps) isn't saved:
+ * that's a known gap.
  */
 object Crashes {
     private var installed = false
+    private var version = ""
 
     @OptIn(ExperimentalForeignApi::class)
     private val file: Path by lazy {
@@ -38,11 +45,13 @@ object Crashes {
         "$dir/last-crash.txt".toPath()
     }
 
-    @OptIn(ExperimentalNativeApi::class)
+    @OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class)
     fun install(version: String) {
         if (installed) return
         installed = true
+        this.version = version
         val path = file
+        NSSetUncaughtExceptionHandler(staticCFunction { e: NSException? -> saveNative(e) })
         var previous: ReportUnhandledExceptionHook? = null
         previous = setUnhandledExceptionHook { error ->
             val thread = if (NSThread.isMainThread) "main" else "background"
@@ -55,6 +64,24 @@ object Crashes {
             error.printStackTrace()
             previous?.invoke(error)
         }
+    }
+
+    /** An Objective-C exception, written as a Kotlin one is (see [crashText]). */
+    private fun saveNative(e: NSException?) {
+        val thread = if (NSThread.isMainThread) "main" else "background"
+        val text = buildString {
+            append("Exception: NSException ").append(e?.name ?: "?").append(": ")
+                .append(redact(e?.reason.orEmpty()).take(300)).append('\n')
+            append("Thread: ").append(thread).append(", Glorp ").append(version).append(", at ").append(Clock.System.now().toString()).append('\n')
+            e?.callStackSymbols?.take(40)?.forEach { append("    at ").append(redact(it.toString())).append('\n') }
+            val log = AppLog.lines()
+            if (log.isNotEmpty()) {
+                append("\nLog before it (UTC):\n")
+                log.takeLast(60).forEach { append(it).append('\n') }
+            }
+        }
+        runCatching { FileSystem.SYSTEM.write(file) { writeUtf8(text) } }
+        println("Glorp crash: NSException ${e?.name}: ${e?.reason}")
     }
 
     fun read(): String? = runCatching {
