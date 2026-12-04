@@ -5,9 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -84,7 +81,7 @@ internal fun SiteSignIn(
     val trace = remember(attempt) { SignInTrace() }
     val close = { if (!landed) trace.cancelled(); onClose() }
     OnBack(enabled = true) { if (landed || !webBack()) close() }
-    Column(Modifier.fillMaxSize().background(Palette.Black).windowInsetsPadding(WindowInsets.safeDrawing)) {
+    Column(Modifier.fillMaxSize().background(Palette.Black).screenPadding()) {
         Row(
             Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,

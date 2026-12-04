@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -128,7 +126,7 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
             },
             { CompositionLocalProvider(LocalSideways provides sideways) { bar() } },
             {
-                Box(Modifier.fillMaxSize().then(if (over) Modifier.background(Color.Black.copy(alpha = sideways.shade)) else Modifier).imePadding()) {
+                Box(Modifier.fillMaxSize().then(if (over) Modifier.background(Color.Black.copy(alpha = sideways.shade)) else Modifier).keyboardPadding()) {
                     CompositionLocalProvider(
                         LocalOverVideo provides over,
                         LocalChatBottom provides reportBottom,
@@ -147,7 +145,7 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
             },
             { CinemaButtons(chatOnLeft = left) { sideways.setCinema(false) } },
         ),
-        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+        modifier = Modifier.fillMaxSize().screenPadding(),
     ) { (videoM, barM, chatM, edgeM, exitM), constraints ->
         val w = constraints.maxWidth
         val h = constraints.maxHeight
