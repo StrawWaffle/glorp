@@ -41,8 +41,34 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 struct ComposeView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UIViewController {
-        MainViewControllerKt.MainViewController()
+        ComposeHost()
     }
 
     func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+
+/// Holds Compose's view controller and tells Kotlin when the window starts and
+/// ends changing size (ScreenTurns, Keyboard.ios.kt): the phone turning, either
+/// way round, or an iPad's window resized. Compose's own view controller gets
+/// the same calls through super.
+final class ComposeHost: UIViewController {
+    private let content = MainViewControllerKt.MainViewController()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(content)
+        content.view.frame = view.bounds
+        content.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(content.view)
+        content.didMove(toParent: self)
+    }
+
+    override var childForStatusBarHidden: UIViewController? { content }
+    override var childForHomeIndicatorAutoHidden: UIViewController? { content }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        ScreenTurns.shared.willTurn()
+        coordinator.animate(alongsideTransition: nil) { _ in ScreenTurns.shared.didTurn() }
+    }
 }

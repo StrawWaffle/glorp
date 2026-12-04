@@ -85,7 +85,12 @@ or copy the report so you can send it another way.
 ## For developers
 
 - `iosApp/` is the Xcode project: a SwiftUI app (`iOSApp.swift`) hosting the
-  Compose `MainViewController()` from `shared/src/iosMain`. It also hides the
+  Compose `MainViewController()` from `shared/src/iosMain` in `ComposeHost`,
+  which tells Kotlin when the window starts and ends a turn (`ScreenTurns`):
+  the keyboard's room comes from UIKit's keyboard notifications
+  (`IosKeyboard`, `ui/Keyboard.ios.kt`), not Compose's keyboard inset, which
+  stayed up after a turn, and a turn with no word from the keyboard takes it
+  away. It also hides the
   status bar and the home indicator and allows only landscape while the video
   has the whole screen (`SystemChrome`, `ui/Fullscreen.ios.kt`). Its build
   phase runs `./gradlew :shared:embedAndSignAppleFrameworkForXcode`, which

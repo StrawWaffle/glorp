@@ -8,6 +8,7 @@ import io.github.strawwaffle.glorp.chat.UserDefaultsChatPrefs
 import io.github.strawwaffle.glorp.diag.AppLog
 import io.github.strawwaffle.glorp.diag.Crashes
 import io.github.strawwaffle.glorp.diag.IosDiagnostics
+import io.github.strawwaffle.glorp.ui.IosKeyboard
 import io.github.strawwaffle.glorp.ui.KeyboardLog
 import io.github.strawwaffle.glorp.ui.SystemChrome
 import kotlinx.coroutines.MainScope
@@ -31,8 +32,10 @@ fun MainViewController(): UIViewController {
         MainScope().launch { delay(20_000); AppLog.note("app", "test: turning sideways"); SystemChrome.turnSideways() }
     }
     KeyboardLog.install()
+    IosKeyboard.install()
     val api = IosBuild.API_URL.ifBlank { null }
-    // The layouts make room for the keyboard themselves (imePadding), as on Android.
+    // The layouts make room for the keyboard themselves (keyboardPadding, from
+    // UIKit's keyboard notifications: see IosKeyboard), as on Android.
     // Compose's default here also slid the whole view up to uncover the message box:
     // twice the room, and after turning the phone with the keyboard up the view
     // stayed slid up, the top cut off and black under it.
