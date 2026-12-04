@@ -1,85 +1,119 @@
 # Glorp on iPhone (early test builds)
 
-The iPhone version lives on the `ios` branch. It is the same app as on
-Android (the shared Kotlin and Compose code); only a thin iOS shell is new.
-Glorp is an unofficial community app, not affiliated with destiny.gg or
-Destiny.
+The iPhone and iPad version is the same app as on Android: the shared Kotlin
+and Compose code on `main`, with a thin iOS shell (`iosApp/`) and the iOS
+parts in `shared/src/iosMain`. Glorp is an unofficial community app, not
+affiliated with destiny.gg or Destiny.
 
-What works so far: chat (reading, emotes, the menu, settings, which are kept
-between launches), Menu → Report a problem, and signing in: the site's login
-page opens inside the app, as on Android, and the login is kept in the
-iPhone's Keychain. Not yet: video, picture uploads, update checks. A crash in Glorp's Kotlin code is saved and
-offered for a report on the next start; a crash deeper down (in iOS itself or
-Swift) isn't, so if the app closes and nothing is offered, say what you did.
+The page for testers is https://strawwaffle.dev/glorp/ios/ (`pages/ios/`):
+why SideStore, installing, what to test.
 
-## Getting the .ipa
+What works so far: chat (reading, emotes, the menu, settings, kept between
+launches), signing in (the site's login page inside the app, as on Android;
+the login kept in the Keychain), sync, Menu → Report a problem, and streams:
+Kick and Twitch (HLS) and MP4 in AVPlayer, with full screen, picture in
+picture and sound in the background; everything else, YouTube included, in
+the platform's web player (WKWebView). Not yet: notifications, picture
+uploads, update checks inside the app (SideStore does that), YouTube through
+the Grayjay plugin (iOS doesn't check plugin signatures yet, so none is
+fetched).
 
-There's no Mac involved: GitHub Actions builds it (`.github/workflows/ios.yml`)
-on every push to `ios`, or by hand (Actions → iOS → Run workflow).
+A crash in Glorp's Kotlin code, or an Objective-C exception nothing catches,
+is saved and offered for a report on the next start. A crash deeper down
+(a signal, Swift's own traps) isn't, so if the app closes and nothing is
+offered, say what you did.
+
+## Getting it
+
+### With SideStore or AltStore (the usual way)
+
+Test builds are published by hand to the rolling pre-release `ios-latest`:
+`Glorp.ipa` and a SideStore/AltStore source. Add the source once, in
+SideStore under **Sources → +**:
+
+    https://github.com/StrawWaffle/glorp/releases/download/ios-latest/source.json
+
+then install Glorp from it. A newer test build shows up in SideStore as an
+update (the source lists the newest only; it's newer when the version or the
+build number is). `ios-latest` is replaced on each publish, so the address
+never changes. It's a pre-release without an APK, so Android's update check
+never takes it.
+
+### A build from Actions
+
+Every run of the workflow also keeps its .ipa as an artifact:
 
 1. Open https://github.com/StrawWaffle/glorp/actions/workflows/ios.yml and
-   pick the newest green run.
-2. Under **Artifacts**, download `Glorp-<version>-b<run>-unsigned-ipa`
-   (you need to be signed in to GitHub). It's a zip holding
-   `Glorp-<version>-unsigned.ipa`; unzip it.
+   pick a green run.
+2. Under **Artifacts**, download `Glorp-<version>-b<run>-unsigned-ipa` (you
+   need to be signed in to GitHub). It's a zip holding
+   `Glorp-<version>-unsigned.ipa`.
+3. Get it onto the phone (AirDrop, iCloud Drive, or Safari and Files) and
+   in SideStore: **My Apps → +** → pick it.
 
-The .ipa is unsigned: an iPhone won't install it as it is. SideStore (or
-AltStore) signs it with your own Apple ID when it installs it.
+### What SideStore's free signing means
 
-## Installing it with SideStore
-
-SideStore installs apps with a free Apple ID; nothing is paid and no jailbreak
-is needed. Its own guide is at https://docs.sidestore.io (the first setup
-needs a computer once, to pair the phone). Then:
-
-1. Get the .ipa onto the phone (AirDrop, iCloud Drive, or download the
-   artifact in Safari and unzip it in Files).
-2. In SideStore: **My Apps** → **+** → pick `Glorp-…-unsigned.ipa`.
-3. The first time, iOS may ask you to trust the developer profile and to turn
-   on Developer Mode (Settings → Privacy & Security → Developer Mode, then
-   restart).
-
-What a free Apple ID means:
+The .ipa is unsigned; SideStore signs it with your own Apple ID when it
+installs it (https://docs.sidestore.io; the first setup needs a computer
+once, to pair the phone).
 
 - **7 days.** Apps signed with a free account stop opening after 7 days.
-  SideStore refreshes them over Wi-Fi before then (open SideStore and tap
+  SideStore refreshes them over Wi-Fi before then (open it and tap
   **Refresh All** now and then, or let its background refresh do it).
-- **3 apps.** A free account can have at most 3 sideloaded apps at once, and
-  SideStore itself is one of them, so there's room for 2 more.
-- **New builds**: install the newer .ipa the same way; it replaces the old
-  one and keeps its settings (the bundle id, `io.github.strawwaffle.glorp`,
-  stays the same).
+- **3 apps.** A free account can have at most 3 such apps at once, SideStore
+  itself one of them.
+- **Developer Mode.** iOS asks for it the first time (Settings → Privacy &
+  Security → Developer Mode, then restart).
+- **New builds** replace the old one and keep its settings and login (the
+  bundle id, `io.github.strawwaffle.glorp`, stays the same).
 
 AltStore (https://altstore.io) works the same way with AltServer on a
 computer.
 
 ## Reporting a problem
 
-In Glorp: **Menu → Report a problem**. Say what happened, keep "Include the app's
-recent log" on, and press **Send to Glorp**. You get a code like `GLORP-7Q4KX2`.
-Whisper that code to **StrawWaffle** in destiny.gg chat if you'd like a
-reply. The report has the version,
-the iPhone model and iOS version, the app's recent log (no messages, names or
-logins) and the last crash, if there was one; nothing else.
+In Glorp: **Menu → Report a problem**. Say what happened, keep "Include the
+app's recent log" on, and press **Send to Glorp**. You get a code like
+`GLORP-7Q4KX2`. Whisper that code to **StrawWaffle** in destiny.gg chat if
+you'd like a reply. The report has the version, the iPhone model and iOS
+version, the app's recent log (no messages, names or logins) and the last
+crash, if there was one; nothing else.
 
-If Glorp's server can't be reached, the same screen can open a GitHub issue or
-copies the report so you can send it another way.
+If Glorp's server can't be reached, the same screen can open a GitHub issue
+or copy the report so you can send it another way.
 
 ## For developers
 
 - `iosApp/` is the Xcode project: a SwiftUI app (`iOSApp.swift`) hosting the
-  Compose `MainViewController()` from `shared/src/iosMain`. Its build phase
-  runs `./gradlew :shared:embedAndSignAppleFrameworkForXcode`, which builds
-  the static `Shared` framework and copies Compose's resources. The bundle id,
-  name and version are in `iosApp/Configuration/Config.xcconfig`; set
-  `TEAM_ID` there to run it on a phone from Xcode.
-- The workflow sets the version from `glorp.version` and the build number
-  from the run number; the app reports itself as `<version>-b<run>`, app `ios`.
+  Compose `MainViewController()` from `shared/src/iosMain`. It also hides the
+  status bar and the home indicator and allows only landscape while the video
+  has the whole screen (`SystemChrome`, `ui/Fullscreen.ios.kt`). Its build
+  phase runs `./gradlew :shared:embedAndSignAppleFrameworkForXcode`, which
+  builds the static `Shared` framework and copies Compose's resources. The
+  bundle id, name and version are in `iosApp/Configuration/Config.xcconfig`;
+  set `TEAM_ID` there to run it on a phone from Xcode.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the
   device, version and crash file; `net/` for the Darwin HTTP client, whose
-  requests name Glorp in the User-Agent).
-- The workflow also runs the shared tests on the simulator
-  (`:shared:iosSimulatorArm64Test`), launches the app, screenshots it, makes
-  it crash once (`GLORP_CRASH_TEST` in the launch environment) and checks the
-  crash was saved and offered on the next start. Screenshots and logs are a
-  separate artifact, kept 14 days.
+  requests name Glorp in the User-Agent; `ui/` for the players, full screen,
+  sign-in). On Windows, `:shared:testAndroidHostTest` compiles the iOS
+  metadata, which catches most mistakes; only a Mac links it.
+- The workflow (`.github/workflows/ios.yml`) runs on `main` for pushes that
+  change `iosApp/`, `shared/src/iosMain/` or the workflow itself, and by hand
+  (Actions → iOS → Run workflow, on any branch). It sets the version from
+  `glorp.version` and the build number from the run number; the app reports
+  itself as `<version>-b<run>`, app `ios`.
+- **Publishing** a test build: run it by hand with **publish** ticked. The
+  `publish` job replaces the `ios-latest` pre-release with the new
+  `Glorp.ipa` and `source.json` (`scripts/ios-source.py`). Nothing else
+  publishes; pushes only build.
+- Two jobs, because of GitHub's runners. The .ipa cross-compiles on an Intel
+  Mac (`macos-15-intel`). The simulator job needs an arm64 Mac (Compose has
+  no Intel simulator target): it runs the shared tests on the simulator
+  (`:shared:iosSimulatorArm64Test`), launches the app and screenshots it,
+  makes it crash once (`GLORP_CRASH_TEST`) and checks the crash is offered on
+  the next start, then starts it upright, turns it sideways
+  (`GLORP_TEST_LANDSCAPE`) and taps the bar under the video with idb (the
+  0.1.70 landscape crash). Screenshots and logs are an artifact, kept 14
+  days. arm64 runners have mostly not been available (jobs cancelled after
+  waiting, 30 Nov and 4 Dec; `macos-14` is retired): pick another runner in
+  the run's `simulator_runner` input, but don't loop reruns.
