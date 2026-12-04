@@ -1,7 +1,8 @@
 # Builds the iPhone app on Mac runners (there's no Mac otherwise): an unsigned
 # .ipa for SideStore or AltStore to re-sign (docs/IOS.md), and on a simulator
 # the shared tests, a run with a screenshot and its log, and a crash test.
-# Only for the ios branch. Run by hand with "publish", it also puts the .ipa
+# On main, only for pushes that change the iPhone app's own files (iosApp,
+# shared/src/iosMain, this workflow), or by hand. Run by hand with "publish", it also puts the .ipa
 # and a SideStore/AltStore source on the rolling pre-release `ios-latest`
 # (see the publish job); otherwise it deploys nothing.
 #
@@ -13,7 +14,11 @@ name: iOS
 
 on:
   push:
-    branches: [ios]
+    branches: [main]
+    paths:
+      - iosApp/**
+      - shared/src/iosMain/**
+      - .github/workflows/ios.yml
   workflow_dispatch:
     inputs:
       simulator_runner:
