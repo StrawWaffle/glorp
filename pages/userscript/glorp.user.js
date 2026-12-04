@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.42
+// @version      3.43
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @require      https://cdn.jsdelivr.net/gh/StrawWaffle/dgg-radio@9100555d7af33557ce427a309a78177a3a60e623/public/card/radio-card.js#sha256=e36ff92d1d672a62078f907b0203ad40be898d52e5b05545eaac8bad99fcd933
+// @require      https://cdn.jsdelivr.net/gh/StrawWaffle/dgg-radio@e7bdfe26c0e987b81d9bffedb93a2eeb3b83da7c/public/card/radio-card.js#sha256=308568c1013eb4338c6e7389814fd7e2054b8aacdd4657b8cfb2fe55ccb2024d
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev
@@ -5641,6 +5641,8 @@
       visible: radioVisible,
       minimise: radioMinimise,
       grip: true,
+      // destiny.gg's CSP lets neither youtube-nocookie.com nor SoundCloud's player in.
+      preview: false,
       popupSite: site,
       onStation: function (s, name) {
         state.local.radioStation = s;
