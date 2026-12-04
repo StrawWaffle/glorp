@@ -27,6 +27,9 @@ interface Diagnostics {
     /** Glorp's version, such as "0.1.23". */
     val version: String
 
+    /** A dev build (test site, debug key): reports say so after the version. */
+    val dev: Boolean get() = false
+
     /** The phone and its system, such as "Google Pixel 9, Android 16 (API 36)". */
     val device: String
 
@@ -52,7 +55,22 @@ class ProblemReport(
     val log: List<String>,
     /** The API's `app`: "android" or "ios". */
     val app: String = "android",
+    /** From a dev build: shown as "0.1.70 (dev)", sent to the API as "0.1.70-dev". */
+    val dev: Boolean = false,
 ) {
+    /** The version as people read it. */
+    val shownVersion: String get() = if (dev) "$version (dev)" else version
+
+    /**
+     * The version as the API takes it (a release's own, or with "-dev" added,
+     * ".dev" after a pre-release's suffix, since it allows one suffix).
+     */
+    val sentVersion: String get() = when {
+        !dev -> version
+        '-' in version -> "$version.dev"
+        else -> "$version-dev"
+    }
+
     val title: String
         get() = what.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(80)
             ?: crash?.lineSequence()?.firstOrNull { it.startsWith("Exception: ") }?.removePrefix("Exception: ")?.take(80)?.let { "Crash: $it" }
@@ -93,7 +111,7 @@ class ProblemReport(
     /** All of it as plain text, for copying. */
     fun text(): String = buildString {
         append("What happened: ").append(what.ifBlank { "(not given)" }).append('\n')
-        append("Glorp ").append(version).append(" on ").append(device).append("\n\n")
+        append("Glorp ").append(shownVersion).append(" on ").append(device).append("\n\n")
         append(details())
     }
 
@@ -104,7 +122,7 @@ class ProblemReport(
     fun issueLink(limit: Int = 7_500): String {
         fun param(name: String, value: String) = "&$name=" + value.encodeURLParameter()
         val fixed = "$ISSUES?template=problem.yml" + param("title", title.take(200)) + param("what", what.take(2_000)) +
-            param("version", version) + param("device", device) + "&details="
+            param("version", shownVersion) + param("device", device) + "&details="
         // Encoding can triple a character; fit the details by trying smaller budgets.
         var budget = limit - fixed.length
         while (budget > 0) {
@@ -128,7 +146,7 @@ sealed interface ReportResult {
 /** The body of `POST /report` (the API's limits: what 4,000 characters, details 200,000, device 200, nick 40). */
 internal fun ProblemReport.requestJson(nick: String?): String = buildJsonObject {
     put("app", app)
-    put("version", version.take(32))
+    put("version", sentVersion.take(32))
     put("device", device.take(200))
     put("what", what.take(4_000))
     put("details", details(200_000))

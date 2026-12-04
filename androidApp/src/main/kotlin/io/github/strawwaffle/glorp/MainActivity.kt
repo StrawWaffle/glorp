@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        Crashes.install(applicationContext, BuildConfig.VERSION_NAME)
+        Crashes.install(applicationContext, if (BuildConfig.DEV_IMPORT) "${BuildConfig.VERSION_NAME} (dev)" else BuildConfig.VERSION_NAME)
         // Before anything sizes a cache by it.
         io.github.strawwaffle.glorp.diag.installMemoryHooks(applicationContext)
         AppLog.note("app", "started" + if (savedInstanceState != null) " again (restored)" else "")
@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity() {
                     setVideoBounds = ::onVideoBounds,
                 ),
                 notify = notify,
-                diagnostics = Crashes.diagnostics(applicationContext, BuildConfig.VERSION_NAME),
+                diagnostics = Crashes.diagnostics(applicationContext, BuildConfig.VERSION_NAME, dev = BuildConfig.DEV_IMPORT),
                 syncServer = BuildConfig.API_URL.ifBlank { null },
                 syncTokens = syncTokens,
                 pictures = pictures,

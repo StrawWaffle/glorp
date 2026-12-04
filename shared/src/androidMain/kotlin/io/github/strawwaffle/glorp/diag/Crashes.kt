@@ -27,10 +27,11 @@ object Crashes {
         }
     }
 
-    fun diagnostics(context: Context, version: String): Diagnostics {
+    fun diagnostics(context: Context, version: String, dev: Boolean): Diagnostics {
         val file = file(context)
         return object : Diagnostics {
             override val version = version
+            override val dev = dev
             override val device = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
             override fun lastCrash(): String? = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull()
             override fun clearCrash() {

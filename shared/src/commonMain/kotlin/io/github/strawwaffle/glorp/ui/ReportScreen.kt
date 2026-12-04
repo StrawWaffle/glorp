@@ -85,6 +85,7 @@ fun ReportScreen(
         crash = crash?.takeIf { withCrash },
         log = if (withLog) log else emptyList(),
         app = diagnostics.app,
+        dev = diagnostics.dev,
     )
     val addedNick = nick?.takeIf { withNick }
     val links = LocalUriHandler.current

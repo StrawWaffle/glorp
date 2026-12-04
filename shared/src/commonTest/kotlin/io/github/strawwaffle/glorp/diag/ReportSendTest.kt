@@ -55,6 +55,19 @@ class ReportSendTest {
     }
 
     @Test
+    fun aDevBuildSaysSoInAShapeTheApiTakes() {
+        val dev = ProblemReport("Chat froze", "0.1.70", "Samsung Tab", null, emptyList(), dev = true)
+        assertEquals("0.1.70-dev", Json.parseToJsonElement(dev.requestJson(null)).jsonObject["version"]!!.jsonPrimitive.content)
+        assertTrue("Glorp 0.1.70 (dev) on Samsung Tab" in dev.text(), dev.text())
+        assertTrue("&version=0.1.70%20%28dev%29&" in dev.issueLink(), dev.issueLink())
+        val test = ProblemReport("Chat froze", "0.1.69-test.3", "Samsung Tab", null, emptyList(), dev = true)
+        assertEquals("0.1.69-test.3.dev", test.sentVersion)
+        // A release's request is unchanged.
+        assertEquals("0.1.67", Json.parseToJsonElement(report.requestJson(null)).jsonObject["version"]!!.jsonPrimitive.content)
+        assertTrue("Glorp 0.1.67 on" in report.text())
+    }
+
+    @Test
     fun theNickGoesOnlyWhenAdded() {
         val sent = Json.parseToJsonElement(report.requestJson("  Glorpfan ")).jsonObject
         assertEquals("Glorpfan", sent["nick"]!!.jsonPrimitive.content)
