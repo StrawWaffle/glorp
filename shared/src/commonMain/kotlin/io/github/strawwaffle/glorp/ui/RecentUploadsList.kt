@@ -71,8 +71,12 @@ internal fun uploadFate(item: RecentUpload, now: Long): String? {
     val expires = item.expires
     return when (item.pictureHost) {
         PictureHost.FemboyBeauty -> if (item.deleted) "Deleted from femboy.beauty" else null
-        PictureHost.Catbox -> "Can't be deleted"
-        PictureHost.Litterbox, PictureHost.ControlC ->
+        // Catbox deletes only uploads made with an account, and Glorp uploads without one.
+        PictureHost.Catbox -> "Can't be deleted: catbox.moe deletes only uploads made with an account"
+        // Litterbox has no delete at all; it takes every upload down at its time.
+        PictureHost.Litterbox ->
+            expires?.let { "Can't be deleted sooner: Litterbox deletes it after ${keptFor(it - item.at)}, at ${uploadTime(it, now)}" }
+        PictureHost.ControlC ->
             expires?.let { "Deleted after ${keptFor(it - item.at)}, at ${uploadTime(it, now)}" }
         null -> null
     }
@@ -121,7 +125,7 @@ internal fun RecentUploadsList(recent: RecentUploads) {
         return
     }
     Text(
-        "The last ${RecentUploads.MAX} uploads, kept on this phone only. Only femboy.beauty's can be deleted from here.",
+        "The last ${RecentUploads.MAX} uploads, kept on this phone only. Only femboy.beauty's can be deleted from here; ControlC's on its site.",
         color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
     val now = Clock.System.now().toEpochMilliseconds()

@@ -26,8 +26,8 @@ class RecentUploadsListTest {
     @Test
     fun eachHostSaysWhatBecomesOfIt() {
         val at = 1_795_976_000_000L
-        assertEquals("Can't be deleted", uploadFate(RecentUpload("Catbox", "https://files.catbox.moe/a.png", at), at))
-        assertTrue(uploadFate(RecentUpload("Litterbox", "https://litter.catbox.moe/a.png", at, at + 3_600_000L), at)!!.startsWith("Deleted after 1 hour, at "))
+        assertEquals("Can't be deleted: catbox.moe deletes only uploads made with an account", uploadFate(RecentUpload("Catbox", "https://files.catbox.moe/a.png", at), at))
+        assertTrue(uploadFate(RecentUpload("Litterbox", "https://litter.catbox.moe/a.png", at, at + 3_600_000L), at)!!.startsWith("Can't be deleted sooner: Litterbox deletes it after 1 hour, at "))
         assertTrue(uploadFate(RecentUpload("ControlC", "https://controlc.com/a", at, at + 300_000L), at)!!.startsWith("Deleted after 5 minutes, at "))
         assertNull(uploadFate(RecentUpload("FemboyBeauty", "https://femboy.beauty/a", at), at))
         assertEquals("Deleted from femboy.beauty", uploadFate(RecentUpload("FemboyBeauty", "https://femboy.beauty/a", at, deleted = true), at))
