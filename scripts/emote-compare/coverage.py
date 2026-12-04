@@ -9,6 +9,17 @@ from collections import defaultdict
 
 css_path, json_path, out_path = sys.argv[1:4]
 css = re.sub(r'/\*.*?\*/', '', open(css_path, encoding='utf-8').read(), flags=re.S)
+
+
+# A length or time times a number, as Glorp works it out (Emotes.kt foldCalc):
+# calc(76px * -15) is -1140px, calc(.035s * 57) 1.995s.
+def fold_calc(m):
+    a, ua, op, b, ub = m.groups()
+    if (ua and ub) or (op == '/' and ub) or (op == '/' and float(b) == 0):
+        return m.group(0)
+    v = round((float(a) * float(b)) if op == '*' else (float(a) / float(b)), 4)
+    return (str(int(v)) if v == int(v) else str(v)) + (ua or ub or '')
+css = re.sub(r'calc\(\s*(-?\d*\.?\d+)(px|ms|s|deg)?\s*([*/])\s*(-?\d*\.?\d+)(px|ms|s|deg)?\s*\)', fold_calc, css)
 names = {e['prefix'] for e in json.load(open(json_path, encoding='utf-8'))}
 
 

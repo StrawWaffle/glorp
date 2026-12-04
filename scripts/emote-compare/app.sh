@@ -16,7 +16,9 @@ cases = json.load(open(sys.argv[1])); times = json.load(open(sys.argv[2])); X = 
 for c, t in zip(cases, times):
     for k, ms in enumerate(t['times']):
         msg = {"nick": f"t{k}", "features": c['features'], "timestamp": X - ms, "data": f"{c['text']} {k}"}
-        if any(f.startswith('flair') for f in c['features']): msg["subscription"] = {"tier": 5}
+        # Tier 5 for every line: chat draws an emote above the sender's tier
+        # (BUTTSTINY's 5) as text, and site.py draws every word as an emote.
+        msg["subscription"] = {"tier": 5}
         print('MSG ' + json.dumps(msg))
     print('sleep ' + gap)
 EOF

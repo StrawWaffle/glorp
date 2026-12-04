@@ -303,9 +303,9 @@ class Emotes private constructor(
          * are not read.
          */
         fun parse(json: String, css: String): Emotes {
-            val clean = withoutComments(css)
+            val clean = foldCalc(withoutComments(css))
             val context = runCatching { EmoteContext.parse(clean) }.getOrDefault(EmoteContext.None)
-            return assemble(json, baseRules(css), keyframeOffsets(css), motionKeyframes(clean), context)
+            return assemble(json, baseRules(clean), keyframeOffsets(clean), motionKeyframes(clean), context)
         }
 
         private fun withoutComments(css: String) = css.replace(Regex("""(?s)/\*.*?\*/"""), "")
@@ -361,10 +361,10 @@ class Emotes private constructor(
                 if (body == null) None
                 else if (stamp == unless) null
                 else withContext(Dispatchers.Default) {
-                    val clean = withoutComments(cssText)
+                    val clean = foldCalc(withoutComments(cssText))
                     val context = async { runCatching { EmoteContext.parse(clean) }.getOrDefault(EmoteContext.None) }
-                    val rules = async { baseRules(cssText) }
-                    val keyframes = async { keyframeOffsets(cssText) }
+                    val rules = async { baseRules(clean) }
+                    val keyframes = async { keyframeOffsets(clean) }
                     val moving = async { motionKeyframes(clean) }
                     val first = assemble(body, rules.await(), keyframes.await(), moving.await(), EmoteContext.None)
                     first.source = stamp
@@ -553,7 +553,28 @@ private fun Decls.backgroundSize(): Pair<Double, Double?>? {
     return w to h
 }
 
-/** How far left `background-position` shifts the picture, in px (0 for keywords like `center`). */
+/**
+ * A length or time times a number (or divided by one) worked out, as the
+ * browser does: DANKMEMES' `calc(76px * -15)` becomes `-1140px` and its
+ * `calc(.035s * 57)` `1.995s`, FiveHead's `calc(-28*34px)` `-952px`. Any
+ * other `calc(…)` (variables, two units, sums) is left as written.
+ */
+internal fun foldCalc(css: String): String = calcProduct.replace(css) { m ->
+    val (a, unitA, op, b, unitB) = m.destructured
+    val unit = when {
+        unitA.isNotEmpty() && unitB.isNotEmpty() -> return@replace m.value
+        op == "/" && unitB.isNotEmpty() -> return@replace m.value
+        else -> unitA.ifEmpty { unitB }
+    }
+    val x = a.toDouble(); val y = b.toDouble()
+    if (op == "/" && y == 0.0) return@replace m.value
+    val v = kotlin.math.round((if (op == "*") x * y else x / y) * 10_000) / 10_000
+    val text = if (v == kotlin.math.floor(v) && kotlin.math.abs(v) < 1e9) v.toLong().toString() else v.toString()
+    text + unit
+}
+
+private val calcProduct = Regex("""calc\(\s*(-?\d*\.?\d+)(px|ms|s|deg)?\s*([*/])\s*(-?\d*\.?\d+)(px|ms|s|deg)?\s*\)""")
+
 /**
  * Where `background-position` puts the picture in the emote's box, as how far
  * left ([backgroundX], positive) or down ([backgroundY]) it is shifted, in px.
