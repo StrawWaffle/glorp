@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +44,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
 /**
@@ -65,7 +69,7 @@ class SidewaysChat(
 /** Chat's input left out (cinema mode); chat's lines run to the bottom. */
 val LocalChatInputHidden = staticCompositionLocalOf { false }
 
-/** Told chat's bottom row's height (its input, or the sign-in row), sideways only. */
+/** Told chat's bottom row's height (its input, or the sign-in row), sideways only; 0 when it's gone. */
 val LocalChatBottom = staticCompositionLocalOf<((Int) -> Unit)?> { null }
 
 /** The sideways layout's settings, given to the bar under the video there (its switch between beside and over). */
@@ -91,6 +95,13 @@ internal fun defaultChatWidth(screen: Dp): Dp = (screen * 0.38f).coerceIn(280.dp
  * Both are one layout with the same pieces in the same order, only
  * placed differently: the video surface has to stay where it is in the
  * tree, or it keeps its old size and place when the layout changes.
+ *
+ * The pieces keep off the screen's edges as [sidewaysKeepOut] says (the
+ * cutout or Dynamic Island, the rounded corners, the home indicator or
+ * navigation bar); the bar's and chat's input's backgrounds go on to the
+ * edges and the bottom, so no strip of black is left beside or under them.
+ * The video stays inside: a web player's own controls can't be moved off
+ * the cutout.
  */
 @Composable
 internal fun BoxWithConstraintsScope.SidewaysLayout(
@@ -109,11 +120,16 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
     // The whole video side takes pinches, not just the picture inside it.
     val zoomArea = remember { ZoomArea() }
     // The player bar takes the height of chat's input beside it.
+    // The last height it had is kept, for while it's gone (the menu in chat's place).
     var chatBottom by remember { mutableIntStateOf(0) }
-    val reportBottom = remember { { height: Int -> chatBottom = height } }
+    var chatBottomShown by remember { mutableStateOf(false) }
+    val reportBottom = remember { { height: Int -> if (height > 0) chatBottom = height; chatBottomShown = height > 0 } }
+    val keep = sidewaysKeepOut()
     Layout(
-        // Drawn in this order: the edge last, over the line between video and chat.
+        // Drawn in this order: the backgrounds first, the edge last, over the line between video and chat.
         contents = listOf(
+            { Box(Modifier.fillMaxSize().background(Palette.Bar)) },
+            { Box(Modifier.fillMaxSize().background(Palette.Navy)) },
             {
                 Box(Modifier.fillMaxSize().zoomArea(zoomArea), contentAlignment = Alignment.Center) {
                     CompositionLocalProvider(LocalZoomArea provides zoomArea, LocalChatOverLeft provides left.takeIf { over }) {
@@ -145,10 +161,22 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
             },
             { CinemaButtons(chatOnLeft = left) { sideways.setCinema(false) } },
         ),
-        modifier = Modifier.fillMaxSize().screenPadding(),
-    ) { (videoM, barM, chatM, edgeM, exitM), constraints ->
-        val w = constraints.maxWidth
-        val h = constraints.maxHeight
+        // The keyboard takes room from the whole layout, as it always did; the
+        // rest of the screen's insets are kept off below, by hand.
+        modifier = Modifier.fillMaxSize().keyboardPadding().consumeWindowInsets(WindowInsets.safeDrawing),
+    ) { pieces, constraints ->
+        val (barBackM, inputBackM, videoM, barM, chatM) = pieces
+        val edgeM = pieces[5]
+        val exitM = pieces[6]
+        val fullW = constraints.maxWidth
+        val fullH = constraints.maxHeight
+        val keepL = keep.getLeft(this, LayoutDirection.Ltr)
+        val keepT = keep.getTop(this)
+        val keepR = keep.getRight(this, LayoutDirection.Ltr)
+        val keepB = keep.getBottom(this)
+        // Everything below inside what's left; placed at (keepL, keepT).
+        val w = (fullW - keepL - keepR).coerceAtLeast(0)
+        val h = (fullH - keepT - keepB).coerceAtLeast(0)
         val chatW = width.roundToPx().coerceAtMost(w)
         val sideW = (w - chatW).coerceAtLeast(0)
         val edgeW = EDGE.roundToPx()
@@ -167,15 +195,26 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
         val videoP = videoM.first().measure(if (over) exact(w, h - barH) else exact(sideW, h - barH))
         // The edge sits on the line between video and chat, taking no room of its own.
         val line = if (left) chatW else sideW
-        layout(w, h) {
-            videoP.place(if (over) 0 else sideX, 0)
-            if (!sideways.cinema) barP.place(sideX, h - barP.height)
-            chatP.place(chatX, 0)
-            edgeP.place(line - edgeW / 2, 0)
+        // The backgrounds of the bar and of chat's input, from the line to the
+        // screen's edge on their side and down to its bottom.
+        val lineX = keepL + line
+        fun back(m: List<androidx.compose.ui.layout.Measurable>, onLeft: Boolean, top: Int) =
+            m.first().measure(exact(if (onLeft) lineX else fullW - lineX, fullH - top))
+        val barTop = keepT + h - barH
+        val barBack = back(barBackM, onLeft = !left, top = barTop).takeIf { !sideways.cinema && barH > 0 }
+        val inputTop = keepT + h - chatBottom.coerceAtMost(h)
+        val inputBack = back(inputBackM, onLeft = left, top = inputTop).takeIf { !sideways.cinema && chatBottomShown }
+        layout(fullW, fullH) {
+            barBack?.place(if (left) lineX else 0, barTop)
+            inputBack?.place(if (left) 0 else lineX, inputTop)
+            videoP.place(keepL + if (over) 0 else sideX, keepT)
+            if (!sideways.cinema) barP.place(keepL + sideX, keepT + h - barP.height)
+            chatP.place(keepL + chatX, keepT)
+            edgeP.place(lineX - edgeW / 2, keepT)
             // In the video's top corner away from chat.
             if (sideways.cinema) {
                 val margin = 8.dp.roundToPx()
-                exitP.place(if (left) w - exitP.width - margin else margin, margin)
+                exitP.place(keepL + if (left) w - exitP.width - margin else margin, keepT + margin)
             }
         }
     }

@@ -30,6 +30,8 @@ internal object GlorpIcons {
     val FullscreenExit = icon("Exit full screen", "M5,16h3v3h2v-5H5v2zM8,8H5v2h5V5H8v3zM14,19h2v-3h3v-2h-5v5zM16,5v3h3v2h-5V5h2z")
     val ExpandLess = icon("Hide the player", "M12,8l-6,6 1.41,1.41L12,10.83l4.59,4.58L18,14z")
     val ExpandMore = icon("Show the player", "M16.59,8.59L12,13.17 7.41,8.59 6,10l6,6 6,-6z")
+    // Material's "more_vert": the bar's less-used buttons, when it's too narrow for them.
+    val More = icon("More", "M12,8c1.1,0 2,-0.9 2,-2s-0.9,-2 -2,-2 -2,0.9 -2,2 0.9,2 2,2zM12,10c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2zM12,16c-1.1,0 -2,0.9 -2,2s0.9,2 2,2 2,-0.9 2,-2 -0.9,-2 -2,-2z")
     // Material's "image": the input's upload button.
     val Picture = icon("Upload a picture", "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2zM8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z")
     // The main menu's entries.

@@ -2,6 +2,7 @@ package io.github.strawwaffle.glorp.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.WindowInsets
 
 /**
  * Keeps out of the screen's edges: the status bar, the cutout, the home
@@ -20,3 +21,15 @@ internal expect fun Modifier.screenPadding(): Modifier
  */
 @Composable
 internal expect fun Modifier.keyboardPadding(): Modifier
+
+/**
+ * Sideways (see [SidewaysLayout]): how far buttons, text and the video keep
+ * off each edge, the keyboard not counted (it takes room from the whole
+ * layout first) but the bottom less what it covers. Android: the safe area as
+ * it says (the cutout on its side only). iOS reports the safe area the same
+ * on both sides; there the side away from the Dynamic Island keeps off only
+ * the rounded corners. Read while measuring, so changes lay out again
+ * without composing again.
+ */
+@Composable
+internal expect fun sidewaysKeepOut(): WindowInsets

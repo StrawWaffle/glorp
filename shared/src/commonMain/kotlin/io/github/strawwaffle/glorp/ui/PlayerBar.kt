@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,10 +56,18 @@ import androidx.compose.material3.Slider
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.heightIn
 
+/** The narrowest the bar leaves what's playing (the button for what chat is watching) before it gathers buttons. */
+private val MIN_TITLE = 160.dp
+
 /**
  * The bar between the player and chat, there with the player hidden too: the
  * menu, what's playing (tap for what chat is watching), whispers, full
  * screen, and hiding or showing the player. Icons with 48 dp targets.
+ *
+ * Sideways it also has chat over or beside the video, cinema mode and a web
+ * player's lock. Where that leaves what's playing narrower than [MIN_TITLE]
+ * (a phone, chat at its usual width), those and hiding the player go into
+ * one "More" button in the chevron's place.
  */
 @Composable
 fun PlayerBar(
@@ -89,6 +98,16 @@ fun PlayerBar(
     var replayOpen by remember { mutableStateOf(false) }
     val replays = io.github.strawwaffle.glorp.community.DvrReplays
     val replay = embed?.takeIf { it.platform == replays.PLATFORM }?.let { replays.item(it.id) }
+    // Sideways only: chat beside the video or over it, cinema mode, a web player's lock.
+    val sideways = LocalSideways.current?.takeIf { embed != null && playerShown }
+    // A web player's lock; the app's own player has it in its controls.
+    val webLock = if (sideways != null) LocalPlayerLock.current?.takeIf { !it.ownControls } else null
+    // Sideways, the bar takes the height of chat's input beside it: kept as the least height.
+    BoxWithConstraints(propagateMinConstraints = true) {
+    val buttons = 2 + (if (unreadWhispers != null) 1 else 0) + (if (embed != null && playerShown) 1 else 0)
+    val extras = if (sideways == null) 0 else 2 + (if (webLock != null) 1 else 0)
+    val logo = if (embed != null) 26.dp else 0.dp
+    val gathered = sideways != null && maxWidth - logo - 48.dp * (buttons + extras) < MIN_TITLE
     Row(
         // At least 48 dp; sideways, as tall as chat's input beside it.
         Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Palette.Bar),
@@ -127,16 +146,16 @@ fun PlayerBar(
             )
         }
         if (unreadWhispers != null) Badged(unreadWhispers) { BarIcon(GlorpIcons.Mail, "Whispers", onWhispers) }
-        // Sideways only: chat beside the video or over it.
-        LocalSideways.current?.takeIf { embed != null && playerShown }?.let { sideways ->
+        if (sideways != null && !gathered) {
             if (sideways.overVideo) OverlayMenu(sideways)
             else BarIcon(GlorpIcons.ChatOver, "Chat over the video") { sideways.setOverVideo(true) }
             BarIcon(GlorpIcons.Cinema, "Cinema mode: hide this bar and chat's input") { sideways.setCinema(true) }
-            // A web player's lock; the app's own player has it in its controls.
-            LocalPlayerLock.current?.takeIf { !it.ownControls }?.let { lock -> BarIcon(GlorpIcons.Lock, "Lock the player", lock::lock) }
+            webLock?.let { lock -> BarIcon(GlorpIcons.Lock, "Lock the player", lock::lock) }
         }
         if (embed != null && playerShown) BarIcon(GlorpIcons.Fullscreen, "Full screen", onFullscreen)
-        BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)
+        if (sideways != null && gathered) MoreMenu(sideways, webLock, onTogglePlayer)
+        else BarIcon(if (playerShown) GlorpIcons.ExpandLess else GlorpIcons.ExpandMore, if (playerShown) "Hide the player" else "Show the player", onTogglePlayer)
+    }
     }
     if (replayOpen && replay != null && embed != null) {
         ReplaySheet(
@@ -190,19 +209,7 @@ private fun OverlayMenu(sideways: SidewaysChat) {
     Box {
         BarIcon(GlorpIcons.ChatOver, "Chat over the video: background and layout") { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(Palette.Navy)) {
-            Text(
-                "Behind chat: " + if (sideways.shade <= 0.01f) "clear" else "${(sideways.shade * 100).roundToInt()}% dark",
-                color = Palette.TextDim,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            Slider(
-                value = sideways.shade,
-                onValueChange = sideways.setShade,
-                valueRange = 0f..LocalOptions.MAX_OVERLAY_SHADE,
-                colors = SliderDefaults.colors(thumbColor = Palette.Glorp, activeTrackColor = Palette.Glorp),
-                modifier = Modifier.width(220.dp).padding(horizontal = 16.dp),
-            )
+            ShadeSlider(sideways)
             HorizontalDivider(color = Palette.NavyLight)
             DropdownMenuItem(
                 text = { Text("Chat beside the video", color = Palette.White) },
@@ -210,6 +217,54 @@ private fun OverlayMenu(sideways: SidewaysChat) {
             )
         }
     }
+}
+
+/**
+ * A narrow bar's less-used buttons, in one menu: hiding the player, chat over
+ * or beside the video (and over it, how dark behind chat), cinema mode, and a
+ * web player's lock.
+ */
+@Composable
+private fun MoreMenu(sideways: SidewaysChat, lock: PlayerLock?, onHidePlayer: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        BarIcon(GlorpIcons.More, "More: hide the player, chat over the video, cinema mode") { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.background(Palette.Navy)) {
+            @Composable
+            fun Item(icon: ImageVector, label: String, onClick: () -> Unit) = DropdownMenuItem(
+                text = { Text(label, color = Palette.White) },
+                leadingIcon = { Icon(icon, contentDescription = null, tint = Palette.White, modifier = Modifier.size(22.dp)) },
+                onClick = { open = false; onClick() },
+            )
+            Item(GlorpIcons.ExpandLess, "Hide the player", onHidePlayer)
+            if (sideways.overVideo) {
+                Item(GlorpIcons.ChatBeside, "Chat beside the video") { sideways.setOverVideo(false) }
+                ShadeSlider(sideways)
+            } else {
+                Item(GlorpIcons.ChatOver, "Chat over the video") { sideways.setOverVideo(true) }
+            }
+            Item(GlorpIcons.Cinema, "Cinema mode") { sideways.setCinema(true) }
+            lock?.let { Item(GlorpIcons.Lock, "Lock the player", it::lock) }
+        }
+    }
+}
+
+/** How see-through chat's background is over the video, from clear to dark, changed as the slider moves. */
+@Composable
+private fun ShadeSlider(sideways: SidewaysChat) {
+    Text(
+        "Behind chat: " + if (sideways.shade <= 0.01f) "clear" else "${(sideways.shade * 100).roundToInt()}% dark",
+        color = Palette.TextDim,
+        fontSize = 12.sp,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+    Slider(
+        value = sideways.shade,
+        onValueChange = sideways.setShade,
+        valueRange = 0f..LocalOptions.MAX_OVERLAY_SHADE,
+        colors = SliderDefaults.colors(thumbColor = Palette.Glorp, activeTrackColor = Palette.Glorp),
+        modifier = Modifier.width(220.dp).padding(horizontal = 16.dp),
+    )
 }
 
 /** What chat is watching, in a sheet: Destiny's streams, then the embeds by viewers. */
