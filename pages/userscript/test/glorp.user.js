@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.45-test.4
+// @version      3.45-test.5
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1117,11 +1117,16 @@
   // carries its sender's stream as it was when they wrote it (data-glorp-on), for the
   // per-stream rules below. Frames of other kinds aren't read; one JSON parse each.
   var watchingOf = new Map(); // nick (lower case) -> "platform/id" or ""
+  // How much the page script has passed on, for Glorp's log and the Hiding section.
+  var heard = { frames: 0, since: Date.now() };
   function listenToChatSocket() {
     window.addEventListener("message", function (e) {
-      var d = e.source === window && e.data && e.data.glorpWatching;
+      // From this page (a script manager's sandbox may not see the page's window as its own).
+      var d = e.origin === location.origin && e.data && e.data.glorpWatching;
       if (!Array.isArray(d)) return;
-      if (e.data.glorpAll) watchingOf.clear();
+      if (!heard.frames) diag("streams", "hearing chat's connection");
+      heard.frames++;
+      if (e.data.glorpAll) { watchingOf.clear(); heard.names = true; }
       d.forEach(function (p) { if (Array.isArray(p) && typeof p[0] === "string") watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : ""); });
       // chat's list of everyone: lines shown before it (the history chat loads first) get their sender's stream now.
       if (e.data.glorpAll) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
@@ -1167,6 +1172,13 @@
       } catch (e) { /* no page script: per-stream rules see no streams */ }
       return true;
     }
+    // A little after start, in chat's page: what was heard, in Glorp's log.
+    setTimeout(function () {
+      if (!document.getElementById("chat-input-control")) return;
+      var known = 0; watchingOf.forEach(function (v) { if (v) known++; });
+      diag("streams", heard.frames ? "chat's connection: " + heard.frames + " frames, " + watchingOf.size + " people, " + known + " watching a stream" + (heard.names ? "" : " (no NAMES yet)") :
+        "heard nothing from chat's connection: Glorp started after chat connected, so per-stream rules can't see streams on this page");
+    }, 30000);
     // At document-start the page may not have its root element yet: added as soon as it
     // does, still before chat-gui's own script connects.
     if (!inject()) {
@@ -1202,6 +1214,9 @@
     if (rule === "only") Object.keys(r).forEach(function (k) { if (r[k] === "only") delete r[k]; });
     if (rule) r[key] = rule; else delete r[key];
     set("streamRules", r);
+    var lines = document.querySelectorAll("#chat-output-frame .msg-chat.msg-user"), on = 0, known = 0;
+    lines.forEach(function (l) { if (l.dataset.glorpOn === key) on++; if (l.dataset.glorpOn) known++; });
+    diag("streams", (rule ? rule.replace(/:.*/, "") : "undo") + " " + key + ": " + on + " of " + lines.length + " lines are from its chatters (" + known + " with a stream; heard " + heard.frames + " frames)");
   }
   function streamColour(key) {
     var h = 0;
@@ -6647,6 +6662,7 @@
     "#glorp-settings .glorp-update-top{padding:8px 10px;border-radius:4px;background:rgba(183,250,68,.1);color:#ddd}" +
     "#glorp-settings .glorp-synced{margin-left:8px;padding:0 4px;border:1px solid #3c4a30;border-radius:3px;color:#9eb38c;font-size:11px;font-weight:normal;white-space:nowrap}" +
     "#glorp-settings .glorp-count{color:#9a9a9a}" +
+    "#glorp-settings .gs-warn{padding:8px 10px;border-radius:4px;background:rgba(255,201,77,.1);color:#ffc94d}" +
     "#glorp-settings .gs-stream-rule{display:flex;align-items:center;gap:10px;margin:4px 0}#glorp-settings .gs-stream-key{min-width:12em}#glorp-settings .gs-stream-rule .glorp-note{margin:0}" +
     "#glorp-settings .gs-profile{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:10px 12px;border:1px solid #333;border-radius:6px;background:#232323}" +
     "#glorp-settings .gs-profile-text{flex:1;min-width:0}#glorp-settings .gs-profile-text label{margin:0;font-weight:600}" +
@@ -6920,6 +6936,8 @@
   }
   function fillHiding(form) {
     var rules = streamRules(), keys = Object.keys(rules);
+    if (!heard.frames && Date.now() - heard.since > 20000) form.appendChild(el("p", { "class": "glorp-note gs-warn",
+      text: "Glorp hasn't heard what chatters are watching on this page (it started after chat connected), so the stream rules below can't match anyone here. Reloading the page usually fixes it; if not, Report a problem in About sends Glorp's log." }));
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams" }), syncMark("streamRules", rules),
       el("p", { "class": "glorp-note glorp-under", text: keys.length ? "Chat from people watching these streams, as set from the \u22ef beside each stream in bigscreen's list (or right-click it)." :
         "None yet. On bigscreen, the \u22ef beside a stream in the list of what chat is watching (or a right-click on it) hides, highlights or shows only the chat of people watching it." })]));
