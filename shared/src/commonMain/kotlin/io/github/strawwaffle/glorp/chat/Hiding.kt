@@ -261,6 +261,24 @@ class LocalOptions(private val prefs: ChatPrefs) {
 enum class OtherStreams(val label: String) { Show("Show"), Dim("Dim"), Hide("Hide") }
 
 /**
+ * Whether a stream rule hides [line]: its sender watches a stream marked
+ * "hide", or another one marked "only" is set (then everyone not watching it
+ * goes, watching nothing too). Your own lines always stay; the caller keeps
+ * mentions and highlights. [rules] by lower-case `platform/id`.
+ */
+fun hiddenByStream(line: ChatLine, me: String?, rules: Map<String, String>): Boolean {
+    if (rules.isEmpty() || line.kind != ChatLine.Kind.User || line.nick.equals(me, ignoreCase = true)) return false
+    val on = line.watching
+    if (on != null && rules[on] == "hide") return true
+    val only = rules.entries.firstOrNull { it.value == "only" }?.key ?: return false
+    return on != only
+}
+
+/** The highlight colour (`#rrggbb`) for [line]'s sender's stream, or null. */
+fun streamHighlight(line: ChatLine, rules: Map<String, String>): String? =
+    line.watching?.let { rules[it] }?.takeIf { it.startsWith("highlight:") }?.removePrefix("highlight:")
+
+/**
  * Whether [line] is from someone known to be watching another embed than
  * [playing] (`platform/id`). Nothing playing, your own lines, and people
  * watching nothing on bigscreen (on the phone, say) don't count.

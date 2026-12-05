@@ -67,6 +67,30 @@ class HidingTest {
     }
 
     @Test
+    fun streamRulesHideHighlightOrKeepOnlyOneStream() {
+        fun from(nick: String, watching: String?) = ChatLine.user(nick, emptyList(), "hi", 1L, 0, watching)
+        val hide = mapOf("kick/xqc" to "hide", "youtube/abc" to "highlight:#4fb3e8")
+        assertTrue(hiddenByStream(from("pal", "kick/xqc"), "me", hide))
+        assertFalse(hiddenByStream(from("pal", "youtube/abc"), "me", hide))
+        assertFalse(hiddenByStream(from("pal", null), "me", hide))
+        assertEquals("#4fb3e8", streamHighlight(from("pal", "youtube/abc"), hide))
+        assertEquals(null, streamHighlight(from("pal", "kick/xqc"), hide))
+        // Only one stream: everyone else goes, watching nothing too; your own lines stay.
+        val only = mapOf("youtube/abc" to "only")
+        assertFalse(hiddenByStream(from("pal", "youtube/abc"), "me", only))
+        assertTrue(hiddenByStream(from("pal", "kick/xqc"), "me", only))
+        assertTrue(hiddenByStream(from("pal", null), "me", only))
+        assertFalse(hiddenByStream(from("Me", null), "me", only))
+        // A new "only" replaces the one before, and null takes a rule away.
+        val options = LocalOptions(MemoryChatPrefs())
+        options.setStreamRule("kick/xqc", "only")
+        options.setStreamRule("youtube/abc", "only")
+        assertEquals(mapOf("youtube/abc" to "only"), options.streamRules)
+        options.setStreamRule("youtube/abc", null)
+        assertEquals(emptyMap(), options.streamRules)
+    }
+
+    @Test
     fun otherStreamsAreThoseKnownToWatchAnother() {
         fun from(nick: String, watching: String?) = ChatLine.user(nick, emptyList(), "hi", 1L, 0, watching)
         assertTrue(fromOtherStream(from("pal", "twitch/someone"), "me", "kick/Destiny"))

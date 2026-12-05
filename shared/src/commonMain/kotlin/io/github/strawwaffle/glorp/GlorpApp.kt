@@ -563,6 +563,9 @@ fun GlorpApp(
                 playing = embed?.key, otherStreams = chat.input.options.otherStreams, textScale = textScale,
                 icons = chat.input.options.nameIcons, theme = colorTheme,
                 animations = !settings.disableAnimations,
+                mentionColor = io.github.strawwaffle.glorp.ui.hexColor(looks.mentionColor),
+                greentextColor = io.github.strawwaffle.glorp.ui.hexColor(looks.greentextColor),
+                streamRules = chat.input.options.streamRules.mapKeys { it.key.lowercase() },
             ),
         ) {
         Box(Modifier.fillMaxSize()) {
@@ -639,6 +642,8 @@ fun GlorpApp(
                         },
                         otherStreams = chat.input.options.otherStreams,
                         onOtherStreams = chat.input.options::treatOtherStreams,
+                        streamRules = chat.input.options.streamRules,
+                        onStreamRule = chat.input.options::setStreamRule,
                         linkersFeatured = chat::linkersFeatured,
                         follows = BigscreenFollows(chat.bigscreen, chat.channels) {
                             // Following asks for Android's permission the first time, and wakes the background check.
@@ -738,6 +743,7 @@ fun GlorpApp(
                             controlc = controlc,
                             recentUploads = recentUploads,
                             openAt = settingsAt,
+                            looks = looks,
                         )
                     }
                 }

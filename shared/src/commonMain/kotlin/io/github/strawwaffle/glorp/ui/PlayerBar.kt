@@ -93,6 +93,9 @@ fun PlayerBar(
     follows: BigscreenFollows? = null,
     /** The live stream Linkers features, asked when the list opens; null leaves it out. */
     linkersFeatured: (suspend () -> LinkersStream.Info?)? = null,
+    /** Rules for one stream's chatters (hide, highlight, only), by `platform/id`, set from the list (long-press). */
+    streamRules: Map<String, String> = emptyMap(),
+    onStreamRule: (String, String?) -> Unit = { _, _ -> },
 ) {
     var listOpen by remember { mutableStateOf(false) }
     var replayOpen by remember { mutableStateOf(false) }
@@ -167,7 +170,7 @@ fun PlayerBar(
         )
     }
     if (listOpen) {
-        EmbedList(live, picked, otherStreams, onOtherStreams, follows, linkersFeatured, onPick = { listOpen = false; onPick(it) }, onDismiss = { listOpen = false })
+        EmbedList(live, picked, otherStreams, onOtherStreams, follows, linkersFeatured, streamRules, onStreamRule, onPick = { listOpen = false; onPick(it) }, onDismiss = { listOpen = false })
     }
 }
 
@@ -277,6 +280,8 @@ private fun EmbedList(
     onOtherStreams: (OtherStreams) -> Unit,
     follows: BigscreenFollows?,
     linkersFeatured: (suspend () -> LinkersStream.Info?)?,
+    streamRules: Map<String, String>,
+    onStreamRule: (String, String?) -> Unit,
     onPick: (Embed?) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -308,7 +313,7 @@ private fun EmbedList(
                 Entry("Destiny on ${PlatformIcons.name(stream.embed.platform)}", stream.title, null, stream.embed.platform) { onPick(stream.embed) }
             }
             items(embeds, key = { "e:" + it.embed.key }) { listing ->
-                EmbedEntry(listing, follows, version, onChanged = { version++; follows?.onChanged?.invoke() }) { onPick(listing.embed) }
+                EmbedEntry(listing, follows, version, streamRules, onStreamRule, onChanged = { version++; follows?.onChanged?.invoke() }) { onPick(listing.embed) }
             }
             featured?.let { stream ->
                 item(key = "linkers") {
@@ -414,7 +419,11 @@ class BigscreenFollows(val options: BigscreenOptions, val lookup: ChannelLookup,
  * when the menu opens if it isn't known yet.
  */
 @Composable
-private fun EmbedEntry(listing: EmbedListing, follows: BigscreenFollows?, version: Int, onChanged: () -> Unit, onPick: () -> Unit) {
+private fun EmbedEntry(
+    listing: EmbedListing, follows: BigscreenFollows?, version: Int,
+    streamRules: Map<String, String>, onStreamRule: (String, String?) -> Unit,
+    onChanged: () -> Unit, onPick: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     var channel by remember(listing.embed.key) { mutableStateOf(follows?.lookup?.cached(listing.embed, listing)) }
     val embedKey = listing.embed.key.lowercase()
@@ -422,25 +431,49 @@ private fun EmbedEntry(listing: EmbedListing, follows: BigscreenFollows?, versio
     val options = follows?.options
     val followed = remember(version, key) { options?.followOf(key) }
     val muted = remember(version, key) { options != null && (options.isMuted(key) || options.isMuted(embedKey)) }
-    val mark = when {
+    // This stream's chat rule, kept by the key the userscript uses (any case).
+    val ruleKey = streamRules.keys.firstOrNull { it.equals(embedKey, ignoreCase = true) } ?: listing.embed.key
+    val rule = streamRules[ruleKey]
+    val ruleMark = when {
+        rule == "hide" -> "\u2298"
+        rule == "only" -> "\u25C9"
+        rule?.startsWith("highlight:") == true -> "\u25CF"
+        else -> null
+    }
+    val mark = listOfNotNull(ruleMark, when {
         muted -> "\uD83D\uDD15 muted"
         followed != null -> "\uD83D\uDD14" + when (followed.reach) { Reach.Listed -> ""; Reach.Top3 -> " top 3"; Reach.First -> " #1" }
         else -> null
-    }
+    }).joinToString(" ").ifEmpty { null }
     Box {
         Entry(
             listing.displayName ?: listing.embed.key, listing.title ?: listing.embed.key, listing.watchers, listing.embed.platform,
             mark = mark,
-            onLongClick = if (options != null) ({ menu = true }) else null,
+            onLongClick = { menu = true },
             onClick = onPick,
         )
-        if (menu && options != null && follows != null) {
+        if (menu) {
             val followable = listing.embed.platform.lowercase() in followablePlatforms
-            if (followable && channel == null) LaunchedEffect(listing.embed.key) { channel = follows.lookup.channelOf(listing.embed, listing) }
+            if (followable && channel == null && follows != null) LaunchedEffect(listing.embed.key) { channel = follows.lookup.channelOf(listing.embed, listing) }
             val name = channel?.name ?: listing.displayName ?: listing.embed.id
             val target = channel ?: Channel(embedKey, name)
             fun done() { menu = false; onChanged() }
             DropdownMenu(expanded = true, onDismissRequest = { menu = false }, modifier = Modifier.background(Palette.Navy)) {
+                // Chat from people watching it: hidden, highlighted (in a colour) or the only chat shown.
+                Text("Chat from people watching ${listing.displayName ?: listing.embed.id}", color = Palette.TextDim, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                val lit = rule?.takeIf { it.startsWith("highlight:") }?.removePrefix("highlight:")
+                DropdownMenuItem(text = { Text((if (rule == "hide") "\u2713 " else "") + "Hide their chat", color = Palette.White) },
+                    onClick = { onStreamRule(ruleKey, if (rule == "hide") null else "hide"); menu = false })
+                DropdownMenuItem(text = { Text((if (lit != null) "\u2713 " else "") + "Highlight their chat", color = Palette.White) },
+                    onClick = { onStreamRule(ruleKey, if (lit != null) null else "highlight:" + LOOK_SWATCHES[(ruleKey.hashCode() and 0x7fffffff) % LOOK_SWATCHES.size]); menu = false })
+                Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (hex in LOOK_SWATCHES) Swatch(hex, hex.equals(lit, ignoreCase = true)) { onStreamRule(ruleKey, "highlight:$hex"); menu = false }
+                }
+                DropdownMenuItem(text = { Text((if (rule == "only") "\u2713 " else "") + "Only their chat", color = Palette.White) },
+                    onClick = { onStreamRule(ruleKey, if (rule == "only") null else "only"); menu = false })
+                if (options != null && follows != null) {
+                HorizontalDivider(color = Palette.NavyLight)
                 Text(
                     if (followable) "Notify me about $name" else "Notifications for $name",
                     color = Palette.TextDim, fontSize = 12.sp,
@@ -466,6 +499,7 @@ private fun EmbedEntry(listing: EmbedListing, follows: BigscreenFollows?, versio
                         done()
                     },
                 )
+                }
             }
         }
     }

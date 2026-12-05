@@ -132,6 +132,8 @@ fun SettingsScreen(
     recentUploads: io.github.strawwaffle.glorp.upload.RecentUploads? = null,
     /** A page to open on: "uploads", from the picture button. */
     openAt: String? = null,
+    /** Look profiles (theme and colours by profile); null keeps the theme as one setting. */
+    looks: io.github.strawwaffle.glorp.chat.Looks? = null,
 ) {
     var choosingFlairs by remember { mutableStateOf(false) }
     // A list of categories, each its own page, as Android's settings are.
@@ -176,6 +178,7 @@ fun SettingsScreen(
             item { SyncSettings(sync, onSyncSignIn) }
         }
         if (section == SettingsSection.Look) {
+        looks?.let { item { LookProfileSettings(it) } }
         item {
             Choices(
                 "Theme",
@@ -196,6 +199,7 @@ fun SettingsScreen(
                 onPick = onTextScale,
             )
         }
+        looks?.let { item { LookColours(it) } }
         item { Choices("Font", null, AppFont.entries, appFont, label = { it.label }, onPick = onAppFont) }
         item { SettingsHeading("With the phone sideways") }
         item {
@@ -347,6 +351,7 @@ fun SettingsScreen(
                 onPick = options::treatOtherStreams,
             )
         }
+        item { StreamRulesSettings(options) }
         item {
             WordsSetting(
                 "Hide messages with these words",

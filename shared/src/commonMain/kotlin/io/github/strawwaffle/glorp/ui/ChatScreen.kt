@@ -290,12 +290,13 @@ private fun ChatBody(
         }
         // Each line is judged once, not again on every update: in busy chat
         // that was every pattern against every kept line several times a second.
-        val facts = remember(filter, hideOthers, look.playing, mention, highlighter, me) { LineFacts() }
+        val facts = remember(filter, hideOthers, look.playing, look.streamRules, mention, highlighter, me) { LineFacts() }
         val reversed = remember(lines, facts) {
             val shownLines = lines.filter { line ->
                 !facts.hidden(line) {
                     (!filter.isEmpty && filter.hides(it)) ||
-                        (hideOthers && fromOtherStream(it, me, look.playing) && !singledOut(it, mention, highlighter))
+                        (hideOthers && fromOtherStream(it, me, look.playing) && !singledOut(it, mention, highlighter)) ||
+                        (io.github.strawwaffle.glorp.chat.hiddenByStream(it, me, look.streamRules) && !singledOut(it, mention, highlighter))
                 }
             }
             facts.prune(lines)
@@ -600,6 +601,11 @@ data class ChatLook(
     val animations: Boolean = true,
     /** Chat's lines drawn straight over the video (sideways, chat over it): outlined, in [ink]. */
     val overVideo: Boolean = false,
+    /** The look profile's colours over the theme's: a line that mentions you, greentext. */
+    val mentionColor: Color? = null,
+    val greentextColor: Color? = null,
+    /** Rules for one stream's chatters, by lower-case `platform/id` (see [io.github.strawwaffle.glorp.chat.LocalOptions.streamRules]). */
+    val streamRules: Map<String, String> = emptyMap(),
 ) {
     /** The colours lines are drawn in: the theme's, or over the video its light ones (see [ColorTheme.overVideo]). */
     val ink: ColorTheme get() = if (overVideo) theme.overVideo else theme
@@ -778,19 +784,22 @@ internal fun ChatRow(
     val singled = (mentionsMe && look.highlightSelf) || highlighted
     val event = line.event?.kind
     val ink = look.ink
+    // A stream highlighted: its chatters' lines in its colour (a wash and a bar), as in the userscript.
+    val streamTint = io.github.strawwaffle.glorp.chat.streamHighlight(line, look.streamRules)?.let(::hexColor)
     // Over the video a marked line gets only a faint tint, never a solid box.
     val background = when {
         event != null -> eventColor(event).copy(alpha = 0.12f)
         line.spotlightedBy != null -> ink.attention.copy(alpha = 0.12f)
         line.kind == ChatLine.Kind.Whisper -> ink.action.copy(alpha = 0.12f)
-        singled -> if (look.overVideo) (ink.mentionBar ?: ink.action).copy(alpha = 0.16f) else ink.mention
+        singled -> if (look.overVideo) (ink.mentionBar ?: ink.action).copy(alpha = 0.16f) else look.mentionColor ?: ink.mention
+        streamTint != null -> streamTint.copy(alpha = 0.18f)
         tag != null && look.taggedVisibility -> if (look.overVideo) tagColor(tag).copy(alpha = 0.12f) else ink.tagged
         else -> Color.Transparent
     }
     // The tag's colour down the left, as chat-gui draws it; otherwise the
     // theme's mention bar, where it has one (Aerith's teal).
     val bar = event?.let(::eventColor) ?: ink.attention.takeIf { line.spotlightedBy != null }
-        ?: tag?.let(::tagColor) ?: ink.mentionBar?.takeIf { singled }
+        ?: tag?.let(::tagColor) ?: ink.mentionBar?.takeIf { singled } ?: streamTint
     // Aerith's rows: a marked line's background rounded off on the right.
     val rowShape = if (Palette.Tile != null && background != Color.Transparent) RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp) else androidx.compose.ui.graphics.RectangleShape
     // From someone watching another stream: faded as the site's eye button does.
@@ -1096,7 +1105,7 @@ private fun render(
         val style = when {
             // Italic only: chat-gui doesn't colour `/me` messages.
             line.action -> SpanStyle(fontStyle = FontStyle.Italic)
-            line.green -> SpanStyle(color = ink.greentext)
+            line.green -> SpanStyle(color = look.greentextColor ?: ink.greentext)
             else -> SpanStyle()
         }
         val parts = segments(line, emotes)
@@ -1280,7 +1289,7 @@ private fun prepare(
         val style = when {
             line.kind == ChatLine.Kind.Broadcast -> SpanStyle(color = ink.attention, fontWeight = FontWeight.Bold)
             line.action -> SpanStyle(fontStyle = FontStyle.Italic)
-            line.green -> SpanStyle(color = ink.greentext)
+            line.green -> SpanStyle(color = look.greentextColor ?: ink.greentext)
             else -> SpanStyle()
         }
         val parts = segments(line, emotes)
