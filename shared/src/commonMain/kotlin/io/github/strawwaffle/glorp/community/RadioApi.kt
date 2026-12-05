@@ -99,11 +99,12 @@ sealed interface RadioReply {
 class RadioApi(private val http: HttpClient, private val base: String = API) {
     var token: String? = null
 
-    suspend fun call(method: HttpMethod, path: String, body: String? = null): RadioReply = try {
+    /** [signed] false: a public read the app's token isn't for (the history), sent without it, or DGG Radio refuses it. */
+    suspend fun call(method: HttpMethod, path: String, body: String? = null, signed: Boolean = true): RadioReply = try {
         val response = http.request(base + path) {
             this.method = method
             header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-            token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
+            if (signed) token?.let { header(HttpHeaders.Authorization, "Bearer $it") }
             if (body != null) { contentType(ContentType.Application.Json); setBody(body) }
         }
         val text = response.bodyAsText()
@@ -121,7 +122,7 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
         RadioReply.Failed(0, null, "Couldn't reach DGG Radio")
     }
 
-    suspend fun get(path: String): JsonObject? = (call(HttpMethod.Get, path) as? RadioReply.Ok)?.body
+    suspend fun get(path: String, signed: Boolean = true): JsonObject? = (call(HttpMethod.Get, path, signed = signed) as? RadioReply.Ok)?.body
 
     suspend fun revision(slug: String): Pair<Long, String?>? = get("/api/stations/${slug.encodeURLPathPart()}/revision")?.let {
         val rev = it["revision"]?.jsonPrimitive?.longOrNull ?: return null
@@ -149,7 +150,7 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
 
     /** A page of what [slug] played, newest first, and how many plays there are in all. */
     suspend fun history(slug: String, page: Int): Pair<List<RadioItem>, Int>? =
-        get("/api/history?station=${slug.encodeURLParameter()}&limit=20&page=$page")?.let { o ->
+        get("/api/history?station=${slug.encodeURLParameter()}&limit=20&page=$page", signed = false)?.let { o ->
             (o["entries"] as? JsonArray).orEmpty().mapNotNull(::parseItem) to (o["total"]?.jsonPrimitive?.intOrNull ?: 0)
         }
 

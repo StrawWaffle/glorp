@@ -368,7 +368,8 @@ class Radio(
             historyFor = key
         }
         scope.launch {
-            val (items, total) = api.history(station, page) ?: return@launch
+            // No answer: asked again next time the view looks, not only at the next track.
+            val (items, total) = api.history(station, page) ?: run { if (!more) historyFor = null; return@launch }
             if (station != slug) return@launch
             history = if (more) history + items.filter { i -> history.none { it.id == i.id } } else items
             historyPage = page
