@@ -58,7 +58,9 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 <div class="chat-tools-group"><a id="chat-watching-focus-btn" class="chat-tool-btn"><i class="btn-icon"></i></a><a id="chat-settings-btn" class="chat-tool-btn"></a><a id="chat-users-btn" class="chat-tool-btn"></a></div></div></div>
 <script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
 const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
-<style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}</style>
+<style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
+/* As bigscreen's own stylesheet does to checkboxes. */
+input[type=checkbox]{appearance:none;-webkit-appearance:none;position:absolute;width:0;height:0}</style>
 <div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
 <a class="embed-link" title="100 watching" href="#kick/xqc" data-platform="kick" data-id="xqc"><span class="embed-link__text">xqc</span></a>
 <a class="embed-link" title="50 watching" href="#youtube/abcdefghijk" data-platform="youtube" data-id="abcdefghijk"><span class="embed-link__text">rain sounds</span></a>
@@ -348,6 +350,21 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert(s.open && s.w === 1280 && s.h === 800 && s.overflow === "hidden", JSON.stringify(s));
       assert.strictEqual(await frame.evaluate(() => document.getElementById("glorp-settings")), null);
       await shot(top, "panel-bigscreen");
+      // Its checkboxes show and work, though the page restyles checkboxes.
+      await top.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const cb = top.locator("#glorp-settings .form-group:has(label:has-text('Show pictures')) input");
+      const look = await cb.evaluate((i) => { const c = getComputedStyle(i), r = i.getBoundingClientRect(); return c.appearance + " " + c.position + " " + r.width + "x" + r.height; });
+      assert.strictEqual(look, "auto static 15x15");
+      const was = await cb.isChecked();
+      await cb.click();
+      assert.strictEqual(await cb.isChecked(), !was);
+      // Typing in a box, then a section button: the box is saved and the section opens.
+      await top.click("#glorp-settings .gs-nav-item:has-text('Hiding')");
+      await top.click("#glorp-hidden-phrases");
+      await top.keyboard.type("spoilers");
+      await top.click("#glorp-settings .gs-nav-item:has-text('Uploads')");
+      assert.strictEqual(await top.textContent("#glorp-settings .gs-heading"), "Uploads");
+      assert.deepStrictEqual((await frame.evaluate(() => GM.getValue("glorp", null))).settings.hiddenPhrases.v, ["spoilers"]);
       // Escape from chat's frame closes it too.
       await frame.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       assert(!(await state(top)).open);
