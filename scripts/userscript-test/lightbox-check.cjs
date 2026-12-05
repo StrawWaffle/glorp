@@ -33,7 +33,8 @@ const GM_STUB = `var GM = { xmlHttpRequest: function (o) {
   var ctl = new AbortController();
   fetch(o.url, { method: o.method, headers: o.headers || {}, signal: ctl.signal }).then(function (r) {
     var hs = ""; r.headers.forEach(function (v, k) { hs += k + ": " + v + "\\r\\n"; });
-    if (o.method === "HEAD" || o.responseType !== "blob") { o.onload({ status: r.status, responseHeaders: hs }); return; }
+    if (o.method === "HEAD") { o.onload({ status: r.status, responseHeaders: hs }); return; }
+    if (o.responseType !== "blob") return r.text().then(function (t) { o.onload({ status: r.status, responseHeaders: hs, responseText: t }); });
     var total = Number(r.headers.get("content-length") || 0), got = 0, parts = [], rd = r.body.getReader();
     function pump() { return rd.read().then(function (x) {
       if (x.done) { o.onload({ status: r.status, responseHeaders: hs, response: new Blob(parts, { type: r.headers.get("content-type") || "" }) }); return; }
@@ -82,6 +83,13 @@ const YT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 document.querySelectorAll(".msg-chat").forEach(function (m) { m.appendChild(glorpTest.linkPreview(m.querySelector("a.externallink").href)); });
 glorpTest.watchPreviewClicks();
 </script>`;
+const RD = `<!doctype html><meta charset="utf-8"><title>chat</title>
+<div id="chat-output-frame"><div class="chat-lines"><div class="msg-chat msg-user"><a class="user">user0</a><span class="text"><a class="externallink" href="https://www.reddit.com/r/Seattle/comments/1yd5cj4/what/">https://www.reddit.com/r/Seattle/comments/1yd5cj4/what/</a></span></div></div></div>
+<script src="/lightbox.js"></script>
+<script>
+document.querySelectorAll(".msg-chat").forEach(function (m) { m.appendChild(glorpTest.linkPreview(m.querySelector("a.externallink").href)); });
+glorpTest.watchPreviewClicks();
+</script>`;
 const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
 <style>body{margin:0;display:flex;height:100vh;background:#000}#stream{flex:1}#chat-panel{width:340px;display:flex}iframe{flex:1;border:0}</style>
 <div id="stream"></div><div id="chat-panel"><iframe src="/embed/chat"></iframe></div>`;
@@ -113,7 +121,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
 (async () => {
   const server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    const body = u === "/lightbox.js" ? code : u === "/embed/chat" ? CHAT : u === "/embed/yt" ? YT : u === "/bigscreen" ? BIGSCREEN : null;
+    const body = u === "/lightbox.js" ? code : u === "/embed/chat" ? CHAT : u === "/embed/yt" ? YT : u === "/embed/rd" ? RD : u === "/bigscreen" ? BIGSCREEN : null;
     if (body === null) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "content-type": u === "/lightbox.js" ? "text/javascript" : "text/html" });
     res.end(body);
@@ -349,6 +357,22 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await yt.keyboard.press("Escape");
       assert.strictEqual(await view(yt), null);
       await yt.close();
+    });
+    await test("a Reddit card shows the post's picture (text off), and a click opens it large", async () => {
+      await context.route("https://www.reddit.com/oembed**", (r) => r.fulfill({ contentType: "application/json", headers: CORS, body: JSON.stringify({ title: "....What??", author_name: "-laughingfox" }) }));
+      await context.route("https://www.reddit.com/comments/**", (r) => r.fulfill({ contentType: "application/json", headers: CORS,
+        body: JSON.stringify([{ data: { children: [{ data: { selftext: "", url: "https://i.redd.it/qi9ltmd7an5i1.png", over_18: false, spoiler: false } }] } }]) }));
+      await context.route("https://i.redd.it/**", (r) => r.fulfill({ contentType: "image/svg+xml", body: svg(600, 400, "#468") }));
+      const rd = await context.newPage();
+      rd.on("pageerror", (e) => errors.push(e.message));
+      await rd.goto(base + "/embed/rd");
+      await rd.waitForSelector(".glorp-inline-post img.glorp-inline-img");
+      assert.strictEqual(await rd.getAttribute(".glorp-inline-post img.glorp-inline-img", "src"), "https://i.redd.it/qi9ltmd7an5i1.png");
+      assert.strictEqual(await rd.locator(".glorp-inline-text").count(), 0, "no text with Show the post's text off");
+      await rd.click(".glorp-inline-post img.glorp-inline-img");
+      await settle(rd, "qi9ltmd7an5i1.png");
+      await rd.keyboard.press("Escape");
+      await rd.close();
     });
   } finally {
     await browser.close();

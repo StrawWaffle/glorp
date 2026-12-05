@@ -5370,10 +5370,10 @@
       if (!info) return;
       card.appendChild(el("div", { "class": "glorp-inline-author" }, [el("strong", { text: info.title })]));
       if (info.author) card.appendChild(el("div", { "class": "glorp-reddit-by", text: "by u/" + info.author }));
-      // The post's text and first picture: only with "Show the post's text", from Reddit's JSON.
-      if (redditTextOn()) redditPost(media.key.slice(3)).then(function (post) {
+      // The post's picture (it opens large when clicked), and its text with "Show the post's text", from Reddit's JSON.
+      redditPost(media.key.slice(3)).then(function (post) {
         if (!post || !card.isConnected) return;
-        if (post.text) card.appendChild(el("div", { "class": "glorp-inline-text", text: post.text }));
+        if (post.text && redditTextOn()) card.appendChild(el("div", { "class": "glorp-inline-text", text: post.text }));
         if (post.picture) {
           var img = el("img", { "class": "glorp-inline-img", src: post.picture, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
           img.addEventListener("error", function () { img.remove(); });
@@ -5386,14 +5386,23 @@
   }
   // A Reddit post's text (the first 600 characters) and first picture, asked once per
   // page through the same queue as the titles, so Reddit gets two requests at a time at most.
+  var redditRefused = false;
   function redditPost(id) {
     var media = { key: "rdj:" + id, host: "www.reddit.com", api: "https://www.reddit.com/comments/" + id + ".json?raw_json=1&limit=1" };
     return askTitle(media).then(function (j) {
       var d = j && j[0] && j[0].data && j[0].data.children && j[0].data.children[0] && j[0].data.children[0].data;
-      if (!d) return null;
+      if (!d) {
+        // Reddit refuses anonymous requests from some networks: said once a page, for problem reports.
+        if (!redditRefused) { redditRefused = true; diag("reddit", "no answer for a post's picture and text (Reddit may be refusing this network)"); }
+        return null;
+      }
       var text = typeof d.selftext === "string" ? d.selftext.trim() : "";
       if (text.length > 600) text = text.slice(0, 600) + "…";
-      var pic = d.preview && d.preview.images && d.preview.images[0] && d.preview.images[0].source && d.preview.images[0].source.url;
+      // A picture post's own picture, else a gallery's first, else the link's preview.
+      var first = d.media_metadata && d.gallery_data && d.gallery_data.items && d.gallery_data.items[0] && d.media_metadata[d.gallery_data.items[0].media_id];
+      var pic = (/^https:\/\/i\.redd\.it\//.test(d.url || "") && /\.(?:png|jpe?g|gif|webp)$/i.test(d.url) ? d.url : null) ||
+        (first && first.s && (first.s.u || first.s.gif)) ||
+        (d.preview && d.preview.images && d.preview.images[0] && d.preview.images[0].source && d.preview.images[0].source.url);
       if (d.over_18 || d.spoiler) pic = null;
       return { text: text, picture: /^https:\/\//.test(pic || "") ? pic : null };
     });
@@ -7042,11 +7051,11 @@
     });
     [["videos", videosOn(), "Videos", "Imgur videos and .mp4/.webm links from the picture hosts: a tile under the message, downloaded and played only when you click it (up to " + sizeText(VIDEO_MAX) + ")"],
       ["youtubeCards", youtubeCardsOn(), "YouTube", "A card with the video's picture and title; it plays in the large view"],
-      ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, its subreddit and who posted it"]].forEach(function (o) {
+      ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, subreddit, who posted it and its picture, asked of Reddit for each post shown"]].forEach(function (o) {
       form.appendChild(checkRow(o[2], o[1], function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, key: o[0], title: o[3] }));
     });
     form.appendChild(checkRow("Show the post's text", redditTextOn(), function (v) { set("redditText", v); },
-      { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post and its picture, asked of Reddit for each post shown" }));
+      { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post under its title (its picture shows either way)" }));
     form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), function (v) { set("previewsLarge", v); },
       { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
