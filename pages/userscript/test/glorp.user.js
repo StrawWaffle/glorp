@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.0.1
+// @version      4.0.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1212,6 +1212,8 @@
     }
   }
   function markWatching(line) {
+    // Whispers aren't chat from a stream's watchers: never marked, so no stream rule touches them.
+    if (line.classList.contains("msg-whisper") || line.closest(".chat-output-whisper")) return;
     var nick = line.getAttribute("data-username");
     if (!nick || line.dataset.glorpOn != null) return;
     line.dataset.glorpOn = watchingOf.get(nick.toLowerCase()) || "";
@@ -1250,12 +1252,13 @@
   }
   function cssValue(v) { return '"' + String(v).replace(/["\\]/g, "\\$&") + '"'; }
   function streamRulesCss() {
-    var r = streamRules(), css = "", keep = ":not(.msg-own):not(.msg-highlight)";
+    // Main chat's lines only: never whispers, in main chat or in a conversation's window.
+    var r = streamRules(), css = "", keep = ":not(.msg-own):not(.msg-highlight):not(.msg-whisper)", main = ".chat-output:not(.chat-output-whisper) ";
     Object.keys(r).forEach(function (k) {
-      var on = ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]";
+      var on = main + ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]";
       if (r[k] === "hide") css += on + keep + "{display:none!important}\n";
       else if (r[k].indexOf("highlight:") === 0) css += on + "{box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
-      else if (r[k] === "only") css += ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep + "{display:none!important}\n";
+      else if (r[k] === "only") css += main + ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep + "{display:none!important}\n";
     });
     return css;
   }
@@ -1441,7 +1444,7 @@
     // another stream. The same messages chat-gui dims (its user, emote and death
     // lines), and not while chat is focused on one person, which lifts its dimming.
     if (get("otherStreams", "Show") === "Hide") {
-      css += ".watching-focus:not(.focus) :is(.msg-user,.msg-emote,.msg-death):not(.watching-same):not(.msg-highlight):not(.msg-own){display:none!important}\n";
+      css += ".watching-focus:not(.focus) .chat-output:not(.chat-output-whisper) :is(.msg-user,.msg-emote,.msg-death):not(.watching-same):not(.msg-highlight):not(.msg-own):not(.msg-whisper){display:none!important}\n";
     }
     css += HIDING_CSS + hiddenFlairCss() + toolButtonsCss() + streamRulesCss();
     markEmbeds();
