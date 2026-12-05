@@ -159,7 +159,7 @@ jobs:
       # streams. The app must still be running after it. Taps go through idb.
       - name: Sideways, tap the bar
         run: |
-          brew tap facebook/fb >/dev/null && brew install idb-companion >/dev/null
+          brew tap facebook/fb >/dev/null && { brew trust facebook/fb >/dev/null 2>&1 || true; } && brew install idb-companion >/dev/null
           python3 -m pip install --quiet --break-system-packages fb-idb || python3 -m pip install --quiet fb-idb
           udid=$(xcrun simctl list devices booted -j | python3 -c 'import json,sys; print(next(d["udid"] for v in json.load(sys.stdin)["devices"].values() for d in v))')
           id=io.github.strawwaffle.glorp
