@@ -1298,6 +1298,45 @@
     menu._off = function () { doc.removeEventListener("mousedown", away, true); doc.removeEventListener("keydown", key2, true); };
   }
 
+  // ---- Mention sound
+  // A short chime when a line that mentions you (or one of chat's own highlight words)
+  // arrives. Off by default; follows the account. Only for lines written in the last
+  // 15 seconds, so chat's history after a load or reconnect stays quiet, and at most
+  // once a second. Made with the page's audio (no file). Browsers allow sound only
+  // after a click on the page, so the first mention after a reload may be silent.
+  var SOUND_FRESH_MS = 15000;
+  var soundCtx = null, soundLast = 0;
+  function soundOn() { return get("mentionSound", false) === true; }
+  function soundVolume() { var v = Number(get("mentionSoundVolume", 60)); return isFinite(v) ? Math.max(0, Math.min(100, v)) : 60; }
+  function chime(volume) {
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!soundCtx) soundCtx = new AC();
+      if (soundCtx.state === "suspended") soundCtx.resume().catch(function () { /* needs a click first */ });
+      var at = soundCtx.currentTime, gain = (volume / 100) * 0.35;
+      [[880, 0], [1320, 0.12]].forEach(function (n) {
+        var o = soundCtx.createOscillator(), g = soundCtx.createGain();
+        o.type = "sine";
+        o.frequency.value = n[0];
+        g.gain.setValueAtTime(0.0001, at + n[1]);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), at + n[1] + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, at + n[1] + 0.35);
+        o.connect(g); g.connect(soundCtx.destination);
+        o.start(at + n[1]); o.stop(at + n[1] + 0.4);
+      });
+    } catch (e) { diag("sound", "couldn't play: " + e.message); }
+  }
+  function soundFor(line) {
+    if (!soundOn() || !line.classList.contains("msg-highlight") || line.classList.contains("msg-own") || line.closest(".chat-output-whisper")) return;
+    var t = line.querySelector("time[data-unixtimestamp]");
+    var at = t ? Number(t.getAttribute("data-unixtimestamp")) : 0;
+    if (!at || Date.now() - at > SOUND_FRESH_MS) return;
+    if (Date.now() - soundLast < 1000) return;
+    soundLast = Date.now();
+    chime(soundVolume());
+  }
+
   // ---- Other streams and sticky mentions -----------------------------------------
   var extraStyle = document.createElement("style");
   function applyExtras() {
@@ -6688,7 +6727,7 @@
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
     look: "theme colours colors dark light icons",
-    chat: "mention sticky titles warnings nuke mutelink alert",
+    chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons",
     hiding: "hide hidden phrases words flairs filter",
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
     overlay: "cinema bigscreen overlay shade glow blur",
@@ -6815,6 +6854,14 @@
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
       { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
+    form.appendChild(checkRow("Sound when someone mentions you", soundOn(), function (v) { set("mentionSound", v); if (v) chime(soundVolume()); },
+      { key: "mentionSound", title: "A short chime for new lines that mention you or one of chat's own highlight words. Browsers play sound only after you've clicked the page once." }));
+    var volLabel = el("label", { "for": "glorp-sound-volume", text: "Volume: " + soundVolume() + "%" });
+    var vol = el("input", { type: "range", id: "glorp-sound-volume", min: "5", max: "100", step: "5", value: String(soundVolume()),
+      oninput: function () { volLabel.textContent = "Volume: " + vol.value + "%"; },
+      onchange: function () { set("mentionSoundVolume", Number(vol.value)); chime(Number(vol.value)); } });
+    if (!soundOn()) vol.disabled = true;
+    form.appendChild(el("div", { "class": "form-group glorp-sub" + (soundOn() ? "" : " glorp-disabled") }, [volLabel, syncMark("mentionSoundVolume", soundVolume()), vol]));
     // Glorp's buttons around chat, each can be hidden (its settings button can't).
     var hidden = toolHidden();
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Buttons" }), syncMark("toolButtons", hidden)]));
@@ -7315,7 +7362,7 @@
     function fresh(n) {
       if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
       hideLine(n);
-      if (n.classList.contains("msg-user")) { markWatching(n); decorate(n); radioMark(n); inline(n); if (titlesOn()) n._glorpFresh = true; titleLinks(n); }
+      if (n.classList.contains("msg-user")) { markWatching(n); soundFor(n); decorate(n); radioMark(n); inline(n); if (titlesOn()) n._glorpFresh = true; titleLinks(n); }
       if (n.classList.contains("msg-highlight") && n.classList.contains("msg-user") && !n.classList.contains("glorp-hidden") && !n.closest(".chat-output-whisper")) latestMention = n;
     }
     var seen = new MutationObserver(function (records) {

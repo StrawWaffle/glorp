@@ -263,6 +263,38 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.keyboard.press("Escape");
     });
 
+    await test("mention sound: off at first; on, a chime for a fresh mention, none for an old one or your own", async () => {
+      await page.evaluate(() => {
+        window.__chimes = 0;
+        window.AudioContext = function () {
+          return { state: "running", currentTime: 0, destination: {}, resume: () => Promise.resolve(),
+            createGain: () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }),
+            createOscillator: () => { window.__chimes++; return { frequency: {}, connect() {}, start() {}, stop() {} }; } };
+        };
+      });
+      const add = (cls, ageMs) => page.evaluate(([cls, ageMs]) => {
+        const d = document.createElement("div");
+        d.className = "msg-chat msg-user " + cls;
+        d.setAttribute("data-username", "quietmarmot");
+        d.innerHTML = '<time class="time" data-unixtimestamp="' + (Date.now() - ageMs) + '">12:00</time><a class="user">QuietMarmot</a><span class="text">hi Kettle</span>';
+        document.querySelector(".chat-lines").appendChild(d);
+        return new Promise((r) => setTimeout(r, 1100));
+      }, [cls, ageMs]);
+      await add("msg-highlight", 0);
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 0, "off by default");
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Chat')");
+      await page.locator("#glorp-settings .form-group:has(label:has-text('Sound when someone mentions you')) input").check();
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 2, "a chime to hear it (two notes)");
+      await page.keyboard.press("Escape");
+      await add("msg-highlight", 0);
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 4);
+      await add("msg-highlight", 60000);
+      await add("msg-highlight msg-own", 0);
+      await add("", 0);
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 4, "nothing for an old line, your own or a plain one");
+    });
+
     await test("a click on the dimmed page around the window closes it; one inside doesn't", async () => {
       await page.click("#chat-glorp-btn");
       await page.mouse.click(640, 400);
