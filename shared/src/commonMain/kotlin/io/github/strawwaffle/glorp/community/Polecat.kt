@@ -36,6 +36,7 @@ data class PolecatLine(val id: Long, val at: Long, val nick: String, val flairs:
 class Polecat(private val client: HttpClient) {
     /** A page of mentions of [nick], newest first; null when polecat can't be asked or didn't answer. */
     suspend fun mentions(nick: String, size: Int = PAGE, offset: Int = 0): List<PolecatLine>? {
+        io.github.strawwaffle.glorp.chat.DevDemo.answer("$BASE/api/mentions/$nick")?.let { return if (offset > 0) emptyList() else parsePolecat(it)?.sortedByDescending { l -> l.at } }
         if (Clock.System.now().toEpochMilliseconds() < resting) return null
         return try {
             val response = client.get("$BASE/api/mentions/${nick.encodeURLPathPart()}") {
@@ -60,6 +61,7 @@ class Polecat(private val client: HttpClient) {
      * polecat can't be asked or didn't answer.
      */
     suspend fun convo(users: List<String>, from: Long, to: Long?, afterId: Long? = null, size: Int = CONVO_PAGE): ConvoPage? {
+        io.github.strawwaffle.glorp.chat.DevDemo.answer("$BASE/api/convo_range?users=${users.joinToString(",")}")?.let { return if (afterId != null) ConvoPage(emptyList(), null) else parseConvo(it) }
         if (Clock.System.now().toEpochMilliseconds() < resting) return null
         return try {
             val response = client.get("$BASE/api/convo_range") {

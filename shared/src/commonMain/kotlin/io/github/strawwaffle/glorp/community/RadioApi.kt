@@ -100,7 +100,7 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
     var token: String? = null
 
     /** [signed] false: a public read the app's token isn't for (the history), sent without it, or DGG Radio refuses it. */
-    suspend fun call(method: HttpMethod, path: String, body: String? = null, signed: Boolean = true): RadioReply = try {
+    suspend fun call(method: HttpMethod, path: String, body: String? = null, signed: Boolean = true): RadioReply = demo(method, path) ?: try {
         val response = http.request(base + path) {
             this.method = method
             header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
@@ -120,6 +120,14 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
         throw e
     } catch (e: Exception) {
         RadioReply.Failed(0, null, "Couldn't reach DGG Radio")
+    }
+
+    /** Dev builds' made-up answers (see DevDemo.answers): reads from the file, writes do nothing. */
+    private fun demo(method: HttpMethod, path: String): RadioReply? {
+        if (io.github.strawwaffle.glorp.chat.DevDemo.answers.isEmpty()) return null
+        if (method != HttpMethod.Get) return RadioReply.Ok(JsonObject(emptyMap()))
+        val text = io.github.strawwaffle.glorp.chat.DevDemo.answer(base + path) ?: return null
+        return (runCatching { chatJson.parseToJsonElement(text) as JsonObject }.getOrNull())?.let { RadioReply.Ok(it) }
     }
 
     suspend fun get(path: String, signed: Boolean = true): JsonObject? = (call(HttpMethod.Get, path, signed = signed) as? RadioReply.Ok)?.body
