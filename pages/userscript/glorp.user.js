@@ -907,7 +907,7 @@
         return selector + "{" + r[1] + ":" + (r[1] === "color" ? ink(t, role) : colour(t, role)) + " !important}";
       }).join("\n");
       // Glorp's own menus scroll as chat does: a thin see-through handle, no track.
-      css += "\n#glorp-settings .scrollable,#glorp-mentions .scrollable,#glorp-search .scrollable,#glorp-names .scrollable{scrollbar-width:thin;scrollbar-color:" + (t.light ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.4)") + " transparent}";
+      css += "\n#glorp-mentions .scrollable,#glorp-search .scrollable,#glorp-names .scrollable{scrollbar-width:thin;scrollbar-color:" + (t.light ? "rgba(0,0,0,.3)" : "rgba(255,255,255,.4)") + " transparent}";
       // Bigscreen's page around chat: its header on the theme's bar, chat's own top bar on chat's colour.
       css += "\nheader.header,.navbar{background-color:" + colour(t, "bar") + " !important;color:" + colour(t, "onBar") + " !important" + (t.tile ? ";border-radius:0 0 12px 12px" : "") + "}" +
         "\n#chat-controls,#chat-panel-embeds{background-color:" + t.bg + " !important}";
@@ -928,7 +928,7 @@
       }
       // What the site leaves grey whatever the theme: the pinned message's frame, Glorp's own headings and notes.
       css += "\n.msg-pinned{border-color:" + t.faint + " !important}.msg-pinned:hover{border-color:" + t.dim + " !important}" +
-        "\n#glorp-settings h4,#glorp-settings h5,.glorp-menu .glorp-synced{color:" + ink(t, "dim") + " !important}#glorp-settings .glorp-fold-head:hover{color:" + t.text + "}.glorp-menu .glorp-note{color:" + ink(t, "dim") + " !important}" +
+        "\n.glorp-menu .glorp-synced{color:" + ink(t, "dim") + " !important}.glorp-menu .glorp-note{color:" + ink(t, "dim") + " !important}" +
         "\n.glorp-menu input[type=checkbox]{accent-color:" + colour(t, "actionFill") + "}" +
         "\n#glorp-stuck{border-bottom-color:" + t.faint + " !important}" +
         // Lists in Glorp's menus sit on the menu, not on chat's own colour.
@@ -997,7 +997,7 @@
       "\n#chat-user-info .floating-window{border-radius:12px}" +
       "\n#chat-user-info .user-identity,#chat-user-info .user-info h5,.chat-menu .toolbar{border-bottom:1px dashed " + t.dash + " !important}" +
       "\n#chat-user-info .chat-tool-btn{background:" + t.tile + ";border-radius:10px;margin:.15em}" +
-      "\n#chat-user-info button:not(.glorp-choice),.chat-menu .btn,#glorp-settings .btn{border-radius:9999px !important;background:" + t.raised + " !important;border-color:" + t.raised + " !important;color:" + t.text + " !important}" +
+      "\n#chat-user-info button:not(.glorp-choice),.chat-menu .btn{border-radius:9999px !important;background:" + t.raised + " !important;border-color:" + t.raised + " !important;color:" + t.text + " !important}" +
       "\n.chat-menu input.form-control,.chat-menu select{border-radius:9999px !important;background:" + t.field + " !important}";
   }
 
@@ -1352,11 +1352,11 @@
         var img = f && Array.isArray(f.image) && f.image[0];
         return f && typeof f.name === "string" && /^[\w-]+$/.test(f.name) && !f.hidden && img && /^https:\/\//.test(img.url || "");
       }).sort(function (a, b) { return (a.priority || 0) - (b.priority || 0); })
-        .map(function (f) { return { name: f.name, label: String(f.label || f.name) }; });
+        .map(function (f) { return { name: f.name, label: String(f.label || f.name), img: f.image[0].url }; });
       flairsState = "";
     }).catch(function () { flairsState = "failed"; }).then(function () { renderSettings(); });
   }
-  function flairsWanted() { return ccSettingsOpen() && sectionOpen("hiding") && sectionOpen("hiddenflairs"); }
+  function flairsWanted() { return ccSettingsOpen() && sectionOpen("hiddenflairs"); }
   function setFlairHidden(name, hidden) {
     var list = wordList("hiddenFlairs").filter(function (f) { return f !== name; });
     if (hidden) list.push(name);
@@ -5275,7 +5275,8 @@
       if (e.key !== "Escape" || e.defaultPrevented) return;
       var open = [panel, mentionsPanel, searchPanel, linksPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
       if (!open) return;
-      if (panel) panel.classList.remove("active");
+      // The settings panel has its own Escape (on whichever page it's drawn).
+      if (panel && panel.classList.contains("active")) return;
       closeOtherMenus(null);
       closeMentions();
     });
@@ -6110,15 +6111,121 @@
     return e;
   }
 
+  // Glorp's settings open over the whole page, as the large picture view does: on
+  // bigscreen, chat is a frame of the same site, so the panel goes on the top page.
+  // Sections on the left (one column in a narrow window), search across all of them.
+  var panelDoc = null, panelSearch = null, panelQuery = "", panelBack = null, panelOverflow = "";
+  // Its own look, the same on bigscreen's page and chat's (neither stylesheet reaches the other).
+  var SETTINGS_CSS =
+    "#glorp-settings{position:fixed;inset:0;z-index:2147483500;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);" +
+      "font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#ddd;text-align:left}" +
+    "#glorp-settings.active{display:flex}" +
+    "#glorp-settings *{box-sizing:border-box}" +
+    "#glorp-settings .gs-window{display:flex;flex-direction:column;width:min(980px,calc(100vw - 32px));height:min(760px,calc(100vh - 32px));background:#1c1c1c;border:1px solid #333;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.4);overflow:hidden}" +
+    "#glorp-settings .gs-top{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid #333;background:#181818}" +
+    "#glorp-settings .gs-title{display:flex;align-items:center;gap:8px;font-weight:700;color:#fff}" +
+    "#glorp-settings .gs-logo{width:20px;height:20px;background:url(" + ICON + ") center/contain no-repeat}" +
+    "#glorp-settings .gs-search{flex:1;max-width:360px;margin:0 0 0 12px;padding:6px 10px;border:1px solid #3a3a3a;border-radius:4px;background:#101010;color:#eee;font:inherit}" +
+    "#glorp-settings .gs-search:focus{outline:2px solid #6fae1f;outline-offset:-1px}" +
+    "#glorp-settings .gs-close{margin-left:auto;padding:4px 8px;border:0;border-radius:4px;background:none;color:#aaa;font:16px/1 inherit;cursor:pointer}" +
+    "#glorp-settings .gs-close:hover{background:#2a2a2a;color:#fff}" +
+    "#glorp-settings .gs-body{flex:1;min-height:0;display:grid;grid-template-columns:190px minmax(0,1fr)}" +
+    "#glorp-settings .gs-nav{overflow-y:auto;padding:8px 0;border-right:1px solid #333;background:#191919}" +
+    "#glorp-settings .gs-nav-item{display:block;width:100%;padding:7px 16px;border:0;background:none;color:#bbb;font:inherit;text-align:left;cursor:pointer}" +
+    "#glorp-settings .gs-nav-item:hover{color:#fff;background:#222}" +
+    "#glorp-settings .gs-nav-item[aria-current=true]{color:#fff;background:#262626;box-shadow:inset 2px 0 #b7fa44}" +
+    "#glorp-settings .gs-content{overflow-y:auto;padding:16px 24px 28px;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.3) transparent}" +
+    "#glorp-settings .gs-heading{margin:0 0 10px;font-size:18px;font-weight:700;color:#fff}" +
+    "#glorp-settings .gs-back{display:none}" +
+    "#glorp-settings .gs-found-head{margin:18px 0 2px;font-size:13px}#glorp-settings .gs-found-head:first-child{margin-top:0}" +
+    "#glorp-settings .gs-found-head button{padding:0;border:0;background:none;color:#9a9a9a;font:inherit;font-weight:600;cursor:pointer}#glorp-settings .gs-found-head button:hover{color:#fff;text-decoration:underline}" +
+    "#glorp-settings a{color:#8fc9ff}" +
+    "#glorp-settings h4,#glorp-settings h5{margin:0;font-size:1em;font-weight:normal}" +
+    "#glorp-settings .form-group{display:block;position:relative;margin:12px 0}" +
+    "#glorp-settings label{display:inline-block;max-width:100%;margin-bottom:6px;font-weight:normal}" +
+    "#glorp-settings .checkbox label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer}" +
+    "#glorp-settings .checkbox input{margin:0;accent-color:#8fd13a;width:15px;height:15px;flex:none}" +
+    "#glorp-settings .glorp-sub{margin-left:23px}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
+    "#glorp-settings select,#glorp-settings input.form-control,#glorp-settings textarea{display:block;width:100%;max-width:420px;padding:6px 8px;border:1px solid #3a3a3a;border-radius:4px;background:#101010;color:#eee;font:inherit}" +
+    "#glorp-settings select:focus,#glorp-settings input.form-control:focus,#glorp-settings textarea:focus{outline:2px solid #6fae1f;outline-offset:-1px}" +
+    "#glorp-settings input[type=range]{width:100%;max-width:420px;accent-color:#8fd13a}" +
+    "#glorp-settings .btn{display:inline-block;margin:2px 6px 2px 0;padding:5px 12px;border:1px solid #3a3a3a;border-radius:4px;background:#2a2a2a;color:#eee;font:inherit;line-height:1.4;text-decoration:none;cursor:pointer}" +
+    "#glorp-settings .btn:hover{background:#333}#glorp-settings .btn:disabled{opacity:.5;cursor:default}" +
+    "#glorp-settings .btn.glorp-secondary{background:transparent;color:#aaa;font-size:.9em;padding:4px 10px}" +
+    "#glorp-settings .glorp-note{margin:4px 0 10px;color:#9a9a9a;font-size:13px}#glorp-settings .glorp-note.glorp-under{margin:4px 0 0}" +
+    "#glorp-settings .glorp-update-top{padding:8px 10px;border-radius:4px;background:rgba(183,250,68,.1);color:#ddd}" +
+    "#glorp-settings .glorp-synced{margin-left:8px;padding:0 4px;border:1px solid #3c4a30;border-radius:3px;color:#9eb38c;font-size:11px;font-weight:normal;white-space:nowrap}" +
+    "#glorp-settings .glorp-count{color:#9a9a9a}" +
+    "#glorp-settings .glorp-fold{margin-top:14px;border-top:1px solid #2a2a2a}" +
+    "#glorp-settings .glorp-fold-head{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:10px 0 4px;border:0;background:none;color:#ccc;font:inherit;font-weight:600;text-align:left;cursor:pointer}" +
+    "#glorp-settings .glorp-fold-head:hover{color:#fff}#glorp-settings .glorp-fold-head:focus-visible{outline:1px solid currentColor}" +
+    "#glorp-settings .glorp-chevron{flex:none;width:6px;height:6px;margin:0 2px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s}" +
+    "#glorp-settings [aria-expanded=true] .glorp-chevron{transform:rotate(45deg)}" +
+    "#glorp-settings .glorp-flair-row{margin:4px 0 4px 8px}" +
+    "#glorp-settings .glorp-flair-row .flair{display:inline-block;flex:none;width:16px;height:16px;background:center/contain no-repeat}" +
+    "#glorp-settings .glorp-status{margin:8px 0}" +
+    "#glorp-settings pre.glorp-diag{max-height:16em;overflow:auto;margin:0 0 8px;padding:6px 8px;border:1px solid #333;border-radius:4px;background:#111;color:inherit;font:12px/1.35 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}" +
+    "#glorp-settings #glorp-report textarea{max-width:none;min-height:5em;resize:vertical}" +
+    "#glorp-settings .glorp-up-explain{padding:8px 10px;border-radius:4px;background:rgba(127,127,127,.12)}" +
+    "#glorp-settings .glorp-cc-code{margin:.2em 0;font:600 2em/1.3 ui-monospace,Consolas,monospace;letter-spacing:.08em;user-select:all}" +
+    "#glorp-recent .glorp-recent-row{display:flex;gap:10px;align-items:flex-start;margin:10px 0}" +
+    "#glorp-recent .glorp-recent-thumb{flex:0 0 48px;width:48px;height:48px;object-fit:cover;border-radius:4px;background:rgba(127,127,127,.2)}" +
+    "#glorp-recent .glorp-recent-main{min-width:0;flex:1}#glorp-recent .glorp-recent-main .glorp-note{margin:0}" +
+    "#glorp-recent .glorp-recent-link{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:all}" +
+    "#glorp-recent .glorp-recent-deleted .glorp-recent-link{opacity:.6;text-decoration:line-through}" +
+    "#glorp-recent .glorp-recent-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px}" +
+    "#glorp-recent .glorp-recent-warn,#glorp-recent .glorp-recent-problem{color:#f0a35e}#glorp-recent .glorp-recent-ask{flex-basis:100%;font-size:.9em}" +
+    "#glorp-recent .btn{padding:2px 8px;font-size:.9em}" +
+    // A narrow window (chat's popout, a phone): the sections as a list, one opened in its place.
+    "@media (max-width:640px){" +
+      "#glorp-settings .gs-window{width:100vw;height:100vh;border:0;border-radius:0}" +
+      "#glorp-settings .gs-top{flex-wrap:wrap}#glorp-settings .gs-search{order:3;flex-basis:100%;max-width:none;margin:0}" +
+      "#glorp-settings .gs-body{grid-template-columns:minmax(0,1fr)}" +
+      "#glorp-settings .gs-nav{border-right:0;background:none}#glorp-settings .gs-nav-item{padding:12px 16px;border-bottom:1px solid #262626}" +
+      "#glorp-settings .gs-nav-item[aria-current=true]{box-shadow:none;background:none}" +
+      "#glorp-settings:not(.gs-in-section):not(.gs-searching) .gs-content{display:none}" +
+      "#glorp-settings:is(.gs-in-section,.gs-searching) .gs-nav{display:none}" +
+      "#glorp-settings .gs-content{padding:12px 16px 24px}" +
+      "#glorp-settings .gs-back{display:block;margin:0 0 8px;padding:4px 0;border:0;background:none;color:#8fc9ff;font:inherit;cursor:pointer}" +
+      "#glorp-settings.gs-searching .gs-back{display:none}" +
+    "}";
+  function panelHost() {
+    try { if (window.top !== window && window.top.document.body && window.top.location.hostname === location.hostname) return window.top.document; } catch (e) { /* another site's page */ }
+    return document;
+  }
   function buildPanel() {
-    panel = el("div", { id: "glorp-settings", "class": "chat-menu right glorp-menu" }, [
-      el("div", { "class": "chat-menu-inner" }, [
-        el("div", { "class": "toolbar" }, [el("h5", {}, [el("span", { text: "Glorp" }), el("i", { "class": "chat-menu-close", onclick: function () { panel.classList.remove("active"); } })])]),
-        el("div", { "class": "scrollable", style: "overflow-y:auto" }, [el("div", { "class": "content" }, [el("div", { id: "glorp-settings-form" })])]),
+    panelDoc = panelHost();
+    if (!panelDoc.getElementById("glorp-settings-style")) {
+      var st = panelDoc.createElement("style");
+      st.id = "glorp-settings-style";
+      st.textContent = SETTINGS_CSS;
+      panelDoc.head.appendChild(st);
+    }
+    panelSearch = el("input", { type: "search", "class": "gs-search", id: "glorp-settings-search", placeholder: "Search settings", "aria-label": "Search settings",
+      autocomplete: "off", spellcheck: "false", oninput: function () { panelQuery = panelSearch.value.trim(); renderSettings(); } });
+    panel = el("div", { id: "glorp-settings", role: "dialog", "aria-modal": "true", "aria-label": "Glorp settings" }, [
+      el("div", { "class": "gs-window" }, [
+        el("div", { "class": "gs-top" }, [
+          el("div", { "class": "gs-title" }, [el("span", { "class": "gs-logo", "aria-hidden": "true" }), "Glorp"]),
+          panelSearch,
+          el("button", { type: "button", "class": "gs-close", title: "Close (Esc)", "aria-label": "Close", text: "\u2715", onclick: function () { showSettings(false); } }),
+        ]),
+        el("div", { "class": "gs-body" }, [el("nav", { "class": "gs-nav", "aria-label": "Sections" }), el("div", { "class": "gs-content", id: "glorp-settings-form" })]),
       ]),
     ]);
-    document.getElementById("chat").appendChild(panel);
-    renderSettings();
+    // A click on the dimmed page around the window closes it.
+    panel.addEventListener("mousedown", function (e) { panel._downOut = e.target === panel; });
+    panel.addEventListener("click", function (e) { if (e.target === panel && panel._downOut) showSettings(false); });
+    panelDoc.body.appendChild(panel);
+    var onKey = function (e) {
+      if (!panel.classList.contains("active") || e.key !== "Escape") return;
+      e.preventDefault(); e.stopPropagation();
+      // A search is cleared first, then the panel closes.
+      if (panelQuery) { panelSearch.value = ""; panelQuery = ""; renderSettings(); panelSearch.focus(); }
+      else showSettings(false);
+    };
+    panelDoc.addEventListener("keydown", onKey, true);
+    if (panelDoc !== document) document.addEventListener("keydown", onKey, true);
   }
 
   function shadeText(v) { return v <= 0.01 ? "clear" : Math.round(v * 100) + "% dark"; }
@@ -6127,6 +6234,22 @@
   // open is kept in this browser only (state.local.sections), never synced.
   var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
     ["radio", "DGG Radio"], ["upload", "Uploads"], ["sync", "Sync"], ["about", "About"]];
+  // Words that find a whole section, besides what its settings say.
+  var SECTION_WORDS = {
+    look: "theme colours colors dark light icons",
+    chat: "mention sticky titles warnings nuke mutelink alert",
+    hiding: "hide hidden phrases words flairs filter",
+    pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
+    overlay: "cinema bigscreen overlay shade glow blur",
+    radio: "music dgg radio song",
+    upload: "paste drop catbox femboy litterbox controlc upload",
+    sync: "account app devices destiny.gg",
+    about: "update version report problem log diagnostics bug",
+  };
+  function panelSection() {
+    var id = state.local.settingsSection;
+    return SECTIONS.some(function (x) { return x[0] === id; }) ? id : "look";
+  }
   function sectionOpen(id) { return !!(state.local.sections && state.local.sections[id]); }
   function keepSection(id, open) {
     var next = Object.assign({}, state.local.sections);
@@ -6178,7 +6301,7 @@
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme" }, ["Theme", syncedMark()]), select]));
     form.appendChild(el("p", { "class": "glorp-note", text: "A theme picked here is the app's theme too, once you sync. \"Leave the site as it is\" only changes this browser." }));
     form.appendChild(el("div", { "class": "form-group" }, [
-      el("a", { href: "#", id: "glorp-open-names", text: "Name icons\u2026", onclick: function (e) { e.preventDefault(); openNames(); } }), syncedMark(),
+      el("a", { href: "#", id: "glorp-open-names", text: "Name icons\u2026", onclick: function (e) { e.preventDefault(); showSettings(false); openNames(); } }), syncedMark(),
     ]));
   }
   function fillChat(form) {
@@ -6231,7 +6354,8 @@
         var box2 = el("input", { type: "checkbox", onchange: function () { setFlairHidden(f.name, box2.checked); } });
         box2.checked = hidden.indexOf(f.name) >= 0;
         box.appendChild(el("div", { "class": "form-group checkbox glorp-flair-row" }, [
-          el("label", { title: f.name }, [box2, el("i", { "class": "flair " + f.name, "data-glorp-flair": f.name, "aria-hidden": "true" }), " " + f.label]),
+          el("label", { title: f.name }, [box2, el("i", { "class": "flair " + f.name, "data-glorp-flair": f.name, "aria-hidden": "true",
+            style: f.img ? "background-image:url(\"" + f.img + "\")" : "" }), " " + f.label]),
         ]));
       });
       box.appendChild(el("p", { "class": "glorp-note", text: "Beside names in chat. Chat's own Show flairs turns them all off." }));
@@ -6355,45 +6479,103 @@
   var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout };
 
   function renderSettings() {
-    var form = panel && panel.querySelector("#glorp-settings-form");
-    if (!form) return;
-    var scroller = panel.querySelector(".scrollable");
-    var top = scroller ? scroller.scrollTop : 0;
-    var a = document.activeElement;
-    var typing = a && a.id && ((a.tagName === "INPUT" && a.type === "text") || a.tagName === "TEXTAREA") && form.contains(a) ? { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
-    form.textContent = "";
-    // A newer version, first thing in the panel: its line under About is folded away.
-    if (latest && newer(latest, installed)) form.appendChild(el("p", { "class": "glorp-note glorp-update-top" }, ["Version " + latest + " is out (you have " + installed + "). ", updateLink("Update")]));
-    SECTIONS.forEach(function (s) { form.appendChild(foldable(s[0], s[1], "h4", FILLS[s[0]])); });
+    if (!panel || !panel.classList.contains("active")) return;
+    var content = panel.querySelector(".gs-content"), nav = panel.querySelector(".gs-nav");
+    var top = content.scrollTop;
+    var a = panelDoc.activeElement;
+    var typing = a && a.id && a !== panelSearch && ((a.tagName === "INPUT" && a.type === "text") || a.tagName === "TEXTAREA") && content.contains(a) ?
+      { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
+    var current = panelSection();
+    nav.textContent = "";
+    SECTIONS.forEach(function (x) {
+      nav.appendChild(el("button", { type: "button", "class": "gs-nav-item", "aria-current": !panelQuery && x[0] === current ? "true" : "false", text: x[1], onclick: function () {
+        state.local.settingsSection = x[0];
+        save();
+        panelSearch.value = ""; panelQuery = "";
+        panel.classList.add("gs-in-section");
+        renderSettings();
+        content.scrollTop = 0;
+      } }));
+    });
+    content.textContent = "";
+    // A newer version, first thing in the panel.
+    if (latest && newer(latest, installed)) content.appendChild(el("p", { "class": "glorp-note glorp-update-top" }, ["Version " + latest + " is out (you have " + installed + "). ", updateLink("Update")]));
+    panel.classList.toggle("gs-searching", !!panelQuery);
+    if (panelQuery) renderFound(content);
+    else {
+      var name = SECTIONS.filter(function (x) { return x[0] === current; })[0][1];
+      content.appendChild(el("button", { type: "button", "class": "gs-back", text: "\u2039 Sections", onclick: function () { panel.classList.remove("gs-in-section"); } }));
+      content.appendChild(el("h2", { "class": "gs-heading", text: name }));
+      var body = el("div", { "class": "gs-section", "data-section": current });
+      FILLS[current](body);
+      content.appendChild(body);
+    }
     renderSync();
     renderUpdate();
     renderReport();
     renderControlC();
     renderRecent();
-    var back = typing && document.getElementById(typing.id);
+    var back = typing && panel.querySelector("#" + typing.id);
     if (back) { back.value = typing.value; back.focus({ preventScroll: true }); try { back.setSelectionRange(typing.start, typing.end); } catch (e) { /* not a text box */ } }
-    if (scroller) scroller.scrollTop = top;
+    content.scrollTop = top;
+  }
+  /** Search: from every section, the settings whose words (or the section's own words) match, under their section's name. */
+  function renderFound(content) {
+    var q = panelQuery.toLowerCase(), any = false;
+    SECTIONS.forEach(function (x) {
+      var body = el("div", { "class": "gs-section", "data-section": x[0] });
+      FILLS[x[0]](body);
+      // The settings that match; if none do, the whole section when its own words match.
+      var all = Array.prototype.slice.call(body.children);
+      var rows = all.filter(function (row) {
+        var words = row.textContent + " " + Array.prototype.map.call(row.querySelectorAll("[title]"), function (t) { return t.title; }).join(" ") + " " + (row.title || "");
+        return words.toLowerCase().indexOf(q) >= 0;
+      });
+      if (!rows.length && (x[1] + " " + (SECTION_WORDS[x[0]] || "")).toLowerCase().indexOf(q) >= 0) rows = all;
+      if (!rows.length) return;
+      any = true;
+      content.appendChild(el("h3", { "class": "gs-found-head" }, [el("button", { type: "button", text: x[1], title: "Open " + x[1], onclick: function () {
+        state.local.settingsSection = x[0]; save(); panelSearch.value = ""; panelQuery = ""; panel.classList.add("gs-in-section"); renderSettings();
+      } })]));
+      var keep = el("div", { "class": "gs-section", "data-section": x[0] });
+      rows.forEach(function (row) { keep.appendChild(row); });
+      content.appendChild(keep);
+    });
+    if (!any) content.appendChild(el("p", { "class": "glorp-note gs-none", text: "No settings match \u201c" + panelQuery + "\u201d." }));
   }
 
   /** The panel opened or closed, as its button does it. */
   function showSettings(open) {
     var button = document.getElementById("chat-glorp-btn");
-    closeOtherMenus(panel);
+    closeOtherMenus(null);
+    var was = panel.classList.contains("active");
     panel.classList.toggle("active", open);
     if (button) button.classList.toggle("active", open);
-    if (!open) return;
+    if (!open) {
+      if (was) {
+        panelDoc.documentElement.style.overflow = panelOverflow;
+        panelSearch.value = ""; panelQuery = "";
+        if (panelBack && panelBack.isConnected) try { panelBack.focus({ preventScroll: true }); } catch (e) { /* gone */ }
+      }
+      return;
+    }
+    if (!was) {
+      panelBack = document.activeElement;
+      panelOverflow = panelDoc.documentElement.style.overflow;
+      panelDoc.documentElement.style.overflow = "hidden";
+      panel.classList.remove("gs-in-section");
+    }
     // The upload explanation still to read: its section opens with the panel.
-    if (state.local.upload === true && state.local.uploadShowNote && !sectionOpen("upload")) keepSection("upload", true);
+    if (state.local.upload === true && state.local.uploadShowNote) state.local.settingsSection = "upload";
     renderSettings();
+    if (!was) panelSearch.focus({ preventScroll: true });
     syncSoon();
   }
-  /** Opens the panel at [section], unfolding it. */
+  /** Opens the panel at [section]. */
   function openSettings(section) {
-    if (section && !sectionOpen(section)) keepSection(section, true);
+    if (section) { state.local.settingsSection = section; save(); }
     showSettings(true);
-    var scroller = panel.querySelector(".scrollable");
-    var at = section && panel.querySelector('[data-section="' + section + '"]');
-    if (scroller && at) scroller.scrollTop += at.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    panel.classList.toggle("gs-in-section", !!section);
   }
 
   function syncClock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
@@ -6458,8 +6640,7 @@
       "#chat-glorp-mentions-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='4'/%3E%3Cpath d='M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       // A magnifying glass, as the site's icons are drawn.
       "#chat-glorp-search-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E\") center/contain no-repeat}" +
-      UPLOAD_CSS + "#glorp-settings .glorp-up-explain{background:rgba(127,127,127,.12);border-radius:6px;padding:.5em .7em}" +
-      "#glorp-settings .glorp-cc-code{font:600 2em/1.3 ui-monospace,Consolas,monospace;letter-spacing:.08em;margin:.2em 0;user-select:all}" +
+      UPLOAD_CSS +
       "#glorp-search .chat-menu-inner,#glorp-links .chat-menu-inner,#glorp-names .chat-menu-inner{display:flex;flex-direction:column}" +
       // Lucide's badge (ISC), white strokes as the site's own icons.
       "#chat-glorp-names-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z'/%3E%3C/svg%3E\") center/contain no-repeat}" +
@@ -6523,37 +6704,7 @@
       "#glorp-mentions .glorp-hit{font-weight:600;text-decoration:underline;text-underline-offset:2px}" +
       "#glorp-mentions .glorp-day{text-align:center;font-size:.85em;opacity:.6;margin:.6em 0 .2em}" +
       "#glorp-mentions .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-mentions .glorp-credit{margin:.4em .6em}" +
-      // As the site lays out its own settings menu (menus/_settings.scss).
-      "#glorp-settings-form{margin:.4em 0}" +
-      "#glorp-settings .form-group{margin:.9em;display:block;position:relative}" +
-      // Section headings as the site's settings headings, each a button that folds its section.
-      "#glorp-settings h4,#glorp-settings h5{margin:0;font-size:1em;font-weight:normal;color:#777}" +
-      "#glorp-settings .glorp-fold-head{display:flex;align-items:center;gap:.6em;width:100%;box-sizing:border-box;margin:0;padding:.6em .9em;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
-      "#glorp-settings .glorp-fold-head:hover{color:#bbb}#glorp-settings .glorp-fold-head:focus-visible{outline:1px solid currentColor;outline-offset:-1px}" +
-      "#glorp-settings h4 .glorp-fold-head{font-size:.9em;font-weight:600;text-transform:uppercase}" +
-      "#glorp-settings .glorp-chevron{flex:0 0 auto;width:.4em;height:.4em;margin:0 .1em;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(-45deg);transition:transform .15s}" +
-      "#glorp-settings [aria-expanded=true] .glorp-chevron{transform:rotate(45deg)}" +
-      "#glorp-settings .glorp-fold-h4>.glorp-fold-body{padding-bottom:.6em}" +
-      "#glorp-settings .glorp-synced{margin-left:.5em;font-size:.8em;font-weight:normal;text-transform:none;color:#777}" +
       "#glorp-names .glorp-synced{font-size:.8em;font-weight:normal;color:#777}" +
-      "#glorp-settings pre.glorp-diag{max-height:16em;overflow:auto;margin:0 0 8px;padding:6px 8px;border:1px solid rgba(255,255,255,.15);border-radius:6px;background:rgba(0,0,0,.25);color:inherit;font:12px/1.35 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}" +
-      "#glorp-settings #glorp-report textarea{width:100%;min-height:5em;resize:vertical;border-radius:6px;font:inherit;box-sizing:border-box}" +
-      "#glorp-settings .glorp-note.glorp-under{margin:.4em 0 0}#glorp-settings .glorp-count{text-transform:none}" +
-      "#glorp-settings .glorp-flair-row{margin:.35em .9em .35em 1.8em}#glorp-settings .glorp-flair-row .flair{flex:0 0 auto;order:0;display:inline-block;background-size:contain;background-repeat:no-repeat;background-position:center;margin-right:.35em;min-width:16px;min-height:16px}" +
-      "#glorp-settings .glorp-sub{margin-left:2.4em}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
-      "#glorp-settings .glorp-status{margin:.9em}" +
-      "#glorp-recent{margin:0 .9em}#glorp-recent .glorp-recent-row{display:flex;gap:.7em;align-items:flex-start;margin:.7em 0}" +
-      "#glorp-recent .glorp-recent-thumb{flex:0 0 48px;width:48px;height:48px;object-fit:cover;border-radius:4px;background:rgba(127,127,127,.2)}" +
-      "#glorp-recent .glorp-recent-main{min-width:0;flex:1}#glorp-recent .glorp-recent-main .glorp-note{margin:0;font-size:.9em}" +
-      "#glorp-recent .glorp-recent-link{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:all}" +
-      "#glorp-recent .glorp-recent-deleted .glorp-recent-link{opacity:.6;text-decoration:line-through}" +
-      "#glorp-recent .glorp-recent-actions{display:flex;flex-wrap:wrap;gap:.4em;align-items:center;margin-top:.3em}" +
-      "#glorp-recent .glorp-recent-warn{color:#f0a35e}#glorp-recent .glorp-recent-problem{color:#f0a35e;font-size:.9em}" +
-      "#glorp-recent .glorp-recent-ask{flex-basis:100%;font-size:.9em}#glorp-recent .btn{padding:.15em .6em;font-size:.9em}" +
-      "#glorp-settings label{display:inline-block;font-weight:normal;max-width:100%;margin-bottom:.6em}" +
-      "#glorp-settings .checkbox label{margin-bottom:0;cursor:pointer;display:flex;align-items:center}" +
-      "#glorp-settings .checkbox input{margin:0 .3em 0 0}" +
-      "#glorp-settings select,#glorp-settings input.form-control{border-radius:.25em;padding:.3em;width:100%;box-sizing:border-box}" +
       // One size for every button in Glorp's menus; the secondary ones are plainer and a little smaller.
       ".glorp-menu .btn{display:inline-block;box-sizing:border-box;height:auto;font-size:1em;line-height:1.4;background:#222;color:#dedede;border:1px solid #333;border-radius:.25em;padding:.35em .8em;cursor:pointer;text-decoration:none}" +
       ".glorp-menu .btn:disabled{opacity:.5;cursor:default}" +
@@ -6569,8 +6720,6 @@
       "#glorp-userinfo .glorp-tagrow{display:flex;gap:.4em;padding:0 .6em .6em;align-items:center}" +
       "#glorp-userinfo .glorp-tagrow input{flex:1;min-width:0;border-radius:9999px;padding:.3em .7em}" +
       "#glorp-userinfo .btn{border-radius:9999px;padding:.3em .9em}" +
-      "#glorp-settings .glorp-note{color:#999;font-size:.9em;margin:.3em .9em}" +
-      "#glorp-settings .btn{margin:.2em .4em .2em 0}" +
       "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333;display:flex;align-items:flex-start}#glorp-stuck[hidden]{display:none}" +
       "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}#glorp-stuck.glorp-stuck-pin{padding-right:2.2em}";
     document.head.appendChild(style);
@@ -6603,10 +6752,10 @@
     watchEscape();
     ["chat-emoticon-btn", "chat-whisper-btn", "chat-settings-btn", "chat-users-btn"].forEach(function (id) {
       var b = document.getElementById(id);
-      if (b) b.addEventListener("click", function () { panel.classList.remove("active"); button.classList.remove("active"); closeMentions(); });
+      if (b) b.addEventListener("click", function () { if (panel.classList.contains("active")) showSettings(false); closeMentions(); });
     });
     var output = document.getElementById("chat-output-frame");
-    if (output) output.addEventListener("click", function () { panel.classList.remove("active"); button.classList.remove("active"); closeMentions(); });
+    if (output) output.addEventListener("click", function () { closeMentions(); });
 
     // The sticky mention bar, over the top of chat.
     stuck = el("div", { id: "glorp-stuck", hidden: "" }, [

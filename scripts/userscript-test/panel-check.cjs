@@ -1,0 +1,181 @@
+// Glorp's settings panel (the userscript's "The panel") in headless Chromium, with the whole
+// userscript running on stand-ins for chat's page and bigscreen:
+//   node scripts/userscript-test/panel-check.cjs <path to playwright> [screenshot folder]
+// The script manager is a stand-in (GM storage in memory, every request answered 404 here),
+// and nothing leaves this machine: every other address is refused. DGG Radio's card is
+// ../dgg-radio's public/card/radio-card.js, as the manager would @require it. Checks:
+// 1. The popout (chat's page on its own, 1280 wide): the button opens the panel over the whole
+//    page, sections on the left, Appearance first; a section opens from the list.
+// 2. Search finds settings from every section (and whole sections by their words); Escape
+//    clears the search first, then closes; the page scrolls again and focus goes back.
+// 3. A narrow popout (420 wide): the sections as a list, one opens in its place, "‹ Sections" back.
+// 4. Bigscreen: the panel from chat's frame is drawn over the whole top page.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const http = require("http");
+const assert = require("assert");
+
+const pwPath = process.argv[2];
+if (!pwPath) { console.error("usage: panel-check.cjs <playwright> [screenshot folder]"); process.exit(2); }
+const shots = process.argv[3] || null;
+const { chromium } = require(pwPath);
+const root = path.join(__dirname, "..", "..");
+const script = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "utf8");
+const radioCard = fs.readFileSync(path.join(root, "..", "dgg-radio", "public", "card", "radio-card.js"), "utf8");
+
+const GM_STUB = `(function () {
+  var store = {};
+  window.GM = {
+    getValue: function (k, d) { return Promise.resolve(k in store ? JSON.parse(store[k]) : d); },
+    setValue: function (k, v) { store[k] = JSON.stringify(v); return Promise.resolve(); },
+    xmlHttpRequest: function (o) { setTimeout(function () { if (o.onload) o.onload({ status: 404, responseText: "", responseHeaders: "" }); }, 10); return { abort: function () {} }; },
+  };
+  window.GM_info = { script: { version: "9.99" } };
+  window.GM_registerMenuCommand = function () {};
+  window.GM_addValueChangeListener = function () {};
+})();`;
+
+// chat-gui's page as far as Glorp looks: its tools row (two groups), lines, the message box.
+const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
+<style>body{margin:0;background:#111;color:#ddd;font:14px sans-serif;height:100vh}#chat{position:relative;height:100%;display:flex;flex-direction:column}
+#chat-output-frame{flex:1;overflow:auto}.chat-tool-btn{display:inline-block;width:24px;height:24px;margin:2px;background:#333;cursor:pointer}.btn-icon{display:block;width:100%;height:100%}</style>
+<div id="chat" class="chat"><div id="chat-output-frame"><div class="chat-lines">
+<div class="msg-chat msg-user"><a class="user">Kettle</a><span class="text">hello</span></div></div></div>
+<div id="chat-input-frame"><textarea id="chat-input-control" placeholder="Write something Kettle ..."></textarea></div>
+<div id="chat-tools-wrap"><div class="chat-tools-group"><a id="chat-emoticon-btn" class="chat-tool-btn"></a><a id="chat-whisper-btn" class="chat-tool-btn"></a></div>
+<div class="chat-tools-group"><a id="chat-watching-focus-btn" class="chat-tool-btn"><i class="btn-icon"></i></a><a id="chat-settings-btn" class="chat-tool-btn"></a><a id="chat-users-btn" class="chat-tool-btn"></a></div></div></div>
+<script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
+const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
+<style>body{margin:0;display:flex;height:100vh;background:#000}#stream{flex:1}#chat-panel{width:360px;display:flex}iframe{flex:1;border:0}</style>
+<div id="stream"></div><div id="chat-panel"><iframe src="/embed/chat"></iframe></div>`;
+
+let tests = 0;
+async function test(name, fn) { await fn(); tests++; console.log("ok  " + name); }
+
+(async () => {
+  const server = http.createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    const body = { "/embed/chat": CHAT, "/bigscreen": BIGSCREEN, "/gm.js": GM_STUB, "/radio-card.js": radioCard, "/glorp.user.js": script }[u];
+    if (body == null) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-type": /\.js$/.test(u) ? "text/javascript" : "text/html" });
+    res.end(body);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = "http://127.0.0.1:" + server.address().port;
+  const browser = await chromium.launch();
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await context.route((url) => !url.href.startsWith(base), (r) => r.abort());
+  const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png") }); };
+  const state = (page) => page.evaluate(() => {
+    const p = document.getElementById("glorp-settings");
+    if (!p) return null;
+    const visible = (sel) => { const e = p.querySelector(sel); return !!e && getComputedStyle(e).display !== "none" && e.getBoundingClientRect().width > 0; };
+    const r = p.getBoundingClientRect();
+    return { open: p.classList.contains("active") && getComputedStyle(p).display !== "none", w: r.width, h: r.height,
+      heading: (p.querySelector(".gs-heading") || {}).textContent || null,
+      current: (p.querySelector(".gs-nav-item[aria-current=true]") || {}).textContent || null,
+      found: Array.from(p.querySelectorAll(".gs-found-head")).map((h) => h.textContent),
+      nav: visible(".gs-nav"), content: visible(".gs-content"), back: visible(".gs-back"),
+      overflow: document.documentElement.style.overflow, focus: document.activeElement && (document.activeElement.id || document.activeElement.className) };
+  });
+  try {
+    const page = await context.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/embed/chat");
+    await page.waitForSelector("#chat-glorp-btn");
+
+    await test("the popout: the Glorp button opens the panel over the whole page, at Appearance", async () => {
+      assert.strictEqual((await state(page)).open, false);
+      await page.click("#chat-glorp-btn");
+      const s = await state(page);
+      assert(s.open && s.w === 1280 && s.h === 800, JSON.stringify(s));
+      assert.strictEqual(s.heading, "Appearance");
+      assert.strictEqual(s.current, "Appearance");
+      assert.strictEqual(s.overflow, "hidden");
+      assert.strictEqual(s.focus, "glorp-settings-search");
+      await shot(page, "panel-wide");
+    });
+
+    await test("a section opens from the list, and is remembered", async () => {
+      await page.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const s = await state(page);
+      assert.strictEqual(s.heading, "Pictures and posts");
+      assert(await page.locator("#glorp-settings label:has-text('YouTube')").count() === 1);
+      await shot(page, "panel-pictures");
+    });
+
+    await test("search finds settings in every section, and whole sections by their words", async () => {
+      await page.fill("#glorp-settings-search", "nsfw");
+      let s = await state(page);
+      assert.deepStrictEqual(s.found, ["Pictures and posts"], JSON.stringify(s));
+      // Only the settings that match, not the whole section.
+      assert.strictEqual(await page.locator("#glorp-settings .gs-content label:has-text('YouTube')").count(), 0);
+      assert.strictEqual(await page.locator("#glorp-settings .gs-content label:has-text('Show NSFW')").count(), 1);
+      await shot(page, "panel-search");
+      await page.fill("#glorp-settings-search", "update");
+      s = await state(page);
+      assert(s.found.indexOf("About") >= 0, JSON.stringify(s));
+      await page.fill("#glorp-settings-search", "zzzz");
+      assert(/No settings match/.test(await page.textContent("#glorp-settings .gs-content")));
+    });
+
+    await test("Escape clears the search first, then closes; the page scrolls again and focus goes back", async () => {
+      await page.keyboard.press("Escape");
+      let s = await state(page);
+      assert(s.open && s.heading === "Pictures and posts" && !s.found.length, JSON.stringify(s));
+      await page.keyboard.press("Escape");
+      s = await state(page);
+      assert(!s.open && s.overflow === "", JSON.stringify(s));
+    });
+
+    await test("a click on the dimmed page around the window closes it; one inside doesn't", async () => {
+      await page.click("#chat-glorp-btn");
+      await page.mouse.click(640, 400);
+      assert((await state(page)).open);
+      await page.mouse.click(5, 5);
+      assert(!(await state(page)).open);
+    });
+
+    await test("a narrow popout: the sections as a list, one opens in its place, ‹ Sections goes back", async () => {
+      await page.setViewportSize({ width: 420, height: 760 });
+      await page.click("#chat-glorp-btn");
+      let s = await state(page);
+      assert(s.open && s.nav && !s.content, JSON.stringify(s));
+      await shot(page, "panel-narrow-list");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Chat over the stream')");
+      s = await state(page);
+      assert(!s.nav && s.content && s.back && s.heading === "Chat over the stream", JSON.stringify(s));
+      await shot(page, "panel-narrow-section");
+      await page.click("#glorp-settings .gs-back");
+      s = await state(page);
+      assert(s.nav && !s.content, JSON.stringify(s));
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 1280, height: 800 });
+    });
+
+    await test("bigscreen: the panel from chat's frame covers the whole top page", async () => {
+      const top = await context.newPage();
+      top.on("pageerror", (e) => errors.push(e.message));
+      await top.goto(base + "/bigscreen");
+      const frame = top.frames().find((f) => f.url().endsWith("/embed/chat"));
+      await frame.waitForSelector("#chat-glorp-btn");
+      await frame.click("#chat-glorp-btn");
+      await top.waitForFunction(() => { const p = document.getElementById("glorp-settings"); return p && p.classList.contains("active"); });
+      const s = await state(top);
+      assert(s.open && s.w === 1280 && s.h === 800 && s.overflow === "hidden", JSON.stringify(s));
+      assert.strictEqual(await frame.evaluate(() => document.getElementById("glorp-settings")), null);
+      await shot(top, "panel-bigscreen");
+      // Escape from chat's frame closes it too.
+      await frame.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      assert(!(await state(top)).open);
+      await top.close();
+    });
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  assert.deepStrictEqual(errors, [], "no errors in the pages");
+  console.log(tests + " checks passed");
+})().catch((e) => { console.error(e); process.exit(1); });
