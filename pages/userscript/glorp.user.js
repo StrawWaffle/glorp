@@ -7269,9 +7269,9 @@
   }
 
   function syncClock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
-  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here and in the Glorp app, with the eye button's step. " +
-    "They go through Glorp's server, tied to your destiny.gg account, " +
-    "and the server can read them. Everything else in this panel stays in this browser.";
+  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here, in your other browsers and in the Glorp app, with the look profiles and the eye button's step. " +
+    "A setting's \u22ef keeps it on this device only. They go through Glorp's server, tied to your destiny.gg account, " +
+    "and the server can read them. The rest (chat over the stream, the radio, where things sit) stays in this browser.";
   function renderSync() {
     var box = panel && panel.querySelector("#glorp-sync");
     if (!box) return;
@@ -7332,7 +7332,7 @@
       "#glorp-search .chat-menu-inner,#glorp-convo .chat-menu-inner,#glorp-links .chat-menu-inner,#glorp-names .chat-menu-inner{display:flex;flex-direction:column}" +
       // The three tabs in the window's bar.
       // As wide as chat, so the three tabs fit on one line; in a very narrow chat they scroll sideways.
-      "#glorp-mentions,#glorp-search,#glorp-convo{width:100%;max-width:none}" +
+      "#glorp-mentions,#glorp-search,#glorp-convo{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
       ".glorp-tabs{display:flex;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
       ".glorp-tab{flex:none;padding:.2em .5em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
       ".glorp-tab:hover{opacity:1}.glorp-tab[aria-selected=true]{opacity:1;border-bottom-color:currentColor}" +
