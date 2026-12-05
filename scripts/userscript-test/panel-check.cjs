@@ -25,7 +25,7 @@ const script = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js")
 const radioCard = fs.readFileSync(path.join(root, "..", "dgg-radio", "public", "card", "radio-card.js"), "utf8");
 
 const GM_STUB = `(function () {
-  var store = {};
+  var store = window.__glorpSeed ? { glorp: JSON.stringify(window.__glorpSeed) } : {};
   window.GM = {
     getValue: function (k, d) { return Promise.resolve(k in store ? JSON.parse(store[k]) : d); },
     setValue: function (k, v) { store[k] = JSON.stringify(v); return Promise.resolve(); },
@@ -128,6 +128,44 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.keyboard.press("Escape");
       s = await state(page);
       assert(!s.open && s.overflow === "", JSON.stringify(s));
+    });
+
+    await test("\"Only on this device\": the setting changes here, the account's value stays for sync", async () => {
+      const saved = () => page.evaluate(() => GM.getValue("glorp", null));
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const row = page.locator("#glorp-settings .form-group:has(label:has-text('Show pictures, videos and posts in chat'))");
+      await row.locator("input").check();
+      let g = await saved();
+      assert.strictEqual(g.settings.pictures.v, true);
+      await row.locator(".gs-dots").click();
+      await shot(page, "panel-device-menu");
+      await row.locator(".gs-menu-item").click();
+      assert.strictEqual(await row.locator(".glorp-synced").textContent(), "this device");
+      await row.locator("input").uncheck();
+      g = await saved();
+      assert.strictEqual(g.local.deviceOnly.pictures, false);
+      assert.strictEqual(g.settings.pictures.v, true, "the account keeps its value");
+      // Off again: the account's value applies here.
+      await row.locator(".gs-dots").click();
+      await row.locator(".gs-menu-item").click();
+      assert.strictEqual(await row.locator(".glorp-synced").textContent(), "synced");
+      assert(await row.locator("input").isChecked());
+      await page.keyboard.press("Escape");
+    });
+
+    await test("settings that were this browser's own move to the account once, the account's value winning", async () => {
+      const p2 = await context.newPage();
+      p2.on("pageerror", (e) => errors.push(e.message));
+      await p2.addInitScript(() => { window.__glorpSeed = { settings: { uploadHost: { v: "catbox", t: 5 } }, local: { inline: true, uploadHost: "litterbox", lightbox: false } }; });
+      await p2.goto(base + "/embed/chat?seed");
+      await p2.waitForSelector("#chat-glorp-btn");
+      const g = await p2.evaluate(() => GM.getValue("glorp", null));
+      assert.deepStrictEqual(g.settings.pictures, { v: true, t: 1 });
+      assert.deepStrictEqual(g.settings.previewsLarge, { v: false, t: 1 });
+      assert.deepStrictEqual(g.settings.uploadHost, { v: "catbox", t: 5 });
+      assert(!("inline" in g.local) && !("uploadHost" in g.local) && !("lightbox" in g.local), JSON.stringify(g.local));
+      await p2.close();
     });
 
     await test("a click on the dimmed page around the window closes it; one inside doesn't", async () => {

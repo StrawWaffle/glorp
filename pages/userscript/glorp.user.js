@@ -160,15 +160,39 @@
       if (saved && typeof saved === "object") state = { settings: saved.settings || {}, local: saved.local || {} };
       // Left by older versions: the sync code and its server, and the YouTube titles switch (now the synced linkTitles).
       delete state.local.code; delete state.local.server; delete state.local.ytTitles;
+      // Settings that were this browser's only and now follow the account. Moved once, with
+      // the oldest time there is, so a value the account already has (another browser's) wins.
+      var moved = false;
+      Object.keys(MOVED).forEach(function (k) {
+        if (!(k in state.local)) return;
+        if (!state.settings[MOVED[k]] && state.local[k] != null) state.settings[MOVED[k]] = { v: state.local[k], t: 1 };
+        delete state.local[k];
+        moved = true;
+      });
+      if (moved) return save();
     });
   }
+  var MOVED = { inline: "pictures", inlineNsfw: "picturesNsfw", inlineNsfl: "picturesNsfl", lightbox: "previewsLarge", warnings: "warnings",
+    upload: "uploads", uploadHost: "uploadHost", uploadExpiry: "uploadExpiry" };
   function save() { return GM.setValue("glorp", state); }
 
+  // A setting can be kept "only on this device" (state.local.deviceOnly): read and changed
+  // here, while the account's value passes through sync untouched for the other devices.
+  function deviceOnly(key) { return !!state.local.deviceOnly && Object.prototype.hasOwnProperty.call(state.local.deviceOnly, key); }
+  function keepOnDevice(key, on, current) {
+    var d = Object.assign({}, state.local.deviceOnly);
+    if (on) d[key] = current; else delete d[key];
+    state.local.deviceOnly = d;
+    save();
+    apply();
+  }
   function get(key, fallback) {
+    if (deviceOnly(key)) return state.local.deviceOnly[key];
     var s = state.settings[key];
     return s ? s.v : fallback;
   }
   function set(key, value) {
+    if (deviceOnly(key)) { state.local.deviceOnly = Object.assign({}, state.local.deviceOnly); state.local.deviceOnly[key] = value; save(); apply(); return; }
     state.settings[key] = { v: value, t: Date.now() };
     save();
     apply();
@@ -1382,7 +1406,7 @@
       });
     });
   }
-  function warningsOn() { return state.local.warnings !== false; }
+  function warningsOn() { return get("warnings", true) !== false; }
   function checkMods() {
     if (modBusy || !warningsOn() || document.hidden || !myNick() || Date.now() - modLast < MOD_EVERY - 1000) return;
     modBusy = true;
@@ -1822,7 +1846,7 @@
       loadScrollLog().then(function (log) {
         log.push({
           at: new Date().toISOString(), what: what, dist: dist(), height: lines.scrollHeight, view: lines.clientHeight,
-          overlay: state.local.overlay === true, pictures: state.local.inline === true, titles: get("linkTitles", true) !== false,
+          overlay: state.local.overlay === true, pictures: get("pictures", false) === true, titles: get("linkTitles", true) !== false,
           hidden: document.hidden, following: follower ? follower.state.following() : null, before: recent.slice(),
         });
         while (log.length > 40) log.shift();
@@ -3006,8 +3030,9 @@
   // feature": it's shown but can't be picked until its owner lets Glorp in.
   var CONTROLC_OPEN = false;
   var CONTROLC_CLOSED = "ControlC doesn't allow Glorp yet.";
-  function uploadHostId() { var h = state.local.uploadHost; return UPLOAD_HOSTS[h] && (h !== "controlc" || CONTROLC_OPEN) ? h : "femboy"; }
-  function litterTime() { var t = state.local.uploadExpiry; return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
+  function uploadsOn() { return get("uploads", false) === true; }
+  function uploadHostId() { var h = get("uploadHost", "femboy"); return UPLOAD_HOSTS[h] && (h !== "controlc" || CONTROLC_OPEN) ? h : "femboy"; }
+  function litterTime() { var t = get("uploadExpiry", "1h"); return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
   function retention(host) {
     if (host === "litterbox") { var t = litterTime(); return "deleted after " + LITTER_TIMES.filter(function (x) { return x[0] === t; })[0][1]; }
     if (host === "controlc") return "deleted after " + ccTimeLabel();
@@ -4019,7 +4044,7 @@
     if (!input || input._glorpPaste) return;
     input._glorpPaste = true;
     input.addEventListener("paste", function (e) {
-      if (state.local.upload !== true) return;
+      if (!uploadsOn()) return;
       var data = e.clipboardData;
       if (!data) return;
       var items = data.items || [], file = null, picture = null;
@@ -4047,7 +4072,7 @@
     if (top !== document) top._glorpDropOwner = me;
     function files(e) {
       var types = e.dataTransfer && e.dataTransfer.types;
-      return state.local.upload === true && !!types && Array.prototype.indexOf.call(types, "Files") >= 0;
+      return uploadsOn() && !!types && Array.prototype.indexOf.call(types, "Files") >= 0;
     }
     function show(on) {
       clearTimeout(hide);
@@ -4260,7 +4285,7 @@
   // through the previews still shown in chat (or in the panel), in order; what
   // the NSFW and NSFL settings or a spoiler keep from chat never gets there.
   // Nothing runs while it's closed but the one click listener.
-  function lightboxOn() { return state.local.lightbox !== false; }
+  function lightboxOn() { return get("previewsLarge", true) !== false; }
   /** The Imgur original for a link previewed by its thumbnail, else the preview's own address. */
   function previewOriginal(href, src) {
     var url; try { url = new URL(href); } catch (e) { return src; }
@@ -4973,14 +4998,14 @@
   var INLINE_MAX = 2;
   function inlineAllowed(a) {
     if (a.classList.contains("spoilers-link")) return false;
-    if (a.classList.contains("nsfl-link")) return state.local.inlineNsfl === true;
-    if (a.classList.contains("nsfw-link")) return state.local.inlineNsfw === true;
+    if (a.classList.contains("nsfl-link")) return get("picturesNsfl", false) === true;
+    if (a.classList.contains("nsfw-link")) return get("picturesNsfw", false) === true;
     return true;
   }
   function inline(msg) {
     var old = msg.querySelectorAll(":scope > .glorp-inline-row");
-    if (state.local.inline !== true) { old.forEach(function (n) { n.remove(); }); return; }
-    var key = (state.local.inlineNsfw === true ? "w" : "") + (state.local.inlineNsfl === true ? "l" : "") + (videosOn() ? "v" : "") +
+    if (get("pictures", false) !== true) { old.forEach(function (n) { n.remove(); }); return; }
+    var key = (get("picturesNsfw", false) === true ? "w" : "") + (get("picturesNsfl", false) === true ? "l" : "") + (videosOn() ? "v" : "") +
       (youtubeCardsOn() ? "y" : "") + (redditCardsOn() ? "r" : "") + (redditTextOn() ? "t" : "");
     if (old.length && old[0].dataset.glorpKey === key) return;
     old.forEach(function (n) { n.remove(); });
@@ -6156,6 +6181,18 @@
     "#glorp-settings .glorp-update-top{padding:8px 10px;border-radius:4px;background:rgba(183,250,68,.1);color:#ddd}" +
     "#glorp-settings .glorp-synced{margin-left:8px;padding:0 4px;border:1px solid #3c4a30;border-radius:3px;color:#9eb38c;font-size:11px;font-weight:normal;white-space:nowrap}" +
     "#glorp-settings .glorp-count{color:#9a9a9a}" +
+    "#glorp-settings .form-group.checkbox{display:flex;align-items:center;gap:8px}" +
+    "#glorp-settings .gs-mark{position:relative;display:inline-flex;align-items:center;gap:2px;vertical-align:middle}" +
+    "#glorp-settings label+.gs-mark{margin-left:-2px}#glorp-settings .form-group:not(.checkbox)>.gs-mark{margin-bottom:6px}" +
+    "#glorp-settings .glorp-synced.glorp-device{color:#ffc94d;border-color:#5a4a20}" +
+    "#glorp-settings .gs-dots{width:22px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:#888;font:16px/1 inherit;cursor:pointer}" +
+    "#glorp-settings .gs-dots:hover,#glorp-settings .gs-dots[aria-expanded=true]{background:#2f2f2f;color:#eee}" +
+    "#glorp-settings .gs-menu{position:absolute;left:0;top:24px;z-index:3;width:240px;padding:4px 0;border:1px solid #3a3a3a;border-radius:6px;background:#252525;box-shadow:0 2px 8px rgba(0,0,0,.4)}" +
+    "#glorp-settings .gs-menu[hidden]{display:none}" +
+    "#glorp-settings .gs-menu-item{display:block;width:100%;padding:6px 12px;border:0;background:none;color:#ddd;font:inherit;text-align:left;cursor:pointer}" +
+    "#glorp-settings .gs-menu-item:hover{background:#2f2f2f}" +
+    "#glorp-settings .gs-menu-item[aria-checked=true]::before{content:'\\2713  ';color:#b7fa44}" +
+    "#glorp-settings .gs-menu-note{padding:0 12px 4px;color:#8a8a8a;font-size:12px}" +
     "#glorp-settings .glorp-fold{margin-top:14px;border-top:1px solid #2a2a2a}" +
     "#glorp-settings .glorp-fold-head{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:10px 0 4px;border:0;background:none;color:#ccc;font:inherit;font-weight:600;text-align:left;cursor:pointer}" +
     "#glorp-settings .glorp-fold-head:hover{color:#fff}#glorp-settings .glorp-fold-head:focus-visible{outline:1px solid currentColor}" +
@@ -6215,7 +6252,10 @@
     ]);
     // A click on the dimmed page around the window closes it.
     panel.addEventListener("mousedown", function (e) { panel._downOut = e.target === panel; });
-    panel.addEventListener("click", function (e) { if (e.target === panel && panel._downOut) showSettings(false); });
+    panel.addEventListener("click", function (e) {
+      if (!e.target.closest(".gs-mark")) closeMarkMenus();
+      if (e.target === panel && panel._downOut) showSettings(false);
+    });
     panelDoc.body.appendChild(panel);
     var onKey = function (e) {
       if (!panel.classList.contains("active") || e.key !== "Escape") return;
@@ -6279,14 +6319,36 @@
   function syncedMark() {
     return el("span", { "class": "glorp-synced", text: "synced", title: "Kept the same in the Glorp app and your other browsers, once Sync is on" });
   }
-  /** A checkbox row. o: title, synced, sub (indented under the one before), disabled. */
+  /**
+   * The mark on a setting that follows the account, with its menu: "Only on this device"
+   * keeps the setting here (state.local.deviceOnly), starting from [current].
+   */
+  function syncMark(key, current) {
+    var here = deviceOnly(key);
+    var mark = el("span", { "class": here ? "glorp-synced glorp-device" : "glorp-synced", text: here ? "this device" : "synced",
+      title: here ? "Only on this device: your other devices and the app keep the account's choice" : "Kept the same in the Glorp app and your other browsers, once Sync is on" });
+    var menu = el("div", { "class": "gs-menu", role: "menu", hidden: "" }, [
+      el("button", { type: "button", "class": "gs-menu-item", role: "menuitemcheckbox", "aria-checked": String(here), text: "Only on this device",
+        onclick: function (e) { e.preventDefault(); e.stopPropagation(); keepOnDevice(key, !here, current); } }),
+      el("div", { "class": "gs-menu-note", text: here ? "Turn it off to use your account's setting here again." : "Your other devices and the app keep their own." }),
+    ]);
+    var dots = el("button", { type: "button", "class": "gs-dots", title: "More", "aria-label": "More", "aria-haspopup": "menu", text: "⋯", onclick: function (e) {
+      e.preventDefault(); e.stopPropagation();
+      var show = menu.hidden;
+      closeMarkMenus();
+      menu.hidden = !show;
+    } });
+    return el("span", { "class": "gs-mark" }, [mark, dots, menu]);
+  }
+  function closeMarkMenus() { if (panel) panel.querySelectorAll(".gs-menu").forEach(function (m) { m.hidden = true; }); }
+  /** A checkbox row. o: title, key (follows the account: its mark and menu), sub (indented under the one before), disabled. */
   function checkRow(label, on, change, o) {
     o = o || {};
     var box = el("input", { type: "checkbox", onchange: function () { change(box.checked); } });
     box.checked = on;
     box.disabled = !!o.disabled;
     return el("div", { "class": "form-group checkbox" + (o.sub ? " glorp-sub" : "") + (o.disabled ? " glorp-disabled" : "") }, [
-      el("label", o.title ? { title: o.title } : {}, [box, " " + label, o.synced ? syncedMark() : null]),
+      el("label", o.title ? { title: o.title } : {}, [box, " " + label]), o.key ? syncMark(o.key, on) : null,
     ]);
   }
   function keepLocal(key) { return function (v) { state.local[key] = v; save(); apply(); }; }
@@ -6301,19 +6363,19 @@
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme" }, ["Theme", syncedMark()]), select]));
     form.appendChild(el("p", { "class": "glorp-note", text: "A theme picked here is the app's theme too, once you sync. \"Leave the site as it is\" only changes this browser." }));
     form.appendChild(el("div", { "class": "form-group" }, [
-      el("a", { href: "#", id: "glorp-open-names", text: "Name icons\u2026", onclick: function (e) { e.preventDefault(); showSettings(false); openNames(); } }), syncedMark(),
+      el("a", { href: "#", id: "glorp-open-names", text: "Name icons\u2026", onclick: function (e) { e.preventDefault(); showSettings(false); openNames(); } }), syncMark("nameIcons", get("nameIcons", {})),
     ]));
   }
   function fillChat(form) {
     form.appendChild(checkRow("Keep my latest mention in view", get("stickyMentions", true) !== false, function (v) { set("stickyMentions", v); },
-      { synced: true, title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }));
+      { key: "stickyMentions", title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }));
     // The app's link titles, synced as linkTitles.
     form.appendChild(checkRow("Links show their title", titlesOn(), function (v) { set("linkTitles", v); },
-      { synced: true, title: "Links in chat read as their title: YouTube, Reddit posts, X posts, SoundCloud, Spotify, Vimeo, TikTok, Rumble and Kick VODs. " +
+      { key: "linkTitles", title: "Links in chat read as their title: YouTube, Reddit posts, X posts, SoundCloud, Spotify, Vimeo, TikTok, Rumble and Kick VODs. " +
         "Each title is asked of that site, which sees your IP address as when you open the link. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
-    form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), keepLocal("warnings"),
-      { title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
+    form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
+      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
     form.appendChild(wordsRow("glorp-alert-words", "alertWords", "My alert words",
       "Words to be warned about before sending: the first Enter only asks. Chat's own Custom Highlights are for other people's messages."));
   }
@@ -6327,7 +6389,7 @@
       } });
     input.value = wordList(key).join(", ");
     return el("div", { "class": "form-group" }, [
-      el("label", { "for": id }, [label, syncedMark()]), input,
+      el("label", { "for": id }, [label]), syncMark(key, wordList(key)), input,
       note ? el("p", { "class": "glorp-note glorp-under", text: note }) : null,
     ]);
   }
@@ -6362,21 +6424,21 @@
     }, wantFlairs));
   }
   function fillPictures(form) {
-    var inlineOn = state.local.inline === true;
-    form.appendChild(checkRow("Show pictures, videos and posts in chat", inlineOn, keepLocal("inline"),
-      { title: "What's linked in chat, under its message: pictures, X posts, and the kinds below" }));
-    [["inlineNsfw", "Show NSFW", "Pictures in messages marked NSFW too"], ["inlineNsfl", "Show NSFL", "Pictures in messages marked NSFL too"]].forEach(function (o) {
-      form.appendChild(checkRow(o[1], state.local[o[0]] === true, keepLocal(o[0]), { sub: true, disabled: !inlineOn, title: o[2] }));
+    var inlineOn = get("pictures", false) === true;
+    form.appendChild(checkRow("Show pictures, videos and posts in chat", inlineOn, function (v) { set("pictures", v); },
+      { key: "pictures", title: "What's linked in chat, under its message: pictures, X posts, and the kinds below" }));
+    [["picturesNsfw", "Show NSFW", "Pictures in messages marked NSFW too"], ["picturesNsfl", "Show NSFL", "Pictures in messages marked NSFL too"]].forEach(function (o) {
+      form.appendChild(checkRow(o[1], get(o[0], false) === true, function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, key: o[0], title: o[2] }));
     });
     [["videos", videosOn(), "Videos", "Imgur videos and .mp4/.webm links from the picture hosts: a tile under the message, downloaded and played only when you click it (up to " + sizeText(VIDEO_MAX) + ")"],
       ["youtubeCards", youtubeCardsOn(), "YouTube", "A card with the video's picture and title; it plays in the large view"],
       ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, its subreddit and who posted it"]].forEach(function (o) {
-      form.appendChild(checkRow(o[2], o[1], function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, synced: true, title: o[3] }));
+      form.appendChild(checkRow(o[2], o[1], function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, key: o[0], title: o[3] }));
     });
     form.appendChild(checkRow("Show the post's text", redditTextOn(), function (v) { set("redditText", v); },
-      { sub: true, disabled: !inlineOn || !redditCardsOn(), synced: true, title: "The first lines of a Reddit post and its picture, asked of Reddit for each post shown" }));
-    form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), keepLocal("lightbox"),
-      { title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
+      { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post and its picture, asked of Reddit for each post shown" }));
+    form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), function (v) { set("previewsLarge", v); },
+      { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
   }
   function fillOverlay(form) {
@@ -6402,19 +6464,18 @@
     form.appendChild(el("p", { "class": "glorp-note", text: "The glow and the blur come from the stream's preview picture, updated every few minutes, so they follow its colours, not each moment." }));
   }
   function fillUpload(form) {
-    form.appendChild(checkRow("Offer to upload a picture or video I paste or drop", state.local.upload === true, function (v) {
-      state.local.upload = v;
+    form.appendChild(checkRow("Offer to upload a picture or video I paste or drop", uploadsOn(), function (v) {
       if (v && !state.local.uploadExplained) state.local.uploadShowNote = true;
-      save(); apply();
-    }, { title: "Paste a picture into chat's message box, or drop a picture or video on chat, to be offered an upload" }));
-    if (state.local.upload === true && state.local.uploadShowNote) {
+      set("uploads", v);
+    }, { key: "uploads", title: "Paste a picture into chat's message box, or drop a picture or video on chat, to be offered an upload" }));
+    if (uploadsOn() && state.local.uploadShowNote) {
       form.appendChild(el("div", { "class": "form-group glorp-up-explain" }, [
         el("p", { text: "When you paste a picture or video into chat's message box, or drop one on chat, Glorp asks before doing anything. If you say yes, it removes its hidden details (location, camera, dates and the like), uploads it to the host below, and puts its link in your message. You send it yourself." }),
         el("p", { text: "Once uploaded, anyone with the link can see it. Uploads to femboy.beauty and catbox.moe stay up; Litterbox and ControlC delete them after the time you pick." }),
         el("button", { type: "button", "class": "btn btn-dark", text: "Got it", onclick: function () { state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); apply(); } }),
       ]));
     }
-    var hostSel = el("select", { "class": "form-control", id: "glorp-upload-host", onchange: function () { state.local.uploadHost = hostSel.value; save(); apply(); } });
+    var hostSel = el("select", { "class": "form-control", id: "glorp-upload-host", onchange: function () { set("uploadHost", hostSel.value); } });
     Object.keys(UPLOAD_HOSTS).forEach(function (h) {
       var closed = h === "controlc" && !CONTROLC_OPEN;
       var o = el("option", { value: h, text: UPLOAD_HOSTS[h].label + (closed ? " (not available)" : "") });
@@ -6422,13 +6483,13 @@
       if (h === uploadHostId()) o.selected = true;
       hostSel.appendChild(o);
     });
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-host", text: "Upload to" }), hostSel]));
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-host", text: "Upload to" }), syncMark("uploadHost", uploadHostId()), hostSel]));
     if (!CONTROLC_OPEN) form.appendChild(el("p", { "class": "glorp-note", text: CONTROLC_CLOSED }));
     form.appendChild(el("p", { "class": "glorp-note" }, [el("a", { href: UPLOAD_HOSTS[uploadHostId()].terms, target: "_blank", rel: "noopener noreferrer", text: "Terms of service", title: UPLOAD_HOSTS[uploadHostId()].label + "'s terms of service" })]));
     if (uploadHostId() === "litterbox") {
-      var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { state.local.uploadExpiry = timeSel.value; save(); apply(); } });
+      var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { set("uploadExpiry", timeSel.value); } });
       LITTER_TIMES.forEach(function (t) { var o = el("option", { value: t[0], text: t[1] }); if (t[0] === litterTime()) o.selected = true; timeSel.appendChild(o); });
-      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), timeSel]));
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), syncMark("uploadExpiry", litterTime()), timeSel]));
       form.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
     }
     if (uploadHostId() === "controlc") {
@@ -6566,7 +6627,7 @@
       panel.classList.remove("gs-in-section");
     }
     // The upload explanation still to read: its section opens with the panel.
-    if (state.local.upload === true && state.local.uploadShowNote) state.local.settingsSection = "upload";
+    if (uploadsOn() && state.local.uploadShowNote) state.local.settingsSection = "upload";
     renderSettings();
     if (!was) panelSearch.focus({ preventScroll: true });
     syncSoon();
