@@ -492,13 +492,21 @@ fun GlorpApp(
         }
         val fullscreenNow by rememberUpdatedState(fullscreen)
         LaunchedEffect(chat) {
+            var lastChime = 0L
             chat.liveAlerts.collect { heard ->
                 val inApp = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && !fullscreenNow
                 val whisper = heard.alert.kind == io.github.strawwaffle.glorp.notify.Alert.Kind.Whisper
                 when {
                     inApp && whisper && screen == "whispers" && chat.inbox.value.open == heard.nick.lowercase() -> Unit
                     inApp && whisper -> banner = heard
-                    inApp -> Unit
+                    // A mention while Glorp is on screen: the chime, if it's on (at most once a second).
+                    inApp -> chat.input.options.let { o ->
+                        val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
+                        if (heard.alert.kind == io.github.strawwaffle.glorp.notify.Alert.Kind.Mention && o.mentionSound && now - lastChime > 1_000) {
+                            lastChime = now
+                            io.github.strawwaffle.glorp.notify.playChime(o.mentionSoundVolume)
+                        }
+                    }
                     heard.notify -> notify?.show(heard.alert)
                 }
             }

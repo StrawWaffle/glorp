@@ -166,3 +166,16 @@ internal fun StreamRulesSettings(options: LocalOptions) {
         }
     }
 }
+
+/** Settings, Notifications: a chime for a mention while Glorp is open, and how loud (synced). */
+@Composable
+internal fun MentionSoundSettings(options: LocalOptions) {
+    SwitchRow("Sound when someone mentions you", "A short chime while Glorp is on screen; the notification has its own sound otherwise", options.mentionSound) {
+        options.soundOnMention(it)
+        if (it) io.github.strawwaffle.glorp.notify.playChime(options.mentionSoundVolume)
+    }
+    if (options.mentionSound) Choices("Volume", null, listOf(20, 40, 60, 80, 100), (options.mentionSoundVolume + 10) / 20 * 20, label = { "$it%" }) {
+        options.soundVolumeAt(it)
+        io.github.strawwaffle.glorp.notify.playChime(it)
+    }
+}

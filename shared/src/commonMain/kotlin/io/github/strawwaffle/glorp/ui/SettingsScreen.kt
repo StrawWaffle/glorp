@@ -434,6 +434,7 @@ fun SettingsScreen(
         }
         if (section == SettingsSection.Notifications && notify != null && notifyOptions != null) {
             item { NotificationSettings(notify, notifyOptions, settings, signedInWithCookies, mentionsService, onNotifyChanged) }
+            item { MentionSoundSettings(options) }
         }
 
         if (section == SettingsSection.Uploads && uploads != null) {
