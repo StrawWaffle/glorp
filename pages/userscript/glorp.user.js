@@ -7258,8 +7258,10 @@
       UPLOAD_CSS +
       "#glorp-search .chat-menu-inner,#glorp-convo .chat-menu-inner,#glorp-links .chat-menu-inner,#glorp-names .chat-menu-inner{display:flex;flex-direction:column}" +
       // The three tabs in the window's bar.
-      ".glorp-tabs{display:flex;gap:2px;flex:1;min-width:0}" +
-      ".glorp-tab{padding:.2em .55em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
+      // As wide as chat, so the three tabs fit on one line; in a very narrow chat they scroll sideways.
+      "#glorp-mentions,#glorp-search,#glorp-convo{width:100%;max-width:none}" +
+      ".glorp-tabs{display:flex;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
+      ".glorp-tab{flex:none;padding:.2em .5em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
       ".glorp-tab:hover{opacity:1}.glorp-tab[aria-selected=true]{opacity:1;border-bottom-color:currentColor}" +
       "#glorp-mentions .toolbar h5,#glorp-search .toolbar h5,#glorp-convo .toolbar h5{display:flex;align-items:center;gap:.4em}" +
       "#glorp-convo .glorp-convo-form{display:flex;flex-direction:column;gap:.4em;margin:.6em}" +
