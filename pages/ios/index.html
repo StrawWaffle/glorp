@@ -9,7 +9,7 @@
 <meta name="description" content="How to install Glorp, an unofficial destiny.gg chat app, on an iPhone or iPad with SideStore, and why it works this way.">
 <link rel="icon" href="../glorp.png">
 <link rel="stylesheet" href="../signin/style.css?v=3">
-<link rel="stylesheet" href="../home.css?v=8">
+<link rel="stylesheet" href="../home.css?v=9">
 <script src="../theme.js"></script>
 </head>
 <body>
@@ -25,13 +25,14 @@
 
   <section class="panel">
     <h2>Where things stand</h2>
-    <p>Test builds are just starting. Here's what to expect.</p>
+    <p>The first testers have it running on an iPhone and an iPad, and each Android release now gets an iPhone build too. Here's what to expect.</p>
     <ul class="checks">
-      <li><b>Works:</b> chat, emotes, the menu and settings, signing in, and Menu → Report a problem.</li>
-      <li><b>New and least tested:</b> streams. Kick and Twitch play in the iPhone's own video player; everything else in the platform's web player.</li>
-      <li><b>Not yet:</b> notifications, uploading pictures, and checking for new versions inside the app (SideStore does that part).</li>
+      <li><b>Works:</b> chat, emotes (animated ones too), the menu and settings, signing in, Sync, Back on every screen (and the swipe from the left edge), and Menu → Report a problem.</li>
+      <li><b>Streams:</b> Kick and Twitch play in the iPhone's own video player, with the stream's title on the lock screen and next/previous to switch streams; everything else plays in the platform's web player. In full screen, a tile in the top-left corner takes you out again.</li>
+      <li><b>New and least tested:</b> DGG Radio's line and view, the Mentions window, look profiles, per-stream rules, cards under messages, and the mention chime. These came from the Android app and haven't had much use on an iPhone yet.</li>
+      <li><b>Not yet:</b> notifications, uploading pictures, listening to DGG Radio inside Glorp, and checking for new versions inside the app (SideStore does that part).</li>
     </ul>
-    <p>One more thing to know: I (StrawWaffle) don't own an iPhone, an iPad or a Mac. The iPhone version is built on GitHub's Macs from the same code as the Android app, and until testers try it, nobody has seen it run on a real device. Expect rough edges; your reports are how it gets fixed (see the end of this page).</p>
+    <p>One more thing to know: I (StrawWaffle) don't own an iPhone, an iPad or a Mac. The iPhone version is built on GitHub's Macs from the same code as the Android app, and testers are the only ones who see it on a real device. Expect rough edges; your reports are how it gets fixed (see the end of this page).</p>
   </section>
 
   <section class="panel">
@@ -89,8 +90,16 @@
       <li><b>Chatting.</b> Send a message and a whisper. (Both arrive, as on the website.)</li>
       <li><b>Staying signed in.</b> Close Glorp fully (swipe it away) and open it again. (Still signed in, settings as you left them.)</li>
       <li><b>Streams.</b> When Destiny is live or hosting, tap Play. Try with the ring switch on silent, lock the phone, and swipe home while it plays. (It plays with sound; Kick and Twitch in the iPhone's own player, others in the web player; leaving the app makes it a small floating video.)</li>
-      <li><b>Full screen.</b> Turn the phone sideways while a stream plays. (Video and chat fit the screen.)</li>
-      <li><b>Sync</b> (if you use Glorp on Android or the userscript too). Settings → Sync → connect. (Safari opens destiny.gg's sign-in, and afterwards your settings from the other Glorp show up.)</li>
+      <li><b>Full screen.</b> Turn the phone sideways while a stream plays, then go to full screen and back out with the tile in the top-left corner. (Video and chat fit the screen, and the video stays put whichever way round the phone is.)</li>
+      <li><b>Lock screen.</b> Lock the phone while Kick or Twitch plays. (The stream's title shows on the lock screen; next and previous switch to the other streams in the list.)</li>
+      <li><b>Going back.</b> Open Whispers from the envelope in chat, a conversation, then Settings from the menu; go back with the back row and with a swipe from the left edge. (Each goes back to where you came from: a conversation to the list, Whispers to chat.)</li>
+      <li><b>DGG Radio.</b> Tap the radio line under the player bar. (A view replaces chat with the station, what's playing, its progress, who's listening, and the Up next, Your queue and Played before tabs.) Try Watch on Kick, signing in to DGG Radio from the view, a vote, and holding the heart to pick a playlist. (Each does what it does on the website. Listen isn't on iPhone yet; the view says so.)</li>
+      <li><b>Mentions and conversations.</b> Open Mentions from the menu, try the Log search tab, and tap a line. (Chat from around that line opens with it marked; a name's menu offers their messages, their mentions, and just the two of you.)</li>
+      <li><b>Looks.</b> Settings → Look: make a look profile, change its theme and mention colour, switch between profiles. (Chat changes straight away; with Sync on, the same profiles show up on your other Glorps.)</li>
+      <li><b>Per-stream rules.</b> In the list of streams, hold one and pick hide, only or a highlight colour. (Chat from people watching that stream hides, stands alone or gets the colour; whispers are never affected.)</li>
+      <li><b>Cards under messages.</b> Find a message with a YouTube, Reddit or video link. (A card shows under it; a video tile plays in Glorp's player.)</li>
+      <li><b>Mention chime.</b> Settings → Notifications → "Sound when someone mentions you", then have someone mention you, once with the ring switch on silent. (A short chime that plays over a stream, and stays quiet on silent.)</li>
+      <li><b>Sync</b> (if you use Glorp on Android or the userscript too). Settings → Sync → connect. (destiny.gg's page opens inside Glorp, Allow takes one tap, and afterwards your settings from the other Glorp show up.)</li>
       <li><b>Report a problem.</b> Send one report even if everything worked, saying so. (You get a GLORP- code.) This tells me which iPhones and iOS versions it runs on.</li>
       <li><b>After a week.</b> Let SideStore refresh Glorp, or tap Refresh All. (Glorp still opens, still signed in.)</li>
       <li><b>Updates.</b> When a new test build is out, update it in SideStore. (You stay signed in and keep your settings.)</li>
@@ -104,6 +113,8 @@
     <ul class="checks">
       <li><b>Notifications</b> (Destiny going live, mentions, whispers): nothing arrives while Glorp is closed.</li>
       <li><b>Uploading pictures</b>: the option isn't there.</li>
+      <li><b>Listening to DGG Radio</b> inside Glorp: Listen is hidden on iPhone for now. Watch on Kick plays the station's restream instead.</li>
+      <li><b>.webm video links</b> get no tile under the message: the iPhone's player can't play WebM. The link itself still opens.</li>
       <li><b>Checking for new versions</b> inside Glorp: SideStore does that.</li>
       <li><b>Passkeys</b> when signing in: use a password or an authenticator code.</li>
       <li><b>Streams in the web player</b> (anything that isn't Kick or Twitch) stop when you lock the phone or leave the app.</li>
