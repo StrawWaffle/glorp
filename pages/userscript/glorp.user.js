@@ -23,6 +23,10 @@
 // @connect      femboy.beauty
 // @connect      catbox.moe
 // @connect      litterbox.catbox.moe
+// @connect      kappa.lol
+// @connect      gachi.gay
+// @connect      segs.lol
+// @connect      imgur.com
 // @connect      controlc.com
 // @connect      cdn.jsdelivr.net
 // @connect      vyneer.me
@@ -4088,10 +4092,9 @@
     var url; try { url = new URL(href); } catch (e) { return null; }
     if (url.protocol !== "https:") return null;
     if (IMGUR_HOSTS.indexOf(url.hostname) >= 0 || url.hostname === "i.imgur.com") {
-      var m = /^\/(\w{5,8})(?:\.(?:gifv|mp4))?$/.exec(url.pathname);
+      var m = /^\/(\w{5,8})$/.exec(url.pathname);
       if (m) return "https://i.imgur.com/" + m[1] + "m.jpg";
     }
-    if (SHORT_LINK_HOSTS.indexOf(url.hostname) >= 0 && /^\/\w+$/.test(url.pathname)) return url.href;
     if (chatSetting("previewallimages") !== true && KNOWN_IMAGE_HOSTS.indexOf(url.hostname) < 0) return null;
     return /\.(?:png|jpe?g|gif|webp|avif)$/i.test(url.pathname) ? url.href : null;
   }
@@ -4106,8 +4109,97 @@
     img.addEventListener("error", function () { var a = img.closest(".glorp-inline"); if (a) a.remove(); });
     return el("a", { "class": "glorp-inline", href: href, target: "_blank", rel: "nofollow noopener" }, [img]);
   }
+  // Videos: destiny.gg lets the page play video only from its own servers or from a
+  // file already in the page (media-src), so a video is downloaded through the
+  // script manager when it's opened, never before. Under the message it's a tile:
+  // Imgur's own thumbnail, else the host and the file's size.
+  var VIDEO_MAX = 50 * 1024 * 1024;
+  var VIDEO_ICON = "url(\"data:image/svg+xml," + encodeURIComponent("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='#000' stroke-width='2'><rect x='3' y='5' width='18' height='14' rx='2'/><path d='m10 9 5 3-5 3z' fill='#000'/></svg>") + "\")";
+  function videosOn() { return get("videos", true) !== false; }
+  function youtubeCardsOn() { return get("youtubeCards", true) !== false; }
+  function redditCardsOn() { return get("redditCards", true) !== false; }
+  function redditTextOn() { return get("redditText", false) === true; }
+  /** { url, thumb, host } for a link to a video file Glorp can play, or null. */
+  function videoLink(href) {
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (url.protocol !== "https:") return null;
+    if (IMGUR_HOSTS.indexOf(url.hostname) >= 0 || url.hostname === "i.imgur.com") {
+      var m = /^\/(\w{5,8})\.(?:gifv|mp4)$/.exec(url.pathname);
+      return m ? { url: "https://i.imgur.com/" + m[1] + ".mp4", thumb: "https://i.imgur.com/" + m[1] + "m.jpg", host: "Imgur" } : null;
+    }
+    // Only hosts listed under @connect, so the manager never asks about a new one.
+    if (SHORT_LINK_HOSTS.indexOf(url.hostname) >= 0 && /\.(?:mp4|webm)$/i.test(url.pathname)) return { url: url.href, thumb: null, host: url.hostname.replace(/^files\./, "") };
+    return null;
+  }
+  function sizeText(n) { return n >= 1048576 ? (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+  // What a short link (femboy.beauty, kappa.lol and the like: no file type in it) is,
+  // asked once with HEAD and remembered for the page: { kind: "image"|"video"|null, size }.
+  var PROBE_KEEP = 300, probes = new Map();
+  function probeLink(href) {
+    if (probes.has(href)) return probes.get(href);
+    var p = new Promise(function (resolve) {
+      function headers(r) {
+        var h = r.responseHeaders || "", type = (/^content-type:\s*([^;\r\n]+)/im.exec(h) || [])[1] || "";
+        var size = Number((/^content-length:\s*(\d+)/im.exec(h) || [])[1] || (/^content-range:\s*bytes [^/]*\/(\d+)/im.exec(h) || [])[1] || 0);
+        type = type.trim().toLowerCase();
+        return { kind: /^image\//.test(type) ? "image" : /^video\/(?:mp4|webm)$/.test(type) ? "video" : null, size: size };
+      }
+      function ask(method, extra, next) {
+        GM.xmlHttpRequest({
+          method: method, url: href, anonymous: true, timeout: 15000, headers: extra || {},
+          onload: function (r) { if (r.status >= 200 && r.status < 300) resolve(headers(r)); else next(); },
+          onerror: next, ontimeout: next,
+        });
+      }
+      // Some hosts refuse HEAD: then one byte of the file, which still says its type and size.
+      ask("HEAD", null, function () { ask("GET", { range: "bytes=0-0" }, function () { resolve({ kind: null, size: 0 }); }); });
+    });
+    probes.set(href, p);
+    while (probes.size > PROBE_KEEP) probes.delete(probes.keys().next().value);
+    return p;
+  }
+  /** A video under its message: a thumbnail with a play mark, or a plain tile. Opens in the large view. */
+  function videoTile(v, href, size) {
+    var a = el("a", { "class": "glorp-inline glorp-inline-video", href: href, target: "_blank", rel: "nofollow noopener", title: "Play" });
+    a.dataset.glorpVideo = v.url;
+    if (v.thumb) {
+      var img = el("img", { "class": "glorp-inline-img", src: v.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+      img.addEventListener("error", function () { img.replaceWith(plain()); });
+      a.appendChild(img);
+      a.appendChild(el("span", { "class": "glorp-video-play", "aria-hidden": "true" }));
+      a.appendChild(el("span", { "class": "glorp-video-badge", text: v.host + " · video" }));
+    } else a.appendChild(plain());
+    function plain() {
+      var small = el("small", { text: size ? sizeText(size) + " · click to play" : "click to play" });
+      if (!size) probeLink(v.url).then(function (r) { if (r.size) { a.dataset.glorpSize = String(r.size); small.textContent = sizeText(r.size) + " · click to play"; } });
+      else a.dataset.glorpSize = String(size);
+      return el("span", { "class": "glorp-video-plain" }, [
+        el("span", { "class": "glorp-video-icon", "aria-hidden": "true" }),
+        el("span", {}, [el("b", { text: "Video · " + v.host }), small]),
+      ]);
+    }
+    return a;
+  }
+  /** A short link: nothing until its type is known, then a picture, a video tile, or nothing. */
+  function shortLinkPreview(href) {
+    var box = el("span", { "class": "glorp-inline-wait" });
+    probeLink(href).then(function (r) {
+      var url; try { url = new URL(href); } catch (e) { url = null; }
+      var host = url ? url.hostname : "";
+      var made = r.kind === "image" ? previewImage(href, href) : r.kind === "video" && videosOn() ? videoTile({ url: href, thumb: null, host: host }, href, r.size) : null;
+      if (made) { made._glorpLink = box._glorpLink; box.replaceWith(made); scrollNote("short link shown"); }
+      else box.remove();
+    });
+    return box;
+  }
   /** The preview for a link, or null. */
   function linkPreview(href) {
+    if (youtubeCardsOn() && youtubeId(href) && !/#youtube\//.test(href)) return youtubeCard(href);
+    if (redditCardsOn()) { var rc = redditCard(href); if (rc) return rc; }
+    var v = videoLink(href);
+    if (v) return videosOn() ? videoTile(v, href, 0) : null;
+    var u; try { u = new URL(href); } catch (e) { u = null; }
+    if (u && u.protocol === "https:" && SHORT_LINK_HOSTS.indexOf(u.hostname) >= 0 && /^\/\w+$/.test(u.pathname)) return shortLinkPreview(href);
     var id = xPostId(href);
     if (id) {
       var card = el("a", { "class": "glorp-inline glorp-inline-post", href: href, target: "_blank", rel: "nofollow noopener" });
@@ -4143,23 +4235,57 @@
   function previewOriginal(href, src) {
     var url; try { url = new URL(href); } catch (e) { return src; }
     if (IMGUR_HOSTS.indexOf(url.hostname) >= 0 || url.hostname === "i.imgur.com") {
-      var m = /^\/(\w{5,8})(?:\.(gifv|mp4))?$/.exec(url.pathname);
-      if (m) return "https://i.imgur.com/" + m[1] + (m[2] ? ".mp4" : ".jpg");
+      var m = /^\/(\w{5,8})$/.exec(url.pathname);
+      if (m) return "https://i.imgur.com/" + m[1] + ".jpg";
     }
     return src;
   }
-  function isVideo(src) { try { return /\.(?:mp4|webm)$/i.test(new URL(src).pathname); } catch (e) { return false; } }
   function lightboxScope(img) { return img.closest("#glorp-links") || img.closest("#chat-output-frame") || document; }
+  // What opens in the large view: pictures, video tiles and YouTube cards (as a whole).
+  var LIGHTBOX_ITEMS = ".glorp-inline:not(.glorp-inline-video) img.glorp-inline-img, .glorp-inline-video, .glorp-yt-card";
   /** The previews that can open: still shown, and allowed by the settings their message's link is under. */
   function lightboxItems(scope) {
-    return Array.prototype.filter.call(scope.querySelectorAll(".glorp-inline img.glorp-inline-img"), function (img) {
-      var card = img.closest(".glorp-inline");
-      return !!img.getAttribute("src") && !(card._glorpLink && !inlineAllowed(card._glorpLink));
+    return Array.prototype.filter.call(scope.querySelectorAll(LIGHTBOX_ITEMS), function (item) {
+      var card = item.closest(".glorp-inline");
+      if (card && card._glorpLink && !inlineAllowed(card._glorpLink)) return false;
+      return item.tagName !== "IMG" || !!item.getAttribute("src");
     });
+  }
+  /**
+   * Downloads a video through the script manager (the page may not play it from its
+   * own address): { done: Promise of a Blob, abort }. Over VIDEO_MAX it stops with "big".
+   */
+  function downloadVideo(url, progress) {
+    var req = null, over = false;
+    var done = new Promise(function (resolve, reject) {
+      req = GM.xmlHttpRequest({
+        method: "GET", url: url, responseType: "blob", anonymous: true, timeout: 180000,
+        onprogress: function (e) {
+          if (over) return;
+          if ((e.lengthComputable && e.total > VIDEO_MAX) || e.loaded > VIDEO_MAX) { over = true; stop(); reject(new Error("big")); return; }
+          progress(e.loaded, e.lengthComputable ? e.total : 0);
+        },
+        onload: function (r) {
+          if (over) return;
+          if (r.status !== 200 || !r.response) { reject(new Error("HTTP " + r.status)); return; }
+          var type = /\.webm(?:$|\?)/i.test(url) ? "video/webm" : "video/mp4";
+          resolve(r.response.type && /^video\//.test(r.response.type) ? r.response : new Blob([r.response], { type: type }));
+        },
+        onerror: function () { if (!over) reject(new Error("network")); },
+        ontimeout: function () { if (!over) reject(new Error("timeout")); },
+      });
+    });
+    function stop() { try { if (req && req.abort) req.abort(); } catch (e) { /* gone already */ } }
+    return { done: done, abort: function () { over = true; stop(); } };
   }
   var LIGHTBOX_CSS =
     "#glorp-lightbox{position:fixed;inset:0;z-index:2147483600;background:rgba(0,0,0,.85);color:#eee;font:14px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;touch-action:none;user-select:none;-webkit-user-select:none;outline:none}" +
     "#glorp-lightbox .glorp-lb-stage{position:absolute;inset:0;overflow:hidden}" +
+    "#glorp-lightbox .glorp-lb-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,80vw);text-align:center;line-height:1.6}" +
+    "#glorp-lightbox .glorp-lb-note small{color:#aaa}" +
+    "#glorp-lightbox .glorp-lb-bar-track{height:4px;margin:.6em 0 .3em;border-radius:2px;background:#333;overflow:hidden}" +
+    "#glorp-lightbox .glorp-lb-bar-track i{display:block;height:100%;width:0;background:#b7fa44;transition:width .2s}" +
+    "#glorp-lightbox iframe.glorp-lb-media{border:0}" +
     "#glorp-lightbox .glorp-lb-media{position:absolute;left:0;top:0;max-width:none;max-height:none;margin:0;padding:0;border:0;border-radius:0;visibility:hidden;background:#000}" +
     "#glorp-lightbox img.glorp-lb-media{cursor:zoom-in;-webkit-user-drag:none}#glorp-lightbox.glorp-lb-zoomed img.glorp-lb-media{cursor:zoom-out}" +
     "#glorp-lightbox.glorp-lb-pan img.glorp-lb-media{cursor:grab}#glorp-lightbox.glorp-lb-dragging img.glorp-lb-media{cursor:grabbing}" +
@@ -4252,22 +4378,73 @@
       put(node);
       node.src = src;
     }
-    function showVideo(src, fallback) {
-      var node = el("video", { "class": "glorp-lb-media", src: src, controls: "", muted: "", autoplay: "", loop: "", playsinline: "", preload: "auto" });
-      node.muted = true;
-      node.addEventListener("loadedmetadata", function () { if (!settled(node)) return; natural = { w: node.videoWidth || 640, h: node.videoHeight || 360 }; fitView(); });
-      node.addEventListener("error", function () { if (settled(node)) showImage(fallback, null); });
-      put(node);
+    // The video being downloaded or shown: its download and its blob: address, let go on a step or close.
+    var loading = null, blobUrl = null;
+    function letGo() {
+      if (loading) { loading.abort(); loading = null; }
+      if (blobUrl) { URL.revokeObjectURL(blobUrl); blobUrl = null; }
     }
-    function show(img) {
-      current = img;
+    function note(lines, withBar) {
+      var bar = withBar ? el("div", { "class": "glorp-lb-bar-track" }, [el("i")]) : null;
+      var box = el("div", { "class": "glorp-lb-note" }, lines.concat(bar ? [bar] : []));
+      put(box);
+      box.style.visibility = "visible";
+      return { box: box, bar: bar };
+    }
+    function showVideo(src, size) {
+      if (size > VIDEO_MAX) { note([el("div", { text: "Too big to play here (" + sizeText(size) + ")." }), el("div", { text: "Open original to watch it on its site." })]); return; }
+      var shown = note([el("div", { text: "Loading video…" }), el("small", { text: size ? "0 of " + sizeText(size) : "" })], true);
+      var job = downloadVideo(src, function (got, total) {
+        if (loading !== job) return;
+        var all = total || size;
+        shown.box.querySelector("small").textContent = sizeText(got) + (all ? " of " + sizeText(all) : "") + " · Esc to cancel";
+        if (all) shown.bar.firstChild.style.width = Math.min(100, got / all * 100) + "%";
+      });
+      loading = job;
+      job.done.then(function (blob) {
+        if (loading !== job) return;
+        loading = null;
+        blobUrl = URL.createObjectURL(blob);
+        var node = el("video", { "class": "glorp-lb-media", src: blobUrl, controls: "", loop: "", playsinline: "", preload: "auto" });
+        node.addEventListener("loadedmetadata", function () { if (!settled(node)) return; natural = { w: node.videoWidth || 640, h: node.videoHeight || 360 }; fitView(); });
+        node.addEventListener("error", function () { if (settled(node)) note([el("div", { text: "This video can't be played here." })]); });
+        put(node);
+        // With sound if the browser lets it (the click was a while ago), else muted.
+        var go = node.play();
+        if (go && go.catch) go.catch(function () { node.muted = true; node.play().catch(function () { /* controls are there */ }); });
+      }, function (err) {
+        if (loading !== job) return;
+        loading = null;
+        diag("lightbox", "video not loaded: " + err.message);
+        note([el("div", { text: err.message === "big" ? "Too big to play here (over " + sizeText(VIDEO_MAX) + ")." : "Couldn't load the video." }), el("div", { text: "Open original to watch it on its site." })]);
+      });
+    }
+    function showYoutube(id, start) {
+      // destiny.gg's pages allow frames from www.youtube.com (not youtube-nocookie.com).
+      var node = el("iframe", { "class": "glorp-lb-media", src: "https://www.youtube.com/embed/" + id + "?autoplay=1" + (start ? "&start=" + start : ""),
+        allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "", referrerpolicy: "strict-origin-when-cross-origin" });
+      put(node);
+      natural = { w: 1280, h: 720 };
+      fitView();
+    }
+    function show(item) {
+      letGo();
+      current = item;
       var items = lightboxItems(scope);
-      at = Math.max(0, items.indexOf(img));
-      var shown = img.getAttribute("src");
-      var full = img.dataset.glorpFull || shown;
-      var card = img.closest(".glorp-inline");
-      original.href = (card && card.href) || full;
-      if (isVideo(full)) showVideo(full, shown); else showImage(full, shown);
+      at = Math.max(0, items.indexOf(item));
+      var card = item.closest(".glorp-inline");
+      if (item.dataset.glorpVideo) {
+        original.href = item.href;
+        showVideo(item.dataset.glorpVideo, Number(item.dataset.glorpSize || 0));
+      } else if (item.dataset.glorpYt) {
+        original.href = youtubeLink(item.dataset.glorpYt, Number(item.dataset.glorpStart || 0));
+        showYoutube(item.dataset.glorpYt, Number(item.dataset.glorpStart || 0));
+      } else {
+        var shown = item.getAttribute("src");
+        var full = item.dataset.glorpFull || shown;
+        original.href = (card && card.href) || full;
+        showImage(full, shown);
+      }
       counter(items);
     }
     function counter(items) {
@@ -4369,6 +4546,7 @@
       win.removeEventListener("resize", onResize);
       window.removeEventListener("pagehide", onGone);
       if (media && media.pause) media.pause();
+      letGo();
       root.remove();
       doc.documentElement.style.overflow = overflow;
       if (restore && back && back.isConnected) try { back.focus({ preventScroll: true }); } catch (e) {}
@@ -4394,12 +4572,18 @@
   // A plain click on a picture preview opens it; ctrl-, cmd-, shift- and middle-click open the link as before.
   function watchPreviewClicks() {
     document.addEventListener("click", function (e) {
-      if (!lightboxOn() || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
-      var img = e.target.closest && e.target.closest(".glorp-inline img.glorp-inline-img");
-      if (!img || lightboxItems(lightboxScope(img)).indexOf(img) < 0) return;
+      if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      if (!lightboxOn()) {
+        // A YouTube card isn't a link of its own: without the large view it opens YouTube.
+        var yt = e.target.closest && e.target.closest(".glorp-yt-card");
+        if (yt) { e.preventDefault(); window.open(youtubeLink(yt.dataset.glorpYt, Number(yt.dataset.glorpStart || 0)), "_blank", "noopener"); }
+        return;
+      }
+      var item = e.target.closest && e.target.closest(LIGHTBOX_ITEMS);
+      if (!item || lightboxItems(lightboxScope(item)).indexOf(item) < 0) return;
       e.preventDefault();
       e.stopPropagation();
-      openLightbox(img);
+      openLightbox(item);
     }, true);
   }
 
@@ -4695,28 +4879,21 @@
     return (h ? h + ":" + ("0" + m).slice(-2) : m) + ":" + ("0" + sec).slice(-2);
   }
 
-  // In the Links panel: YouTube as a card that becomes YouTube's player when
-  // clicked (one player, only when asked), and Reddit as its title.
+  // YouTube as a card (in chat and in the Links panel) that plays in the large view,
+  // or opens YouTube with the large view off. One player, only when asked.
   function youtubeCard(href) {
     var id = youtubeId(href);
     if (!id) return null;
     var start = youtubeStart(href);
     var thumb = el("div", { "class": "glorp-yt-thumb", style: "background-image:url(https://i.ytimg.com/vi/" + id + "/hqdefault.jpg)" }, [el("span", { "class": "glorp-yt-play" })]);
     var title = el("div", { "class": "glorp-inline-author" });
-    var card = el("div", { "class": "glorp-inline glorp-inline-post glorp-yt-card", title: "Play here" }, [thumb, title]);
+    var card = el("div", { "class": "glorp-inline glorp-inline-post glorp-yt-card", title: "Play" }, [thumb, title]);
+    card.dataset.glorpYt = id;
+    if (start) card.dataset.glorpStart = String(start);
     youtubeInfo(id).then(function (info) {
       if (!info) return;
       title.appendChild(el("strong", { text: info.title }));
-      title.appendChild(el("span", { text: " · " + info.author }));
-    });
-    thumb.addEventListener("click", function () {
-      var frame = el("iframe", {
-        "class": "glorp-yt-frame",
-        src: "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1" + (start ? "&start=" + start : ""),
-        allow: "autoplay; encrypted-media; picture-in-picture; fullscreen", allowfullscreen: "", referrerpolicy: "strict-origin-when-cross-origin",
-      });
-      thumb.replaceWith(frame);
-      card.removeAttribute("title");
+      title.appendChild(el("span", { text: " · " + info.author + (start ? " · from " + clockOf(start) : "") }));
     });
     return card;
   }
@@ -4732,8 +4909,33 @@
       if (!info) return;
       card.appendChild(el("div", { "class": "glorp-inline-author" }, [el("strong", { text: info.title })]));
       if (info.author) card.appendChild(el("div", { "class": "glorp-reddit-by", text: "by u/" + info.author }));
+      // The post's text and first picture: only with "Show the post's text", from Reddit's JSON.
+      if (redditTextOn()) redditPost(media.key.slice(3)).then(function (post) {
+        if (!post || !card.isConnected) return;
+        if (post.text) card.appendChild(el("div", { "class": "glorp-inline-text", text: post.text }));
+        if (post.picture) {
+          var img = el("img", { "class": "glorp-inline-img", src: post.picture, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
+          img.addEventListener("error", function () { img.remove(); });
+          card.appendChild(img);
+        }
+        scrollNote("reddit text");
+      });
     });
     return card;
+  }
+  // A Reddit post's text (the first 600 characters) and first picture, asked once per
+  // page through the same queue as the titles, so Reddit gets two requests at a time at most.
+  function redditPost(id) {
+    var media = { key: "rdj:" + id, host: "www.reddit.com", api: "https://www.reddit.com/comments/" + id + ".json?raw_json=1&limit=1" };
+    return askTitle(media).then(function (j) {
+      var d = j && j[0] && j[0].data && j[0].data.children && j[0].data.children[0] && j[0].data.children[0].data;
+      if (!d) return null;
+      var text = typeof d.selftext === "string" ? d.selftext.trim() : "";
+      if (text.length > 600) text = text.slice(0, 600) + "…";
+      var pic = d.preview && d.preview.images && d.preview.images[0] && d.preview.images[0].source && d.preview.images[0].source.url;
+      if (d.over_18 || d.spoiler) pic = null;
+      return { text: text, picture: /^https:\/\//.test(pic || "") ? pic : null };
+    });
   }
 
   // In chat: under each message, its pictures and posts (two at most). Links in a
@@ -4748,7 +4950,8 @@
   function inline(msg) {
     var old = msg.querySelectorAll(":scope > .glorp-inline-row");
     if (state.local.inline !== true) { old.forEach(function (n) { n.remove(); }); return; }
-    var key = (state.local.inlineNsfw === true ? "w" : "") + (state.local.inlineNsfl === true ? "l" : "");
+    var key = (state.local.inlineNsfw === true ? "w" : "") + (state.local.inlineNsfl === true ? "l" : "") + (videosOn() ? "v" : "") +
+      (youtubeCardsOn() ? "y" : "") + (redditCardsOn() ? "r" : "") + (redditTextOn() ? "t" : "");
     if (old.length && old[0].dataset.glorpKey === key) return;
     old.forEach(function (n) { n.remove(); });
     var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
@@ -6006,11 +6209,18 @@
   }
   function fillPictures(form) {
     var inlineOn = state.local.inline === true;
-    form.appendChild(checkRow("Show pictures and X posts in chat", inlineOn, keepLocal("inline"),
-      { title: "Pictures and X posts linked in chat, under their message, as chat shows them when a link is hovered" }));
+    form.appendChild(checkRow("Show pictures, videos and posts in chat", inlineOn, keepLocal("inline"),
+      { title: "What's linked in chat, under its message: pictures, X posts, and the kinds below" }));
     [["inlineNsfw", "Show NSFW", "Pictures in messages marked NSFW too"], ["inlineNsfl", "Show NSFL", "Pictures in messages marked NSFL too"]].forEach(function (o) {
       form.appendChild(checkRow(o[1], state.local[o[0]] === true, keepLocal(o[0]), { sub: true, disabled: !inlineOn, title: o[2] }));
     });
+    [["videos", videosOn(), "Videos", "Imgur videos and .mp4/.webm links from the picture hosts: a tile under the message, downloaded and played only when you click it (up to " + sizeText(VIDEO_MAX) + ")"],
+      ["youtubeCards", youtubeCardsOn(), "YouTube", "A card with the video's picture and title; it plays in the large view"],
+      ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, its subreddit and who posted it"]].forEach(function (o) {
+      form.appendChild(checkRow(o[2], o[1], function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, synced: true, title: o[3] }));
+    });
+    form.appendChild(checkRow("Show the post's text", redditTextOn(), function (v) { set("redditText", v); },
+      { sub: true, disabled: !inlineOn || !redditCardsOn(), synced: true, title: "The first lines of a Reddit post and its picture, asked of Reddit for each post shown" }));
     form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), keepLocal("lightbox"),
       { title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
@@ -6255,12 +6465,22 @@
       ".glorp-lt-mark{display:inline-block;width:1em;height:1em;vertical-align:-.15em;margin-right:.3em;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}" +
       linkMarkCss() +
       ".glorp-yt-card{width:26em;max-width:100%;box-sizing:border-box}" +
-      ".glorp-yt-thumb,.glorp-yt-frame{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:6px;margin-bottom:.35em}" +
+      ".glorp-yt-thumb{display:block;width:100%;aspect-ratio:16/9;border:0;border-radius:6px;margin-bottom:.35em}" +
       ".glorp-yt-thumb{background:#000 center/cover no-repeat;cursor:pointer;position:relative}" +
       ".glorp-yt-play{position:absolute;left:50%;top:50%;width:3.2em;height:2.2em;margin:-1.1em 0 0 -1.6em;border-radius:.6em;background:rgba(0,0,0,.7)}" +
       ".glorp-yt-play::after{content:\"\";position:absolute;left:1.25em;top:.6em;border-style:solid;border-width:.5em 0 .5em .85em;border-color:transparent transparent transparent #fff}" +
       ".glorp-yt-thumb:hover .glorp-yt-play{background:#e00}" +
       ".glorp-reddit-sub{font-size:.85em;opacity:.75}.glorp-reddit-by{font-size:.85em;opacity:.7;margin-top:.15em}" +
+      ".glorp-inline-video{position:relative;display:inline-block;cursor:pointer}" +
+      ".glorp-inline-video .glorp-inline-img{max-height:160px}" +
+      ".glorp-video-play{position:absolute;left:50%;top:50%;width:2.6em;height:2.6em;margin:-1.3em 0 0 -1.3em;border-radius:50%;background:rgba(0,0,0,.65)}" +
+      ".glorp-video-play::after{content:\"\";position:absolute;left:1em;top:.75em;border-style:solid;border-width:.55em 0 .55em .9em;border-color:transparent transparent transparent #fff}" +
+      ".glorp-inline-video:hover .glorp-video-play{background:rgba(0,0,0,.85)}" +
+      ".glorp-video-badge{position:absolute;left:.4em;bottom:.4em;font-size:.75em;padding:0 .35em;border-radius:3px;background:rgba(0,0,0,.75);color:#eee}" +
+      ".glorp-video-plain{display:flex;align-items:center;gap:.6em;padding:.5em .75em;border-radius:6px;background:rgba(127,127,127,.15);min-width:13em}" +
+      ".glorp-video-plain b{display:block;font-weight:600}.glorp-video-plain small{opacity:.7}" +
+      ".glorp-video-icon{width:1.5em;height:1.5em;flex:none;background:currentColor;opacity:.75;-webkit-mask:" + VIDEO_ICON + " center/contain no-repeat;mask:" + VIDEO_ICON + " center/contain no-repeat}" +
+      ".glorp-yt-card{cursor:pointer}" +
       "#glorp-search .glorp-mentions-name{display:flex;gap:.4em;margin:.6em}#glorp-search .glorp-mentions-name input{flex:1;min-width:0;border-radius:.25em;padding:.3em}" +
       "#glorp-search .chat-lines{overflow:visible;height:auto}" +
       "#glorp-search .glorp-mention-line{cursor:pointer;padding:.15em .6em}#glorp-search .glorp-mention-line:hover{background:rgba(127,127,127,.12)}" +
