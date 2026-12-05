@@ -51,15 +51,18 @@ const GM_STUB = `(function () {
 const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 <style>body{margin:0;background:#111;color:#ddd;font:14px sans-serif;height:100vh}#chat{position:relative;height:100%;display:flex;flex-direction:column}
 #chat-output-frame{flex:1;overflow:auto}.chat-tool-btn{display:inline-block;width:24px;height:24px;margin:2px;background:#333;cursor:pointer}.btn-icon{display:block;width:100%;height:100%}</style>
-<div id="chat" class="chat"><div id="chat-output-frame"><div class="chat-lines">
-<div class="msg-chat msg-user"><a class="user">Kettle</a><span class="text">hello</span></div></div></div>
+<div id="chat" class="chat"><div id="chat-output-frame"><div class="chat-output"><div class="chat-lines">
+<div class="msg-chat msg-user" data-username="kettle"><a class="user">Kettle</a><span class="text">hello</span></div></div></div></div>
 <div id="chat-input-frame"><div id="chat-input-wrap" style="position:relative"><textarea id="chat-input-control" placeholder="Write something Kettle ..."></textarea></div></div>
 <div id="chat-tools-wrap"><div class="chat-tools-group"><a id="chat-emoticon-btn" class="chat-tool-btn"></a><a id="chat-whisper-btn" class="chat-tool-btn"></a></div>
 <div class="chat-tools-group"><a id="chat-watching-focus-btn" class="chat-tool-btn"><i class="btn-icon"></i></a><a id="chat-settings-btn" class="chat-tool-btn"></a><a id="chat-users-btn" class="chat-tool-btn"></a></div></div></div>
 <script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
 const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
-<style>body{margin:0;display:flex;height:100vh;background:#000}#stream{flex:1}#chat-panel{width:360px;display:flex}iframe{flex:1;border:0}</style>
-<div id="stream"></div><div id="chat-panel"><iframe src="/embed/chat"></iframe></div>`;
+<style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}</style>
+<div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
+<a class="embed-link" title="100 watching" href="#kick/xqc" data-platform="kick" data-id="xqc"><span class="embed-link__text">xqc</span></a>
+<a class="embed-link" title="50 watching" href="#youtube/abcdefghijk" data-platform="youtube" data-id="abcdefghijk"><span class="embed-link__text">rain sounds</span></a>
+</div><iframe src="/embed/chat"></iframe></div>`;
 
 let tests = 0;
 async function test(name, fn) { await fn(); tests++; console.log("ok  " + name); }
@@ -67,7 +70,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
 (async () => {
   const server = http.createServer((req, res) => {
     const u = req.url.split("?")[0];
-    const body = { "/embed/chat": CHAT, "/bigscreen": BIGSCREEN, "/gm.js": GM_STUB, "/radio-card.js": radioCard, "/glorp.user.js": script }[u];
+    const body = { "/embed/chat-bare": CHAT.replace(/<script src[^]*$/, ""), "/embed/chat": CHAT, "/bigscreen": BIGSCREEN, "/gm.js": GM_STUB, "/radio-card.js": radioCard, "/glorp.user.js": script }[u];
     if (body == null) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "content-type": /\.js$/.test(u) ? "text/javascript" : "text/html" });
     res.end(body);
@@ -285,6 +288,22 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.setViewportSize({ width: 1280, height: 800 });
     });
 
+    await test("loaded at document-start (before the page is parsed), as the manager now does: it waits, then mounts", async () => {
+      const early = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await early.route((url) => !url.href.startsWith(base), (r) => r.abort());
+      await early.addInitScript({ content: [GM_STUB, radioCard, script].join("\n") });
+      const p = await early.newPage();
+      const errs = [];
+      p.on("pageerror", (e) => errs.push(e.message));
+      await p.goto(base + "/embed/chat-bare");
+      await p.waitForSelector("#chat-glorp-btn", { timeout: 15000 });
+      assert(await p.evaluate(() => window.WebSocket.glorpWatching === true));
+      await p.click("#chat-glorp-btn");
+      assert((await state(p)).open);
+      assert.deepStrictEqual(errs, []);
+      await early.close();
+    });
+
     await test("bigscreen: the panel from chat's frame covers the whole top page", async () => {
       const top = await context.newPage();
       top.on("pageerror", (e) => errors.push(e.message));
@@ -300,6 +319,44 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       // Escape from chat's frame closes it too.
       await frame.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       assert(!(await state(top)).open);
+      // Per stream: chatters' streams come from chat's socket (here, as the page script passes them on).
+      assert(await frame.evaluate(() => window.WebSocket.glorpWatching === true), "the socket is listened to");
+      await frame.evaluate(() => {
+        window.postMessage({ glorpWatching: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"]], glorpAll: false }, location.origin);
+        return new Promise((r) => setTimeout(r, 50));
+      });
+      await frame.evaluate(() => {
+        const lines = document.querySelector(".chat-lines");
+        [["alice", "Alice", "on xqc"], ["bob", "Bob", "on rain"], ["kettle", "Kettle", "me"]].forEach((l) => {
+          const d = document.createElement("div");
+          d.className = "msg-chat msg-user" + (l[0] === "kettle" ? " msg-own" : "");
+          d.setAttribute("data-username", l[0]);
+          d.innerHTML = '<a class="user">' + l[1] + '</a><span class="text">' + l[2] + "</span>";
+          lines.appendChild(d);
+        });
+        return new Promise((r) => setTimeout(r, 50));
+      });
+      const shown = () => frame.evaluate(() => Array.from(document.querySelectorAll(".msg-chat[data-username]")).slice(1)
+        .filter((l) => getComputedStyle(l).display !== "none").map((l) => l.getAttribute("data-username")));
+      assert.deepStrictEqual(await frame.$$eval(".msg-chat[data-glorp-on]", (l) => l.map((x) => x.getAttribute("data-username") + "=" + x.dataset.glorpOn)),
+        ["alice=kick/xqc", "bob=youtube/abcdefghijk", "kettle="]);
+      // The "..." on a stream in the list (shown on hover) and its menu.
+      await top.waitForSelector("a[data-id=xqc] .glorp-embed-more", { state: "attached" });
+      await top.hover("a[data-id=xqc]");
+      await top.click("a[data-id=xqc] .glorp-embed-more");
+      await shot(top, "stream-menu");
+      await top.click("#glorp-embed-menu button:has-text('Hide their chat')");
+      assert.deepStrictEqual(await shown(), ["bob", "kettle"]);
+      assert.strictEqual(await top.textContent("a[data-id=xqc] .glorp-embed-state"), "hidden");
+      // Only one stream's chat: the other stream's chatters go, your own lines stay.
+      await top.click("a[data-id=abcdefghijk]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Only their chat')");
+      assert.deepStrictEqual(await shown(), ["bob", "kettle"]);
+      await top.click("a[data-id=xqc]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Hide their chat')");
+      await top.click("a[data-id=abcdefghijk]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Only their chat')");
+      assert.deepStrictEqual(await shown(), ["alice", "bob", "kettle"]);
       await top.close();
     });
   } finally {
