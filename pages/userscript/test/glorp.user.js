@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.0
+// @version      4.0.1-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -36,8 +36,8 @@
 // @connect      kick.com
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
-// @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @downloadURL  https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
@@ -5517,6 +5517,19 @@
         setTimeout(function () { renderUserInfo(menu); }, 300);
       } }) : null,
     ]));
+    box.appendChild(el("div", { "class": "glorp-tagrow glorp-logrow" }, [
+      el("button", { type: "button", "class": "btn btn-dark", text: "Log search", title: "Their messages, from rustlesearch.dev", onclick: function () {
+        var fields = searchPanel.querySelectorAll("input");
+        fields[0].value = nick; fields[1].value = "";
+        runSearch(nick, "");
+        openFinder("search");
+      } }),
+      el("button", { type: "button", "class": "btn btn-dark", text: "Mentions", title: "Messages naming them, from polecat.me", onclick: function () {
+        mentionsPanel._name.value = nick;
+        showMentionsOf(nick);
+        openFinder("mentions");
+      } }),
+    ]));
     var info = menu.querySelector(".user-info");
     var messages = info && Array.prototype.find.call(info.querySelectorAll(":scope > h5"), function (h) { return /^Messages/.test(h.textContent.trim()); });
     if (messages) info.insertBefore(box, messages);
@@ -5603,7 +5616,13 @@
   function namePattern(nick) {
     return new RegExp("^@?" + nick.replace(/[^\w]/g, "") + "[^\\w]*$", "i");
   }
-  function mentionLine(l, hit) {
+  /**
+   * [opts]: around (default true), a click on the line opens the chat around it;
+   * names, a click on the name offers their messages or their mentions;
+   * to, whom the line names (Mentions), for "Just these two".
+   */
+  function mentionLine(l, hit, opts) {
+    opts = opts || {};
     var text = el("span", { "class": "text" });
     (l.text || "").split(/(\s+)/).forEach(function (word) {
       if (emoteNames && emoteNames.has(word)) text.appendChild(el("div", { "class": "emote " + word, title: word, text: word }));
@@ -5614,22 +5633,66 @@
     // polecat keeps each line's flairs (flair13, subscriber…): as classes, the site's flairs.css colours the name.
     var flairs = String(l.flairs || "").split(",").filter(function (f) { return /^[\w-]+$/.test(f); });
     var when = new Date(l.date);
-    var line = el("div", { "class": "msg-chat msg-user glorp-mention-line", title: "Show the conversation around this" }, [
+    var around = opts.around !== false;
+    var name = el("a", { "class": ["user"].concat(flairs).join(" "), text: l.nick });
+    var line = el("div", { "class": "msg-chat msg-user glorp-mention-line" + (around ? " glorp-around" : ""), title: around ? "Show the conversation around this" : "" }, [
       el("time", { "class": "time", text: ("0" + when.getHours()).slice(-2) + ":" + ("0" + when.getMinutes()).slice(-2) + " " }),
-      el("a", { "class": ["user"].concat(flairs).join(" "), text: l.nick }), el("span", { "class": "ctrl", text: ": " }), text,
+      name, el("span", { "class": "ctrl", text: ": " }), text,
     ]);
-    line.addEventListener("click", function (e) {
+    if (opts.names) {
+      name.title = "Their messages, or mentions of them";
+      name.addEventListener("click", function (e) { openNickMenu(e, l.nick); });
+    }
+    if (around) line.addEventListener("click", function (e) {
       if (e.target.closest("a[href]")) return; // a link in the message opens itself
-      openConvoAround(l);
+      openConvoAround(l, opts.to);
     });
     return line;
   }
+  // A name clicked in Mentions, Log search or Conversation: their messages, or what's said to them.
+  var nickMenu = null;
+  function closeNickMenu() { if (nickMenu) { nickMenu.remove(); nickMenu = null; } }
+  function openNickMenu(e, nick) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeNickMenu();
+    var host = e.target.closest(".chat-menu-inner");
+    if (!host) return;
+    var box = host.getBoundingClientRect();
+    nickMenu = el("div", { "class": "glorp-nick-menu", role: "menu" }, [
+      el("div", { "class": "glorp-nick-title", text: nick }),
+      el("button", { type: "button", role: "menuitem", text: "Their messages (Log search)", onclick: function (ev) {
+        ev.stopPropagation(); closeNickMenu();
+        var fields = searchPanel.querySelectorAll("input");
+        fields[0].value = nick; fields[1].value = "";
+        runSearch(nick, "");
+        openFinder("search");
+      } }),
+      el("button", { type: "button", role: "menuitem", text: "Mentions of them", onclick: function (ev) {
+        ev.stopPropagation(); closeNickMenu();
+        mentionsPanel._name.value = nick;
+        showMentionsOf(nick);
+        openFinder("mentions");
+      } }),
+    ]);
+    nickMenu.style.left = Math.max(4, Math.min(e.clientX - box.left, box.width - 210)) + "px";
+    nickMenu.style.top = (e.clientY - box.top + 6) + "px";
+    host.appendChild(nickMenu);
+    setTimeout(function () {
+      document.addEventListener("click", function off(ev) {
+        if (nickMenu && nickMenu.contains(ev.target)) return;
+        document.removeEventListener("click", off, true);
+        closeNickMenu();
+      }, true);
+    }, 0);
+  }
+
   // ---- Conversation: polecat.me's convo, chat between two times
   // For everyone, or a few names (only to each other, if asked), oldest first, 200
   // lines a page. A line clicked in Mentions, Log search or Links opens here, 10
   // minutes either side, marked. Asked only when shown or scrolled to the end; what
   // was loaded is kept for the page, so going back to it asks nothing.
-  var CONVO_AROUND = 10 * 60000, CONVO_PAGE = 200, CONVO_USERS = 10;
+  var CONVO_AROUND = 10 * 60000, CONVO_PAGE = 200, CONVO_USERS = 10, CONVO_STEP = 10 * 60000, CONVO_PAIR = 60 * 60000, CONVO_SEEK = 2000;
   var convo = { users: [], from: null, to: null, mutual: false, mark: null, lines: [], next: null, loading: false, ended: false, failed: false };
   var convoKept = new Map();
   var convoPanel = null;
@@ -5655,25 +5718,93 @@
       if (c !== convo) return;
       c.loading = false;
       renderConvo(true);
+      // A busy stretch: pages until the marked line is in.
+      var last = c.lines[c.lines.length - 1];
+      if (c.mark && !c.failed && !c.ended && c.lines.length < CONVO_SEEK && last && last.date < c.mark.date + 2000 &&
+        !c.lines.some(function (m) { return isMarked(m, c.mark); })) moreConvo();
     });
+  }
+  /** Ten minutes more before: only that stretch is asked (a few pages at most), put ahead of what's loaded. */
+  function earlierConvo() {
+    var c = convo;
+    if (c.extending || c.from == null) return;
+    c.extending = true; c.extendFailed = false; renderConvo();
+    var from = c.from - CONVO_STEP, got = [], pages = 0;
+    function page(after) {
+      return polecatGet("/api/convo_range?from=" + utcParam(from) + "&to=" + utcParam(c.from) + "&size=" + CONVO_PAGE +
+        (c.users.length ? "&users=" + c.users.map(encodeURIComponent).join(",") : "") + (after != null ? "&after_id=" + after : "")).then(function (body) {
+        (body.messages || []).forEach(function (m) { got.push(m); });
+        if (body.next_after_id != null && ++pages < 5) return page(body.next_after_id);
+      });
+    }
+    page(null).then(function () {
+      c.extending = false;
+      if (c !== convo) return;
+      var known = new Set(c.lines.map(function (m) { return m.id; }));
+      var wider = { users: c.users, from: from, to: c.to, mutual: c.mutual, mark: c.mark, lines: got.filter(function (m) { return !known.has(m.id); }).concat(c.lines),
+        next: c.next, loading: false, ended: c.ended, failed: false };
+      keepConvo(wider);
+      convo = wider;
+      fillConvoForm();
+      renderConvo(false, true);
+    }).catch(function () { c.extending = false; c.extendFailed = true; if (c === convo) renderConvo(); });
+  }
+  /** Ten minutes more after (up to now): carries on from the last line loaded. */
+  function laterConvo() {
+    var c = convo;
+    if (c.to == null) return;
+    var to = c.to + CONVO_STEP;
+    if (to > Date.now()) to = null;
+    var key = convoKey({ users: c.users, from: c.from, to: to });
+    var last = c.lines[c.lines.length - 1];
+    var wider = convoKept.get(key) || { users: c.users, from: c.from, to: to, mutual: c.mutual, mark: c.mark, lines: c.lines.slice(),
+      next: last ? last.id : null, loading: false, ended: false, failed: false };
+    keepConvo(wider);
+    convo = wider;
+    fillConvoForm();
+    renderConvo();
+    if (!wider.ended) moreConvo();
+  }
+  function keepConvo(c) {
+    var key = convoKey(c);
+    convoKept.delete(key);
+    convoKept.set(key, c);
+    while (convoKept.size > 20) convoKept.delete(convoKept.keys().next().value);
+  }
+  /** The marked line's writer and the person it names (from the lines loaded, or whom the mentions were of), while showing everyone. */
+  function convoPair(c) {
+    var mark = c.mark;
+    if (!mark || c.users.length) return null;
+    var nicks = new Map();
+    c.lines.forEach(function (m) { nicks.set(String(m.nick).toLowerCase(), m.nick); });
+    var other = null;
+    String(mark.text || "").split(/\W+/).some(function (w) {
+      var n = nicks.get(w.toLowerCase());
+      if (n && n.toLowerCase() !== mark.nick) { other = n; return true; }
+      return false;
+    });
+    if (!other && mark.to && mark.to.toLowerCase() !== mark.nick) other = mark.to;
+    return other ? [nicks.get(mark.nick) || mark.nick, other] : null;
   }
   /** Shows the conversation [q] (users, from, to, mark), from what's kept if it was loaded before. */
   function showConvo(q) {
     var key = convoKey(q);
     convo = convoKept.get(key) || { users: q.users, from: q.from, to: q.to, mutual: false, lines: [], next: null, loading: false, ended: false, failed: false };
     convo.mark = q.mark || null;
-    convoKept.set(key, convo);
-    while (convoKept.size > 20) convoKept.delete(convoKept.keys().next().value);
+    if (q.mutual != null) convo.mutual = q.mutual && q.users.length > 1;
+    convo.scrollToMark = true;
+    keepConvo(convo);
+    convoEditing = false;
     fillConvoForm();
     renderConvo(true);
     if (!convo.lines.length && !convo.ended) moreConvo();
   }
-  /** A line clicked: the chat around it. */
-  function openConvoAround(l) {
+  /** A line clicked: the chat around it; [to] is whom it names, when known. */
+  function openConvoAround(l, to) {
     var at = l.ts ? Date.parse(l.ts) : l.date;
     if (!isFinite(at)) return;
     openFinder("convo");
-    showConvo({ users: [], from: at - CONVO_AROUND, to: at + CONVO_AROUND, mark: { nick: String(l.nick || "").toLowerCase(), date: at, text: String(l.text || "").trim() } });
+    showConvo({ users: [], from: at - CONVO_AROUND, to: at + CONVO_AROUND, mark: { nick: String(l.nick || "").toLowerCase(), date: at, text: String(l.text || "").trim(), to: to || null } });
   }
   function isMarked(m, mark) {
     return !!mark && String(m.nick).toLowerCase() === mark.nick && Math.abs(m.date - mark.date) < 2000 && (!mark.text || String(m.text || "").trim() === mark.text);
@@ -5682,12 +5813,17 @@
     var day = new Date(mark.date).toISOString().slice(0, 10);
     return "https://rustlesearch.dev/?username=" + encodeURIComponent(mark.nick) + "&start_date=" + day + "&end_date=" + day + "&channel=Destinygg";
   }
-  function renderConvo(scrollToMark) {
+  function renderConvo(scrollToMark, keepPlace) {
     var box = convoPanel && convoPanel.querySelector("#glorp-convo-list");
     if (!box) return;
     var c = convo;
+    var scroller = convoPanel.querySelector(".scrollable");
+    var fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    renderConvoSummary();
     box.textContent = "";
     if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Pick a start time (and names, if you like), or click a line in Mentions, Log search or Links to see the chat around it." })); return; }
+    if (c.lines.length || c.ended) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [c.extending ? "Loading\u2026" :
+      el("a", { href: "#", text: c.extendFailed ? "polecat.me didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]));
     var names = c.users.map(function (u) { return u.toLowerCase(); });
     var mutual = c.mutual && names.length > 1;
     var day = null, marked = null, shown = 0;
@@ -5698,8 +5834,7 @@
       }
       var d = new Date(m.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      var line = mentionLine(m);
-      line.removeAttribute("title");
+      var line = mentionLine(m, null, { around: false, names: true });
       line.classList.add("glorp-convo-line");
       if (isMarked(m, c.mark)) { line.classList.add("glorp-convo-mark"); marked = line; }
       box.appendChild(line);
@@ -5711,11 +5846,40 @@
       // polecat doesn't log that far back (or that moment): rustlesearch.dev might.
       box.appendChild(el("p", { "class": "glorp-note" }, [c.lines.length ? "No lines to each other here. " : "polecat.me has no chat logged then. ",
         c.mark ? el("a", { href: rustleDay(c.mark), target: "_blank", rel: "noopener", text: "Look on rustlesearch.dev" }) : null]));
-    } else if (c.ended) box.appendChild(el("p", { "class": "glorp-note", text: "End of this stretch." }));
-    if (scrollToMark && marked) {
-      var scroller = convoPanel.querySelector(".scrollable");
-      if (scroller) scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
+    } else if (c.ended && c.to != null && c.to < Date.now()) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [
+      el("a", { href: "#", text: "10 minutes later", onclick: function (e) { e.preventDefault(); laterConvo(); } })]));
+    else if (c.ended) box.appendChild(el("p", { "class": "glorp-note", text: "Up to now." }));
+    if (keepPlace) scroller.scrollTop = scroller.scrollHeight - fromBottom;
+    else if (scrollToMark && marked && c.scrollToMark) {
+      c.scrollToMark = false;
+      scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
     }
+  }
+  /** Once a conversation shows, the form folds to one line (who, when, Edit), with the pair or everyone to switch to. */
+  var convoEditing = false;
+  function renderConvoSummary() {
+    if (!convoPanel) return;
+    var c = convo, form = convoPanel.querySelector(".glorp-convo-form"), sum = convoPanel.querySelector(".glorp-convo-summary");
+    var folded = c.from != null && !convoEditing;
+    form.hidden = folded;
+    sum.hidden = !folded;
+    if (!folded) return;
+    sum.textContent = "";
+    var when = function (ms) { return new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+    var sameDay = c.to != null && new Date(c.to).toDateString() === new Date(c.from).toDateString();
+    var who = c.users.length ? c.users.join(", ") + (c.mutual && c.users.length > 1 ? " (to each other)" : "") : "Everyone";
+    sum.appendChild(el("div", { "class": "glorp-convo-what" }, [
+      el("span", { text: who + " \u00b7 " + when(c.from) + " to " + (c.to == null ? "now" : sameDay ? new Date(c.to).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when(c.to)) }),
+      el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Edit", onclick: function () { convoEditing = true; fillConvoForm(); renderConvoSummary(); } }),
+    ]));
+    if (!c.mark) return;
+    var pair = convoPair(c);
+    if (pair) sum.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Just " + pair[0] + " and " + pair[1], onclick: function () {
+      showConvo({ users: pair, from: c.mark.date - CONVO_PAIR, to: c.mark.date + CONVO_PAIR, mark: c.mark, mutual: true });
+    } }));
+    else if (c.users.length) sum.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Everyone around it", onclick: function () {
+      showConvo({ users: [], from: c.mark.date - CONVO_AROUND, to: c.mark.date + CONVO_AROUND, mark: c.mark });
+    } }));
   }
   function localInput(ms) {
     if (ms == null) return "";
@@ -5745,10 +5909,11 @@
           var a = from.value ? new Date(from.value).getTime() : null, b = to.value ? new Date(to.value).getTime() : null;
           if (a == null || !isFinite(a)) { from.focus(); return; }
           if (b != null && b <= a) b = null;
-          showConvo({ users: list, from: a, to: b });
+          showConvo({ users: list, from: a, to: b, mutual: mutual.checked });
         } }, [users, el("div", { "class": "glorp-convo-times" }, [from, to]),
           el("div", { "class": "glorp-convo-row" }, [el("label", { title: "Only lines where one of these names mentions another" }, [mutual, " Only to each other"]),
             el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })])]),
+        el("div", { "class": "glorp-convo-summary", hidden: "" }),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-convo-list", "class": "chat-lines" })]),
         el("p", { "class": "glorp-note glorp-credit" }, ["From ", el("a", { href: POLECAT + "/convo", target: "_blank", rel: "noopener", text: "polecat.me" }), "'s chat logs \u00b7 ",
           el("a", { href: "#", text: "Open there", onclick: function (e) {
@@ -5811,7 +5976,7 @@
     m.lines.forEach(function (l) {
       var d = new Date(l.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      box.appendChild(mentionLine(l, hit));
+      box.appendChild(mentionLine(l, hit, { names: true, to: m.nick }));
     });
     var end = m.loading ? "Loading…" : m.failed ? "polecat.me isn't answering, or asked to wait a minute. Scroll again to retry."
       : m.ended ? (m.lines.length ? "No older mentions." : "No mentions of " + m.nick + ".") : "";
@@ -5913,7 +6078,7 @@
     q.lines.forEach(function (l) {
       var d = new Date(l.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      box.appendChild(mentionLine(l));
+      box.appendChild(mentionLine(l, null, { names: true }));
     });
     var end = q.loading ? "Loading…" : q.failed ? q.failed
       : q.ended ? (q.lines.length ? "No older messages." : "No messages found.") : "";
@@ -6165,9 +6330,18 @@
     if (host === "polecat.me" && url.pathname.replace(/\/+$/, "") === "/mentions" && mentionsPanel) {
       var who = ((p.get("usernames") || p.get("username") || "").split(",")[0] || "").trim();
       if (!who) return false;
-      openFinder("mentions");
       mentionsPanel._name.value = who;
       showMentionsOf(who);
+      openFinder("mentions");
+      return true;
+    }
+    if (host === "polecat.me" && url.pathname.replace(/\/+$/, "") === "/convo" && convoPanel) {
+      var since = Date.parse(p.get("from") || "");
+      if (!isFinite(since)) return false;
+      var until = p.get("to") ? Date.parse(p.get("to")) : null;
+      var names = (p.get("users") || "").split(",").map(function (u) { return u.trim(); }).filter(function (u) { return /^\w{1,30}$/.test(u); }).slice(0, CONVO_USERS);
+      openFinder("convo");
+      showConvo({ users: names, from: since, to: isFinite(until) ? until : null, mutual: p.get("mutual") === "true" });
       return true;
     }
     return false;
@@ -7354,6 +7528,16 @@
       "#glorp-convo .glorp-mention-line{padding:.15em .6em}#glorp-convo .glorp-convo-mark{background:rgba(183,250,68,.14);box-shadow:inset 3px 0 #b7fa44}" +
       "#glorp-convo .glorp-day{text-align:center;font-size:.85em;opacity:.6;margin:.6em 0 .2em}" +
       "#glorp-convo .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-convo .glorp-credit{margin:.4em .6em}" +
+      "#glorp-convo .glorp-convo-more{text-align:center;opacity:1}" +
+      "#glorp-convo .glorp-convo-summary{display:flex;flex-wrap:wrap;gap:.4em;margin:.5em .6em}#glorp-convo .glorp-convo-summary[hidden],#glorp-convo .glorp-convo-form[hidden]{display:none}" +
+      "#glorp-convo .glorp-convo-what{display:flex;align-items:center;gap:.4em;width:100%}#glorp-convo .glorp-convo-what span{flex:1;min-width:0}" +
+      // When each line was said matters here, whatever chat's own timestamp setting.
+      "#glorp-mentions .glorp-mention-line .time,#glorp-search .glorp-mention-line .time,#glorp-convo .glorp-mention-line .time{display:inline !important;opacity:.55;font-size:.85em}" +
+      "#glorp-mentions .glorp-mention-line .user,#glorp-search .glorp-mention-line .user,#glorp-convo .glorp-mention-line .user{cursor:pointer}" +
+      ".glorp-menu .chat-menu-inner{position:relative}" +
+      ".glorp-nick-menu{position:absolute;z-index:10;min-width:200px;background:#1b1b1b;border:1px solid #333;border-radius:.4em;box-shadow:0 4px 14px rgba(0,0,0,.5);padding:.3em 0;display:flex;flex-direction:column}" +
+      ".glorp-nick-menu .glorp-nick-title{padding:.3em .8em;font-weight:600;opacity:.8}" +
+      ".glorp-nick-menu button{background:none;border:0;color:inherit;font:inherit;text-align:left;padding:.4em .8em;cursor:pointer}.glorp-nick-menu button:hover{background:rgba(127,127,127,.18)}" +
       // The paperclip, where the site puts its sub-only mark (moved over beside it).
       "#chat-input-control{padding-right:2.1em !important}" +
       "#chat-glorp-upload-btn{position:absolute;top:.6em;right:.3em;width:1.5em;height:1.5em;cursor:pointer}" +
