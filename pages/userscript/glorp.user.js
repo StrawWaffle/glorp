@@ -6947,6 +6947,11 @@
     "#glorp-settings .gs-mark{position:relative;display:inline-flex;align-items:center;gap:2px;vertical-align:middle}" +
     "#glorp-settings label+.gs-mark{margin-left:-2px}#glorp-settings .form-group:not(.checkbox)>.gs-mark{margin-bottom:6px}" +
     "#glorp-settings .glorp-synced.glorp-device{color:#ffc94d;border-color:#5a4a20}" +
+    // destiny.gg's own settings: their mark, group headings, and the ignore list.
+    "#glorp-settings .glorp-synced.glorp-site{color:#8fb8e0;border-color:#2c4660}" +
+    "#glorp-settings .gs-site-group{margin:18px 0 6px;font-size:13px;font-weight:600;color:#9aa0a6;text-transform:none}" +
+    "#glorp-settings .gs-ignore-add{display:flex;gap:8px;margin-top:6px}#glorp-settings .gs-ignore-add input{flex:1;min-width:0}" +
+    "#glorp-settings .gs-ignored{margin-top:8px}#glorp-settings .gs-ignored-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0}" +
     "#glorp-settings .gs-dots{width:22px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:#888;font:16px/1 inherit;cursor:pointer}" +
     "#glorp-settings .gs-dots:hover,#glorp-settings .gs-dots[aria-expanded=true]{background:#2f2f2f;color:#eee}" +
     "#glorp-settings .gs-menu{position:absolute;left:0;top:24px;z-index:3;width:240px;padding:4px 0;border:1px solid #3a3a3a;border-radius:6px;background:#252525;box-shadow:0 2px 8px rgba(0,0,0,.4)}" +
@@ -7040,7 +7045,7 @@
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
   var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
-    ["radio", "DGG Radio"], ["upload", "Uploads"], ["sync", "Sync"], ["about", "About"]];
+    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"]];
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
     look: "theme colours colors dark light icons",
@@ -7050,6 +7055,7 @@
     overlay: "cinema bigscreen overlay shade glow blur",
     radio: "music dgg radio song",
     upload: "paste drop catbox femboy litterbox controlc upload",
+    site: "destiny.gg site chat settings cog ignore ignored timestamps",
     sync: "account app devices destiny.gg",
     about: "update version report problem log diagnostics bug",
   };
@@ -7182,7 +7188,7 @@
       onchange: function () { set("mentionSoundVolume", Number(vol.value)); chime(Number(vol.value)); } });
     if (!soundOn()) vol.disabled = true;
     form.appendChild(el("div", { "class": "form-group glorp-sub" + (soundOn() ? "" : " glorp-disabled") }, [volLabel, syncMark("mentionSoundVolume", soundVolume()), vol]));
-    // Glorp's buttons around chat, each can be hidden (its settings button can't).
+    // Glorp's buttons around chat, and the site's settings cog, each can be hidden (Glorp's settings button can't).
     var hidden = toolHidden();
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Buttons" }), syncMark("toolButtons", hidden)]));
     TOOL_BUTTONS.forEach(function (b) {
@@ -7208,6 +7214,146 @@
       el("label", { "for": id }, [label]), syncMark(key, wordList(key)), input,
       note ? el("p", { "class": "glorp-note glorp-under", text: note }) : null,
     ]);
+  }
+  // ---- destiny.gg's own chat settings, inside Glorp's panel
+  // Built from the site's own settings menu (#chat-settings-form) each time: its
+  // groups, labels, controls and choices, so a setting the site adds shows up by
+  // itself. A change sets the site's own control and fires its change event, so
+  // chat-gui saves it exactly as from its menu (this browser, and the account a
+  // second later when signed in); nothing goes through Glorp's sync. Values come
+  // from the site's chat.settings, or its defaults while nothing is stored, or
+  // what was just set here until the site has saved it. The ignore list and the
+  // timestamp format, which the site's menu doesn't have, go through its own
+  // commands (/ignore, /unignore, /timestampformat).
+  var SITE_DEFAULTS = { showtime: false, showentireurl: false, hideflairicons: false, timestampformat: "HH:mm", notificationwhisper: false,
+    notificationhighlight: false, highlight: true, customhighlight: [], showremoved: 0, showhispersinchat: false, ignorenicks: [], focusmentioned: false,
+    notificationtimeout: true, ignorementions: false, autocompletehelper: true, taggedvisibility: false, hidensfw: false, hidensfl: false,
+    fontscale: "auto", censorbadwords: false, disableanimations: false, previewallimages: false, collapsepolls: false };
+  // A line under the few that need one.
+  var SITE_HELP = {
+    fontscale: "The size of chat's text on this site.",
+    ignorementions: "Also hides other people's messages that mention someone you ignore.",
+    showremoved: "What happens to a message whose sender was just banned or muted: removed, shown as <censored>, or left as it was.",
+    previewallimages: "Glorp's pictures under messages follow this too: on, pictures from any site show, not only the known hosts.",
+    customhighlight: "Words or names that highlight a message when they're in it. Between commas.",
+  };
+  // Other words people search for them by.
+  var SITE_WORDS = {
+    fontscale: "text size zoom font", hideflairicons: "badges icons flairs", showtime: "timestamps clock time",
+    ignorementions: "ignore ignored", showentireurl: "links addresses url", previewallimages: "pictures images preview",
+    hidensfw: "nsfw spoilers", hidensfl: "nsfl gore", censorbadwords: "swearing profanity curse words", showremoved: "banned removed censored",
+    collapsepolls: "polls votes", disableanimations: "emotes moving animated gifs motion", notificationtimeout: "notifications popups",
+    notificationwhisper: "whispers notifications", showhispersinchat: "whispers inline", notificationhighlight: "mentions highlights notifications",
+    highlight: "mentions highlights", focusmentioned: "focus click name", taggedvisibility: "tags tagged", customhighlight: "highlight words names",
+    autocompletehelper: "tab complete suggestions",
+  };
+  var siteJustSet = {};
+  function siteValue(name) {
+    if (Object.prototype.hasOwnProperty.call(siteJustSet, name)) return siteJustSet[name];
+    var v = chatSetting(name);
+    return v === undefined ? SITE_DEFAULTS[name] : v;
+  }
+  function siteForm() { return document.getElementById("chat-settings-form"); }
+  /** Sets the site's own control for [name] to [value] and lets chat-gui save it, as its menu does. */
+  function siteSet(name, value) {
+    var form = siteForm();
+    var input = form && form.querySelector('[name="' + name + '"]');
+    if (!input) return;
+    siteJustSet[name] = value;
+    if (input.type === "checkbox") {
+      input.checked = input.hasAttribute("data-opposite") ? !value : !!value;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (input.tagName === "SELECT") {
+      input.value = String(value);
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    } else if (input.tagName === "TEXTAREA") {
+      // chat-gui saves Custom Highlights when its box loses focus (jQuery's blur is the native focusout).
+      input.value = value.join(", ");
+      input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    }
+    diag("site", "set " + name);
+  }
+  function siteMark() {
+    return el("span", { "class": "glorp-synced glorp-site", text: "destiny.gg",
+      title: "destiny.gg's own setting, as in its settings menu: saved by the site, to your destiny.gg account when you're signed in" });
+  }
+  function siteWords(name) { return SITE_WORDS[name] ? el("span", { "class": "gs-words", hidden: "", text: SITE_WORDS[name] }) : null; }
+  function fillSite(form) {
+    var menu = siteForm();
+    form.appendChild(el("p", { "class": "glorp-note", text: "destiny.gg's own chat settings, the same as in its settings menu (the cog under chat). The site saves them, to your destiny.gg account when you're signed in, not Glorp's sync." }));
+    if (!menu) { form.appendChild(el("p", { "class": "glorp-note", text: "Chat's settings menu isn't on this page." })); return; }
+    // Labels the menu uses more than once (Whispers' and Highlights' "Notification") take the site's longer title.
+    var group = "", count = {};
+    Array.prototype.forEach.call(menu.querySelectorAll("label"), function (l) { var t = l.textContent.trim().replace(/\s+/g, " "); count[t] = (count[t] || 0) + 1; });
+    Array.prototype.forEach.call(menu.children, function (node) {
+      if (node.tagName === "H4") { group = node.textContent.trim(); form.appendChild(el("h5", { "class": "gs-site-group", text: group })); return; }
+      var input = node.querySelector("input[name], select[name], textarea[name]");
+      if (!input) return;
+      var name = input.getAttribute("name");
+      var label = node.querySelector("label");
+      var title = (label && label.title) || "";
+      var text = label ? label.textContent.trim().replace(/\s+/g, " ") : name;
+      if (count[text] > 1 && title) text = title.charAt(0).toUpperCase() + title.slice(1);
+      var row;
+      if (input.type === "checkbox") {
+        var opposite = input.hasAttribute("data-opposite");
+        row = checkRow(text, opposite ? !siteValue(name) : !!siteValue(name), function (v) { siteSet(name, opposite ? !v : v); }, { title: title });
+      } else if (input.tagName === "SELECT") {
+        var pick = el("select", { "class": "form-control", id: "glorp-site-" + name, onchange: function () { siteSet(name, pick.value); } });
+        Array.prototype.forEach.call(input.options, function (o) {
+          var opt = el("option", { value: o.value, text: o.textContent.trim() });
+          if (String(siteValue(name)) === o.value) opt.selected = true;
+          pick.appendChild(opt);
+        });
+        row = el("div", { "class": "form-group" }, [el("label", title ? { "for": pick.id, title: title } : { "for": pick.id }, [text]), pick]);
+      } else {
+        var words = el("input", { type: "text", "class": "form-control", id: "glorp-site-" + name, placeholder: "None. Between commas", autocomplete: "off", spellcheck: "false",
+          onchange: function () { siteSet(name, splitWords(words.value)); } });
+        var now = siteValue(name);
+        words.value = Array.isArray(now) ? now.join(", ") : "";
+        row = el("div", { "class": "form-group" }, [el("label", title ? { "for": words.id, title: title } : { "for": words.id }, [text]), words]);
+      }
+      row.appendChild(siteMark());
+      var extra = siteWords(name);
+      if (extra) row.appendChild(extra);
+      if (SITE_HELP[name]) row.appendChild(el("p", { "class": "glorp-note glorp-under", text: SITE_HELP[name] }));
+      form.appendChild(row);
+    });
+    // What the site sets only by command: the time's format, and who you ignore.
+    form.appendChild(el("h5", { "class": "gs-site-group", text: "More from the site" }));
+    var format = el("input", { type: "text", "class": "form-control", id: "glorp-site-timestampformat", autocomplete: "off", spellcheck: "false",
+      placeholder: "HH:mm", onchange: function () {
+        var v = format.value.trim();
+        if (!v) return;
+        siteJustSet.timestampformat = v;
+        chatCommand("/timestampformat " + v);
+      } });
+    format.value = String(siteValue("timestampformat") || "HH:mm");
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": format.id }, ["Time format"]), siteMark(),
+      el("span", { "class": "gs-words", hidden: "", text: "timestamps clock format" }), format,
+      el("p", { "class": "glorp-note glorp-under", text: "How Show time writes the time: HH:mm is 21:05, h:mm a is 9:05 pm, HH:mm:ss adds seconds. The site's /timestampformat." })]));
+    var ignored = (siteValue("ignorenicks") || []).filter(function (n) { return typeof n === "string" && n; });
+    var who = el("input", { type: "text", "class": "form-control", id: "glorp-site-ignore", placeholder: "A name", autocomplete: "off", spellcheck: "false" });
+    var addIgnore = function () {
+      var n = who.value.trim().replace(/^@/, "");
+      if (!/^\w{1,30}$/.test(n)) return;
+      siteJustSet.ignorenicks = ignored.concat([n]);
+      chatCommand("/ignore " + n);
+      renderSettingsSoon();
+    };
+    who.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); addIgnore(); } });
+    var list = el("div", { "class": "gs-ignored" });
+    if (!ignored.length) list.appendChild(el("p", { "class": "glorp-note", text: "Nobody. Their messages are hidden from chat once you ignore them." }));
+    ignored.slice().sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; }).forEach(function (n) {
+      list.appendChild(el("div", { "class": "gs-ignored-row" }, [el("span", { text: n }), el("button", { type: "button", "class": "btn glorp-secondary", text: "Unignore", onclick: function () {
+        siteJustSet.ignorenicks = ignored.filter(function (x) { return x !== n; });
+        chatCommand("/unignore " + n);
+        renderSettingsSoon();
+      } })]));
+    });
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": who.id }, ["People you ignore"]), siteMark(),
+      el("span", { "class": "gs-words", hidden: "", text: "ignore ignored unignore block mute hide people" }),
+      el("div", { "class": "gs-ignore-add" }, [who, el("button", { type: "button", "class": "btn", text: "Ignore", onclick: addIgnore })]), list]));
   }
   function fillHiding(form) {
     var rules = streamRules(), keys = Object.keys(rules);
@@ -7369,7 +7515,7 @@
       show();
     }));
   }
-  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout };
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite };
 
   // Drawn again after a change (apply), but never while a mouse button is down in the
   // panel: replacing the element under a press loses the click (a text box saved on
@@ -7449,9 +7595,10 @@
   }
 
   var TOOL_BUTTONS = [["finder", "Mentions, log search and conversations", "The @ under chat"], ["links", "Links", "linkers.ooo's links and pictures, under chat"],
-    ["upload", "Upload (the paperclip)", "In the message box"], ["radio", "DGG Radio", "The radio tower"]];
+    ["upload", "Upload (the paperclip)", "In the message box"], ["radio", "DGG Radio", "The radio tower"],
+    ["sitesettings", "destiny.gg's own settings (the cog)", "Everything in it is in Glorp's settings too, under destiny.gg chat"]];
   function toolHidden() { var v = get("toolButtons", []); return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : []; }
-  var TOOL_IDS = { finder: "chat-glorp-mentions-btn", links: "chat-glorp-links-btn", upload: "chat-glorp-upload-btn", radio: "chat-glorp-radio-btn" };
+  var TOOL_IDS = { finder: "chat-glorp-mentions-btn", links: "chat-glorp-links-btn", upload: "chat-glorp-upload-btn", radio: "chat-glorp-radio-btn", sitesettings: "chat-settings-btn" };
   function toolButtonsCss() {
     var ids = toolHidden().map(function (k) { return TOOL_IDS[k]; }).filter(Boolean);
     return ids.length ? ids.map(function (id) { return "#" + id; }).join(",") + "{display:none !important}\n" : "";
@@ -7467,6 +7614,7 @@
       if (was) {
         panelDoc.documentElement.style.overflow = panelOverflow;
         panelSearch.value = ""; panelQuery = "";
+        siteJustSet = {};
         if (panelBack && panelBack.isConnected) try { panelBack.focus({ preventScroll: true }); } catch (e) { /* gone */ }
       }
       return;
