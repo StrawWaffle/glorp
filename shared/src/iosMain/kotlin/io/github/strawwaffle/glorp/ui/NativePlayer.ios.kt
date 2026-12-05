@@ -1,6 +1,7 @@
 package io.github.strawwaffle.glorp.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -52,11 +53,17 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
             showsPlaybackControls = true
             allowsPictureInPicturePlayback = true
             canStartPictureInPictureAutomaticallyFromInline = true
+            // The lock screen shows what the app says (NowPlayingCenter), not the stream's address.
+            updatesNowPlayingInfoCenter = false
             delegate = pip
         }
     }
     // The player itself, kept while the view has it lent out (see below).
     val player = remember(controller) { controller.player }
+    DisposableEffect(player) {
+        player?.let(NowPlayingCenter::attach)
+        onDispose { NowPlayingCenter.detach(player) }
+    }
     UIKitViewController(factory = { controller }, modifier = modifier, onRelease = {
         it.delegate = null
         player?.pause()

@@ -47,6 +47,7 @@ object Playback {
         val controller: ExoController,
         val session: MediaSession,
         val edges: EdgeChoice,
+        val sessionPlayer: SessionPlayer,
     )
 
     var active: Active? = null
@@ -242,7 +243,7 @@ object Playback {
                 }
             }
         })
-        // What the media notification and the lock screen show.
+        // What the media notification and the lock screen show until the app says (SessionPlayer).
         val title = playable.key?.split('/')?.takeIf { it.size == 2 }?.let { (platform, id) ->
             "$id on ${io.github.strawwaffle.glorp.ui.PlatformIcons.name(platform)}"
         } ?: "Glorp"
@@ -300,10 +301,11 @@ object Playback {
         player.playWhenReady = true
         player.prepare()
         // The session gives the picture-in-picture window, headset buttons and
-        // the notification play and pause.
-        val session = MediaSession.Builder(app, player).setId("glorp").build()
+        // the notification play and pause; next and previous switch streams (SessionPlayer).
+        val sessionPlayer = SessionPlayer(player)
+        val session = MediaSession.Builder(app, sessionPlayer).setId("glorp").build()
         if (logLive) { ticker.removeCallbacks(logTick); ticker.postDelayed(logTick, 1_000) }
-        return Active(playable.hlsUrl, playable.key, player, ExoController(player, edges, rewind), session, edges).also {
+        return Active(playable.hlsUrl, playable.key, player, ExoController(player, edges, rewind), session, edges, sessionPlayer).also {
             active = it
             start(context, background)
         }
@@ -628,6 +630,22 @@ object Playback {
         }
     }
 
+    /**
+     * Next or previous from the media controls with the app off screen
+     * (see playInBackground): the new stream gets a player of its own, as
+     * [attach] gives one, and goes on with sound only, as [detach] leaves
+     * one. Back on screen, [attach] finds it already playing. Only while
+     * something plays in the background ([appContext] is set by [detach]).
+     */
+    fun switchInBackground(playable: Playable): Boolean {
+        val context = appContext ?: return false
+        if (active == null) return false
+        attach(context, playable, background = true)
+        detach(context, keepPlaying = true)
+        io.github.strawwaffle.glorp.diag.AppLog.note("player", "switched in the background to ${playable.key ?: "a stream"}")
+        return true
+    }
+
     fun release(context: Context) {
         val current = active ?: return
         active = null
@@ -648,6 +666,7 @@ object Playback {
         }
         context.applicationContext.stopService(Intent(context.applicationContext, PlaybackService::class.java))
         current.session.release()
+        current.sessionPlayer.close()
         current.controller.release()
     }
 

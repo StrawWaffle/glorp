@@ -113,6 +113,13 @@ or copy the report so you can send it another way.
   less counted as 100 ms and the file's loop count kept, as browsers do.
   At most 8 MB of frames a picture, else its first frame. Pictures under
   messages still show their first frame.
+- The lock screen, Control Center and a car show what the native player plays
+  (`ui/NowPlayingCenter.ios.kt`, from `NowPlaying` in shared code: the
+  stream's title and channel, or DGG Radio's track while a station's channel
+  plays), with play, pause, and next and previous stepping through the bar's
+  "What chat is watching" list. With the app off screen, next and previous
+  swap the stream in the same AVPlayer (`playInBackground`), skipping ones
+  only a web player can play.
 - Glorp sync's destiny.gg sign-in opens in Apple's sign-in sheet
   (`ASWebAuthenticationSession`, `ui/SignInSheet.ios.kt`) over the app, with
   Safari's logins, instead of in Safari; the app closes it once its server

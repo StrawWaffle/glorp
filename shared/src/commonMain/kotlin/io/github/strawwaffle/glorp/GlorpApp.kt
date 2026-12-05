@@ -2,6 +2,7 @@ package io.github.strawwaffle.glorp
 
 import io.github.strawwaffle.glorp.chat.AutoPlay
 import androidx.compose.runtime.Composable
+import kotlinx.coroutines.cancel
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -255,6 +256,58 @@ fun GlorpApp(
         LaunchedEffect(canShrink) { pictureInPicture.setAvailable(canShrink) }
         // The site hears what plays here (signed in with cookies), as bigscreen tells it.
         LaunchedEffect(chat, embed, playerShown) { chat.reportWatching(if (playerShown) embed else null) }
+        // The media controls (notification, lock screen, a car): what plays, and next/previous
+        // through the bar's "What chat is watching" list. DGG Radio's track while its stream plays.
+        val radioScope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main) }
+        DisposableEffect(radioScope) { onDispose { radioScope.cancel() } }
+        val radio = remember(chat) { io.github.strawwaffle.glorp.community.DggRadio(chat.http, radioScope) }
+        LaunchedEffect(radio, embed, playerShown, liveDelay) { radio.follow(embed?.takeIf { playerShown }, liveDelay.targetMs) }
+        val stepOrder = remember(live) { stepOrderOf(live) }
+        val streamInfoFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<io.github.strawwaffle.glorp.video.NowPlayingInfo?>(null) }
+        // The stream's own line is made here, on screen; the radio's track joins it as it changes,
+        // screen off too (nothing here recomposes then).
+        val streamInfo = embed?.takeIf { playerShown }?.let { nowPlayingOf(it, live) }
+        LaunchedEffect(streamInfo) { streamInfoFlow.value = streamInfo }
+        LaunchedEffect(radio) {
+            radioScope.launch {
+                kotlinx.coroutines.flow.combine(streamInfoFlow, radio.track) { stream, track -> stream?.let { withRadio(it, track) } }
+                    .collect { io.github.strawwaffle.glorp.video.NowPlaying.info.value = it }
+            }
+        }
+        // Read as the button is pressed, not as last drawn: with the screen off nothing is drawn,
+        // and each press steps on from the last.
+        val lifecycleNow = LocalLifecycleOwner.current.lifecycle
+        val autoNow by rememberUpdatedState(auto)
+        val delayNow by rememberUpdatedState(liveDelay)
+        val step: (Int) -> Unit = step@{ by ->
+            val order = stepOrderOf(chat.live.value)
+            if (order.isEmpty()) return@step
+            val current = chat.picked.value ?: autoNow
+            val here = order.indexOfFirst { it.key.equals(current?.key, ignoreCase = true) }
+            fun at(k: Int) = order[((if (here < 0) -by else here) + by * k).mod(order.size)]
+            if (lifecycleNow.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                chat.watch(at(1))
+                playerShown = true
+            } else radioScope.launch {
+                // Off screen: the first one after it that plays without a web player, swapped in place.
+                for (k in 1..order.size) {
+                    val next = at(k)
+                    if (next.key.equals(current?.key, ignoreCase = true)) break
+                    val playable = (chat.resolve(next) as? io.github.strawwaffle.glorp.video.Resolution.Native)?.playable ?: continue
+                    if (!io.github.strawwaffle.glorp.video.playInBackground(playable)) break
+                    chat.watch(next)
+                    streamInfoFlow.value = nowPlayingOf(next, chat.live.value)
+                    radio.follow(next, delayNow.targetMs)
+                    break
+                }
+            }
+        }
+        androidx.compose.runtime.SideEffect {
+            io.github.strawwaffle.glorp.video.NowPlaying.next = { step(1) }
+            io.github.strawwaffle.glorp.video.NowPlaying.previous = { step(-1) }
+        }
+        val canStep = stepOrder.size > 1 || (stepOrder.size == 1 && !stepOrder[0].key.equals(embed?.key, ignoreCase = true))
+        LaunchedEffect(canStep) { io.github.strawwaffle.glorp.video.NowPlaying.canStep.value = canStep }
         if (screen == "signin" && account != null) screen = "menu"
         // A login key an older version stored was cleared at launch: sign in again.
         LaunchedEffect(Unit) { if (chat.loginKeyCleared.value) screen = "signin" }
@@ -790,6 +843,36 @@ private const val HOLD_TO_SEND = "hold-to-send"
 private const val APP_FONT = "app-font"
 private const val COLOR_THEME = "color-theme"
 private const val TEXT_SCALE = "text-scale"
+
+/** The streams next and previous step through: the bar's "What chat is watching" list, in its order. */
+private fun stepOrderOf(live: io.github.strawwaffle.glorp.site.LiveState): List<io.github.strawwaffle.glorp.site.Embed> =
+    (live.liveStreams.map { it.embed } + live.embeds.filter { !live.isBanned(it.embed) }.map { it.embed })
+        .distinctBy { it.key.lowercase() }
+
+/** What the media controls show for [embed]: Destiny's stream, or the embed as chat lists it. */
+private fun nowPlayingOf(
+    embed: io.github.strawwaffle.glorp.site.Embed,
+    live: io.github.strawwaffle.glorp.site.LiveState,
+): io.github.strawwaffle.glorp.video.NowPlayingInfo {
+    val platform = io.github.strawwaffle.glorp.ui.PlatformIcons.name(embed.platform)
+    live.streams.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.let { stream ->
+        return io.github.strawwaffle.glorp.video.NowPlayingInfo(stream.title ?: "Destiny", "Destiny on $platform", artworkUrl = stream.preview)
+    }
+    val listing = live.embeds.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }
+    val name = listing?.displayName ?: embed.id
+    return io.github.strawwaffle.glorp.video.NowPlayingInfo(listing?.title ?: name, "$name on $platform", artworkUrl = listing?.preview)
+}
+
+/** DGG Radio's track in [stream]'s place while the stream carries the station. */
+private fun withRadio(
+    stream: io.github.strawwaffle.glorp.video.NowPlayingInfo,
+    radio: io.github.strawwaffle.glorp.community.DggRadio.Track?,
+): io.github.strawwaffle.glorp.video.NowPlayingInfo = if (radio == null) stream else io.github.strawwaffle.glorp.video.NowPlayingInfo(
+    title = radio.title,
+    artist = listOf(radio.artist, radio.station).filter { it.isNotBlank() }.joinToString(" · "),
+    album = radio.requestedBy?.let { "Requested by $it" },
+    artworkUrl = radio.artworkUrl ?: stream.artworkUrl,
+)
 
 /** Who a sent problem report's code can be whispered to. */
 private const val REPORTS_TO = "StrawWaffle"
