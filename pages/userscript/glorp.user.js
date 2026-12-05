@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.0.2
+// @version      4.0.3
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -7642,6 +7642,9 @@
       "#glorp-mentions .chat-lines{overflow:visible;height:auto}" +
       "#glorp-mentions .glorp-mention-line{cursor:pointer;padding:.15em .6em}#glorp-mentions .glorp-mention-line:hover{background:rgba(127,127,127,.12)}" +
       "#glorp-mentions .glorp-hit{font-weight:600;text-decoration:underline;text-underline-offset:2px}" +
+      // Lines in Glorp's windows (Mentions, Log search, Conversation, Links) are logs, not live
+      // chat: the eye's dimming of other streams' chat, and any hiding of it, never reaches them.
+      ".glorp-menu .msg-chat{opacity:1!important}" +
       "#glorp-mentions .glorp-day{text-align:center;font-size:.85em;opacity:.6;margin:.6em 0 .2em}" +
       "#glorp-mentions .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-mentions .glorp-credit{margin:.4em .6em}" +
       "#glorp-names .glorp-synced{font-size:.8em;font-weight:normal;color:#777}" +
