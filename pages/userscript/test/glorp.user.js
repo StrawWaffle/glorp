@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.45-test.1
+// @version      3.45-test.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1797,7 +1797,7 @@
     applyMods();
     checkDraft();
     checkSticky();
-    renderSettings();
+    renderSettingsSoon();
     renderNames();
     applyRadio();
   }
@@ -6610,7 +6610,12 @@
     "#glorp-settings .form-group{display:block;position:relative;margin:12px 0}" +
     "#glorp-settings label{display:inline-block;max-width:100%;margin-bottom:6px;font-weight:normal}" +
     "#glorp-settings .checkbox label{display:flex;align-items:center;gap:8px;margin:0;cursor:pointer}" +
-    "#glorp-settings .checkbox input{margin:0;accent-color:#8fd13a;width:15px;height:15px;flex:none}" +
+    // Bigscreen's page restyles checkboxes (no native look, placed absolutely): put back here.
+    "#glorp-settings input[type=checkbox]{-webkit-appearance:checkbox;appearance:auto;position:static;display:inline-block;opacity:1;visibility:visible;clip:auto;clip-path:none;transform:none;" +
+      "margin:0;accent-color:#8fd13a;width:15px;height:15px;min-width:0;flex:none;border:0;background:none}" +
+    "#glorp-settings input[type=checkbox]::before,#glorp-settings input[type=checkbox]::after,#glorp-settings .checkbox label::before,#glorp-settings .checkbox label::after{content:none;display:none}" +
+    "#glorp-settings input[type=range]{-webkit-appearance:auto;appearance:auto;position:static;opacity:1;visibility:visible}" +
+    "#glorp-settings input[type=color]{-webkit-appearance:auto;appearance:auto;position:static;opacity:1;visibility:visible}" +
     "#glorp-settings .glorp-sub{margin-left:23px}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
     "#glorp-settings select,#glorp-settings input.form-control,#glorp-settings textarea{display:block;width:100%;max-width:420px;padding:6px 8px;border:1px solid #3a3a3a;border-radius:4px;background:#101010;color:#eee;font:inherit}" +
     "#glorp-settings select:focus,#glorp-settings input.form-control:focus,#glorp-settings textarea:focus{outline:2px solid #6fae1f;outline-offset:-1px}" +
@@ -6702,6 +6707,10 @@
     ]);
     // A click on the dimmed page around the window closes it.
     panel.addEventListener("mousedown", function (e) { panel._downOut = e.target === panel; });
+    panel.addEventListener("pointerdown", function () { panelPressed = true; }, true);
+    var released = function () { panelPressed = false; };
+    panelDoc.addEventListener("pointerup", released, true);
+    panelDoc.addEventListener("pointercancel", released, true);
     panel.addEventListener("click", function (e) {
       if (!e.target.closest(".gs-mark")) closeMarkMenus();
       if (e.target === panel && panel._downOut) showSettings(false);
@@ -7047,6 +7056,17 @@
   }
   var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout };
 
+  // Drawn again after a change (apply), but never while a mouse button is down in the
+  // panel: replacing the element under a press loses the click (a text box saved on
+  // blur, then the section button pressed, used to do that).
+  var renderQueued = false, panelPressed = false;
+  function renderSettingsSoon() {
+    if (!panel || !panel.classList.contains("active") || renderQueued) return;
+    if (!panelPressed) { renderSettings(); return; }
+    renderQueued = true;
+    var go = function () { if (panelPressed) { setTimeout(go, 50); return; } renderQueued = false; renderSettings(); };
+    setTimeout(go, 0);
+  }
   function renderSettings() {
     if (!panel || !panel.classList.contains("active")) return;
     var content = panel.querySelector(".gs-content"), nav = panel.querySelector(".gs-nav");
