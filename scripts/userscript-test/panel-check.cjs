@@ -168,6 +168,43 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await p2.close();
     });
 
+    await test("look profiles: two to start, the theme is the profile's, a new one copies, a deleted one is marked gone", async () => {
+      const saved = () => page.evaluate(() => GM.getValue("glorp", null));
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Appearance')");
+      let g = await saved();
+      assert.deepStrictEqual(g.settings.profiles.v.map((p) => p.id), ["browser", "mobile"]);
+      assert.strictEqual(await page.inputValue("#glorp-profile"), "browser");
+      await page.selectOption("#glorp-theme", "Glorp");
+      await page.fill("#glorp-mentionColor", "#336699");
+      await page.dispatchEvent("#glorp-mentionColor", "change");
+      g = await saved();
+      assert.strictEqual(g.settings["look.browser.theme"].v, "Glorp");
+      assert.strictEqual(g.settings["look.browser.mentionColor"].v, "#336699");
+      assert(!g.settings.theme, "the app's own theme key isn't written");
+      assert(/#336699/.test(await page.evaluate(() => Array.from(document.querySelectorAll("style")).map((s) => s.textContent).join(""))));
+      await shot(page, "panel-profile");
+      // The other profile: its own theme, none of the colour.
+      await page.selectOption("#glorp-profile", "mobile");
+      assert.strictEqual(await page.inputValue("#glorp-theme"), "");
+      // A new one starts as a copy of the one in use.
+      await page.selectOption("#glorp-profile", "browser");
+      page.once("dialog", (d) => d.accept("Work"));
+      await page.selectOption("#glorp-profile", "+new");
+      g = await saved();
+      const work = g.settings.profiles.v.find((p) => p.name === "Work");
+      assert(work && g.local.profile === work.id, JSON.stringify(g.settings.profiles));
+      assert.strictEqual(g.settings["look." + work.id + ".theme"].v, "Glorp");
+      assert.strictEqual(await page.inputValue("#glorp-profile"), work.id);
+      page.once("dialog", (d) => d.accept());
+      await page.selectOption("#glorp-profile", "+delete");
+      g = await saved();
+      assert.deepStrictEqual(g.settings.profiles.v.map((p) => p.id), ["browser", "mobile"]);
+      assert.strictEqual(g.settings["look." + work.id + ".theme"].v, null, "kept as deleted");
+      assert.strictEqual(await page.inputValue("#glorp-profile"), "browser");
+      await page.keyboard.press("Escape");
+    });
+
     await test("a click on the dimmed page around the window closes it; one inside doesn't", async () => {
       await page.click("#chat-glorp-btn");
       await page.mouse.click(640, 400);

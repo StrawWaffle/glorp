@@ -169,6 +169,7 @@
         delete state.local[k];
         moved = true;
       });
+      if (seedProfiles()) moved = true;
       if (moved) return save();
     });
   }
@@ -909,15 +910,82 @@
   }
 
   var themeStyle = document.createElement("style");
-  /**
-   * The Glorp theme shown here, or nothing for the site's own look: the site's look
-   * unless a theme was picked in this browser (the app's choice syncs, but only shows
-   * here once you've chosen a Glorp theme here too).
-   */
+  var lookStyle = document.createElement("style");
+
+  // ---- Look profiles
+  // Looks (theme, mention and greentext colours) come in named profiles that sync:
+  // `profiles` lists them ([{ id, name }], the only truth about which exist), each
+  // value is `look.<id>.<name>`. Which profile this browser uses stays here
+  // (state.local.profile): "browser" by default, the apps' "mobile". A deleted
+  // profile's values are set to null and kept, so a device that missed the delete
+  // can't write them back. `theme` (the app's own, before profiles) isn't written here.
+  var PROFILE_MAX = 10, PROFILE_NAME_MAX = 30, LOOK_KEYS = ["theme", "mentionColor", "greentextColor"];
+  var DEFAULT_PROFILES = [{ id: "browser", name: "Browser" }, { id: "mobile", name: "Phone and tablet" }];
+  function profiles() {
+    var list = get("profiles", null);
+    list = Array.isArray(list) ? list.filter(function (p) { return p && typeof p.id === "string" && /^[a-z0-9]{1,16}$/.test(p.id) && typeof p.name === "string"; }).slice(0, PROFILE_MAX) : [];
+    return list.length ? list : DEFAULT_PROFILES;
+  }
+  function profileId() {
+    var list = profiles(), want = state.local.profile || "browser";
+    if (list.some(function (p) { return p.id === want; })) return want;
+    return list.some(function (p) { return p.id === "browser"; }) ? "browser" : list[0].id;
+  }
+  function lookGet(name, fallback) { var v = get("look." + profileId() + "." + name, null); return v == null ? fallback : v; }
+  function lookSet(name, value) { set("look." + profileId() + "." + name, value); }
+  /** The first time with profiles: both defaults, from the theme this browser showed and the app's. */
+  function seedProfiles() {
+    if (state.settings.profiles) return false;
+    var mine = state.local.siteTheme === false ? get("theme", "") : "";
+    state.settings.profiles = { v: DEFAULT_PROFILES, t: 1 };
+    if (!state.settings["look.browser.theme"]) state.settings["look.browser.theme"] = { v: mine, t: 1 };
+    if (!state.settings["look.mobile.theme"]) state.settings["look.mobile.theme"] = { v: get("theme", ""), t: 1 };
+    delete state.local.siteTheme;
+    return true;
+  }
+  function newProfileId() { return Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(8)), function (b) { return "abcdefghijklmnopqrstuvwxyz0123456789"[b % 36]; }).join(""); }
+  function profileName(text) { var n = String(text == null ? "" : text).trim().slice(0, PROFILE_NAME_MAX); return n || null; }
+  function addProfile() {
+    var list = profiles();
+    if (list.length >= PROFILE_MAX) { alert("There can be " + PROFILE_MAX + " profiles at most."); return; }
+    var name = profileName(prompt("Name of the new profile (it starts as a copy of \u201c" + currentProfile().name + "\u201d):", ""));
+    if (!name) return;
+    var id = newProfileId(), from = profileId();
+    LOOK_KEYS.forEach(function (k) { var v = get("look." + from + "." + k, null); if (v != null) state.settings["look." + id + "." + k] = { v: v, t: Date.now() }; });
+    state.local.profile = id;
+    set("profiles", list.concat([{ id: id, name: name }]));
+  }
+  function currentProfile() { var id = profileId(); return profiles().filter(function (p) { return p.id === id; })[0]; }
+  function renameProfile() {
+    var p = currentProfile();
+    var name = profileName(prompt("New name for \u201c" + p.name + "\u201d:", p.name));
+    if (!name || name === p.name) return;
+    set("profiles", profiles().map(function (x) { return x.id === p.id ? { id: x.id, name: name } : x; }));
+  }
+  function deleteProfile() {
+    var p = currentProfile(), list = profiles();
+    if (list.length < 2) return;
+    if (!confirm("Delete the look profile \u201c" + p.name + "\u201d?\n\nDevices using it go back to their default one.")) return;
+    var now = Date.now();
+    LOOK_KEYS.forEach(function (k) { state.settings["look." + p.id + "." + k] = { v: null, t: now }; });
+    delete state.local.profile;
+    set("profiles", list.filter(function (x) { return x.id !== p.id; }));
+  }
+
+  /** The Glorp theme shown here, or nothing for the site's own look. */
   function pickedTheme() {
-    return THEMES[state.local.siteTheme === false ? get("theme", "") : ""];
+    return THEMES[lookGet("theme", "")];
+  }
+  var HEX = /^#[0-9a-f]{6}$/i;
+  /** The profile's own colours, over the theme's (or the site's). */
+  function applyLook() {
+    var m = lookGet("mentionColor", ""), g = lookGet("greentextColor", ""), css = "";
+    if (HEX.test(m)) css += ".msg-chat.msg-highlight,.msg-chat.msg-highlight:before{background-color:" + m + " !important}\n";
+    if (HEX.test(g)) css += ".msg-chat .greentext{color:" + g + " !important}\n";
+    if (lookStyle.textContent !== css) lookStyle.textContent = css;
   }
   function applyTheme() {
+    applyLook();
     var t = pickedTheme();
     if (!t) { themeStyle.textContent = ""; return; }
     readThemeRules().then(function (rules) {
@@ -6141,7 +6209,9 @@
   // Sections on the left (one column in a narrow window), search across all of them.
   var panelDoc = null, panelSearch = null, panelQuery = "", panelBack = null, panelOverflow = "";
   // Its own look, the same on bigscreen's page and chat's (neither stylesheet reaches the other).
-  var SETTINGS_CSS =
+  // Every rule !important: a Glorp theme recolours the page with !important rules too.
+  function important(css) { return css.replace(/([{;]\s*)([a-z-]+\s*:[^{};!]+?)(\s*)(?=[;}])/g, "$1$2 !important$3"); }
+  var SETTINGS_CSS = important(
     "#glorp-settings{position:fixed;inset:0;z-index:2147483500;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.6);" +
       "font:14px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;color:#ddd;text-align:left}" +
     "#glorp-settings.active{display:flex}" +
@@ -6149,7 +6219,6 @@
     "#glorp-settings .gs-window{display:flex;flex-direction:column;width:min(980px,calc(100vw - 32px));height:min(760px,calc(100vh - 32px));background:#1c1c1c;border:1px solid #333;border-radius:8px;box-shadow:0 2px 8px rgba(0,0,0,.4);overflow:hidden}" +
     "#glorp-settings .gs-top{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid #333;background:#181818}" +
     "#glorp-settings .gs-title{display:flex;align-items:center;gap:8px;font-weight:700;color:#fff}" +
-    "#glorp-settings .gs-logo{width:20px;height:20px;background:url(" + ICON + ") center/contain no-repeat}" +
     "#glorp-settings .gs-search{flex:1;max-width:360px;margin:0 0 0 12px;padding:6px 10px;border:1px solid #3a3a3a;border-radius:4px;background:#101010;color:#eee;font:inherit}" +
     "#glorp-settings .gs-search:focus{outline:2px solid #6fae1f;outline-offset:-1px}" +
     "#glorp-settings .gs-close{margin-left:auto;padding:4px 8px;border:0;border-radius:4px;background:none;color:#aaa;font:16px/1 inherit;cursor:pointer}" +
@@ -6181,6 +6250,13 @@
     "#glorp-settings .glorp-update-top{padding:8px 10px;border-radius:4px;background:rgba(183,250,68,.1);color:#ddd}" +
     "#glorp-settings .glorp-synced{margin-left:8px;padding:0 4px;border:1px solid #3c4a30;border-radius:3px;color:#9eb38c;font-size:11px;font-weight:normal;white-space:nowrap}" +
     "#glorp-settings .glorp-count{color:#9a9a9a}" +
+    "#glorp-settings .gs-profile{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:10px 12px;border:1px solid #333;border-radius:6px;background:#232323}" +
+    "#glorp-settings .gs-profile-text{flex:1;min-width:0}#glorp-settings .gs-profile-text label{margin:0;font-weight:600}" +
+    "#glorp-settings .gs-profile-text small{display:block;color:#8a8a8a;font-size:12px}" +
+    "#glorp-settings .gs-profile select{width:auto;min-width:12em}" +
+    "#glorp-settings .gs-color-row{display:flex;align-items:center;gap:10px}#glorp-settings .gs-color-row label{min-width:9em;margin:0}" +
+    "#glorp-settings .gs-color-row .glorp-note{margin:0;min-width:7em}" +
+    "#glorp-settings .gs-color{width:34px;height:24px;padding:0;border:1px solid #555;border-radius:4px;background:none;cursor:pointer}" +
     "#glorp-settings .form-group.checkbox{display:flex;align-items:center;gap:8px}" +
     "#glorp-settings .gs-mark{position:relative;display:inline-flex;align-items:center;gap:2px;vertical-align:middle}" +
     "#glorp-settings label+.gs-mark{margin-left:-2px}#glorp-settings .form-group:not(.checkbox)>.gs-mark{margin-bottom:6px}" +
@@ -6225,7 +6301,8 @@
       "#glorp-settings .gs-content{padding:12px 16px 24px}" +
       "#glorp-settings .gs-back{display:block;margin:0 0 8px;padding:4px 0;border:0;background:none;color:#8fc9ff;font:inherit;cursor:pointer}" +
       "#glorp-settings.gs-searching .gs-back{display:none}" +
-    "}";
+    "}") +
+    "#glorp-settings .gs-logo{width:20px !important;height:20px !important;background:url(" + ICON + ") center/contain no-repeat !important}";
   function panelHost() {
     try { if (window.top !== window && window.top.document.body && window.top.location.hostname === location.hostname) return window.top.document; } catch (e) { /* another site's page */ }
     return document;
@@ -6354,14 +6431,42 @@
   function keepLocal(key) { return function (v) { state.local[key] = v; save(); apply(); }; }
 
   function fillLook(form) {
-    var select = el("select", { "class": "form-control", id: "glorp-theme", onchange: function () {
-      if (select.value) { state.local.siteTheme = false; set("theme", select.value); }
-      else { state.local.siteTheme = true; save(); apply(); }
+    // The profile this browser uses, and the ones there are.
+    var list = profiles(), id = profileId();
+    var pick = el("select", { "class": "form-control gs-profile-pick", id: "glorp-profile", onchange: function () {
+      var v = pick.value;
+      pick.value = id;
+      if (v === "+new") addProfile();
+      else if (v === "+rename") renameProfile();
+      else if (v === "+delete") deleteProfile();
+      else { state.local.profile = v; save(); apply(); }
     } });
-    var shown = state.local.siteTheme === false ? get("theme", "") : "";
+    list.forEach(function (p) { var o = el("option", { value: p.id, text: p.name }); if (p.id === id) o.selected = true; pick.appendChild(o); });
+    var more = el("optgroup", { label: list.length + " of " + PROFILE_MAX + " profiles" });
+    if (list.length < PROFILE_MAX) more.appendChild(el("option", { value: "+new", text: "New profile\u2026" }));
+    more.appendChild(el("option", { value: "+rename", text: "Rename \u201c" + currentProfile().name + "\u201d\u2026" }));
+    if (list.length > 1) more.appendChild(el("option", { value: "+delete", text: "Delete \u201c" + currentProfile().name + "\u201d\u2026" }));
+    pick.appendChild(more);
+    form.appendChild(el("div", { "class": "gs-profile" }, [
+      el("div", { "class": "gs-profile-text" }, [el("label", { "for": "glorp-profile", text: "Look profile" }),
+        el("small", { text: "The theme and colours below belong to it. This browser uses it; the app starts on \u201cPhone and tablet\u201d." })]),
+      pick,
+    ]));
+    var select = el("select", { "class": "form-control", id: "glorp-theme", onchange: function () { lookSet("theme", select.value); } });
+    var shown = lookGet("theme", "");
     THEME_LABELS.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (o[0] === shown) opt.selected = true; select.appendChild(opt); });
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme" }, ["Theme", syncedMark()]), select]));
-    form.appendChild(el("p", { "class": "glorp-note", text: "A theme picked here is the app's theme too, once you sync. \"Leave the site as it is\" only changes this browser." }));
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-theme" }, ["Theme"]), select]));
+    [["mentionColor", "Mentions of you", "The background of lines that mention you or your highlight words", "#2c4a63"],
+      ["greentextColor", "Greentext", "Lines that start with >", "#6ca528"]].forEach(function (c) {
+      var now = lookGet(c[0], "");
+      var input = el("input", { type: "color", "class": "gs-color", id: "glorp-" + c[0], value: HEX.test(now) ? now : c[3], title: c[2],
+        onchange: function () { lookSet(c[0], input.value.toLowerCase()); } });
+      var reset = el("button", { type: "button", "class": "btn glorp-secondary", text: "Theme's own", onclick: function () { lookSet(c[0], ""); } });
+      reset.disabled = !HEX.test(now);
+      form.appendChild(el("div", { "class": "form-group gs-color-row" }, [el("label", { "for": "glorp-" + c[0], title: c[2], text: c[1] }), input,
+        el("span", { "class": "glorp-note", text: HEX.test(now) ? now : "the theme's own" }), reset]));
+    });
+    form.appendChild(el("p", { "class": "glorp-note", text: "Profiles follow your account once you sync, so a profile changed here changes on every device using it. \"Leave the site as it is\" keeps destiny.gg's own look." }));
     form.appendChild(el("div", { "class": "form-group" }, [
       el("a", { href: "#", id: "glorp-open-names", text: "Name icons\u2026", onclick: function (e) { e.preventDefault(); showSettings(false); openNames(); } }), syncMark("nameIcons", get("nameIcons", {})),
     ]));
@@ -6888,6 +6993,7 @@
     diag("start", "Glorp " + installed + " on " + location.pathname + (window.top === window ? "" : " (in a frame)"));
     // The theme on every page of the site (bigscreen's header and chat column too), not only in chat.
     (document.head || document.documentElement).appendChild(themeStyle);
+    (document.head || document.documentElement).appendChild(lookStyle);
     (document.head || document.documentElement).appendChild(overlayStyle);
     applyTheme();
     applyOverlay();
