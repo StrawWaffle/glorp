@@ -64,7 +64,9 @@ class InlinePreviewsTest {
         // Extensions: png, jpg, jpeg, gif, webp, avif, any case; nothing else.
         for (ext in listOf("png", "jpg", "jpeg", "gif", "webp", "avif", "JPG")) assertEquals(1, previews("https://files.catbox.moe/a.$ext").size, ext)
         for (ext in listOf("svg", "html")) assertEquals(0, previews("https://files.catbox.moe/a.$ext").size, ext)
-        for (ext in listOf("mp4", "webm")) assertTrue(previews("https://files.catbox.moe/a.$ext").single() is InlinePreview.Video, ext)
+        assertTrue(previews("https://files.catbox.moe/a.mp4").single() is InlinePreview.Video)
+        // WebM only where the player plays it (not iOS's AVPlayer).
+        assertEquals(if (webmPlays) 1 else 0, previews("https://files.catbox.moe/a.webm").count { it is InlinePreview.Video })
         // Other sites only with the site's "preview images from any site"; never over plain http.
         assertEquals(emptyList(), previews("https://example.com/cat.jpg"))
         assertEquals(1, previews("https://example.com/cat.jpg", on.copy(anyHost = true)).size)

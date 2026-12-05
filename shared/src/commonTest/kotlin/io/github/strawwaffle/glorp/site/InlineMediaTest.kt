@@ -14,10 +14,13 @@ class InlineMediaTest {
         val gifv = videoLink("https://imgur.com/Ab12Cd3.gifv")!!
         assertEquals("https://i.imgur.com/Ab12Cd3.mp4", gifv.url)
         assertEquals("https://i.imgur.com/Ab12Cd3m.jpg", gifv.thumb)
-        val catbox = videoLink("https://files.catbox.moe/k2x9.webm")!!
-        assertEquals("https://files.catbox.moe/k2x9.webm", catbox.url)
+        val catbox = videoLink("https://files.catbox.moe/k2x9.mp4")!!
+        assertEquals("https://files.catbox.moe/k2x9.mp4", catbox.url)
         assertEquals("catbox.moe", catbox.host)
         assertNull(catbox.thumb)
+        // WebM only where the player plays it (not iOS's AVPlayer): there it stays a link.
+        val webm = videoLink("https://files.catbox.moe/k2x9.webm")
+        if (webmPlays) assertEquals("https://files.catbox.moe/k2x9.webm", webm!!.url) else assertNull(webm)
         assertNull(videoLink("http://example.com/a.mp4"), "https only")
         assertNull(videoLink("https://imgur.com/Ab12Cd3"), "an Imgur page is a picture")
     }
