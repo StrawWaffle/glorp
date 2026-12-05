@@ -780,13 +780,24 @@ private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync) {
                 "They go through Glorp's server, tied to your destiny.gg account, and the server can read them.",
             color = Palette.TextDim, fontSize = 14.sp,
         )
+        // iOS signs in in a sheet over the app, closed here once the server has the sign-in (or it ran out, or Cancel).
+        var inSheet by remember { mutableStateOf(false) }
+        LaunchedEffect(sync.claiming) { if (!sync.claiming) { closeSignInSheet(); inSheet = false } }
         if (nick == null) {
             if (sync.claiming) {
-                Text("Sign in on destiny.gg in your browser, then come back here.", color = Palette.White, fontSize = 15.sp)
+                Text(
+                    if (inSheet) "Sign in on destiny.gg. Glorp connects as soon as you have." else "Sign in on destiny.gg in your browser, then come back here.",
+                    color = Palette.White, fontSize = 15.sp,
+                )
                 androidx.compose.material3.OutlinedButton(onClick = { sync.cancelConnect() }) { Text("Cancel", color = Palette.White) }
             } else {
                 androidx.compose.material3.Button(
-                    onClick = { sync.connect()?.let { url -> runCatching { uriHandler.openUri(url) }.onFailure { sync.cancelConnect() } } },
+                    onClick = {
+                        sync.connect()?.let { url ->
+                            inSheet = openSignInSheet(url)
+                            if (!inSheet) runCatching { uriHandler.openUri(url) }.onFailure { sync.cancelConnect() }
+                        }
+                    },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
                 ) { Text("Sync with destiny.gg") }
             }
