@@ -113,6 +113,10 @@ or copy the report so you can send it another way.
   less counted as 100 ms and the file's loop count kept, as browsers do.
   At most 8 MB of frames a picture, else its first frame. Pictures under
   messages still show their first frame.
+- Glorp sync's destiny.gg sign-in opens in Apple's sign-in sheet
+  (`ASWebAuthenticationSession`, `ui/SignInSheet.ios.kt`) over the app, with
+  Safari's logins, instead of in Safari; the app closes it once its server
+  has the sign-in. (The chat sign-in is the app's own web view, above.)
 - iOS has no Back: every screen from the menu has a back row on top
   (`ScreenWithBack`, `ui/BackBar.kt`; inside a page it goes to that page's
   parent, `BackTo`), and the swipe in from the left edge goes back too
