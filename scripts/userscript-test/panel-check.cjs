@@ -331,7 +331,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       p.on("pageerror", (e) => errs.push(e.message));
       await p.goto(base + "/embed/chat-bare");
       await p.waitForSelector("#chat-glorp-btn", { timeout: 15000 });
-      assert(await p.evaluate(() => window.WebSocket.glorpWatching === true));
+      assert(await p.evaluate(() => MessageEvent.prototype.glorpWatching === true));
       await p.click("#chat-glorp-btn");
       assert((await state(p)).open);
       assert.deepStrictEqual(errs, []);
@@ -369,7 +369,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await frame.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
       assert(!(await state(top)).open);
       // Per stream: chatters' streams come from chat's socket (here, as the page script passes them on).
-      assert(await frame.evaluate(() => window.WebSocket.glorpWatching === true), "the socket is listened to");
+      assert(await frame.evaluate(() => MessageEvent.prototype.glorpWatching === true), "the socket is listened to");
       await frame.evaluate(() => {
         document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"]], all: false }) }));
         return new Promise((r) => setTimeout(r, 50));

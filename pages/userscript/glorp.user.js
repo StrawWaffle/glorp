@@ -1112,8 +1112,8 @@
   // ---- What each chatter watches
   // chat-gui knows what each sender was watching (its MSG, JOIN, NAMES and UPDATEUSER
   // frames say), but puts only "same stream as you" on a line. So a few lines of page
-  // script, added before chat-gui connects, listen on chat's socket too and pass on
-  // just [nick, "platform/id"] pairs (no text) to this script. Each new line then
+  // script read chat's frames as chat-gui does and pass on just [nick, "platform/id"]
+  // pairs (no text) to this script. Each new line then
   // carries its sender's stream as it was when they wrote it (data-glorp-on), for the
   // per-stream rules below. Frames of other kinds aren't read; one JSON parse each.
   var watchingOf = new Map(); // nick (lower case) -> "platform/id" or ""
@@ -1130,43 +1130,55 @@
       heard.frames++;
       if (msg.all) { watchingOf.clear(); heard.names = true; }
       d.forEach(function (p) { if (Array.isArray(p) && typeof p[0] === "string") watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : ""); });
+      // Someone's stream heard: their lines still without one (shown before Glorp heard, as when it
+      // started after chat) take it. One lookup per frame, by name.
+      if (!msg.all) d.forEach(function (p) {
+        if (!Array.isArray(p) || !p[1] || !/^[\w-]+$/.test(String(p[0]))) return;
+        document.querySelectorAll('#chat-output-frame .msg-chat.msg-user[data-username="' + String(p[0]).toLowerCase() + '"]:is(:not([data-glorp-on]),[data-glorp-on=""])')
+          .forEach(function (l) { l.dataset.glorpOn = p[1]; });
+      });
       // chat's list of everyone: lines shown before it (the history chat loads first) get their sender's stream now.
       if (msg.all) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
         var on = watchingOf.get(String(l.getAttribute("data-username")).toLowerCase());
         if (on) l.dataset.glorpOn = on;
       });
     });
+    // The page script: chat-gui reads every frame through MessageEvent's `data`, so that
+    // getter is wrapped to see chat's frames as they're read. It works however late the
+    // manager starts this script (Violentmonkey can start it after chat has connected),
+    // and nothing about chat's own connection changes. chat-gui reads `data` twice a
+    // frame: each event is handled once.
     var code = "(" + function () {
-      var W = window.WebSocket, root = document.documentElement;
-      if (!W || W.glorpWatching) return;
-      // Each step marks the page, for Glorp's log: the script ran, chat's socket opened, frames came.
-      if (root) root.setAttribute("data-glorp-ws", "wrapped");
+      var proto = window.MessageEvent && MessageEvent.prototype, root = document.documentElement;
+      var desc = proto && Object.getOwnPropertyDescriptor(proto, "data");
+      if (!desc || !desc.get || proto.glorpWatching) return;
+      var W = window.WebSocket, seen = new WeakSet();
       var KINDS = { MSG: 1, JOIN: 1, NAMES: 1, UPDATEUSER: 1 };
+      function mark(step) { if (root && root.getAttribute("data-glorp-ws") !== step) root.setAttribute("data-glorp-ws", step); }
       function on(u) { return u && u.watching && u.watching.platform ? u.watching.platform + "/" + u.watching.id : ""; }
-      function G(url, protocols) {
-        var ws = protocols === undefined ? new W(url) : new W(url, protocols);
-        try {
-          if (/^wss?:\/\/chat\./.test(String(url))) root && root.setAttribute("data-glorp-ws", "socket");
-          if (/^wss?:\/\/chat\./.test(String(url))) ws.addEventListener("message", function (e) {
-            var d = e.data;
-            if (typeof d !== "string") return;
-            var sp = d.indexOf(" "), kind = d.slice(0, sp);
-            if (!KINDS[kind]) return;
-            var o; try { o = JSON.parse(d.slice(sp + 1)); } catch (x) { return; }
-            var out = [];
-            if (kind === "NAMES") (o.users || []).forEach(function (u) { if (u && u.nick) out.push([u.nick, on(u)]); });
-            else if (o && o.nick) out.push([o.nick, on(o)]);
-            if (!out.length) return;
-            if (root && root.getAttribute("data-glorp-ws") !== "frames") root.setAttribute("data-glorp-ws", "frames");
-            document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES" }) }));
-          });
-        } catch (x) { /* chat works as before */ }
-        return ws;
+      function handle(d) {
+        var sp = d.indexOf(" "), kind = d.slice(0, sp);
+        if (!KINDS[kind]) return;
+        var o; try { o = JSON.parse(d.slice(sp + 1)); } catch (x) { return; }
+        var out = [];
+        if (kind === "NAMES") (o.users || []).forEach(function (u) { if (u && u.nick) out.push([u.nick, on(u)]); });
+        else if (o && o.nick) out.push([o.nick, on(o)]);
+        if (!out.length) return;
+        mark("frames");
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES" }) }));
       }
-      G.prototype = W.prototype;
-      G.CONNECTING = 0; G.OPEN = 1; G.CLOSING = 2; G.CLOSED = 3;
-      G.glorpWatching = true;
-      window.WebSocket = G;
+      Object.defineProperty(proto, "data", { configurable: true, enumerable: desc.enumerable, get: function () {
+        var d = desc.get.call(this);
+        try {
+          if (typeof d === "string" && !seen.has(this)) {
+            var t = this.target;
+            if (W && t instanceof W && /^wss?:\/\/chat\./.test(t.url)) { seen.add(this); handle(d); }
+          }
+        } catch (x) { /* chat reads its frame as before */ }
+        return d;
+      } });
+      Object.defineProperty(proto, "glorpWatching", { value: true });
+      mark("hooked");
     } + ")();";
     function inject() {
       var root = document.head || document.documentElement;
@@ -1184,9 +1196,10 @@
       if (!document.getElementById("chat-input-control")) return;
       var known = 0; watchingOf.forEach(function (v) { if (v) known++; });
       var step = document.documentElement.getAttribute("data-glorp-ws");
-      diag("streams", heard.frames ? "chat's connection: " + heard.frames + " frames, " + watchingOf.size + " people, " + known + " watching a stream" + (heard.names ? "" : " (no NAMES yet)") :
-        "heard nothing from chat's connection: " + (!step ? "the page script didn't run (blocked)" : step === "wrapped" ? "the page script ran after chat had connected" :
-          step === "socket" ? "chat's socket was caught but sent nothing Glorp reads" : "frames were passed on but didn't reach Glorp") + " [" + (step || "none") + "]");
+      diag("streams", heard.frames ? "chat's connection: " + heard.frames + " frames, " + watchingOf.size + " people, " + known + " watching a stream" +
+          (heard.names ? "" : "; started after chat connected, so lines from before keep no stream until their senders write again") :
+        "heard nothing from chat's connection: " + (!step ? "the page script didn't run (blocked)" : step === "hooked" ? "no chat frame was read yet" : "frames were passed on but didn't reach Glorp") +
+          " [" + (step || "none") + "]");
     }, 30000);
     // At document-start the page may not have its root element yet: added as soon as it
     // does, still before chat-gui's own script connects.
@@ -6946,7 +6959,7 @@
   function fillHiding(form) {
     var rules = streamRules(), keys = Object.keys(rules);
     if (!heard.frames && Date.now() - heard.since > 20000) form.appendChild(el("p", { "class": "glorp-note gs-warn",
-      text: "Glorp hasn't heard what chatters are watching on this page (it started after chat connected), so the stream rules below can't match anyone here. Reloading the page usually fixes it; if not, Report a problem in About sends Glorp's log." }));
+      text: "Glorp hasn't heard what chatters are watching on this page, so the stream rules below can't match anyone here yet. If this stays, Report a problem in About sends Glorp's log." }));
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams" }), syncMark("streamRules", rules),
       el("p", { "class": "glorp-note glorp-under", text: keys.length ? "Chat from people watching these streams, as set from the \u22ef beside each stream in bigscreen's list (or right-click it)." :
         "None yet. On bigscreen, the \u22ef beside a stream in the list of what chat is watching (or a right-click on it) hides, highlights or shows only the chat of people watching it." })]));
