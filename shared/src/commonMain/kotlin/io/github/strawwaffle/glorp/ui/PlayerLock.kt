@@ -243,16 +243,24 @@ private fun LockedControl(lock: PlayerLock, modifier: Modifier) {
  * no controls of Glorp's own to put it in.
  */
 @Composable
-fun LockTile(lock: PlayerLock, modifier: Modifier = Modifier) {
+fun LockTile(lock: PlayerLock, modifier: Modifier = Modifier) =
+    CornerTile(GlorpIcons.Lock, "Lock the player", modifier, lock::lock)
+
+/**
+ * A button on a see-through round tile over the video, solid while pressed:
+ * where the player has no controls of Glorp's own to put it in.
+ */
+@Composable
+internal fun CornerTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
     val pressed by press.collectIsPressedAsState()
     Box(
         modifier.size(40.dp)
             .graphicsLayer { alpha = if (pressed) 1f else 0.45f }
             .background(Color.Black.copy(alpha = 0.6f), CircleShape)
-            .clickable(interactionSource = press, indication = null, onClickLabel = "Lock the player", onClick = lock::lock),
+            .clickable(interactionSource = press, indication = null, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(GlorpIcons.Lock, contentDescription = "Lock the player", tint = Color.White, modifier = Modifier.size(20.dp))
+        Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(20.dp))
     }
 }

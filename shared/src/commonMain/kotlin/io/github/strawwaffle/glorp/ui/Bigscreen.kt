@@ -92,11 +92,17 @@ fun Bigscreen(
                 if (!dismissed) SwitchChip(switchTo, live, Modifier.align(Alignment.TopCenter).padding(8.dp), { onPlay(switchTo) }) { dismissed = true }
             }
             val lock = LocalPlayerLock.current
-            if (lock != null && embed != null) {
-                // Full screen, a web player's lock has nowhere else to go: a tile in the corner.
-                if (fullscreen.active && !pip.active && !lock.ownControls && !lock.locked) {
-                    LockTile(lock, Modifier.align(Alignment.TopStart).padding(12.dp))
+            // Full screen, a player without Glorp's controls (a web player, iOS's
+            // AVKit, whose own full-screen button opens a second full screen of
+            // its own) has nowhere else for the lock and the way out: tiles in
+            // the corner. Locked, there's no way out but unlocking.
+            if (embed != null && fullscreen.active && !pip.active && lock?.ownControls != true && lock?.locked != true) {
+                Column(Modifier.align(Alignment.TopStart).padding(12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                    if (lock != null) LockTile(lock)
+                    CornerTile(GlorpIcons.FullscreenExit, "Exit full screen") { fullscreen.set(false) }
                 }
+            }
+            if (lock != null && embed != null) {
                 // Over the web view or the native player alike: nothing under it sees a touch.
                 LockShield(lock, Modifier.matchParentSize())
             }
