@@ -348,7 +348,8 @@ fun GlorpApp(
         }
         // Asked only while it shows (and the app is on screen), or while it plays.
         val appOnScreen by lifecycleNow.currentStateFlow.collectAsState()
-        val radioWanted = (radioLine || screen == "radio") && appOnScreen.isAtLeast(Lifecycle.State.STARTED)
+        // The menu too, so the radio is there by the time it's opened from it.
+        val radioWanted = (radioLine || screen == "radio" || screen == "menu") && appOnScreen.isAtLeast(Lifecycle.State.STARTED)
         LaunchedEffect(radioWanted) { radioApp.wanted = radioWanted; radioApp.update() }
         androidx.compose.runtime.SideEffect {
             io.github.strawwaffle.glorp.video.NowPlaying.next = { step(1) }

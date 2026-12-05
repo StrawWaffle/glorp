@@ -137,6 +137,8 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
     var provider by remember { mutableStateOf("all") }
     val keyboard = LocalSoftwareKeyboardController.current
     val station = radio.stations.firstOrNull { it.slug == radio.slug }
+    // What played before: asked when the view opens and again as each track ends.
+    LaunchedEffect(radio.slug, s?.current?.id) { if (s != null) radio.loadHistory() }
 
     LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
         item(key = "head") {
@@ -188,11 +190,14 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
             }
         }
         item(key = "now") {
+            Column {
             val current = s?.current
-            Row(Modifier.fillMaxWidth().padding(12.dp)) {
+            Section("Now playing", Modifier.padding(start = 12.dp, top = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)) {
                 Art(current?.media?.thumbnailUrl, 84)
                 Column(Modifier.weight(1f).padding(start = 12.dp)) {
                     when {
+                        s == null && radio.unreachable -> Text("DGG Radio isn't answering. Trying again…", color = Palette.TextDim)
                         s == null -> Text("Loading…", color = Palette.TextDim)
                         !s.onAir -> Text("${s.name} is off air", color = Palette.White, fontWeight = FontWeight.Bold)
                         current == null -> Text("Nothing playing", color = Palette.White, fontWeight = FontWeight.Bold)
@@ -215,8 +220,10 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                     }
                 }
             }
+                    }
         }
         item(key = "buttons") {
+            Column {
             FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(if (radio.listening) "Stop listening" else "Listen", primary = !radio.listening) { radio.listen(!radio.listening) }
                 station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
@@ -226,6 +233,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                 if (io.github.strawwaffle.glorp.video.RadioTracks.audioOnly) "Listen plays each track's sound only (Settings, Player, to see the picture)." else "Listen plays each track with its picture.",
                 color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
             )
+                    }
         }
         if (showListeners) radio.listeners?.let { l ->
             item(key = "who") {
@@ -253,6 +261,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
         }
         if (s != null && radio.signedIn != null) {
             item(key = "mineHead") {
+            Column {
                 Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Section("Your queue", Modifier.weight(1f))
                     if (s.myQueue.isNotEmpty() || s.inQueue) TextButton(onClick = { radio.seat(!s.inQueue) }) {
@@ -261,7 +270,8 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                 }
                 if (s.myQueue.isEmpty()) Text("Nothing waiting. Search below to add a track.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
                 else if (!s.inQueue) Text("Join the rotation for your tracks to play.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp))
-            }
+                        }
+        }
             items(s.myQueue, key = { "m" + it.id }) { item ->
                 Track(item, null) {
                     if (item != s.myQueue.first()) TextButton(onClick = { radio.moveUp(item.id) }) { Text("↑", color = Palette.Blue) }
@@ -308,6 +318,20 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
             item(key = "nextHead") { Section("Up next", Modifier.padding(start = 12.dp, top = 10.dp)) }
             if (s.queue.isEmpty()) item(key = "nextNone") { Text("Nobody has a track waiting.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp)) }
             items(s.queue, key = { "q" + it.id }) { item -> Track(item, if (item.away) "away" else null) {} }
+        }
+        if (s != null && radio.history.isNotEmpty()) {
+            item(key = "pastHead") { Section("Played before", Modifier.padding(start = 12.dp, top = 10.dp)) }
+            items(radio.history, key = { "h" + it.id }) { item ->
+                val at = item.startedAt?.let { io.github.strawwaffle.glorp.community.stamp(it, local = true).substring(11, 16) }
+                Track(item, listOfNotNull(at, "▲ ${item.upvotes} ▼ ${item.downvotes}").joinToString(" · ")) {
+                    if (radio.signedIn != null && item.media.url.isNotBlank()) TextButton(onClick = { radio.add(item.media.url) }) { Text("Add", color = Palette.Blue) }
+                }
+            }
+            if (radio.historyMore) item(key = "pastMore") {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TextButton(onClick = { radio.loadHistory(more = true) }) { Text("Older", color = Palette.Blue) }
+                }
+            }
         }
         if (radio.signedIn != null) item(key = "signout") {
             Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {

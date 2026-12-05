@@ -53,6 +53,16 @@ class Radio(
     var message by mutableStateOf<String?>(null)
     var searching by mutableStateOf(false)
         private set
+    /** DGG Radio hasn't answered twice in a row. */
+    var unreachable by mutableStateOf(false)
+        private set
+    /** What played before, newest first, a page at a time (while the view is open). */
+    var history by mutableStateOf<List<RadioItem>>(emptyList())
+        private set
+    var historyMore by mutableStateOf(false)
+        private set
+    private var historyPage = 0
+    private var historyFor: String? = null
     var results by mutableStateOf<List<RadioSearchResult>>(emptyList())
         private set
     var searchNote by mutableStateOf<String?>(null)
@@ -124,6 +134,8 @@ class Radio(
         prefs.put(SLUG_KEY, station)
         snapshot = null
         listeners = null
+        history = emptyList()
+        historyFor = null
         lastRevision = null
         lastTag = null
         handedOver = null
@@ -152,15 +164,28 @@ class Radio(
     }
 
     private suspend fun run() {
-        if (stations.isEmpty()) api.stations()?.let { stations = it }
+        // The station first, at once: the view has something to show straight away.
+        if (snapshot?.slug != slug) {
+            val started = Clock.System.now().toEpochMilliseconds()
+            refresh()
+            AppLog.note("radio", "${slug} read in ${Clock.System.now().toEpochMilliseconds() - started} ms" + if (snapshot == null) " (no answer)" else "")
+        }
+        if (stations.isEmpty()) scope.launch { api.stations()?.let { stations = it } }
+        var misses = 0
         while (scope.isActive) {
             val rev = api.revision(slug)
-            if (rev != null) {
-                if (rev.first != lastRevision) refresh()
-                if (rev.second != lastTag) {
-                    lastTag = rev.second
-                    api.listeners(slug)?.let { listeners = it }
-                }
+            if (rev == null) {
+                // No answer (a network waking up, a blip): soon again, not a whole poll later.
+                unreachable = ++misses >= 2
+                delay(if (misses < 4) 2_000 else POLL_MS)
+                continue
+            }
+            misses = 0
+            unreachable = false
+            if (rev.first != lastRevision || snapshot == null) refresh()
+            if (rev.second != lastTag) {
+                lastTag = rev.second
+                api.listeners(slug)?.let { listeners = it }
             }
             delay(nextLook())
         }
@@ -168,8 +193,10 @@ class Radio(
 
     /** Next look: the usual poll, or just after the track on air should end while it plays here. */
     private fun nextLook(): Long {
+        val s = snapshot ?: return 2_000
+        // Between tracks: the next one starts within seconds.
+        if (s.onAir && s.current == null) return 4_000
         if (!listening) return POLL_MS
-        val s = snapshot ?: return POLL_MS
         val current = s.current ?: return POLL_MS
         val started = current.startedAt ?: return POLL_MS
         val now = Clock.System.now().toEpochMilliseconds() + s.clockOffsetMs
@@ -295,6 +322,24 @@ class Radio(
             results = found
             searchNote = note
             searching = false
+        }
+    }
+
+    /** The first page of what played before (again when the track on air changes), or the next page. */
+    fun loadHistory(more: Boolean = false) {
+        val station = slug
+        val page = if (more) historyPage + 1 else 1
+        if (!more) {
+            val key = station + "/" + snapshot?.current?.id
+            if (key == historyFor) return
+            historyFor = key
+        }
+        scope.launch {
+            val (items, total) = api.history(station, page) ?: return@launch
+            if (station != slug) return@launch
+            history = if (more) history + items.filter { i -> history.none { it.id == i.id } } else items
+            historyPage = page
+            historyMore = history.size < total
         }
     }
 

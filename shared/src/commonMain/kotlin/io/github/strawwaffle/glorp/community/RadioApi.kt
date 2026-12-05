@@ -147,6 +147,12 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
         RadioListeners(o["count"]?.jsonPrimitive?.intOrNull ?: 0, names("nicks"), names("watching"))
     }
 
+    /** A page of what [slug] played, newest first, and how many plays there are in all. */
+    suspend fun history(slug: String, page: Int): Pair<List<RadioItem>, Int>? =
+        get("/api/history?station=${slug.encodeURLParameter()}&limit=20&page=$page")?.let { o ->
+            (o["entries"] as? JsonArray).orEmpty().mapNotNull(::parseItem) to (o["total"]?.jsonPrimitive?.intOrNull ?: 0)
+        }
+
     suspend fun vote(itemId: String, value: Int) = call(HttpMethod.Post, "/api/queue/${itemId.encodeURLPathPart()}/vote", """{"value":$value}""")
 
     suspend fun playlists(mediaId: String): RadioPlaylists? = get("/api/playlists?mediaIds=${mediaId.encodeURLParameter()}")?.let { o ->
