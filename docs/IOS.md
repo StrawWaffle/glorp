@@ -102,7 +102,11 @@ or copy the report so you can send it another way.
   corners) on the other (`ui/Insets.ios.kt`, from the window scene's
   interface orientation, read again after each turn). The bar's and the
   message box's backgrounds go on to the screen's edges and bottom
-  (`SidewaysLayout`, the same on Android). An iPad's sides keep off nothing,
+  (`SidewaysLayout`, the same on Android). The video goes on to the screen's
+  edge on its side, under the Dynamic Island when it's there, and its
+  picture sits against that edge (`LocalVideoAlign`), so turning the phone
+  the other way round doesn't move it (a tester's own app does the same);
+  chat and the bar's buttons keep clear of the island. An iPad's sides keep off nothing,
   upright or sideways: iPadOS reports 20 pt there with no cutout to keep off
   (a tester's iPad mini 5, full screen). The window's size and the safe area
   UIKit reports go to the app log at start and after each turn (`screen:`).

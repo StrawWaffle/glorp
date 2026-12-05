@@ -70,7 +70,7 @@ fun Bigscreen(
     val fullBlack = videoOnly
     Column(
         Modifier.fillMaxWidth().then(if (fullBlack) Modifier.background(Color.Black) else Modifier),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        horizontalAlignment = LocalVideoAlign.current,
     ) {
         Box(
             // 16:9 in what's left: the full width upright, as wide as fits
@@ -261,3 +261,10 @@ internal expect fun NativePlayer(playable: Playable, modifier: Modifier, reload:
 
 /** The stream formats [NativePlayer] plays on this platform. */
 internal expect val nativeFormats: Set<Playable.Format>
+
+/**
+ * Where the picture sits across its space when that's wider than 16:9:
+ * centred, but sideways with chat beside it against the screen's edge, so
+ * it stays put when the phone is turned the other way round (SidewaysLayout).
+ */
+internal val LocalVideoAlign = androidx.compose.runtime.staticCompositionLocalOf<Alignment.Horizontal> { Alignment.CenterHorizontally }

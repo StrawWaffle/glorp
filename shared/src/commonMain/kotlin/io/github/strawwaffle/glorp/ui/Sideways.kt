@@ -100,8 +100,11 @@ internal fun defaultChatWidth(screen: Dp): Dp = (screen * 0.38f).coerceIn(280.dp
  * cutout or Dynamic Island, the rounded corners, the home indicator or
  * navigation bar); the bar's and chat's input's backgrounds go on to the
  * edges and the bottom, so no strip of black is left beside or under them.
- * The video stays inside: a web player's own controls can't be moved off
- * the cutout.
+ * The video goes on to the screen's edge on its side, under the cutout or
+ * Dynamic Island if that's where it is (over: the whole width), so it stays
+ * put when the phone is turned the other way round; only a sliver of picture
+ * is under the island, and a web player's controls sit at its bottom, away
+ * from it. Chat and the bar's buttons keep clear.
  */
 @Composable
 internal fun BoxWithConstraintsScope.SidewaysLayout(
@@ -132,7 +135,11 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
             { Box(Modifier.fillMaxSize().background(Palette.Navy)) },
             {
                 Box(Modifier.fillMaxSize().zoomArea(zoomArea), contentAlignment = Alignment.Center) {
-                    CompositionLocalProvider(LocalZoomArea provides zoomArea, LocalChatOverLeft provides left.takeIf { over }) {
+                    CompositionLocalProvider(
+                        LocalZoomArea provides zoomArea,
+                        LocalChatOverLeft provides left.takeIf { over },
+                        LocalVideoAlign provides if (over) Alignment.CenterHorizontally else if (left) Alignment.End else Alignment.Start,
+                    ) {
                         // Locked, the space around the picture is covered too. Under the
                         // player, so the picture's own cover (with the control) is on top.
                         LocalPlayerLock.current?.let { LockShield(it, Modifier.matchParentSize(), control = false) }
@@ -191,8 +198,11 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
         val edgeP = edgeM.first().measure(exact(edgeW, h - if (over) barH else 0))
         val sideX = if (left) chatW else 0
         val chatX = if (left) 0 else sideW
-        // Beside: the video only on its side. Over: the whole width, under chat.
-        val videoP = videoM.first().measure(if (over) exact(w, h - barH) else exact(sideW, h - barH))
+        // Beside: the video on its side, on to the screen's edge there. Over: the
+        // screen's whole width, under chat.
+        val videoW = if (over) fullW else sideW + if (left) keepR else keepL
+        val videoX = if (over || !left) 0 else keepL + chatW
+        val videoP = videoM.first().measure(exact(videoW, h - barH))
         // The edge sits on the line between video and chat, taking no room of its own.
         val line = if (left) chatW else sideW
         // The backgrounds of the bar and of chat's input, from the line to the
@@ -207,7 +217,7 @@ internal fun BoxWithConstraintsScope.SidewaysLayout(
         layout(fullW, fullH) {
             barBack?.place(if (left) lineX else 0, barTop)
             inputBack?.place(if (left) 0 else lineX, inputTop)
-            videoP.place(keepL + if (over) 0 else sideX, keepT)
+            videoP.place(videoX, keepT)
             if (!sideways.cinema) barP.place(keepL + sideX, keepT + h - barP.height)
             chatP.place(keepL + chatX, keepT)
             edgeP.place(lineX - edgeW / 2, keepT)
