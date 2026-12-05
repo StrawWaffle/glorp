@@ -369,7 +369,11 @@ class Emotes private constructor(
                     val first = assemble(body, rules.await(), keyframes.await(), moving.await(), EmoteContext.None)
                     first.source = stamp
                     onFirst(first)
-                    first.withNeighbours(context.await()).also { it.source = stamp }
+                    first.withNeighbours(context.await()).also {
+                        it.source = stamp
+                        // What the stylesheet gave, so a report shows whether it was read (emotes that don't move on one platform).
+                        AppLog.note("emotes", "read ${it.all.size}: ${it.all.count { e -> e.sprite != null }} strips, ${it.all.count { e -> e.motions.isNotEmpty() }} with movements")
+                    }
                 }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
