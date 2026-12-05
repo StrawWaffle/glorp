@@ -76,6 +76,8 @@ class Radio(
 
     /** Hands a new track to the player (the app decides how, on screen or off). */
     var onTrack: (Embed) -> Unit = {}
+    /** Stop pressed: the player lets go of the radio's track. */
+    var onStop: () -> Unit = {}
     /** Looks a track up ahead (the player's resolver), so it starts without a gap. */
     var prefetch: suspend (Embed) -> Unit = {}
     /** Whether finding the next track ahead is all right now (not on mobile data with the setting on). */
@@ -158,7 +160,14 @@ class Radio(
         }
     }
 
-    /** The player moved to something else: stop following the station. */
+    /** Stop: no more tracks, and the one playing stops too. */
+    fun stop() {
+        if (!listening) return
+        listen(false)
+        onStop()
+    }
+
+    /** The player moved to something else: stop following the station (what plays now stays). */
     fun stoppedElsewhere() {
         if (listening) listen(false)
     }

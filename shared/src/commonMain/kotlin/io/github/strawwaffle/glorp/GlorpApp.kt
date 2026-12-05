@@ -335,6 +335,8 @@ fun GlorpApp(
                 }
             }
             radioApp.prefetch = { chat.resolve(it) }
+            // Stop: the radio's track leaves the player, which goes back to what it would show with nothing picked.
+            radioApp.onStop = { if (chat.picked.value?.platform == io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM) { chat.watch(null) } }
             radioApp.mayPrefetch = { !(radioApp.dataSaver && io.github.strawwaffle.glorp.video.onMobileData()) }
         }
         // Something else picked, or the player hidden: the radio stops following the station.

@@ -261,7 +261,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
         item(key = "buttons") {
             Column(Modifier.padding(top = 12.dp)) {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.listen(false) }
+                    if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
                     else Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
                     station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
                     if (radio.signedIn == null) Button("Sign in", GlorpIcons.LogIn, primary = false, onClick = onSignIn)
