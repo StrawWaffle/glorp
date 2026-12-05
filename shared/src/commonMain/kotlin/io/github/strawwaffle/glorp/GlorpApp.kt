@@ -178,16 +178,26 @@ fun GlorpApp(
         // on opening, a few seconds after a change, and every 5 minutes, only while Glorp is
         // on screen. The check is a comparison of a few settings every 3 s; nothing runs in
         // the background. While connecting, it asks every 2 s whether the browser's sign-in finished.
+        val appTheme = { prefs.get(COLOR_THEME) ?: ColorTheme.Glorp.name }
+        val applyTheme = { name: String ->
+            ColorTheme.entries.firstOrNull { it.name == name }?.let { colorTheme = it; Palette.theme = it; prefs.put(COLOR_THEME, it.name) }
+            Unit
+        }
+        // Look profiles (theme and colours), shared with the userscript; this device's pick stays here.
+        val looks = remember(prefs) { io.github.strawwaffle.glorp.chat.Looks(prefs, appTheme, applyTheme) }
+        // Uploading pictures: off until turned on in Settings. Asked before every
+        // upload; the link only goes into the message box.
+        val uploadSettings = remember(prefs) { io.github.strawwaffle.glorp.upload.UploadSettings(prefs) }
         val sync = remember(chat) {
             io.github.strawwaffle.glorp.chat.GlorpSync(
                 prefs, chat.input.options,
-                theme = { prefs.get(COLOR_THEME) ?: ColorTheme.Glorp.name },
-                setTheme = { name ->
-                    ColorTheme.entries.firstOrNull { it.name == name }?.let { colorTheme = it; Palette.theme = it; prefs.put(COLOR_THEME, it.name) }
-                },
+                theme = appTheme,
+                setTheme = applyTheme,
                 client = io.github.strawwaffle.glorp.net.createHttpClient(),
                 server = syncServer,
                 tokens = syncTokens,
+                looks = looks,
+                extra = io.github.strawwaffle.glorp.chat.syncedSettings(chat.input.options, uploadSettings, { chat.warnings }, chat::warnAbout),
             )
         }
         val syncScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -361,9 +371,6 @@ fun GlorpApp(
                 io.github.strawwaffle.glorp.community.polecatLinkOf(target) != null -> { communityArg = target; screen = "mentions" }
             }
         }
-        // Uploading pictures: off until turned on in Settings. Asked before every
-        // upload; the link only goes into the message box.
-        val uploadSettings = remember(prefs) { io.github.strawwaffle.glorp.upload.UploadSettings(prefs) }
         val uploadScope = androidx.compose.runtime.rememberCoroutineScope()
         // ControlC: through an account, on the desktop app's API (see upload/ControlC.kt). No redirects followed, as that app.
         val controlc = remember(prefs) {

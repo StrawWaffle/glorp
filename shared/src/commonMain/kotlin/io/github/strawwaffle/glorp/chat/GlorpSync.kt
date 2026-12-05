@@ -59,7 +59,25 @@ class GlorpSync(
     private val server: String?,
     private val tokens: SecretStore,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    /** Look profiles (`profiles`, `look.*`); null keeps the theme as the one `theme` setting. */
+    private val looks: Looks? = null,
+    /** More synced settings, each read and written by its owner. */
+    private val extra: List<SyncedSetting> = emptyList(),
 ) {
+    /**
+     * Settings kept only on this device: left out of what's sent and not taken
+     * from the account, whose values pass through untouched for the others.
+     */
+    var deviceOnly by mutableStateOf(prefs.getList(DEVICE_ONLY).toSet())
+        private set
+
+    /** Keeps [key] on this device only, or follows the account again (taking its value at once). */
+    fun keepOnDevice(key: String, on: Boolean) {
+        deviceOnly = if (on) deviceOnly + key else deviceOnly - key
+        prefs.putList(DEVICE_ONLY, deviceOnly.sorted())
+        if (!on) snapshot()[key]?.let { take(key, it.first) }
+    }
+
     /** The destiny.gg nick this device syncs as; null when it isn't connected. */
     var nick by mutableStateOf(DevDemo.syncNick ?: if (tokens.load() != null) prefs.get(NICK) ?: "" else null)
         private set
@@ -152,23 +170,35 @@ class GlorpSync(
 
     /** Whether to sync now: something changed here, or it's been a while. */
     fun due(at: Long = now()): Boolean =
-        connected && !paused && (at - lastRun > EVERY_MS || current() != snapshot().mapValues { it.value.first })
+        connected && !paused && (at - lastRun > EVERY_MS || changedHere())
 
-    /** This device's synced settings as they are now. */
-    private fun current(): Map<String, JsonElement> = mapOf(
-        "theme" to JsonPrimitive(theme()),
-        "nameIcons" to JsonObject(options.nameIcons.mapValues { JsonPrimitive(it.value) }),
-        "otherStreams" to JsonPrimitive(options.otherStreams.name),
-        "stickyMentions" to JsonPrimitive(options.stickyMentions),
-        "linkTitles" to JsonPrimitive(options.linkTitles),
-        "hiddenPhrases" to JsonArray(options.hiddenPhrases.map(::JsonPrimitive)),
-        "hiddenFlairs" to JsonArray(options.hiddenFlairs.sorted().map(::JsonPrimitive)),
-        "alertWords" to JsonArray(options.alertWords.map(::JsonPrimitive)),
-    )
+    /** Whether one of this device's settings differs from what the last sync left. Keys the account has and this app doesn't (or keeps here) don't count. */
+    private fun changedHere(): Boolean {
+        val was = snapshot()
+        return current().any { (k, v) -> was[k]?.first != v }
+    }
+
+    /** This device's synced settings as they are now (but those kept on this device). */
+    private fun current(): Map<String, JsonElement> = buildMap {
+        // The app's theme setting from before profiles: kept in step with the default profile, for older versions.
+        if (looks == null || looks.profileId == Looks.DEFAULT_ID) put("theme", JsonPrimitive(theme()))
+        put("nameIcons", JsonObject(options.nameIcons.mapValues { JsonPrimitive(it.value) }))
+        put("otherStreams", JsonPrimitive(options.otherStreams.name))
+        put("stickyMentions", JsonPrimitive(options.stickyMentions))
+        put("linkTitles", JsonPrimitive(options.linkTitles))
+        put("hiddenPhrases", JsonArray(options.hiddenPhrases.map(::JsonPrimitive)))
+        put("hiddenFlairs", JsonArray(options.hiddenFlairs.sorted().map(::JsonPrimitive)))
+        put("alertWords", JsonArray(options.alertWords.map(::JsonPrimitive)))
+        looks?.let { putAll(it.synced()) }
+        for (s in extra) s.read()?.let { put(s.key, it) }
+    }.filterKeys { it !in deviceOnly }
 
     /** Takes a synced value for [key], where this app has the setting. */
     private fun take(key: String, value: JsonElement) {
+        if (key in deviceOnly) return
         runCatching {
+            if (looks?.take(key, value) == true) return
+            extra.firstOrNull { it.key == key }?.let { it.write(value); return }
             when (key) {
                 "theme" -> value.jsonPrimitive.contentOrNull?.takeIf { it.isNotEmpty() }?.let(setTheme)
                 "nameIcons" -> options.replaceIcons(value.jsonObject.mapValues { it.value.jsonPrimitive.content })
@@ -206,11 +236,25 @@ class GlorpSync(
             }
         }
 
-    /** Applies [merged] here and remembers it as what this sync left. */
-    private fun keep(merged: Map<String, Pair<JsonElement, Long>>) {
+    /** Applies [given] here and remembers it as what this sync left; that, as it may be evened out, is what to send. */
+    private fun keep(given: Map<String, Pair<JsonElement, Long>>): Map<String, Pair<JsonElement, Long>> {
         val here = current()
-        for ((k, vt) in merged) if (here[k] != null && here[k] != vt.first) take(k, vt.first)
+        var merged = given
+        // `theme` (older versions) and the default profile's theme are one setting: the newer wins, and both say it.
+        val lookTheme = "look.${Looks.DEFAULT_ID}.theme"
+        val skip = if (looks != null && merged["theme"] != null && merged[lookTheme] != null) {
+            val old = merged.getValue("theme")
+            val new = merged.getValue(lookTheme)
+            if (old.second > new.second) { merged = merged + (lookTheme to old); lookTheme } else { merged = merged + ("theme" to new); "theme" }
+        } else null
+        for ((k, vt) in merged) {
+            if (k == skip) continue
+            // Profiles and their looks come in even when new here (another device made them).
+            val known = here[k] != null || k == Looks.PROFILES_KEY || k.startsWith("look.")
+            if (known && here[k] != vt.first) take(k, vt.first)
+        }
         prefs.put(SNAPSHOT, encode(merged).toString())
+        return merged
     }
 
     private class Stored(val settings: Map<String, Pair<JsonElement, Long>>, val version: Long)
@@ -246,8 +290,7 @@ class GlorpSync(
             if (response.status == HttpStatusCode.Unauthorized) return forget(DISCONNECTED)
             if (!response.status.isSuccess()) error("the server answered ${response.status.value}")
             var theirs = stored(response)
-            var merged = merge(mine, theirs.settings)
-            keep(merged)
+            var merged = keep(merge(mine, theirs.settings))
             // Once more after a 409: another device wrote in between, and its settings came back with it.
             for (attempt in 0..1) {
                 if (merged == theirs.settings) break
@@ -259,8 +302,7 @@ class GlorpSync(
                 when {
                     sent.status == HttpStatusCode.Conflict && attempt == 0 -> {
                         theirs = stored(sent)
-                        merged = merge(merged, theirs.settings)
-                        keep(merged)
+                        merged = keep(merge(merged, theirs.settings))
                     }
                     sent.status == HttpStatusCode.Conflict -> error("another device was saving at the same time; trying again soon")
                     sent.status == HttpStatusCode.Unauthorized -> return forget(DISCONNECTED)
@@ -331,6 +373,7 @@ class GlorpSync(
         private const val NICK = "sync.nick"
         private const val PAUSED = "sync.paused"
         private const val SNAPSHOT = "sync.snapshot"
+        private const val DEVICE_ONLY = "sync.deviceOnly"
         /** A sync at least this often while Glorp is open, for changes made elsewhere. */
         const val EVERY_MS = 5 * 60_000L
         /** After a failed sync, the next try. */
@@ -340,3 +383,6 @@ class GlorpSync(
         const val CLAIM_FOR_MS = 10 * 60_000L
     }
 }
+
+/** A setting that syncs under [key]: [read] gives its value here (null when it has none), [write] takes the account's. */
+class SyncedSetting(val key: String, val read: () -> JsonElement?, val write: (JsonElement) -> Unit)

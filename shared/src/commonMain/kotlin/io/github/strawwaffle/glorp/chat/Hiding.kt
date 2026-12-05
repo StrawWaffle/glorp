@@ -94,6 +94,50 @@ class LocalOptions(private val prefs: ChatPrefs) {
         prefs.put(INLINE_NSFL, on.toString())
     }
 
+    /** Under messages, with pictures on: video links as tiles, YouTube and Reddit as cards (on unless turned off); a Reddit post's text (off). */
+    var videos by mutableStateOf(prefs.get(VIDEOS) != "false")
+        private set
+    var youtubeCards by mutableStateOf(prefs.get(YOUTUBE_CARDS) != "false")
+        private set
+    var redditCards by mutableStateOf(prefs.get(REDDIT_CARDS) != "false")
+        private set
+    var redditText by mutableStateOf(prefs.get(REDDIT_TEXT) == "true")
+        private set
+
+    fun showVideos(on: Boolean) { videos = on; prefs.put(VIDEOS, on.toString()) }
+    fun showYoutubeCards(on: Boolean) { youtubeCards = on; prefs.put(YOUTUBE_CARDS, on.toString()) }
+    fun showRedditCards(on: Boolean) { redditCards = on; prefs.put(REDDIT_CARDS, on.toString()) }
+    fun showRedditText(on: Boolean) { redditText = on; prefs.put(REDDIT_TEXT, on.toString()) }
+
+    /** A chime for a new line that mentions you, while Glorp is open (off unless turned on), and how loud, 0 to 100. */
+    var mentionSound by mutableStateOf(prefs.get(MENTION_SOUND) == "true")
+        private set
+    var mentionSoundVolume by mutableStateOf(prefs.get(MENTION_SOUND_VOLUME)?.toIntOrNull()?.coerceIn(0, 100) ?: 60)
+        private set
+
+    fun soundOnMention(on: Boolean) { mentionSound = on; prefs.put(MENTION_SOUND, on.toString()) }
+    fun soundVolumeAt(v: Int) { mentionSoundVolume = v.coerceIn(0, 100); prefs.put(MENTION_SOUND_VOLUME, mentionSoundVolume.toString()) }
+
+    /**
+     * Rules for one stream's chatters, by "platform/id": "hide", "only" (at most
+     * one) or "highlight:#rrggbb". A line goes by what its sender was watching
+     * when they wrote it. Synced as `streamRules`, as the userscript sets them.
+     */
+    var streamRules by mutableStateOf(readRules(prefs.get(STREAM_RULES)))
+        private set
+
+    fun replaceStreamRules(rules: Map<String, String>) {
+        streamRules = rules.filter { (k, v) -> STREAM_KEY.matches(k) && STREAM_RULE.matches(v) }
+        prefs.put(STREAM_RULES, kotlinx.serialization.json.JsonObject(streamRules.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }).toString())
+    }
+
+    /** Sets [stream]'s rule, or takes it away with null; a new "only" replaces the one before. */
+    fun setStreamRule(stream: String, rule: String?) {
+        val next = streamRules.filterValues { rule != "only" || it != "only" }.toMutableMap()
+        if (rule == null) next.remove(stream) else next[stream] = rule
+        replaceStreamRules(next)
+    }
+
     /**
      * Sideways: how wide chat is, in dp, as dragged by its edge; null for the
      * default share of the screen.
@@ -180,6 +224,21 @@ class LocalOptions(private val prefs: ChatPrefs) {
         private const val INLINE_PICTURES = "inline.pictures"
         private const val INLINE_NSFW = "inline.nsfw"
         private const val INLINE_NSFL = "inline.nsfl"
+        private const val VIDEOS = "inline.videos"
+        private const val YOUTUBE_CARDS = "inline.youtube"
+        private const val REDDIT_CARDS = "inline.reddit"
+        private const val REDDIT_TEXT = "inline.reddit.text"
+        private const val MENTION_SOUND = "mention.sound"
+        private const val MENTION_SOUND_VOLUME = "mention.sound.volume"
+        private const val STREAM_RULES = "stream.rules"
+        private val STREAM_KEY = Regex("^[a-z]+/[\\w.:-]{1,80}$", RegexOption.IGNORE_CASE)
+        private val STREAM_RULE = Regex("^(?:hide|only|highlight:#[0-9a-fA-F]{6})$")
+
+        private fun readRules(json: String?): Map<String, String> = runCatching {
+            (chatJson.parseToJsonElement(json ?: return emptyMap()) as kotlinx.serialization.json.JsonObject)
+                .mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content?.let { k to it } }.toMap()
+                .filter { (k, v) -> STREAM_KEY.matches(k) && STREAM_RULE.matches(v) }
+        }.getOrDefault(emptyMap())
 
         /** Room for one emoji made of several code points (a family, a flag with a modifier). */
         const val MAX_ICON = 12

@@ -269,4 +269,89 @@ class GlorpSyncTest {
         assertNull(tokens.load())
         assertEquals("This device was disconnected. Sync with destiny.gg to connect it again.", sync.status)
     }
+
+    // ---- Look profiles, settings kept on this device, the userscript's other keys
+
+    private fun withLooks(): Pair<GlorpSync, Looks> {
+        val looks = Looks(prefs, appTheme = { theme }, applyTheme = { theme = it })
+        var nsfw = false
+        val extra = listOf(SyncedSetting("picturesNsfw", { JsonPrimitive(nsfw) }, { nsfw = it.jsonPrimitive.content == "true" }))
+        return GlorpSync(
+            prefs, options, theme = { theme }, setTheme = { theme = it },
+            client = HttpClient(MockEngine { with(api) { handle(it) } }),
+            server = "https://api.test", tokens = tokens, now = { clock }, looks = looks, extra = extra,
+        ) to looks
+    }
+
+    private fun profiles(vararg p: Pair<String, String>) = buildJsonObject {
+        put("v", kotlinx.serialization.json.JsonArray(p.map { (id, name) -> buildJsonObject { put("id", id); put("name", name) } }))
+        put("t", 1L)
+    }
+
+    @Test
+    fun profilesFromTheScriptComeInAndTheAppStartsOnPhoneAndTablet() = runTest {
+        api.data = buildJsonObject {
+            put("profiles", profiles("browser" to "Browser", "mobile" to "Phone and tablet", "work1234" to "Work"))
+            put("look.browser.theme", setting("", 1))
+            put("look.mobile.theme", setting("AerithDark", 1))
+            put("look.work1234.theme", setting("GlorpLight", 9))
+            put("look.work1234.mentionColor", setting("#336699", 9))
+        }
+        val (sync, looks) = withLooks()
+        connect(sync)
+        sync.sync()
+        assertEquals(listOf("browser", "mobile", "work1234"), looks.profiles.map { it.id })
+        assertEquals("mobile", looks.profileId)
+        assertEquals("AerithDark", theme)
+        // Picking another profile here: its theme and colour, and `theme` (older apps) stays as the default profile's.
+        looks.choose("work1234")
+        assertEquals("GlorpLight", theme)
+        assertEquals("#336699", looks.mentionColor)
+        clock += 10_000
+        sync.sync()
+        assertEquals("AerithDark", api.data["theme"]?.jsonObject?.get("v")?.jsonPrimitive?.content ?: "AerithDark")
+        assertEquals("AerithDark", api.data["look.mobile.theme"]!!.jsonObject["v"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun aDeletedProfileStaysDeleted() = runTest {
+        val (sync, looks) = withLooks()
+        connect(sync)
+        sync.sync()
+        val work = looks.add("Work")!!
+        assertEquals(work.id, looks.profileId)
+        clock += 10_000
+        sync.sync()
+        assertTrue("look.${work.id}.theme" in api.data)
+        looks.delete(work.id)
+        assertEquals("mobile", looks.profileId)
+        clock += 10_000
+        sync.sync()
+        assertEquals(kotlinx.serialization.json.JsonNull, api.data["look.${work.id}.theme"]!!.jsonObject["v"])
+        assertFalse(api.data["profiles"]!!.jsonObject["v"].toString().contains(work.id))
+        // A device that missed the delete sends its older value: the null, newer, stays.
+        api.data = JsonObject(api.data + ("look.${work.id}.theme" to setting("Glorp", clock - 50_000)))
+        clock += 10_000
+        sync.sync()
+        assertTrue(looks.profiles.none { it.id == work.id })
+    }
+
+    @Test
+    fun aSettingKeptOnThisDeviceDoesNotTouchTheAccount() = runTest {
+        api.data = buildJsonObject { put("picturesNsfw", setting(true, 5)); put("videos", setting(false, 5)) }
+        val (sync, _) = withLooks()
+        connect(sync)
+        sync.sync()
+        sync.keepOnDevice("stickyMentions", true)
+        options.keepMentions(false)
+        clock += 10_000
+        // Unknown keys (`videos`) and a setting kept here don't make it sync again and again.
+        assertFalse(sync.due())
+        sync.sync()
+        assertEquals(JsonPrimitive(true), api.data["stickyMentions"]!!.jsonObject["v"])
+        // Following the account again takes its value at once.
+        sync.keepOnDevice("stickyMentions", false)
+        assertTrue(options.stickyMentions)
+        assertFalse(sync.due())
+    }
 }
