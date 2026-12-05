@@ -159,3 +159,23 @@ footer ul.thanks li { margin: 2px 0; }
   .switch.hero .stage { height: 380px; }
   h2.group { font-size: 30px; }
 }
+
+/* Each section's "Copy link" (home.js adds it beside the heading). */
+section.panel[id] { scroll-margin-top: 16px; }
+section.panel:target { border-color: var(--primary-shadow); }
+.copy-link {
+  font: 700 13px/1.2 "Nunito", ui-rounded, system-ui, sans-serif;
+  color: var(--muted);
+  vertical-align: middle;
+  margin-left: 6px;
+  padding: 3px 9px;
+  border: 2px solid var(--panel-border);
+  border-radius: 8px;
+  background: var(--button);
+  box-shadow: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.copy-link:hover { color: var(--text); background: var(--field); }
+.copy-link:active { translate: none; box-shadow: none; }
+.copy-link:focus-visible { outline: 3px solid var(--primary-shadow); outline-offset: 2px; }

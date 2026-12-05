@@ -8,9 +8,9 @@
 <meta name="description" content="destiny.gg chat with more in it: an Android app for phones and tablets, and a userscript for destiny.gg in the browser. Chat over the stream, themes, link titles, pictures in chat, warnings before you send, settings sync.">
 <link rel="icon" href="glorp.png">
 <link rel="stylesheet" href="signin/style.css?v=2">
-<link rel="stylesheet" href="home.css?v=6">
+<link rel="stylesheet" href="home.css?v=7">
 <script src="theme.js"></script>
-<script src="home.js" defer></script>
+<script src="home.js?v=2" defer></script>
 </head>
 <body>
 <main class="wide">
@@ -70,7 +70,7 @@
 
   <h2 class="group">In the app and the userscript</h2>
 
-  <section class="panel">
+  <section class="panel" id="chat-over">
     <h3>Chat over the stream</h3>
     <p class="where">App and userscript</p>
     <p>The stream gets the whole width and chat sits over its edge. Every line has a dark outline, so it reads on a bright picture, and you pick how dark the strip behind chat is.</p>
@@ -107,7 +107,7 @@
   </section>
 
   <div class="pair">
-    <section class="panel card">
+    <section class="panel card" id="themes">
       <h3>Six themes</h3>
       <p class="where">App and userscript</p>
       <p>Glorp's green in dark and light, destiny.gg's colours today and from a few years back, and Aerith's light and dark, with her round buttons and glowing message box.</p>
@@ -145,7 +145,7 @@
       </figure>
     </section>
 
-    <section class="panel card">
+    <section class="panel card" id="link-titles">
       <h3>Links show their title</h3>
       <p class="where">App and userscript</p>
       <p>A link reads as what it points to, with the site's icon: a YouTube video's title and channel, and the time it starts from; a Reddit or X post; a SoundCloud or Spotify track; a Vimeo, TikTok, Rumble or Kick video. Turn it off to see plain links again.</p>
@@ -172,7 +172,7 @@
   </div>
 
   <div class="pair">
-    <section class="panel card">
+    <section class="panel card" id="pictures">
       <h3>Pictures and X posts in chat</h3>
       <p class="where">App and userscript, off until you turn it on</p>
       <p>A picture or an X post shows under its message, so you can see it without leaving chat. Spoilers never show, and NSFW and NSFL ones only if you say so. Pictures come from imgur, catbox and the like, or from any site if you turn on chat's own "Preview pictures from any site".</p>
@@ -203,7 +203,7 @@
       </figure>
     </section>
 
-    <section class="panel card">
+    <section class="panel card" id="warnings">
       <h3>Warnings before you send</h3>
       <p class="where">App and userscript</p>
       <p>vyneer's lists say which words are nuked, whether mutelinks is on and which phrases are banned. If the message you're writing would get you muted, a red bar says why, and pressing send asks again first.</p>
@@ -234,7 +234,7 @@
   </div>
 
   <div class="pair">
-    <section class="panel card">
+    <section class="panel card" id="other-streams">
       <h3>Chat from other streams</h3>
       <p class="where">App and userscript</p>
       <p>When chat is split between streams, show everyone, dim the people watching something else, or hide them. In the app it's a setting under Hiding. In the userscript, Hide is a third step on the site's eye button.</p>
@@ -263,7 +263,7 @@
       </figure>
     </section>
 
-    <section class="panel card">
+    <section class="panel card" id="uploads">
       <h3>Posting pictures</h3>
       <p class="where">App and userscript, off until you turn it on</p>
       <p>In the app, pick a picture with the button beside the message box or share one to Glorp. In the userscript, paste one into the message box, or drop a picture or a WebM or MP4 video on chat; a video can be cut to a part and have its sound taken out first. Its location, camera details and other hidden data are removed first, you see where it's going, and the link lands in your message for you to send. It goes to femboy.beauty, catbox.moe or Litterbox, whichever you pick.</p>
@@ -290,7 +290,7 @@
   </div>
 
   <div class="pair">
-    <section class="panel card">
+    <section class="panel card" id="name-icons">
       <h3>Name icons and tags</h3>
       <p class="where">App and userscript</p>
       <p>Put an emoji before someone's name that only you see. Chat's own tags are there as well, with a colour and a note.</p>
@@ -310,7 +310,7 @@
       </figure>
     </section>
 
-    <section class="panel card">
+    <section class="panel card" id="tools">
       <h3>Mentions, log search and links</h3>
       <p class="where">App and userscript</p>
       <ul class="checks">
@@ -324,7 +324,7 @@
     </section>
   </div>
 
-  <section class="panel feature">
+  <section class="panel feature" id="sync">
     <div>
       <h3>Settings that follow you</h3>
       <p class="where">App and userscript</p>
@@ -348,7 +348,7 @@
 
   <h2 class="group">Only in the app</h2>
 
-  <section class="panel feature">
+  <section class="panel feature" id="streams">
     <div>
       <h3>Streams that keep playing</h3>
       <p>In a browser, bigscreen plays each stream in that platform's web player, with its limits. Glorp gets the stream itself and plays it in Android's own video player.</p>
@@ -375,7 +375,7 @@
     </figure>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="sideways">
     <h3>Turn it sideways</h3>
     <p>On a phone turned sideways, or a tablet, the stream and chat share the screen, and you decide how.</p>
     <ul class="checks">
@@ -409,7 +409,7 @@
     </figure>
   </section>
 
-  <section class="panel feature flip">
+  <section class="panel feature flip" id="previews">
     <div>
       <h3>Previews and cards</h3>
       <p>The site shows a lot when a mouse hovers over something, and a phone has no hover. In Glorp you tap instead.</p>
@@ -424,7 +424,7 @@
   </section>
 
   <div class="pair">
-    <section class="panel">
+    <section class="panel" id="notifications">
       <h3>Know when it matters</h3>
       <ul class="checks">
         <li><b>A notification when Destiny goes live</b>, when someone mentions you, and when a whisper comes in, with Glorp closed.</li>
@@ -433,7 +433,7 @@
       </ul>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="sign-in">
       <h3>Signing in</h3>
       <p>In Glorp, open the menu and choose Sign in. destiny.gg's own login page opens inside the app, with every login it offers: Twitch, Google, Kick, Reddit, Discord and X.</p>
       <p>Passkeys don't work inside apps, so use your password or an authenticator code.</p>
@@ -459,7 +459,7 @@
 
   <h2 class="group">Only in the userscript</h2>
 
-  <section class="panel">
+  <section class="panel" id="radio">
     <h3>DGG Radio over the stream</h3>
     <p>Turn on DGG Radio in the userscript's settings and a small card shows what's playing on <a href="https://strawwaffle.dev/dgg-radio/">DGG Radio</a>, the main station or another one you pick. Vote on the track, save it to one of your playlists, or open the Queue to add a song by link or by search. Drag the card anywhere on the page, over the stream too. It uses your own DGG Radio login, and listening happens on DGG Radio itself.</p>
     <figure class="switch wide" data-switch>
@@ -477,18 +477,18 @@
     </figure>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="bigscreen">
     <h3>More on bigscreen</h3>
     <p>With chat over the stream, chat can meet the stream's edge on common screen sizes instead of leaving a black band between them. An experimental glow or blur can fill the space around a stream that doesn't fit, made from the platform's preview picture.</p>
   </section>
 
   <div class="pair">
-    <section class="panel">
+    <section class="panel" id="as-it-is">
       <h2>Your chat, as it is</h2>
       <p>The app is built on destiny.gg's own chat code, and the userscript runs on the site itself, so nothing you rely on goes missing: emotes and combos as the site draws them, whispers, polls, the pinned message, tags and highlights, the site's commands, and hiding NSFW and NSFL.</p>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="problems">
       <h2>Problems and ideas</h2>
       <p>Report a problem, in the app's menu or the userscript's About section, sends the details to Glorp's server, no account needed, and gives you a code to whisper to <b>StrawWaffle</b> in destiny.gg chat if you'd like a reply. Opening it as a GitHub issue works too. Ideas are welcome the same way, or as an <a href="https://github.com/StrawWaffle/glorp/issues/new/choose">idea on GitHub</a>.</p>
     </section>

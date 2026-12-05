@@ -89,7 +89,53 @@
     opts.hidden = false;
   }
 
-  function start() { Array.prototype.forEach.call(document.querySelectorAll("figure[data-switch]"), setUp); }
+  // A "copy link" button beside each section's heading. The link is the page's
+  // address with the section's id, and the address bar takes it too.
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var t = document.createElement("textarea");
+      t.value = text;
+      t.setAttribute("readonly", "");
+      t.style.position = "fixed";
+      t.style.opacity = "0";
+      document.body.appendChild(t);
+      t.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { /* stays false */ }
+      document.body.removeChild(t);
+      if (ok) resolve(); else reject();
+    });
+  }
+
+  function addLink(section) {
+    var h = section.querySelector("h2, h3");
+    if (!h) return;
+    var id = section.id;
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "copy-link";
+    b.textContent = "Copy link";
+    b.setAttribute("aria-label", "Copy link to " + h.textContent);
+    var timer;
+    b.addEventListener("click", function () {
+      var url = location.origin + location.pathname + "#" + id;
+      try { history.replaceState(null, "", "#" + id); } catch (e) { /* only the address bar */ }
+      function say(words) {
+        b.textContent = words;
+        clearTimeout(timer);
+        timer = setTimeout(function () { b.textContent = "Copy link"; }, 1800);
+      }
+      copyText(url).then(function () { say("Copied"); }, function () { say("Couldn't copy"); });
+    });
+    h.appendChild(document.createTextNode(" "));
+    h.appendChild(b);
+  }
+
+  function start() {
+    Array.prototype.forEach.call(document.querySelectorAll("figure[data-switch]"), setUp);
+    Array.prototype.forEach.call(document.querySelectorAll("section.panel[id]"), addLink);
+  }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 })();
