@@ -402,6 +402,15 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await top.hover("a[data-id=xqc]");
       await top.click("a[data-id=xqc] .glorp-embed-more");
       await shot(top, "stream-menu");
+      // A click in chat's frame (its own page) closes the menu.
+      await frame.dispatchEvent("#chat-input-control", "mousedown");
+      assert.strictEqual(await top.locator("#glorp-embed-menu").count(), 0, "closed by a click in chat");
+      // A swatch highlights in its colour.
+      await top.click("a[data-id=xqc]", { button: "right" });
+      await top.click("#glorp-embed-menu .glorp-embed-swatch[aria-label='Highlight in #4fb3e8']");
+      assert.strictEqual(await frame.$eval(".msg-chat[data-username=alice]", (l) => getComputedStyle(l).boxShadow), "rgb(79, 179, 232) 3px 0px 0px 0px inset");
+      assert.strictEqual(await top.$eval("a[data-id=xqc] .glorp-embed-state", (e) => e.style.color), "rgb(79, 179, 232)");
+      await top.click("a[data-id=xqc]", { button: "right" });
       await top.click("#glorp-embed-menu button:has-text('Hide their chat')");
       assert.deepStrictEqual(await shown(), ["bob", "kettle"]);
       assert.strictEqual(await top.getAttribute("a[data-id=xqc] .glorp-embed-state", "title"), "Glorp hides their chat");
