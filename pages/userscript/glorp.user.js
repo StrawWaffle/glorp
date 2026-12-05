@@ -982,6 +982,9 @@
     var m = lookGet("mentionColor", ""), g = lookGet("greentextColor", ""), css = "";
     if (HEX.test(m)) css += ".msg-chat.msg-highlight,.msg-chat.msg-highlight:before{background-color:" + m + " !important}\n";
     if (HEX.test(g)) css += ".msg-chat .greentext{color:" + g + " !important}\n";
+    // Tier 5's rainbow names: the site's animation never ends, and while one runs anywhere in
+    // chat (even scrolled far off) Chrome repaints all of chat every frame. Twice, then held.
+    if (get("rainbowOnce", false) === true) css += ".msg-chat .user.flair42,.msg-chat .user.flair33{animation-iteration-count:2 !important}\n";
     if (lookStyle.textContent !== css) lookStyle.textContent = css;
   }
   function applyTheme() {
@@ -2154,7 +2157,7 @@
     out.addEventListener("scroll", function (e) {
       if (e.target !== lines) return;
       var now = Date.now(), d = dist();
-      fs.scrolled(now, lines.scrollTop, d);
+      watchLines(fs.scrolled(now, lines.scrollTop, d));
       if (d >= 1 && fs.following() && !fs.yours(now)) repin("a scroll");
     }, true);
     lines.addEventListener("wheel", function () { fs.input(Date.now()); }, { passive: true });
@@ -2174,6 +2177,14 @@
     document.addEventListener("keydown", function (e) { if (scrollKey(e)) fs.input(Date.now()); }, true);
     // Sizes: chat itself (its area) and each of its lines (combos, pictures, titles).
     var heights = new WeakMap();
+    // Each line is watched only while chat follows: scrolled up, nothing is re-pinned, and
+    // watching every line of a long scrolled-up chat cost the page a tenth of its time.
+    var watching = false;
+    function watchLines(on) {
+      if (on === watching) return;
+      watching = on;
+      Array.prototype.forEach.call(lines.children, function (c) { if (on) ro.observe(c); else ro.unobserve(c); });
+    }
     var ro = new ResizeObserver(function (entries) {
       if (state.local.scrollLog === true) {
         entries.forEach(function (e) {
@@ -2188,8 +2199,9 @@
       repin("growth");
     });
     ro.observe(lines);
-    Array.prototype.forEach.call(lines.children, function (c) { ro.observe(c); });
+    watchLines(fs.following());
     new MutationObserver(function (rs) {
+      if (!watching) return;
       rs.forEach(function (r) {
         r.addedNodes.forEach(function (n) { if (n.nodeType === 1) ro.observe(n); });
         r.removedNodes.forEach(function (n) { if (n.nodeType === 1) ro.unobserve(n); });
@@ -7135,6 +7147,9 @@
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
       { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
+    form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
+      { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
+        "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));
     form.appendChild(checkRow("Sound when someone mentions you", soundOn(), function (v) { set("mentionSound", v); if (v) chime(soundVolume()); },
       { key: "mentionSound", title: "A short chime for new lines that mention you or one of chat's own highlight words. Browsers play sound only after you've clicked the page once." }));
     var volLabel = el("label", { "for": "glorp-sound-volume", text: "Volume: " + soundVolume() + "%" });
