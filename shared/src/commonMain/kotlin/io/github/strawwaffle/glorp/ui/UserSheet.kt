@@ -59,6 +59,8 @@ class UserActions(
     val knownProfile: (String) -> io.github.strawwaffle.glorp.site.ProfileCard? = { null },
     /** Opens the chat log search for a name. */
     val recent: (String) -> Unit,
+    /** Messages naming them (polecat.me), in the Mentions tab. */
+    val mentions: (String) -> Unit,
     val ignore: (String) -> Unit,
     val unignore: (String) -> Unit,
     val highlight: (String, Boolean) -> Unit,
@@ -169,6 +171,7 @@ fun UserSheet(
                     add("Whisper" to { input.whisper(nick); onDismiss() })
                 }
                 add("Recent messages" to { onDismiss(); actions.recent(nick) })
+                add("Mentions of them" to { onDismiss(); actions.mentions(nick) })
                 if (account != null && !self) {
                     val highlighted = nick in input.highlighted
                     add((if (highlighted) "Stop highlighting" else "Highlight") to { actions.highlight(nick, !highlighted); onDismiss() })

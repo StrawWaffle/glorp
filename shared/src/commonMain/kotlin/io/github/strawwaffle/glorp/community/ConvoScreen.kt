@@ -60,7 +60,7 @@ import kotlin.time.Instant
 internal data class ConvoQuery(val users: List<String>, val from: Long, val to: Long?)
 
 /** The line a conversation was opened around, marked in it. */
-internal data class ConvoMark(val nick: String, val at: Long, val text: String) {
+internal data class ConvoMark(val nick: String, val at: Long, val text: String, val to: String? = null) {
     fun matches(line: PolecatLine) = line.nick.equals(nick, ignoreCase = true) && kotlin.math.abs(line.at - at) < 2_000 &&
         (text.isBlank() || line.text.trim() == text.trim())
 }
@@ -88,21 +88,110 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
         private set
     /** Only lines where one of the names mentions another. */
     var mutual by mutableStateOf(false)
+    /** Counts conversations opened (not stretched), for scrolling to the mark once per opening. */
+    var opened by mutableStateOf(0)
+        private set
+    /** Asking for the stretch before. */
+    var extending by mutableStateOf(false)
+        private set
+    var extendFailed by mutableStateOf(false)
+        private set
     private val kept = LinkedHashMap<ConvoQuery, Convo>()
 
-    fun show(query: ConvoQuery, mark: ConvoMark? = null) {
-        val convo = kept.remove(query) ?: Convo(query)
-        kept[query] = convo
+    private fun keep(convo: Convo) {
+        kept.remove(convo.query)
+        kept[convo.query] = convo
         while (kept.size > KEPT) kept.remove(kept.keys.first())
+    }
+
+    fun show(query: ConvoQuery, mark: ConvoMark? = null) {
+        val convo = kept[query] ?: Convo(query)
+        keep(convo)
         this.mark = mark
         if (query.users.size < 2) mutual = false
         current = convo
+        opened++
+        extendFailed = false
         if (convo.lines.isEmpty() && !convo.ended) more()
     }
 
-    /** Ten minutes either side of a line, the line marked. */
-    fun around(nick: String, at: Long, text: String) =
-        show(ConvoQuery(emptyList(), at - AROUND, at + AROUND), ConvoMark(nick, at, text))
+    /** Ten minutes either side of a line, the line marked; [to] is whom it names, when known. */
+    fun around(nick: String, at: Long, text: String, to: String? = null) =
+        show(ConvoQuery(emptyList(), at - AROUND, at + AROUND), ConvoMark(nick, at, text, to))
+
+    /** The marked line's writer and the person it names (from the lines loaded, or [ConvoMark.to]), while showing everyone. */
+    fun pair(): List<String>? {
+        val m = mark ?: return null
+        val c = current ?: return null
+        if (c.query.users.isNotEmpty()) return null
+        val nicks = c.lines.associateBy({ it.nick.lowercase() }, { it.nick })
+        val other = m.text.split(Regex("""\W+""")).firstNotNullOfOrNull { w -> nicks[w.lowercase()]?.takeIf { !it.equals(m.nick, ignoreCase = true) } }
+            ?: m.to?.takeIf { !it.equals(m.nick, ignoreCase = true) }
+        return other?.let { listOf(nicks[m.nick.lowercase()] ?: m.nick, it) }
+    }
+
+    /** Only [users] to each other, an hour either side of the mark. */
+    fun justThese(users: List<String>) {
+        val m = mark ?: return
+        show(ConvoQuery(users, m.at - PAIR, m.at + PAIR), m)
+        mutual = true
+    }
+
+    /** Everyone again, around the mark. */
+    fun everyone() {
+        val m = mark ?: return
+        around(m.nick, m.at, m.text, m.to)
+    }
+
+    /**
+     * [STEP] more before: only that stretch is asked (a few pages at most),
+     * put ahead of what's loaded.
+     */
+    fun earlier() {
+        val old = current ?: return
+        if (extending) return
+        val q = old.query
+        val wider = q.copy(from = q.from - STEP)
+        extending = true
+        extendFailed = false
+        scope.launch {
+            val got = ArrayList<PolecatLine>()
+            var after: Long? = null
+            var pages = 0
+            while (true) {
+                val page = polecat.convo(q.users, wider.from, q.from, after)
+                if (page == null) { extending = false; extendFailed = true; return@launch }
+                got += page.lines
+                after = page.next
+                if (after == null || ++pages >= EXTEND_PAGES) break
+            }
+            extending = false
+            if (current !== old) return@launch
+            val convo = Convo(wider).also {
+                val known = old.lines.mapTo(HashSet()) { l -> l.id }
+                it.lines = got.filter { l -> l.id !in known } + old.lines
+                it.next = old.next
+                it.ended = old.ended
+            }
+            keep(convo)
+            current = convo
+        }
+    }
+
+    /** [STEP] more after (up to now): carries on from the last line loaded. */
+    fun later() {
+        val old = current ?: return
+        val to = old.query.to ?: return
+        val now = Clock.System.now().toEpochMilliseconds()
+        val wider = old.query.copy(to = (to + STEP).takeIf { it < now })
+        val convo = kept[wider] ?: Convo(wider).also {
+            it.lines = old.lines
+            it.next = old.lines.lastOrNull()?.id
+        }
+        keep(convo)
+        current = convo
+        if (!convo.ended) more()
+    }
 
     fun more() {
         val convo = current ?: return
@@ -137,6 +226,9 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
 
     companion object {
         const val AROUND = 10 * 60_000L
+        const val PAIR = 60 * 60_000L
+        const val STEP = 10 * 60_000L
+        const val EXTEND_PAGES = 5
         const val KEPT = 20
         /** How far pages load by themselves to reach a marked line. */
         const val SEEK_LINES = 10 * Polecat.CONVO_PAGE
@@ -207,6 +299,14 @@ internal fun ConvoScreen(
                 )
                 TextButton(onClick = { editing = true }) { Text("Edit", color = Palette.Blue, fontSize = 13.sp) }
             }
+            // Around a line: the two people in it, or everyone again.
+            val pair = convos.pair()
+            if (convos.mark != null && (pair != null || q.users.isNotEmpty())) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (pair != null) Chip("Just ${pair[0]} and ${pair[1]}", false) { convos.justThese(pair) }
+                    else Chip("Everyone around it", false) { convos.everyone() }
+                }
+            }
         }
         if (convo == null) {
             Text(
@@ -219,7 +319,7 @@ internal fun ConvoScreen(
     }
 }
 
-private data class ConvoItem(val line: ChatLine, val time: String, val marked: Boolean, val continued: Boolean)
+private data class ConvoItem(val id: Long, val line: ChatLine, val time: String, val marked: Boolean, val continued: Boolean)
 
 @Composable
 private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, onNick: (String) -> Unit, onRustle: (ConvoMark) -> Unit) {
@@ -240,7 +340,7 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
                 val date = stamp.take(10)
                 if (date != day) { add(dayLabel(date)); day = date; last = null }
                 val line = ChatLine.user(m.nick, m.flairs, m.text, m.at, subTier = Int.MAX_VALUE)
-                add(ConvoItem(line, stamp.substring(11, 16), mark?.matches(m) == true, last != null && continues(last, line)))
+                add(ConvoItem(m.id, line, stamp.substring(11, 16), mark?.matches(m) == true, last != null && continues(last, line)))
                 last = line
             }
         }
@@ -250,7 +350,7 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
     val mention = remember(me) { me?.let(::mentionPattern) }
     val markedAt = items.indexOfFirst { (it as? ConvoItem)?.marked == true }
     // The marked line a third of the way down, once it's there.
-    LaunchedEffect(convo, markedAt >= 0) { if (markedAt >= 0) list.scrollToItem(maxOf(0, markedAt - 4)) }
+    LaunchedEffect(convos.opened, markedAt >= 0) { if (markedAt >= 0) list.scrollToItem(maxOf(0, markedAt - 4)) }
     LaunchedEffect(list, convo) {
         snapshotFlow {
             val info = list.layoutInfo
@@ -259,10 +359,21 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
         }.distinctUntilChanged().filter { it }.collect { if (!convo.failed) convos.more() }
     }
     LazyColumn(Modifier.fillMaxSize(), state = list) {
+        if (convo.lines.isNotEmpty() || convo.ended) item(key = "earlier") {
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when {
+                    convos.extending -> CircularProgressIndicator(color = Palette.Blue, modifier = Modifier.padding(8.dp))
+                    else -> TextButton(onClick = convos::earlier) {
+                        Text(if (convos.extendFailed) "polecat.me didn't answer. Try again" else "10 minutes earlier", color = Palette.Blue, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+        // Kept by line, so the place holds when earlier lines come in above.
         items.forEachIndexed { i, item ->
             when (item) {
-                is String -> item(key = "day$i", contentType = "day") { DayDivider(item) }
-                is ConvoItem -> item(key = i, contentType = "line") {
+                is String -> item(key = "day $item", contentType = "day") { DayDivider(item) }
+                is ConvoItem -> item(key = item.id.takeIf { it != 0L } ?: "i$i", contentType = "line") {
                     LogRow(env, item.line, item.continued, item.time, item.marked, me, mention, onNick, onTap = null)
                 }
             }
@@ -280,7 +391,8 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
                         Text(if (convo.lines.isEmpty()) "polecat.me has no chat logged then." else "No lines to each other here.", color = Palette.TextDim, fontSize = 13.sp)
                         if (mark != null) TextButton(onClick = { onRustle(mark) }) { Text("Look in Log search", color = Palette.Blue) }
                     }
-                    convo.ended -> Text("End of this stretch", color = Palette.TextDim, fontSize = 12.sp)
+                    convo.ended && (convo.query.to ?: Long.MAX_VALUE) < Clock.System.now().toEpochMilliseconds() -> TextButton(onClick = convos::later) { Text("10 minutes later", color = Palette.Blue, fontSize = 13.sp) }
+                    convo.ended -> Text("Up to now", color = Palette.TextDim, fontSize = 12.sp)
                 }
             }
         }

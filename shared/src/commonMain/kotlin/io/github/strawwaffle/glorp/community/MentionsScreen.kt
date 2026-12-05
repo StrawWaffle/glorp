@@ -89,8 +89,8 @@ private class MentionsState(
 fun MentionsScreen(
     env: CommunityEnv,
     title: @Composable () -> Unit = { Text("Mentions", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
-    /** A line tapped: the chat around it; by default rustlesearch.dev's. */
-    onLine: ((PolecatLine) -> Unit)? = null,
+    /** A line tapped, and whose mentions these are: the chat around it; by default rustlesearch.dev's. */
+    onLine: ((PolecatLine, String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val polecat = remember(env.http) { Polecat(env.http) }
@@ -168,8 +168,8 @@ fun MentionsScreen(
                     is String -> item(key = "day$i", contentType = "day") { DayDivider(dayLabel(item)) }
                     is PolecatLine -> item(key = item.id, contentType = "line") {
                         val line = remember(item) { ChatLine.user(item.nick, item.flairs, item.text, item.at, subTier = Int.MAX_VALUE) }
-                        LogRow(env, line, false, stamp(item.at, local = true).substring(11, 16), item.id == sought, me, mention, onNick = { env.onOpen("mentions", it) }) {
-                            if (onLine != null) onLine(item) else env.onOpen("rustle", LogMessage("Destinygg", item.text, Instant.fromEpochMilliseconds(item.at).toString(), item.nick, item.at).siteLink())
+                        LogRow(env, line, false, stamp(item.at, local = true).substring(11, 16), item.id == sought, me, null, onNick = { env.onOpen("nick", it) }) {
+                            if (onLine != null) onLine(item, shown) else env.onOpen("rustle", LogMessage("Destinygg", item.text, Instant.fromEpochMilliseconds(item.at).toString(), item.nick, item.at).siteLink())
                         }
                     }
                 }

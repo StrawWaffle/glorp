@@ -111,11 +111,6 @@ fun RustleSearchScreen(
         search.search(RustleQuery(username, words, channel, start, end))
         if (search.query != null && search.error == null) editing = false
     }
-    fun searchUser(nick: String) {
-        username = nick
-        words = ""
-        send()
-    }
 
     // Opened for someone (a name in chat) or from a link: straight away.
     LaunchedEffect(Unit) {
@@ -204,7 +199,7 @@ fun RustleSearchScreen(
             }
         }
         Status(search)
-        Results(env, search, list, local, ::searchUser) { if (!onLine(it)) search.open(it) }
+        Results(env, search, list, local, { env.onOpen("nick", it) }) { if (!onLine(it)) search.open(it) }
     }
 
     if (picking) DateRange(
@@ -216,7 +211,7 @@ fun RustleSearchScreen(
             env, context, local,
             onSite = { runCatching { uri.openUri(context.message.siteLink()) } },
             onClose = search::closeContext,
-            onNick = { search.closeContext(); searchUser(it) },
+            onNick = { search.closeContext(); env.onOpen("nick", it) },
         )
     }
 }

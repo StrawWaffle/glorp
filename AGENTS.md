@@ -237,7 +237,8 @@ licence; check it before using one.
   `WindowInsets.isImeVisible`). That is the iOS check on Windows: use the common
   equivalent (`kotlin.concurrent.Volatile`, `(?s)` in the pattern) or an
   `expect`/`actual` seam.
-- Emulators: `Pixel_9a`, `Medium_Phone_API_36.1` (`$LOCALAPPDATA/Android/Sdk/emulator`).
+- Don't start an emulator: the owner needs this PC's resources. Try builds
+  on the USB devices plugged into it (the folder's AGENTS.md lists them).
 - adb: use scrcpy's adb (see the folder's AGENTS.md) on its own server port,
   `ANDROID_ADB_SERVER_PORT=5038`. Another, older adb on this machine keeps
   restarting the default server and drops connections and port forwards.

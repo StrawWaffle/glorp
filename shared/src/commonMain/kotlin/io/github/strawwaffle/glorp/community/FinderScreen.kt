@@ -10,7 +10,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -48,6 +50,8 @@ fun FinderScreen(env: CommunityEnv, start: String) {
     val scope = rememberCoroutineScope()
     val convos = remember(env.http) { Conversations(Polecat(env.http), scope) }
     var tab by remember { mutableStateOf(start) }
+    // A name tapped: their messages, or what's said to them.
+    var asking by remember { mutableStateOf<String?>(null) }
     val history = remember { mutableStateListOf<String>() }
     val shown = remember { mutableStateListOf(start) }
     // What each tab was last opened with; a new one makes the tab afresh.
@@ -79,12 +83,16 @@ fun FinderScreen(env: CommunityEnv, start: String) {
     val inner = remember(env) {
         { argument: String? ->
             env.with(argument) { target, arg ->
-                if (FINDER_TABS.any { it.first == target }) open(target, arg, fresh = true) else env.onOpen(target, arg)
+                when {
+                    target == "nick" -> asking = arg
+                    FINDER_TABS.any { it.first == target } -> open(target, arg, fresh = true)
+                    else -> env.onOpen(target, arg)
+                }
             }
         }
     }
-    fun around(nick: String, at: Long, text: String) {
-        convos.around(nick, at, text)
+    fun around(nick: String, at: Long, text: String, to: String? = null) {
+        convos.around(nick, at, text, to)
         open("convo", null, fresh = false)
     }
 
@@ -116,12 +124,12 @@ fun FinderScreen(env: CommunityEnv, start: String) {
                     key(id, versions[id] ?: 0) {
                         val tabEnv = remember(env, args[id]) { inner(args[id]) }
                         when (id) {
-                            "mentions" -> MentionsScreen(tabEnv, title = {}) { around(it.nick, it.at, it.text) }
+                            "mentions" -> MentionsScreen(tabEnv, title = {}) { line, of -> around(line.nick, line.at, line.text, of) }
                             "rustle" -> RustleSearchScreen(tabEnv, title = {}) { m ->
                                 (m.channel.equals("Destinygg", ignoreCase = true) && m.at >= Polecat.LOGS_START)
                                     .also { if (it) around(m.username, m.at, m.text) }
                             }
-                            else -> ConvoScreen(tabEnv, convos, title = {}, onNick = { open("mentions", it, fresh = true) }) { mark ->
+                            else -> ConvoScreen(tabEnv, convos, title = {}, onNick = { asking = it }) { mark ->
                                 open("rustle", LogMessage("Destinygg", mark.text, Instant.fromEpochMilliseconds(mark.at).toString(), mark.nick, mark.at).siteLink(), fresh = true)
                             }
                         }
@@ -129,5 +137,19 @@ fun FinderScreen(env: CommunityEnv, start: String) {
                 }
             }
         }
+    }
+    asking?.let { nick ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text(nick) },
+            text = {
+                Column {
+                    TextButton(onClick = { asking = null; open("rustle", nick, fresh = true) }) { Text("Their messages (Log search)", color = Palette.Blue) }
+                    TextButton(onClick = { asking = null; open("mentions", nick, fresh = true) }) { Text("Mentions of them", color = Palette.Blue) }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel") } },
+        )
     }
 }

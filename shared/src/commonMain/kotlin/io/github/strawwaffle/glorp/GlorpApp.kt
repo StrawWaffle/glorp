@@ -602,6 +602,7 @@ fun GlorpApp(
                     profile = chat::lookUpProfile,
                     knownProfile = chat::knownProfile,
                     recent = { communityArg = it; screen = "rustle" },
+                    mentions = { communityArg = it; screen = "mentions" },
                     ignore = { chat.ignore(listOf(it)) },
                     unignore = chat::unignore,
                     highlight = chat::highlight,
