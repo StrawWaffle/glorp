@@ -168,6 +168,9 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
     suspend fun save(playlistId: String, mediaId: String, on: Boolean) =
         call(if (on) HttpMethod.Put else HttpMethod.Delete, "/api/playlists/${playlistId.encodeURLPathPart()}/tracks/${mediaId.encodeURLPathPart()}")
 
+    /** A new playlist; its id, or the refusal. */
+    suspend fun createPlaylist(name: String) = call(HttpMethod.Post, "/api/playlists", """{"name":${JsonPrimitive(name)}}""")
+
     suspend fun search(words: String, provider: String): Pair<List<RadioSearchResult>, String?> {
         val reply = call(HttpMethod.Get, "/api/search?q=${words.encodeURLParameter()}&provider=${provider.encodeURLParameter()}")
         if (reply is RadioReply.Failed) return emptyList<RadioSearchResult>() to reply.message

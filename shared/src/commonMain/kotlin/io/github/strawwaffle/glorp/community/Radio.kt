@@ -314,6 +314,30 @@ class Radio(
         }
     }
 
+    /** The track on air into playlist [playlistId], or out of it (the picker the heart's chevron opens). */
+    fun saveIn(playlistId: String) {
+        val media = snapshot?.current?.media ?: return
+        val on = playlistId !in (playlists?.memberships ?: emptySet())
+        scope.launch {
+            val reply = api.save(playlistId, media.id, on)
+            if (reply is RadioReply.Failed) message = reply.message
+            playlists = api.playlists(media.id)
+        }
+    }
+
+    /** A new playlist, with the track on air saved in it. */
+    fun newPlaylist(name: String) {
+        val media = snapshot?.current?.media ?: return
+        val clean = name.trim().take(80).ifEmpty { return }
+        scope.launch {
+            when (val reply = api.createPlaylist(clean)) {
+                is RadioReply.Failed -> message = if (reply.code == "PLAYLIST_NAME_TAKEN") "You already have a playlist called $clean." else reply.message
+                is RadioReply.Ok -> reply.body.radioText("id")?.let { api.save(it, media.id, true) }
+            }
+            playlists = api.playlists(media.id)
+        }
+    }
+
     fun search(words: String, provider: String) {
         if (words.trim().length < 2) return
         searching = true
@@ -347,10 +371,8 @@ class Radio(
     fun seat(take: Boolean) = act { api.seat(slug, take) }
     fun stillHere() = act { api.stillHere(slug) }
     fun withdraw(itemId: String) = act { api.withdraw(itemId) }
-    fun moveUp(itemId: String) {
-        val index = snapshot?.myQueue?.indexOfFirst { it.id == itemId } ?: return
-        if (index > 0) act { api.move(itemId, index - 1) }
-    }
+    /** One of your tracks to the top of your queue, as the site's ArrowUpToLine. */
+    fun toTop(itemId: String) = act { api.move(itemId, 0) }
     fun dismiss(itemId: String) = act { api.dismissNotice(itemId) }
 
     /** Whether [nick] (lower case) is listening on DGG Radio or watching its stream. */

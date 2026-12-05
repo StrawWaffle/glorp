@@ -11,8 +11,8 @@ import androidx.compose.ui.unit.dp
 
 /**
  * The few icons Glorp draws, from Google's Material icons (Apache 2.0), as
- * path data rather than a library of thousands; [Cinema], [Lock] and
- * [LockOpen] are Lucide's (ISC, from Feather, MIT: docs/licenses/Lucide-LICENSE.txt).
+ * path data rather than a library of thousands; [Cinema], [Lock],
+ * [LockOpen] and DGG Radio's ([ThumbsUp] to [History]) are Lucide's (ISC, from Feather, MIT: docs/licenses/Lucide-LICENSE.txt).
  */
 private const val LOCK_BODY = "M5,11h14a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2H5a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z"
 
@@ -74,7 +74,34 @@ internal object GlorpIcons {
     val Lock = outline("Lock the player", LOCK_BODY, "M7,11V7a5,5 0 0 1 10,0v4")
     val LockOpen = outline("Unlock the player", LOCK_BODY, "M7,11V7a5,5 0 0 1 9.9,-1")
 
-    private fun outline(name: String, vararg paths: String, shiftUp: Float = 0f, scale: Float = 1f) = ImageVector.Builder(
+    // DGG Radio's own icons, Lucide's as its site uses them (dgg-radio docs/userscript-api.md, "Like, dislike and save").
+    private const val THUMB_UP = "M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z"
+    private const val THUMB_DOWN = "M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z"
+    private const val HEART = "M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"
+    val ThumbsUp = outline("Like", "M7 10v12", THUMB_UP)
+    val ThumbsUpFilled = outline("Liked", "M7 10v12", THUMB_UP, filled = true)
+    val ThumbsDown = outline("Dislike", "M17 14V2", THUMB_DOWN)
+    val ThumbsDownFilled = outline("Disliked", "M17 14V2", THUMB_DOWN, filled = true)
+    val Heart = outline("Save to Liked", HEART)
+    val HeartFilled = outline("In Liked", HEART, filled = true)
+    val ChevronDown = outline("Pick a playlist", "m6 9 6 6 6-6")
+    val Plus = outline("New", "M5 12h14", "M12 5v14")
+    val X = outline("Close", "M18 6 6 18", "m6 6 12 12")
+    val Check = outline("In it", "M20 6 9 17l-5-5")
+    val Headphones = outline("Listening", "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3")
+    val ListMusic = outline("Queue", "M21 15V6", "M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z", "M12 12H3", "M16 6H3", "M12 18H3")
+    val Trash = outline("Take back", "M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", "M10 11v6", "M14 11v6")
+    val ToTop = outline("To the top", "M5 3h14", "m18 13-6-6-6 6", "M12 7v14")
+    val RadioTower = outline(
+        "DGG Radio", "M4.9 16.1C1 12.2 1 5.8 4.9 1.9", "M7.8 4.7a6.14 6.14 0 0 0-.8 7.5", "M10 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+        "M16.2 4.8c2 2 2.26 5.11.8 7.47", "M19.1 1.9a9.96 9.96 0 0 1 0 14.1", "M9.5 18h5", "m8 22 4-11 4 11",
+    )
+    val LogIn = outline("Sign in", "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4", "M10 17 15 12 10 7", "M15 12H3")
+    val Play = outline("Listen", "M6 3 20 12 6 21Z", filled = true)
+    val Stop = outline("Stop", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z", filled = true)
+    val History = outline("Played before", "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8", "M3 3v5h5", "M12 7v5l4 2")
+
+    private fun outline(name: String, vararg paths: String, shiftUp: Float = 0f, scale: Float = 1f, filled: Boolean = false) = ImageVector.Builder(
         name = name,
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
@@ -85,7 +112,7 @@ internal object GlorpIcons {
             for (path in paths) {
                 addPath(
                     addPathNodes(path),
-                    fill = null,
+                    fill = if (filled) SolidColor(Color.White) else null,
                     stroke = SolidColor(Color.White),
                     strokeLineWidth = 2f,
                     strokeLineCap = StrokeCap.Round,
