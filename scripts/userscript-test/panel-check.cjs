@@ -1,0 +1,435 @@
+// Glorp's settings panel (the userscript's "The panel") in headless Chromium, with the whole
+// userscript running on stand-ins for chat's page and bigscreen:
+//   node scripts/userscript-test/panel-check.cjs <path to playwright> [screenshot folder]
+// The script manager is a stand-in (GM storage in memory, every request answered 404 here),
+// and nothing leaves this machine: every other address is refused. DGG Radio's card is
+// ../dgg-radio's public/card/radio-card.js, as the manager would @require it. Checks:
+// 1. The popout (chat's page on its own, 1280 wide): the button opens the panel over the whole
+//    page, sections on the left, Appearance first; a section opens from the list.
+// 2. Search finds settings from every section (and whole sections by their words); Escape
+//    clears the search first, then closes; the page scrolls again and focus goes back.
+// 3. A narrow popout (420 wide): the sections as a list, one opens in its place, "‹ Sections" back.
+// 4. Bigscreen: the panel from chat's frame is drawn over the whole top page.
+"use strict";
+const fs = require("fs");
+const path = require("path");
+const http = require("http");
+const assert = require("assert");
+
+const pwPath = process.argv[2];
+if (!pwPath) { console.error("usage: panel-check.cjs <playwright> [screenshot folder]"); process.exit(2); }
+const shots = process.argv[3] || null;
+const { chromium } = require(pwPath);
+const root = path.join(__dirname, "..", "..");
+const script = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "utf8");
+const radioCard = fs.readFileSync(path.join(root, "..", "dgg-radio", "public", "card", "radio-card.js"), "utf8");
+
+const GM_STUB = `(function () {
+  var store = window.__glorpSeed ? { glorp: JSON.stringify(window.__glorpSeed) } : {};
+  window.GM = {
+    getValue: function (k, d) { return Promise.resolve(k in store ? JSON.parse(store[k]) : d); },
+    setValue: function (k, v) { store[k] = JSON.stringify(v); return Promise.resolve(); },
+    // polecat.me's mentions and convo answer with made-up lines; everything else 404.
+    xmlHttpRequest: function (o) {
+      (window.__glorpAsked = window.__glorpAsked || []).push(o.url);
+      var body = "", status = 404, t = Date.UTC(2026, 11, 4, 14, 0, 0);
+      if (/polecat\\.me\\/api\\/mentions\\//.test(o.url)) { status = 200; body = JSON.stringify([{ id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" }]); }
+      if (/polecat\\.me\\/api\\/convo_range/.test(o.url)) { status = 200; body = JSON.stringify({ messages: [
+        { id: 1, date: t, nick: "Kettle", flairs: "", text: "300 pieces of blue sky" },
+        { id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" },
+        { id: 3, date: t + 90000, nick: "Kettle", flairs: "", text: "QuietMarmot genius" }], next_after_id: null }); }
+      setTimeout(function () { if (o.onload) o.onload({ status: status, responseText: body, responseHeaders: "" }); }, 10);
+      return { abort: function () {} };
+    },
+  };
+  window.GM_info = { script: { version: "9.99" } };
+  window.GM_registerMenuCommand = function () {};
+  window.GM_addValueChangeListener = function () {};
+})();`;
+
+// chat-gui's page as far as Glorp looks: its tools row (two groups), lines, the message box.
+const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
+<style>body{margin:0;background:#111;color:#ddd;font:14px sans-serif;height:100vh}#chat{position:relative;height:100%;display:flex;flex-direction:column}
+#chat-output-frame{flex:1;overflow:auto}.chat-tool-btn{display:inline-block;width:24px;height:24px;margin:2px;background:#333;cursor:pointer}.btn-icon{display:block;width:100%;height:100%}</style>
+<div id="chat" class="chat"><div id="chat-output-frame"><div class="chat-output"><div class="chat-lines">
+<div class="msg-chat msg-user" data-username="kettle"><a class="user">Kettle</a><span class="text">hello</span></div></div></div></div>
+<div id="chat-input-frame"><div id="chat-input-wrap" style="position:relative"><textarea id="chat-input-control" placeholder="Write something Kettle ..."></textarea></div></div>
+<div id="chat-tools-wrap"><div class="chat-tools-group"><a id="chat-emoticon-btn" class="chat-tool-btn"></a><a id="chat-whisper-btn" class="chat-tool-btn"></a></div>
+<div class="chat-tools-group"><a id="chat-watching-focus-btn" class="chat-tool-btn"><i class="btn-icon"></i></a><a id="chat-settings-btn" class="chat-tool-btn"></a><a id="chat-users-btn" class="chat-tool-btn"></a></div></div></div>
+<script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
+const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
+<style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
+/* As bigscreen's own stylesheet does to checkboxes. */
+input[type=checkbox]{appearance:none;-webkit-appearance:none;position:absolute;width:0;height:0}</style>
+<div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
+<a class="embed-link" title="100 watching" href="#kick/xqc" data-platform="kick" data-id="xqc"><span class="embed-link__text">xqc</span></a>
+<a class="embed-link" title="50 watching" href="#youtube/abcdefghijk" data-platform="youtube" data-id="abcdefghijk"><span class="embed-link__text">rain sounds</span></a>
+</div><iframe src="/embed/chat"></iframe></div>`;
+
+let tests = 0;
+async function test(name, fn) { await fn(); tests++; console.log("ok  " + name); }
+
+(async () => {
+  const server = http.createServer((req, res) => {
+    const u = req.url.split("?")[0];
+    const body = { "/embed/chat-bare": CHAT.replace(/<script src[^]*$/, ""), "/embed/chat": CHAT, "/bigscreen": BIGSCREEN, "/gm.js": GM_STUB, "/radio-card.js": radioCard, "/glorp.user.js": script }[u];
+    if (body == null) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { "content-type": /\.js$/.test(u) ? "text/javascript" : "text/html" });
+    res.end(body);
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = "http://127.0.0.1:" + server.address().port;
+  const browser = await chromium.launch();
+  const errors = [];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await context.route((url) => !url.href.startsWith(base), (r) => r.abort());
+  const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, name + ".png") }); };
+  const state = (page) => page.evaluate(() => {
+    const p = document.getElementById("glorp-settings");
+    if (!p) return null;
+    const visible = (sel) => { const e = p.querySelector(sel); return !!e && getComputedStyle(e).display !== "none" && e.getBoundingClientRect().width > 0; };
+    const r = p.getBoundingClientRect();
+    return { open: p.classList.contains("active") && getComputedStyle(p).display !== "none", w: r.width, h: r.height,
+      heading: (p.querySelector(".gs-heading") || {}).textContent || null,
+      current: (p.querySelector(".gs-nav-item[aria-current=true]") || {}).textContent || null,
+      found: Array.from(p.querySelectorAll(".gs-found-head")).map((h) => h.textContent),
+      nav: visible(".gs-nav"), content: visible(".gs-content"), back: visible(".gs-back"),
+      overflow: document.documentElement.style.overflow, focus: document.activeElement && (document.activeElement.id || document.activeElement.className) };
+  });
+  try {
+    const page = await context.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(base + "/embed/chat");
+    await page.waitForSelector("#chat-glorp-btn");
+
+    await test("the popout: the Glorp button opens the panel over the whole page, at Appearance", async () => {
+      assert.strictEqual((await state(page)).open, false);
+      await page.click("#chat-glorp-btn");
+      const s = await state(page);
+      assert(s.open && s.w === 1280 && s.h === 800, JSON.stringify(s));
+      assert.strictEqual(s.heading, "Appearance");
+      assert.strictEqual(s.current, "Appearance");
+      assert.strictEqual(s.overflow, "hidden");
+      assert.strictEqual(s.focus, "glorp-settings-search");
+      await shot(page, "panel-wide");
+    });
+
+    await test("a section opens from the list, and is remembered", async () => {
+      await page.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const s = await state(page);
+      assert.strictEqual(s.heading, "Pictures and posts");
+      assert(await page.locator("#glorp-settings label:has-text('YouTube')").count() === 1);
+      await shot(page, "panel-pictures");
+    });
+
+    await test("search finds settings in every section, and whole sections by their words", async () => {
+      await page.fill("#glorp-settings-search", "nsfw");
+      let s = await state(page);
+      assert.deepStrictEqual(s.found, ["Pictures and posts"], JSON.stringify(s));
+      // Only the settings that match, not the whole section.
+      assert.strictEqual(await page.locator("#glorp-settings .gs-content label:has-text('YouTube')").count(), 0);
+      assert.strictEqual(await page.locator("#glorp-settings .gs-content label:has-text('Show NSFW')").count(), 1);
+      await shot(page, "panel-search");
+      await page.fill("#glorp-settings-search", "update");
+      s = await state(page);
+      assert(s.found.indexOf("About") >= 0, JSON.stringify(s));
+      await page.fill("#glorp-settings-search", "zzzz");
+      assert(/No settings match/.test(await page.textContent("#glorp-settings .gs-content")));
+    });
+
+    await test("Escape clears the search first, then closes; the page scrolls again and focus goes back", async () => {
+      await page.keyboard.press("Escape");
+      let s = await state(page);
+      assert(s.open && s.heading === "Pictures and posts" && !s.found.length, JSON.stringify(s));
+      await page.keyboard.press("Escape");
+      s = await state(page);
+      assert(!s.open && s.overflow === "", JSON.stringify(s));
+    });
+
+    await test("\"Only on this device\": the setting changes here, the account's value stays for sync", async () => {
+      const saved = () => page.evaluate(() => GM.getValue("glorp", null));
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const row = page.locator("#glorp-settings .form-group:has(label:has-text('Show pictures, videos and posts in chat'))");
+      await row.locator("input").check();
+      let g = await saved();
+      assert.strictEqual(g.settings.pictures.v, true);
+      await row.locator(".gs-dots").click();
+      await shot(page, "panel-device-menu");
+      await row.locator(".gs-menu-item").click();
+      assert.strictEqual(await row.locator(".glorp-synced").textContent(), "this device");
+      await row.locator("input").uncheck();
+      g = await saved();
+      assert.strictEqual(g.local.deviceOnly.pictures, false);
+      assert.strictEqual(g.settings.pictures.v, true, "the account keeps its value");
+      // Off again: the account's value applies here.
+      await row.locator(".gs-dots").click();
+      await row.locator(".gs-menu-item").click();
+      assert.strictEqual(await row.locator(".glorp-synced").textContent(), "synced");
+      assert(await row.locator("input").isChecked());
+      await page.keyboard.press("Escape");
+    });
+
+    await test("settings that were this browser's own move to the account once, the account's value winning", async () => {
+      const p2 = await context.newPage();
+      p2.on("pageerror", (e) => errors.push(e.message));
+      await p2.addInitScript(() => { window.__glorpSeed = { settings: { uploadHost: { v: "catbox", t: 5 } }, local: { inline: true, uploadHost: "litterbox", lightbox: false } }; });
+      await p2.goto(base + "/embed/chat?seed");
+      await p2.waitForSelector("#chat-glorp-btn");
+      const g = await p2.evaluate(() => GM.getValue("glorp", null));
+      assert.deepStrictEqual(g.settings.pictures, { v: true, t: 1 });
+      assert.deepStrictEqual(g.settings.previewsLarge, { v: false, t: 1 });
+      assert.deepStrictEqual(g.settings.uploadHost, { v: "catbox", t: 5 });
+      assert(!("inline" in g.local) && !("uploadHost" in g.local) && !("lightbox" in g.local), JSON.stringify(g.local));
+      await p2.close();
+    });
+
+    await test("look profiles: two to start, the theme is the profile's, a new one copies, a deleted one is marked gone", async () => {
+      const saved = () => page.evaluate(() => GM.getValue("glorp", null));
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Appearance')");
+      let g = await saved();
+      assert.deepStrictEqual(g.settings.profiles.v.map((p) => p.id), ["browser", "mobile"]);
+      assert.strictEqual(await page.inputValue("#glorp-profile"), "browser");
+      await page.selectOption("#glorp-theme", "Glorp");
+      await page.fill("#glorp-mentionColor", "#336699");
+      await page.dispatchEvent("#glorp-mentionColor", "change");
+      g = await saved();
+      assert.strictEqual(g.settings["look.browser.theme"].v, "Glorp");
+      assert.strictEqual(g.settings["look.browser.mentionColor"].v, "#336699");
+      assert(!g.settings.theme, "the app's own theme key isn't written");
+      assert(/#336699/.test(await page.evaluate(() => Array.from(document.querySelectorAll("style")).map((s) => s.textContent).join(""))));
+      await shot(page, "panel-profile");
+      // The other profile: its own theme, none of the colour.
+      await page.selectOption("#glorp-profile", "mobile");
+      assert.strictEqual(await page.inputValue("#glorp-theme"), "");
+      // A new one starts as a copy of the one in use.
+      await page.selectOption("#glorp-profile", "browser");
+      page.once("dialog", (d) => d.accept("Work"));
+      await page.selectOption("#glorp-profile", "+new");
+      g = await saved();
+      const work = g.settings.profiles.v.find((p) => p.name === "Work");
+      assert(work && g.local.profile === work.id, JSON.stringify(g.settings.profiles));
+      assert.strictEqual(g.settings["look." + work.id + ".theme"].v, "Glorp");
+      assert.strictEqual(await page.inputValue("#glorp-profile"), work.id);
+      page.once("dialog", (d) => d.accept());
+      await page.selectOption("#glorp-profile", "+delete");
+      g = await saved();
+      assert.deepStrictEqual(g.settings.profiles.v.map((p) => p.id), ["browser", "mobile"]);
+      assert.strictEqual(g.settings["look." + work.id + ".theme"].v, null, "kept as deleted");
+      assert.strictEqual(await page.inputValue("#glorp-profile"), "browser");
+      await page.keyboard.press("Escape");
+    });
+
+    await test("under chat: the @ opens Mentions, Log search and Conversation as tabs; no search or name-icons button", async () => {
+      assert.strictEqual(await page.locator("#chat-glorp-search-btn, #chat-glorp-names-btn").count(), 0);
+      await page.click("#chat-glorp-mentions-btn");
+      await page.waitForSelector("#glorp-mentions.active .glorp-mention-line");
+      assert.deepStrictEqual(await page.$$eval("#glorp-mentions .glorp-tab", (l) => l.map((t) => t.textContent + ":" + t.getAttribute("aria-selected"))),
+        ["Mentions:true", "Log search:false", "Conversation:false"]);
+      await page.click("#glorp-mentions .glorp-tab:has-text('Log search')");
+      assert(await page.locator("#glorp-search.active").count() === 1 && await page.locator("#glorp-mentions.active").count() === 0);
+      // The @ closes the window, and opens it again on the tab used last.
+      await page.click("#chat-glorp-mentions-btn");
+      assert.strictEqual(await page.locator(".chat-menu.active").count(), 0);
+      await page.click("#chat-glorp-mentions-btn");
+      assert.strictEqual(await page.locator("#glorp-search.active").count(), 1);
+      await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
+    });
+
+    await test("a mention clicked opens its conversation in the third tab, marked, 10 minutes either side", async () => {
+      await page.click("#glorp-mentions .glorp-mention-line");
+      await page.waitForSelector("#glorp-convo.active .glorp-convo-mark");
+      assert.strictEqual(await page.textContent("#glorp-convo .glorp-convo-mark .user"), "QuietMarmot");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 3);
+      const asked = (await page.evaluate(() => window.__glorpAsked)).filter((u) => /convo_range/.test(u));
+      assert.deepStrictEqual(asked, ["https://polecat.me/api/convo_range?from=2026-12-04T13:51Z&to=2026-12-04T14:11Z&size=200"]);
+      await shot(page, "finder-convo");
+      // Only to each other, with two names.
+      await page.fill("#glorp-convo input[placeholder^='Names']", "Kettle, QuietMarmot");
+      await page.click("#glorp-convo button[type=submit]");
+      await page.waitForSelector("#glorp-convo .glorp-convo-line");
+      await page.check("#glorp-convo .glorp-convo-row input[type=checkbox]");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 2);
+      await page.keyboard.press("Escape");
+    });
+
+    await test("the paperclip: with uploads off it opens their settings; a button can be hidden from Chat", async () => {
+      await page.click("#chat-glorp-upload-btn");
+      assert.strictEqual((await state(page)).heading, "Uploads");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Chat')");
+      await page.locator("#glorp-settings .form-group:has(label:has-text('Upload (the paperclip)')) input").uncheck();
+      assert(!(await page.isVisible("#chat-glorp-upload-btn")));
+      await page.locator("#glorp-settings .form-group:has(label:has-text('Upload (the paperclip)')) input").check();
+      assert(await page.isVisible("#chat-glorp-upload-btn"));
+      await page.keyboard.press("Escape");
+    });
+
+    await test("mention sound: off at first; on, a chime for a fresh mention, none for an old one or your own", async () => {
+      await page.evaluate(() => {
+        window.__chimes = 0;
+        window.AudioContext = function () {
+          return { state: "running", currentTime: 0, destination: {}, resume: () => Promise.resolve(),
+            createGain: () => ({ gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }),
+            createOscillator: () => { window.__chimes++; return { frequency: {}, connect() {}, start() {}, stop() {} }; } };
+        };
+      });
+      const add = (cls, ageMs) => page.evaluate(([cls, ageMs]) => {
+        const d = document.createElement("div");
+        d.className = "msg-chat msg-user " + cls;
+        d.setAttribute("data-username", "quietmarmot");
+        d.innerHTML = '<time class="time" data-unixtimestamp="' + (Date.now() - ageMs) + '">12:00</time><a class="user">QuietMarmot</a><span class="text">hi Kettle</span>';
+        document.querySelector(".chat-lines").appendChild(d);
+        return new Promise((r) => setTimeout(r, 1100));
+      }, [cls, ageMs]);
+      await add("msg-highlight", 0);
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 0, "off by default");
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Chat')");
+      await page.locator("#glorp-settings .form-group:has(label:has-text('Sound when someone mentions you')) input").check();
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 2, "a chime to hear it (two notes)");
+      await page.keyboard.press("Escape");
+      await add("msg-highlight", 0);
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 4);
+      await add("msg-highlight", 60000);
+      await add("msg-highlight msg-own", 0);
+      await add("", 0);
+      assert.strictEqual(await page.evaluate(() => window.__chimes), 4, "nothing for an old line, your own or a plain one");
+    });
+
+    await test("a click on the dimmed page around the window closes it; one inside doesn't", async () => {
+      await page.click("#chat-glorp-btn");
+      await page.mouse.click(640, 400);
+      assert((await state(page)).open);
+      await page.mouse.click(5, 5);
+      assert(!(await state(page)).open);
+    });
+
+    await test("a narrow popout: the sections as a list, one opens in its place, ‹ Sections goes back", async () => {
+      await page.setViewportSize({ width: 420, height: 760 });
+      await page.click("#chat-glorp-btn");
+      let s = await state(page);
+      assert(s.open && s.nav && !s.content, JSON.stringify(s));
+      await shot(page, "panel-narrow-list");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Chat over the stream')");
+      s = await state(page);
+      assert(!s.nav && s.content && s.back && s.heading === "Chat over the stream", JSON.stringify(s));
+      await shot(page, "panel-narrow-section");
+      await page.click("#glorp-settings .gs-back");
+      s = await state(page);
+      assert(s.nav && !s.content, JSON.stringify(s));
+      await page.keyboard.press("Escape");
+      await page.setViewportSize({ width: 1280, height: 800 });
+    });
+
+    await test("loaded at document-start (before the page is parsed), as the manager now does: it waits, then mounts", async () => {
+      const early = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+      await early.route((url) => !url.href.startsWith(base), (r) => r.abort());
+      await early.addInitScript({ content: [GM_STUB, radioCard, script].join("\n") });
+      const p = await early.newPage();
+      const errs = [];
+      p.on("pageerror", (e) => errs.push(e.message));
+      await p.goto(base + "/embed/chat-bare");
+      await p.waitForSelector("#chat-glorp-btn", { timeout: 15000 });
+      assert(await p.evaluate(() => MessageEvent.prototype.glorpWatching === true));
+      await p.click("#chat-glorp-btn");
+      assert((await state(p)).open);
+      assert.deepStrictEqual(errs, []);
+      await early.close();
+    });
+
+    await test("bigscreen: the panel from chat's frame covers the whole top page", async () => {
+      const top = await context.newPage();
+      top.on("pageerror", (e) => errors.push(e.message));
+      await top.goto(base + "/bigscreen");
+      const frame = top.frames().find((f) => f.url().endsWith("/embed/chat"));
+      await frame.waitForSelector("#chat-glorp-btn");
+      await frame.click("#chat-glorp-btn");
+      await top.waitForFunction(() => { const p = document.getElementById("glorp-settings"); return p && p.classList.contains("active"); });
+      const s = await state(top);
+      assert(s.open && s.w === 1280 && s.h === 800 && s.overflow === "hidden", JSON.stringify(s));
+      assert.strictEqual(await frame.evaluate(() => document.getElementById("glorp-settings")), null);
+      await shot(top, "panel-bigscreen");
+      // Its checkboxes show and work, though the page restyles checkboxes.
+      await top.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const cb = top.locator("#glorp-settings .form-group:has(label:has-text('Show pictures')) input");
+      const look = await cb.evaluate((i) => { const c = getComputedStyle(i), r = i.getBoundingClientRect(); return c.appearance + " " + c.position + " " + r.width + "x" + r.height; });
+      assert.strictEqual(look, "auto static 15x15");
+      const was = await cb.isChecked();
+      await cb.click();
+      assert.strictEqual(await cb.isChecked(), !was);
+      // Typing in a box, then a section button: the box is saved and the section opens.
+      await top.click("#glorp-settings .gs-nav-item:has-text('Hiding')");
+      await top.click("#glorp-hidden-phrases");
+      await top.keyboard.type("spoilers");
+      await top.click("#glorp-settings .gs-nav-item:has-text('Uploads')");
+      assert.strictEqual(await top.textContent("#glorp-settings .gs-heading"), "Uploads");
+      assert.deepStrictEqual((await frame.evaluate(() => GM.getValue("glorp", null))).settings.hiddenPhrases.v, ["spoilers"]);
+      // Escape from chat's frame closes it too.
+      await frame.evaluate(() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+      assert(!(await state(top)).open);
+      // Per stream: chatters' streams come from chat's socket (here, as the page script passes them on).
+      assert(await frame.evaluate(() => MessageEvent.prototype.glorpWatching === true), "the socket is listened to");
+      await frame.evaluate(() => {
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"]], all: false }) }));
+        return new Promise((r) => setTimeout(r, 50));
+      });
+      await frame.evaluate(() => {
+        const lines = document.querySelector(".chat-lines");
+        [["alice", "Alice", "on xqc"], ["bob", "Bob", "on rain"], ["kettle", "Kettle", "me"]].forEach((l) => {
+          const d = document.createElement("div");
+          d.className = "msg-chat msg-user" + (l[0] === "kettle" ? " msg-own" : "");
+          d.setAttribute("data-username", l[0]);
+          d.innerHTML = '<a class="user">' + l[1] + '</a><span class="text">' + l[2] + "</span>";
+          lines.appendChild(d);
+        });
+        return new Promise((r) => setTimeout(r, 50));
+      });
+      const shown = () => frame.evaluate(() => Array.from(document.querySelectorAll(".msg-chat[data-username]")).slice(1)
+        .filter((l) => getComputedStyle(l).display !== "none").map((l) => l.getAttribute("data-username")));
+      assert.deepStrictEqual(await frame.$$eval(".msg-chat[data-glorp-on]", (l) => l.map((x) => x.getAttribute("data-username") + "=" + x.dataset.glorpOn)),
+        ["alice=kick/xqc", "bob=youtube/abcdefghijk", "kettle="]);
+      // Chat's list of everyone (NAMES) fills in lines shown before it, such as the history.
+      await frame.evaluate(() => {
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"], ["Kettle", "kick/xqc"]], all: true }) }));
+        return new Promise((r) => setTimeout(r, 50));
+      });
+      assert.deepStrictEqual(await frame.$$eval(".msg-chat[data-username=kettle]", (l) => l.map((x) => x.dataset.glorpOn)), ["kick/xqc", "kick/xqc"]);
+      // Back as it was for the checks below.
+      await frame.evaluate(() => document.querySelectorAll(".msg-chat[data-username=kettle]").forEach((l) => { l.dataset.glorpOn = ""; }));
+      // The "..." on a stream in the list (shown on hover) and its menu.
+      await top.waitForSelector("a[data-id=xqc] .glorp-embed-more", { state: "attached" });
+      await top.hover("a[data-id=xqc]");
+      await top.click("a[data-id=xqc] .glorp-embed-more");
+      await shot(top, "stream-menu");
+      // A click in chat's frame (its own page) closes the menu.
+      await frame.dispatchEvent("#chat-input-control", "mousedown");
+      assert.strictEqual(await top.locator("#glorp-embed-menu").count(), 0, "closed by a click in chat");
+      // A swatch highlights in its colour.
+      await top.click("a[data-id=xqc]", { button: "right" });
+      await top.click("#glorp-embed-menu .glorp-embed-swatch[aria-label='Highlight in #4fb3e8']");
+      assert.strictEqual(await frame.$eval(".msg-chat[data-username=alice]", (l) => getComputedStyle(l).boxShadow), "rgb(79, 179, 232) 3px 0px 0px 0px inset");
+      assert.strictEqual(await top.$eval("a[data-id=xqc] .glorp-embed-state", (e) => e.style.color), "rgb(79, 179, 232)");
+      await top.click("a[data-id=xqc]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Hide their chat')");
+      assert.deepStrictEqual(await shown(), ["bob", "kettle"]);
+      assert.strictEqual(await top.getAttribute("a[data-id=xqc] .glorp-embed-state", "title"), "Glorp hides their chat");
+      assert.strictEqual(await top.locator("a[data-id=xqc] .glorp-embed-state svg").count(), 1);
+      // Only one stream's chat: the other stream's chatters go, your own lines stay.
+      await top.click("a[data-id=abcdefghijk]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Only their chat')");
+      assert.deepStrictEqual(await shown(), ["bob", "kettle"]);
+      await top.click("a[data-id=xqc]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Hide their chat')");
+      await top.click("a[data-id=abcdefghijk]", { button: "right" });
+      await top.click("#glorp-embed-menu button:has-text('Only their chat')");
+      assert.deepStrictEqual(await shown(), ["alice", "bob", "kettle"]);
+      await top.close();
+    });
+  } finally {
+    await browser.close();
+    server.close();
+  }
+  assert.deepStrictEqual(errors, [], "no errors in the pages");
+  console.log(tests + " checks passed");
+})().catch((e) => { console.error(e); process.exit(1); });
