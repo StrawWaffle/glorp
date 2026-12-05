@@ -141,6 +141,7 @@ fun MainMenu(
         }
 
         item { Heading("Community") }
+        item { Item("DGG Radio", "What's on, listen, vote and queue", { onCommunity("radio") }) { Text("♪", color = Palette.Glorp, fontSize = 20.sp) } }
         item { Item("Mentions", if (account != null) "Messages naming you, from polecat.me" else "Messages naming someone, from polecat.me", { onCommunity("mentions") }) { EmoteIcon(emotes, "FerretLOL", GlorpIcons.At) } }
         item { Item("Chat log search", "rustlesearch.dev", { onCommunity("rustle") }) { Picture(Res.drawable.menu_rustle) } }
         item { Item("Links", "Posted in chat, from linkers.ooo", { onCommunity("links") }) { Picture(Res.drawable.menu_linkers) } }

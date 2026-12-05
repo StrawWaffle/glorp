@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import kotlinx.coroutines.cancel
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -120,6 +121,8 @@ fun GlorpApp(
     syncServer: String? = null,
     /** Where settings sync keeps this device's token (encrypted on Android). */
     syncTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
+    /** DGG Radio's token for this app, sealed as the login is. */
+    radioTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
     /** The photo picker and share sheet, for uploading pictures; null where there are none. */
     pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
     /** Where the ControlC account's token is kept (encrypted on Android). */
@@ -276,6 +279,10 @@ fun GlorpApp(
         val radioScope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main) }
         DisposableEffect(radioScope) { onDispose { radioScope.cancel() } }
         val radio = remember(chat) { io.github.strawwaffle.glorp.community.DggRadio(chat.http, radioScope) }
+        // DGG Radio itself: the line under the player, its view in chat's place, listening here.
+        val radioApp = remember(chat) { io.github.strawwaffle.glorp.community.Radio(chat.http, radioScope, radioTokens, prefs) }
+        var radioSigningIn by remember { mutableStateOf(false) }
+        val restreamTrack by radio.track.collectAsState()
         LaunchedEffect(radio, embed, playerShown, liveDelay) { radio.follow(embed?.takeIf { playerShown }, liveDelay.targetMs) }
         val stepOrder = remember(live) { stepOrderOf(live) }
         val streamInfoFlow = remember { kotlinx.coroutines.flow.MutableStateFlow<io.github.strawwaffle.glorp.video.NowPlayingInfo?>(null) }
@@ -317,6 +324,32 @@ fun GlorpApp(
                 }
             }
         }
+        // DGG Radio's next track to the player: on screen as any pick, off screen swapped in place.
+        androidx.compose.runtime.SideEffect {
+            radioApp.onTrack = { next ->
+                if (lifecycleNow.currentState.isAtLeast(Lifecycle.State.STARTED)) { chat.watch(next); playerShown = true }
+                else radioScope.launch {
+                    val playable = (chat.resolve(next) as? io.github.strawwaffle.glorp.video.Resolution.Native)?.playable
+                    if (playable != null && io.github.strawwaffle.glorp.video.playInBackground(playable)) streamInfoFlow.value = nowPlayingOf(next, chat.live.value)
+                    chat.watch(next)
+                }
+            }
+            radioApp.prefetch = { chat.resolve(it) }
+            radioApp.mayPrefetch = { !(radioApp.dataSaver && io.github.strawwaffle.glorp.video.onMobileData()) }
+        }
+        // Something else picked, or the player hidden: the radio stops following the station.
+        LaunchedEffect(embed?.platform, playerShown) {
+            if (embed?.platform != io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM || !playerShown) radioApp.stoppedElsewhere()
+        }
+        val radioLine = when (radioApp.line) {
+            "always" -> true
+            "off" -> false
+            else -> radioApp.listening || restreamTrack != null
+        }
+        // Asked only while it shows (and the app is on screen), or while it plays.
+        val appOnScreen by lifecycleNow.currentStateFlow.collectAsState()
+        val radioWanted = (radioLine || screen == "radio") && appOnScreen.isAtLeast(Lifecycle.State.STARTED)
+        LaunchedEffect(radioWanted) { radioApp.wanted = radioWanted; radioApp.update() }
         androidx.compose.runtime.SideEffect {
             io.github.strawwaffle.glorp.video.NowPlaying.next = { step(1) }
             io.github.strawwaffle.glorp.video.NowPlaying.previous = { step(-1) }
@@ -576,6 +609,7 @@ fun GlorpApp(
                 mentionColor = io.github.strawwaffle.glorp.ui.hexColor(looks.mentionColor),
                 greentextColor = io.github.strawwaffle.glorp.ui.hexColor(looks.greentextColor),
                 streamRules = chat.input.options.streamRules.mapKeys { it.key.lowercase() },
+                listening = if (radioApp.marks && radioLine) radioApp.listeners?.let { it.nicks + it.watching }.orEmpty() else emptySet(),
             ),
         ) {
         Box(Modifier.fillMaxSize()) {
@@ -663,12 +697,22 @@ fun GlorpApp(
                     )
                     LockShield(playerLock, Modifier.matchParentSize(), control = false)
                 }
+                if (radioLine && screen != "radio") io.github.strawwaffle.glorp.ui.RadioLine(radioApp) { screen = "radio" }
                 banner?.let { heard ->
                     WhisperBanner(heard.nick, heard.text, onOpen = { banner = null; communityArg = heard.nick; screen = "whispers" }, onClose = { banner = null })
                 }
             },
             // Every screen but the menu with a back row on top (iOS has no Back of its own).
             instead = withBackRow(screen, backLabel(screen, nav.from), back, when (screen) {
+                "radio" -> {
+                    {
+                        io.github.strawwaffle.glorp.ui.RadioView(
+                            radioApp,
+                            onWatch = { chat.watch(it); playerShown = true; screen = "chat" },
+                            onSignIn = { radioSigningIn = true },
+                        )
+                    }
+                }
                 "menu" -> {
                     {
                         MainMenu(
@@ -731,6 +775,7 @@ fun GlorpApp(
                             liveDelay = liveDelay,
                             onLiveDelay = { liveDelay = it; prefs.put(LIVE_DELAY, it.key) },
                             steadierOnMobile = steadierOnMobile,
+                            radio = radioApp,
                             onSteadierOnMobile = { steadierOnMobile = it; prefs.put(STEADIER_ON_MOBILE, it.toString()) },
                             holdToSend = holdToSend,
                             onHoldToSend = { holdToSend = it; prefs.put(HOLD_TO_SEND, it.toString()) },
@@ -865,6 +910,13 @@ fun GlorpApp(
                 onClose = { siteSignIn = null },
             )
         }
+        if (radioSigningIn) io.github.strawwaffle.glorp.ui.RadioSignIn(
+            origin = origin,
+            // The chat login, for the real site's sign-in (DGG Radio signs in with destiny.gg).
+            plant = if (origin == "https://www.destiny.gg") (sessions.load() as? io.github.strawwaffle.glorp.auth.Session.Cookies)?.cookieHeader else null,
+            onToken = { got -> got?.let { radioApp.connected(it.first, it.second) }; radioSigningIn = false },
+            onClose = { radioSigningIn = false },
+        )
         syncPage?.let { url ->
             SyncSignIn(
                 url = url,
@@ -908,6 +960,14 @@ private fun nowPlayingOf(
     embed: io.github.strawwaffle.glorp.site.Embed,
     live: io.github.strawwaffle.glorp.site.LiveState,
 ): io.github.strawwaffle.glorp.video.NowPlayingInfo {
+    io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)?.let { item ->
+        return io.github.strawwaffle.glorp.video.NowPlayingInfo(
+            item.media.title,
+            listOf(item.media.artist, "DGG Radio").filter { it.isNotBlank() }.joinToString(" · "),
+            album = item.requestedBy?.let { "Requested by $it" },
+            artworkUrl = item.media.thumbnailUrl,
+        )
+    }
     val platform = io.github.strawwaffle.glorp.ui.PlatformIcons.name(embed.platform)
     live.streams.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.let { stream ->
         return io.github.strawwaffle.glorp.video.NowPlayingInfo(stream.title ?: "Destiny", "Destiny on $platform", artworkUrl = stream.preview)

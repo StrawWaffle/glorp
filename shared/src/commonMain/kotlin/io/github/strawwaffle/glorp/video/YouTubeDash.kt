@@ -54,11 +54,12 @@ internal fun parseYtDetails(text: String): YtDetails = detailsJson.decodeFromStr
  * Only the original audio is kept where a video has dubs; the player picks
  * among the rest by what the phone can decode.
  */
-internal fun ytDashManifest(details: YtDetails): String? {
-    val video = details.sources.filter { it.ranged && it.container!!.startsWith("video/") }
+internal fun ytDashManifest(details: YtDetails, audioOnly: Boolean = false): String? {
+    // Sound only (DGG Radio with the picture off): a fraction of the data.
+    val video = if (audioOnly) emptyList() else details.sources.filter { it.ranged && it.container!!.startsWith("video/") }
     val allAudio = details.audio.filter { it.ranged && it.container!!.startsWith("audio/") }
     val audio = allAudio.filter { it.original }.ifEmpty { allAudio }
-    if (video.isEmpty() || audio.isEmpty()) return null
+    if ((video.isEmpty() && !audioOnly) || audio.isEmpty()) return null
     val seconds = (video + audio).firstNotNullOfOrNull { it.duration?.takeIf { d -> d > 0 } } ?: return null
 
     val out = StringBuilder()

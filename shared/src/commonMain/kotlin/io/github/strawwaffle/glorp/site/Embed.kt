@@ -31,6 +31,10 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             "angelthump" -> "https://player.angelthump.com/?channel=$id"
             // A video file linked in chat: the native player plays it (see video.Resolver); the web view, the file itself.
             io.github.strawwaffle.glorp.video.FILE_PLATFORM -> this.id.takeIf { it.startsWith("https://") }
+            // A DGG Radio track the app can't play itself: the station's own page plays the station.
+            io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM -> this.id.substringBefore(':').let { slug ->
+                io.github.strawwaffle.glorp.community.RadioApi.SITE + if (slug == "main") "" else "s/$slug"
+            }
             LinkersStream.PLATFORM -> LinkersStream.playerUrl(id)
             PicartoStream.PLATFORM -> PicartoStream.playerUrl(id)
             // A replay whose own player failed: YouTube's, for an upload; DGG DVR's page for a Kick recording,

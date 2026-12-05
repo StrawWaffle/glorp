@@ -106,6 +106,8 @@ fun SettingsScreen(
     onLiveDelay: (LiveDelay) -> Unit = {},
     steadierOnMobile: Boolean = false,
     onSteadierOnMobile: (Boolean) -> Unit = {},
+    /** DGG Radio, for its settings under Player. */
+    radio: io.github.strawwaffle.glorp.community.Radio? = null,
     /** Whether Send has to be held. */
     holdToSend: Boolean = false,
     onHoldToSend: (Boolean) -> Unit = {},
@@ -458,6 +460,7 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Player) {
+        if (radio != null) item { RadioSettings(radio) }
         item {
             Choices(
                 "When Destiny is live or hosting",

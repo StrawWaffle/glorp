@@ -69,6 +69,7 @@ kotlin {
 tasks.named<Test>("jvmTest") {
     (findProperty("glorp.probe") as String?)?.let { systemProperty("glorp.probe", it) }
     (findProperty("glorp.probe.out") as String?)?.let { systemProperty("glorp.probe.out", it) }
+    (findProperty("glorp.probe.config") as String?)?.let { systemProperty("glorp.probe.config", it) }
     testLogging { showStandardStreams = true }
     outputs.upToDateWhen { false }
 }

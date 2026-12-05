@@ -52,11 +52,13 @@ internal actual fun SiteLoginView(
     trace: SignInTrace,
     modifier: Modifier,
     plant: String?,
+    onAddress: ((String) -> Boolean)?,
 ) {
     val progress by rememberUpdatedState(onProgress)
+    val address by rememberUpdatedState(onAddress)
     val landed by rememberUpdatedState(onLanded)
     val stays = onLanded == null
-    val login = remember { LoginWebView(startUrl, origin, trace, { progress(it) }, if (stays) null else { cookies -> landed?.invoke(cookies) }, plant) }
+    val login = remember { LoginWebView(startUrl, origin, trace, { progress(it) }, if (stays) null else { cookies -> landed?.invoke(cookies) }, plant, { url -> address?.invoke(url) == true }) }
     remember(login) { goBack { login.back() } }
     DisposableEffect(login) { onDispose { login.close() } }
     UIKitView(factory = { login.view }, modifier = modifier)
@@ -71,6 +73,8 @@ private class LoginWebView(
     /** Null: a page to stay on (see SiteLoginView). */
     private val landed: ((String?) -> Unit)?,
     plant: String?,
+    /** True for the address the caller waits for: the end, and nothing is kept. */
+    private val ended: (String) -> Boolean,
 ) : NSObject(), WKNavigationDelegateProtocol, WKUIDelegateProtocol {
     private val store = WKWebsiteDataStore.nonPersistentDataStore()
     val view = WKWebView(
@@ -165,6 +169,13 @@ private class LoginWebView(
         decidePolicyForNavigationAction: WKNavigationAction,
         decisionHandler: (WKNavigationActionPolicy) -> Unit,
     ) {
+        val address = decidePolicyForNavigationAction.request.URL?.absoluteString
+        if (!done && address != null && ended(address)) {
+            done = true
+            decisionHandler(WKNavigationActionPolicy.WKNavigationActionPolicyCancel)
+            forget()
+            return
+        }
         val scheme = decidePolicyForNavigationAction.request.URL?.scheme?.lowercase()
         decisionHandler(
             if (scheme == "https" || scheme == "http" || scheme == "about") WKNavigationActionPolicy.WKNavigationActionPolicyAllow

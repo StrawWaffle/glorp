@@ -18,7 +18,8 @@ import kotlin.time.measureTimedValue
  * Runs FUTO's published YouTube plugin against real YouTube. Not part of the
  * normal test run: it needs the network and takes a while. Run with
  * `-Dglorp.probe=https://www.youtube.com/watch?v=…`, and
- * `-Dglorp.probe.out=<file>` to keep the whole answer.
+ * `-Dglorp.probe.out=<file>` to keep the whole answer, `-Dglorp.probe.config=<config URL>`
+ * for another of FUTO's plugins.
  */
 class YoutubePluginProbe {
     @Test
@@ -32,7 +33,8 @@ class YoutubePluginProbe {
                 install(HttpTimeout) { requestTimeoutMillis = 30_000 }
             }
             // The config is always fetched; the script is kept by its name, which changes with each version.
-            val configUrl = "https://plugins.grayjay.app/Youtube/YoutubeConfig.json"
+            // Another plugin with -Dglorp.probe.config=<its config URL> (SoundCloud's: …/Soundcloud/SoundcloudConfig.json).
+            val configUrl = System.getProperty("glorp.probe.config") ?: "https://plugins.grayjay.app/Youtube/YoutubeConfig.json"
             val config = http.get(configUrl).bodyAsText()
             val scriptUrl = scriptUrl(config, configUrl)
             println("script: $scriptUrl")

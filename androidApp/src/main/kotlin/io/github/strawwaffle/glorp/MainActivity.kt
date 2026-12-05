@@ -121,6 +121,8 @@ class MainActivity : ComponentActivity() {
         val sessions = KeystoreSessionStore(applicationContext)
         // Settings sync's device token, encrypted as the login is.
         val syncTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "sync-token")
+        // DGG Radio's token for the app, the same way.
+        val radioTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "radio-token")
         // The ControlC account's token, the same way; and the context its nudity check's web view needs.
         val controlcTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "controlc-token")
         // femboy.beauty's delete links for the recent uploads: each deletes a picture, so sealed the same way.
@@ -195,6 +197,7 @@ class MainActivity : ComponentActivity() {
                 diagnostics = Crashes.diagnostics(applicationContext, BuildConfig.VERSION_NAME, dev = BuildConfig.DEV_IMPORT),
                 syncServer = BuildConfig.API_URL.ifBlank { null },
                 syncTokens = syncTokens,
+                radioTokens = radioTokens,
                 pictures = pictures,
                 controlcTokens = controlcTokens,
                 uploadDeleteLinks = uploadDeleteLinks,

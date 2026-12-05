@@ -157,7 +157,14 @@ private fun Player(embed: Embed, playerUrl: String, origin: String, resolve: sus
         null -> CircularProgressIndicator(color = Palette.Glorp)
         // A stream the platform's player can't play (DASH on iOS) goes to the web player.
         is Resolution.Native -> if (found.playable.format !in nativeFormats) EmbedPlayer(playerUrl, origin, Modifier.fillMaxSize().background(Color.Black))
-        else NativePlayer(found.playable, Modifier.fillMaxSize().background(Color.Black), reload = { lookups++ })
+        else {
+            NativePlayer(found.playable, Modifier.fillMaxSize().background(Color.Black), reload = { lookups++ })
+            // A DGG Radio track as sound only: its artwork and name where the picture would be.
+            val radioItem = io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)
+            if (radioItem != null && (io.github.strawwaffle.glorp.video.RadioTracks.audioOnly || radioItem.media.provider == "soundcloud")) {
+                RadioArtwork(embed, Modifier.fillMaxSize())
+            }
+        }
         is Resolution.Offline -> Note("${found.name} is offline.")
         Resolution.Web -> EmbedPlayer(playerUrl, origin, Modifier.fillMaxSize().background(Color.Black))
     }
@@ -207,6 +214,9 @@ internal fun label(embed: Embed, live: LiveState): String {
     live.streams.firstOrNull { it.embed == embed }?.let { return "Destiny on ${PlatformIcons.name(embed.platform)}" + (it.title?.let { t -> ": $t" } ?: "") }
     live.embeds.firstOrNull { it.embed.key.equals(embed.key, ignoreCase = true) }?.let { listing ->
         return (listing.displayName ?: embed.key) + (listing.title?.let { ": $it" } ?: "")
+    }
+    io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)?.let { item ->
+        return "DGG Radio: " + listOf(item.media.title, item.media.artist).filter { it.isNotBlank() }.joinToString(" · ")
     }
     if (embed.platform == io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM) {
         return io.github.strawwaffle.glorp.community.DvrReplays.item(embed.id)?.title ?: "Replay"

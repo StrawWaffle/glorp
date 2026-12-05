@@ -105,7 +105,11 @@ object PlayerTitles {
     operator fun get(key: String): String? = titles[key]
 }
 
-class Resolver(private val client: HttpClient, private val youtube: YouTubePlugin? = null) {
+class Resolver(
+    private val client: HttpClient,
+    private val youtube: YouTubePlugin? = null,
+    private val soundcloud: SoundCloudPlugin? = null,
+) {
     suspend fun resolve(embed: Embed): Resolution = try {
         when (embed.platform) {
             "kick" -> kick(embed.id)
@@ -120,6 +124,7 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
             PicartoStream.PLATFORM -> PicartoStream.resolve(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
             "rumble" -> rumble(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT, embed.startSeconds)
             // A video file linked in chat (see site.videoLink): played as it is.
+            RadioTracks.PLATFORM -> radioTrack(embed.id.substringAfter(':'))
             FILE_PLATFORM -> if (embed.id.startsWith("https://")) Resolution.Native(Playable(embed.id, null, live = false, format = Playable.Format.Mp4, key = embed.id)) else Resolution.Web
             else -> Resolution.Web
         }.let { found ->
@@ -239,6 +244,33 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
                 key = "youtube/$id",
             ),
         )
+    }
+
+    /**
+     * A DGG Radio track (see [RadioTracks]), from where the station is in it:
+     * YouTube's through its plugin, sound only unless the picture is wanted;
+     * SoundCloud's through its own plugin (an HLS playlist of AAC). Found
+     * ahead for the next track, so only the start point is worked out here.
+     * Anything else plays the station's own page in the web player.
+     */
+    private suspend fun radioTrack(id: String): Resolution {
+        val item = RadioTracks.item(id) ?: return Resolution.Web
+        val start = RadioTracks.elapsedSeconds(id)
+        val found = RadioTracks.ready(id) ?: when (item.media.provider) {
+            "youtube" -> {
+                val plugin = youtube ?: return Resolution.Web
+                val details = plugin.details(item.media.providerMediaId) ?: return Resolution.Web
+                val manifest = ytDashManifest(details, audioOnly = RadioTracks.audioOnly) ?: return Resolution.Web
+                Playable(dataUri("application/dash+xml", manifest), item.media.title, live = false, format = Playable.Format.Dash, headers = ytHeaders(details), key = "radio/$id")
+            }
+            "soundcloud" -> {
+                val plugin = soundcloud ?: return Resolution.Web
+                val (_, hls) = plugin.audio(item.media.url) ?: return Resolution.Web
+                Playable(hls, item.media.title, live = false, format = Playable.Format.Hls, key = "radio/$id")
+            }
+            else -> return Resolution.Web
+        }.also { RadioTracks.keep(id, it) }
+        return Resolution.Native(found.copy(startSeconds = start))
     }
 
     /**

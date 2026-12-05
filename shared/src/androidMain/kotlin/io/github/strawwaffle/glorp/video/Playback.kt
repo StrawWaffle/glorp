@@ -136,6 +136,13 @@ object Playback {
         context.getSystemService(android.net.ConnectivityManager::class.java)?.let { runCatching { it.unregisterNetworkCallback(callback) } }
     }
 
+    /** The data saver: a stream opened on mobile data plays in standard definition at most. */
+    @Volatile
+    var dataSaverOnMobile = false
+
+    /** Whether the phone is on mobile data now (false before the player has been used). */
+    fun onMobileDataNow(): Boolean = appContext?.let(::onMobileData) ?: false
+
     private fun onMobileData(context: Context): Boolean {
         val connectivity = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
         val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork) ?: return false
@@ -204,6 +211,8 @@ object Playback {
         // picked by hand overrides this.
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
             .setViewportSizeToPhysicalDisplaySize(app, true)
+            // The data saver on mobile data: standard definition at most (a quality picked by hand still wins).
+            .apply { if (dataSaverOnMobile && onMobileData(app)) setMaxVideoSizeSd() }
             .build()
         meter?.let(player::addAnalyticsListener)
         if (logLive) player.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {

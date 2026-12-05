@@ -142,7 +142,9 @@ fun PlayerBar(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                replay?.let { replayNote(it) } ?: barNote(picked, if (embed == null) OtherStreams.Show else otherStreams),
+                replay?.let { replayNote(it) }
+                    ?: io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)?.let { item -> item.requestedBy?.let { "Requested by $it · listening here" } ?: "Listening here" }
+                    ?: barNote(picked, if (embed == null) OtherStreams.Show else otherStreams),
                 color = Palette.OnBar,
                 fontSize = 11.sp,
                 maxLines = 1,

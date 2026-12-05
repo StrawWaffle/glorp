@@ -42,12 +42,13 @@ internal actual fun SiteLoginView(
     trace: io.github.strawwaffle.glorp.auth.SignInTrace,
     modifier: Modifier,
     plant: String?,
+    onAddress: ((String) -> Boolean)?,
 ) {
     // Bumped when the web view's renderer is gone: a dead web view can't be
     // used again, so a new one starts the login over.
     var views by remember { mutableIntStateOf(0) }
     key(views) {
-        SignInWebView(startUrl, origin, onProgress, onLanded, goBack, trace, modifier, plant) { detail ->
+        SignInWebView(startUrl, origin, onProgress, onLanded, goBack, trace, modifier, plant, onAddress) { detail ->
             trace.note("web view's renderer ${detail.how()}; starting again")
             views++
         }
@@ -65,8 +66,10 @@ private fun SignInWebView(
     trace: io.github.strawwaffle.glorp.auth.SignInTrace,
     modifier: Modifier,
     plant: String?,
+    onAddress: ((String) -> Boolean)?,
     onGone: (RenderProcessGoneDetail) -> Unit,
 ) {
+    val address by rememberUpdatedState(onAddress)
     val context = LocalContext.current
     val gone by rememberUpdatedState(onGone)
     // Set when the renderer is gone: the view then takes nothing but destroy().
@@ -119,16 +122,28 @@ private fun SignInWebView(
         landed?.invoke(cookies)
     }
 
+    // An address the caller was waiting for: the end, and nothing is kept.
+    fun ended(page: WebView, url: String?): Boolean {
+        if (done || url == null || address?.invoke(url) != true) return false
+        done = true
+        page.stopLoading()
+        page.loadUrl("about:blank")
+        forget()
+        return true
+    }
+
     remember(view) {
         view.webViewClient = object : WebViewClient() {
             // Every page of the login stays in here; links to other apps (intent:, market:) go nowhere.
             override fun shouldOverrideUrlLoading(page: WebView, request: WebResourceRequest): Boolean {
+                if (request.isForMainFrame && ended(page, request.url.toString())) return true
                 val scheme = request.url.scheme?.lowercase()
                 return scheme != "https" && scheme != "http"
             }
 
             override fun onPageStarted(page: WebView, url: String?, favicon: Bitmap?) {
                 if (done) return
+                if (ended(page, url)) return
                 trace.visited(url)
                 if (WebSignIn.landedSignedIn(url, origin)) finish(page, url)
             }

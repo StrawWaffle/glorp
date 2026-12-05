@@ -283,7 +283,8 @@ class ChatViewModel(
 
     // Where plugins' signatures can't be checked yet (iOS), YouTube plays in its web player.
     private val youtube = if (io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked) YouTubePlugin(client, ::createPluginHttpClient, viewModelScope) else null
-    private val resolver = Resolver(client, youtube)
+    private val soundcloud = if (io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked) io.github.strawwaffle.glorp.video.SoundCloudPlugin(client, ::createPluginHttpClient, viewModelScope) else null
+    private val resolver = Resolver(client, youtube, soundcloud)
 
     /** Looks up a stream the app's own player can play, or says to use the web player. */
     suspend fun resolve(embed: Embed): Resolution = resolver.resolve(embed)
@@ -1320,6 +1321,7 @@ class ChatViewModel(
             io.github.strawwaffle.glorp.notify.AlertCheck.heardUntilNow(prefs, socket?.lastHeardMs ?: 0)
         }
         youtube?.close()
+        soundcloud?.close()
         client.close()
     }
 

@@ -606,6 +606,8 @@ data class ChatLook(
     val greentextColor: Color? = null,
     /** Rules for one stream's chatters, by lower-case `platform/id` (see [io.github.strawwaffle.glorp.chat.LocalOptions.streamRules]). */
     val streamRules: Map<String, String> = emptyMap(),
+    /** Lower-case nicks listening to DGG Radio (or watching its stream): a ♪ after their name. */
+    val listening: Set<String> = emptySet(),
 ) {
     /** The colours lines are drawn in: the theme's, or over the video its light ones (see [ColorTheme.overVideo]). */
     val ink: ColorTheme get() = if (overVideo) theme.overVideo else theme
@@ -1093,6 +1095,7 @@ private fun render(
                 withStyle(SpanStyle(color = nameColor, fontWeight = FontWeight.Bold)) { append(line.nick) }
                 if (flairs.rainbowName(line.features)) rainbowName = start until length
             }
+            if (line.nick!!.lowercase() in look.listening) withStyle(SpanStyle(color = ink.accent, fontSize = 11.sp)) { append("♪") }
             append(if (line.action) " " else ": ")
         }
         if (censored) {
@@ -1280,6 +1283,7 @@ private fun prepare(
                 withStyle(nickLook.merge(SpanStyle(color = nameColor, fontWeight = FontWeight.Bold))) { append(line.nick) }
                 if (flairs.rainbowName(line.features)) rainbowName = start until length
             }
+            if (line.nick!!.lowercase() in look.listening) withStyle(SpanStyle(color = ink.accent, fontSize = 11.sp)) { append("♪") }
             append(if (line.action) " " else ": ")
         }
         if (censored) {

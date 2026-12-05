@@ -47,6 +47,7 @@ fun MainViewController(): UIViewController {
             diagnostics = IosDiagnostics,
             syncServer = api,
             syncTokens = KeychainSecretStore("sync-token"),
+            radioTokens = KeychainSecretStore("radio-token"),
             controlcTokens = KeychainSecretStore("controlc-token"),
             uploadDeleteLinks = KeychainSecretStore("upload-delete-links"),
             appVersion = IosDiagnostics.version,

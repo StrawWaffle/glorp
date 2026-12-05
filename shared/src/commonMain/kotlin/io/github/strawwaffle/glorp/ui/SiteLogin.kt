@@ -62,6 +62,11 @@ internal expect fun SiteLoginView(
     trace: SignInTrace,
     modifier: Modifier,
     plant: String? = null,
+    /**
+     * Every address the view goes to (with its fragment): true takes it as the end, and the
+     * view stops there and forgets what it held (DGG Radio's "connected" page, carrying its token).
+     */
+    onAddress: ((String) -> Boolean)? = null,
 )
 
 /**
@@ -202,6 +207,55 @@ internal fun SyncSignIn(
             trace = trace,
             modifier = Modifier.fillMaxWidth().weight(1f),
             plant = plant,
+        )
+    }
+}
+
+/**
+ * Signing in to DGG Radio: its own connect page for apps in Glorp's sign-in
+ * view (the Destiny sign-in runs there as usual), which asks "Let the Glorp
+ * app use DGG Radio as you?" and on Allow goes to its "connected" page with a
+ * token in the address's fragment. The view stops there and forgets what it
+ * held; [onToken] gets the token and name, or null when cancelled.
+ */
+@Composable
+internal fun RadioSignIn(origin: String, plant: String?, onToken: (Pair<String, String?>?) -> Unit, onClose: () -> Unit) {
+    var progress by remember { mutableIntStateOf(0) }
+    var webBack by remember { mutableStateOf<() -> Boolean>({ false }) }
+    val trace = remember { SignInTrace() }
+    OnBack(enabled = true) { if (!webBack()) onClose() }
+    Column(Modifier.fillMaxSize().background(Palette.Black).screenPadding()) {
+        Row(Modifier.fillMaxWidth().background(Palette.Navy), verticalAlignment = Alignment.CenterVertically) {
+            BackButton("Radio", onClose)
+            Text("DGG Radio", color = Palette.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        }
+        if (progress in 0..99) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                color = Palette.Glorp,
+                trackColor = Palette.Navy,
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+            )
+        }
+        Text(
+            "Sign in to DGG Radio and allow Glorp, to vote, save tracks and use the Queue. You can disconnect Glorp on your DGG Radio profile.",
+            color = Palette.TextDim,
+            fontSize = 13.sp,
+            modifier = Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        SiteLoginView(
+            startUrl = io.github.strawwaffle.glorp.community.RadioApi.CONNECT,
+            origin = origin,
+            onProgress = { progress = it },
+            onLanded = null,
+            goBack = { webBack = it },
+            trace = trace,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            plant = plant,
+            onAddress = { url ->
+                if (!url.startsWith(io.github.strawwaffle.glorp.community.RadioApi.CONNECTED)) false
+                else { onToken(io.github.strawwaffle.glorp.community.radioConnected(url)); true }
+            },
         )
     }
 }
