@@ -13,6 +13,6 @@ License 1.1, in `LICENSE.md` beside this file:
 rather than V8, written for Glorp, providing only what the plugins Glorp uses
 need. DOMParser is a stub, Browser isn't provided, and there is no login.
 
-The plugins themselves are not part of Glorp: they are downloaded from FUTO's
+The plugins themselves (YouTube, and SoundCloud for DGG Radio) are not part of Glorp: they are downloaded from FUTO's
 plugin site at run time, checked against their published signatures, and keep
 their own licences.
