@@ -1074,6 +1074,27 @@
       setTimeout(markEye, 0);
     }, true);
     markEye();
+    watchSwitches();
+  }
+  // A line in Glorp's log each time bigscreen switches stream, to see what the eye's
+  // steps did with chat: chat-gui marks each line against the stream you watch now
+  // (its UPDATEUSER comes within a moment of the switch). Counts only, no names.
+  function watchSwitches() {
+    var top = null;
+    try { if (window.top !== window && window.top.location.hostname === location.hostname) top = window.top; } catch (e) { top = null; }
+    if (!top) return;
+    var embed = top.location.hash;
+    top.addEventListener("hashchange", function () {
+      var from = embed;
+      embed = top.location.hash;
+      setTimeout(function () {
+        var lines = document.querySelectorAll("#chat-output-frame .msg-chat:is(.msg-user,.msg-emote)");
+        var same = 0, shown = 0;
+        lines.forEach(function (l) { if (l.classList.contains("watching-same")) same++; if (l.offsetParent !== null) shown++; });
+        diag("eye", "switched " + (from || "(none)") + " → " + (embed || "(none)") + "; step " + eyeStep() + "; " + lines.length + " lines, " +
+          same + " marked same stream, " + shown + " shown");
+      }, 1500);
+    });
   }
 
   var stuck = null;
