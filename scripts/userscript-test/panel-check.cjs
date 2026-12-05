@@ -371,7 +371,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       // Per stream: chatters' streams come from chat's socket (here, as the page script passes them on).
       assert(await frame.evaluate(() => window.WebSocket.glorpWatching === true), "the socket is listened to");
       await frame.evaluate(() => {
-        window.postMessage({ glorpWatching: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"]], glorpAll: false }, location.origin);
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"]], all: false }) }));
         return new Promise((r) => setTimeout(r, 50));
       });
       await frame.evaluate(() => {
@@ -391,7 +391,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
         ["alice=kick/xqc", "bob=youtube/abcdefghijk", "kettle="]);
       // Chat's list of everyone (NAMES) fills in lines shown before it, such as the history.
       await frame.evaluate(() => {
-        window.postMessage({ glorpWatching: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"], ["Kettle", "kick/xqc"]], glorpAll: true }, location.origin);
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"], ["Kettle", "kick/xqc"]], all: true }) }));
         return new Promise((r) => setTimeout(r, 50));
       });
       assert.deepStrictEqual(await frame.$$eval(".msg-chat[data-username=kettle]", (l) => l.map((x) => x.dataset.glorpOn)), ["kick/xqc", "kick/xqc"]);
