@@ -28,8 +28,10 @@ class ReportTest {
 
     @Test
     fun theTitleComesFromWhatHappenedOrTheCrash() {
-        val crash = crashText(IllegalStateException("boom"), "main", "0.1.23", "2026-11-23T10:00:00Z", emptyList())
-        assertEquals("Crash: java.lang.IllegalStateException: boom", report(what = "", crash = crash).title)
+        val boom = IllegalStateException("boom")
+        val crash = crashText(boom, "main", "0.1.23", "2026-11-23T10:00:00Z", emptyList())
+        // The platform's own name for it: java.lang.IllegalStateException on Android, kotlin.IllegalStateException on iOS.
+        assertEquals("Crash: $boom", report(what = "", crash = crash).title)
         assertEquals("Player stuck on Kick", report(what = "\nPlayer stuck on Kick\nafter a while").title)
         assertEquals("Problem report", report(what = " ").title)
     }
