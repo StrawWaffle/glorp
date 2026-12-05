@@ -86,7 +86,12 @@ private class MentionsState(
  * someone, back to December 2025. Tapping a line opens the chat around it.
  */
 @Composable
-fun MentionsScreen(env: CommunityEnv) {
+fun MentionsScreen(
+    env: CommunityEnv,
+    title: @Composable () -> Unit = { Text("Mentions", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+    /** A line tapped: the chat around it; by default rustlesearch.dev's. */
+    onLine: ((PolecatLine) -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
     val polecat = remember(env.http) { Polecat(env.http) }
     // Opened from a polecat.me link: its name, and the message it points at.
@@ -112,7 +117,7 @@ fun MentionsScreen(env: CommunityEnv) {
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Mentions", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                title()
                 Text("From polecat.me's chat logs", color = Palette.TextDim, fontSize = 12.sp)
             }
             TextButton(onClick = { runCatching { uri.openUri("${Polecat.BASE}/mentions") } }) {
@@ -164,7 +169,7 @@ fun MentionsScreen(env: CommunityEnv) {
                     is PolecatLine -> item(key = item.id, contentType = "line") {
                         val line = remember(item) { ChatLine.user(item.nick, item.flairs, item.text, item.at, subTier = Int.MAX_VALUE) }
                         LogRow(env, line, false, stamp(item.at, local = true).substring(11, 16), item.id == sought, me, mention, onNick = { env.onOpen("mentions", it) }) {
-                            env.onOpen("rustle", LogMessage("Destinygg", item.text, Instant.fromEpochMilliseconds(item.at).toString(), item.nick, item.at).siteLink())
+                            if (onLine != null) onLine(item) else env.onOpen("rustle", LogMessage("Destinygg", item.text, Instant.fromEpochMilliseconds(item.at).toString(), item.nick, item.at).siteLink())
                         }
                     }
                 }

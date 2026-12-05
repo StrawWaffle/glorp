@@ -74,7 +74,6 @@ import androidx.compose.runtime.remember
 import io.github.strawwaffle.glorp.community.CommunityEnv
 import io.github.strawwaffle.glorp.community.DinkDonkScreen
 import io.github.strawwaffle.glorp.community.PollArchiveScreen
-import io.github.strawwaffle.glorp.community.RustleSearchScreen
 import io.github.strawwaffle.glorp.ui.MainMenu
 import io.github.strawwaffle.glorp.ui.OnBack
 import io.github.strawwaffle.glorp.ui.PlayerLock
@@ -369,6 +368,7 @@ fun GlorpApp(
                 target.startsWith(AlertCheck.OPEN_WHISPER) -> { communityArg = target.removePrefix(AlertCheck.OPEN_WHISPER); screen = "whispers" }
                 rustleLinkOf(target) != null -> { communityArg = target; screen = "rustle" }
                 io.github.strawwaffle.glorp.community.polecatLinkOf(target) != null -> { communityArg = target; screen = "mentions" }
+                io.github.strawwaffle.glorp.community.polecatConvoOf(target) != null -> { communityArg = target; screen = "convo" }
             }
         }
         val uploadScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -559,6 +559,7 @@ fun GlorpApp(
                 when {
                     rustleLinkOf(url) != null -> { communityArg = url; screen = "rustle"; true }
                     io.github.strawwaffle.glorp.community.polecatLinkOf(url) != null -> { communityArg = url; screen = "mentions"; true }
+                    io.github.strawwaffle.glorp.community.polecatConvoOf(url) != null -> { communityArg = url; screen = "convo"; true }
                     // kick.com channels and recordings play here, as from other apps (LinkActivity);
                     // so do DGG DVR's replays, at the moment linked.
                     else -> (io.github.strawwaffle.glorp.site.kickLinkEmbed(url) ?: io.github.strawwaffle.glorp.community.dvrLinkEmbed(url))
@@ -815,7 +816,7 @@ fun GlorpApp(
                         )
                     }
                 }
-                "rustle", "polls", "dinkdonk", "mentions", "links", "dvr" -> {
+                "rustle", "polls", "dinkdonk", "mentions", "convo", "links", "dvr" -> {
                     {
                         // Made again only when what's in it changes: a new one on
                         // every chat message would redraw these screens each time.
@@ -832,11 +833,11 @@ fun GlorpApp(
                         ) }
                         when (screen) {
                             // A new link or name starts the search afresh, even with the screen open.
-                            "rustle" -> key(communityArg) { RustleSearchScreen(env) }
+                            // Mentions, Log search and Conversation: one window, three tabs.
+                            "rustle", "mentions", "convo" -> key(communityArg) { io.github.strawwaffle.glorp.community.FinderScreen(env, screen) }
                             "polls" -> PollArchiveScreen(env)
                             "dvr" -> io.github.strawwaffle.glorp.community.DvrScreen(env)
                             "links" -> key(communityArg) { io.github.strawwaffle.glorp.community.LinksScreen(env) }
-                            "mentions" -> key(communityArg) { io.github.strawwaffle.glorp.community.MentionsScreen(env) }
                             else -> DinkDonkScreen(env)
                         }
                     }

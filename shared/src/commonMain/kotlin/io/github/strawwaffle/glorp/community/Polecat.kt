@@ -54,6 +54,32 @@ class Polecat(private val client: HttpClient) {
         }
     }
 
+    /**
+     * Chat between [from] and [to] (epoch ms; null for now), oldest first, for
+     * everyone or only [users], a page of [size] after [afterId]; null when
+     * polecat can't be asked or didn't answer.
+     */
+    suspend fun convo(users: List<String>, from: Long, to: Long?, afterId: Long? = null, size: Int = CONVO_PAGE): ConvoPage? {
+        if (Clock.System.now().toEpochMilliseconds() < resting) return null
+        return try {
+            val response = client.get("$BASE/api/convo_range") {
+                header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+                parameter("from", polecatTime(from))
+                if (to != null) parameter("to", polecatTime(to))
+                parameter("size", size)
+                if (users.isNotEmpty()) parameter("users", users.joinToString(","))
+                if (afterId != null) parameter("after_id", afterId)
+            }
+            heed(response)
+            if (!response.status.isSuccess()) null else parseConvo(response.bodyAsText())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.note("polecat", "convo failed", e)
+            null
+        }
+    }
+
     /** Stops asking until polecat's limit refills, when it says it's used up. */
     private fun heed(response: HttpResponse) {
         val remaining = response.headers["RateLimit-Remaining"]?.toIntOrNull()
@@ -68,6 +94,10 @@ class Polecat(private val client: HttpClient) {
     companion object {
         const val BASE = "https://polecat.me"
         const val PAGE = 50
+        const val CONVO_PAGE = 200
+
+        /** polecat's logs start here (1 December 2025, UTC); before it, rustlesearch.dev. */
+        const val LOGS_START = 1_764_547_200_000L
 
         /** Until when not to ask (epoch ms): shared by everything in the app that asks. */
         @kotlin.concurrent.Volatile
@@ -87,9 +117,33 @@ fun polecatLinkOf(link: String): PolecatLink? {
     return PolecatLink(nick, p["message"]?.toLongOrNull())
 }
 
+/** A page of a conversation, oldest first, and the id to ask after for the next (null at the end). */
+data class ConvoPage(val lines: List<PolecatLine>, val next: Long?)
+
+/** `{messages: [...as mentions], next_after_id}`. */
+internal fun parseConvo(body: String): ConvoPage? = runCatching {
+    val o = chatJson.parseToJsonElement(body) as JsonObject
+    ConvoPage(
+        lines = polecatLines(o["messages"] as? JsonArray ?: JsonArray(emptyList())),
+        next = (o["next_after_id"] as? JsonPrimitive)?.longOrNull,
+    )
+}.getOrNull()
+
+/** `2026-12-05T14:30Z` (seconds only when there are some), as polecat's convo takes times. */
+internal fun polecatTime(at: Long): String {
+    val iso = kotlin.time.Instant.fromEpochMilliseconds(at / 1000 * 1000).toString() // 2026-12-05T14:30:00Z
+    val minute = iso.substring(0, 16)
+    val seconds = iso.substring(17, 19)
+    return if (seconds == "00") "${minute}Z" else "$minute:${seconds}Z"
+}
+
 /** `[{id, date (ms), nick, flairs ("a,b"), text}]`. */
 internal fun parsePolecat(body: String): List<PolecatLine>? = runCatching {
-    (chatJson.parseToJsonElement(body) as JsonArray).mapNotNull { item ->
+    polecatLines(chatJson.parseToJsonElement(body) as JsonArray)
+}.getOrNull()
+
+private fun polecatLines(array: JsonArray): List<PolecatLine> =
+    array.mapNotNull { item ->
         val o = item as? JsonObject ?: return@mapNotNull null
         PolecatLine(
             id = (o["id"] as? JsonPrimitive)?.longOrNull ?: 0L,
@@ -99,4 +153,3 @@ internal fun parsePolecat(body: String): List<PolecatLine>? = runCatching {
             text = (o["text"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
         )
     }
-}.getOrNull()

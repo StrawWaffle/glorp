@@ -79,7 +79,12 @@ import kotlin.time.Instant
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RustleSearchScreen(env: CommunityEnv) {
+fun RustleSearchScreen(
+    env: CommunityEnv,
+    title: @Composable () -> Unit = { Text("Chat log search", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
+    /** A line tapped: true when shown elsewhere (the Conversation tab), else the chat around it here. */
+    onLine: (LogMessage) -> Boolean = { false },
+) {
     val scope = rememberCoroutineScope()
     val search = remember(env.http) { SearchState(RustleApi(env.http), scope) }
     // Opened from a rustlesearch.dev link: its search, or the chat around its message.
@@ -132,7 +137,7 @@ fun RustleSearchScreen(env: CommunityEnv) {
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Chat log search", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                title()
                 Credit()
             }
             TextButton(onClick = { runCatching { uri.openUri(RustleQuery(username, words, channel, start, end).siteLink()) } }) {
@@ -199,7 +204,7 @@ fun RustleSearchScreen(env: CommunityEnv) {
             }
         }
         Status(search)
-        Results(env, search, list, local, ::searchUser)
+        Results(env, search, list, local, ::searchUser) { if (!onLine(it)) search.open(it) }
     }
 
     if (picking) DateRange(
@@ -577,7 +582,7 @@ internal fun dayLabel(date: String): String {
 }
 
 @Composable
-private fun Results(env: CommunityEnv, search: SearchState, list: LazyListState, local: Boolean, onNick: (String) -> Unit) {
+private fun Results(env: CommunityEnv, search: SearchState, list: LazyListState, local: Boolean, onNick: (String) -> Unit, onLine: (LogMessage) -> Unit) {
     val shown = remember(search.results, local) { items(search.results, local) }
     val me = env.account?.nick
     val mention = remember(me) { me?.let(::mentionPattern) }
@@ -607,7 +612,7 @@ private fun Results(env: CommunityEnv, search: SearchState, list: LazyListState,
                 // The day between the sections, in the middle as messaging apps put it.
                 is Item.Day -> item(key = "day$i", contentType = "day") { DayDivider(item.label) }
                 is Item.Line -> item(key = i, contentType = "line") {
-                    LogRow(env, item.line, item.continued, item.time, false, me, mention, onNick) { search.open(item.message) }
+                    LogRow(env, item.line, item.continued, item.time, false, me, mention, onNick) { onLine(item.message) }
                 }
             }
         }
