@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ fun WhispersScreen(
     /** Whispers [text] to the nick; false when it couldn't go. */
     onSend: (nick: String, text: String) -> Boolean,
     onEmbed: (Embed) -> Unit,
+    /** Where back from the list goes: "Chat" or "Menu", whichever Whispers was opened from. */
+    backLabel: String,
     onBack: () -> Unit,
 ) {
     var open by rememberSaveable { mutableStateOf(start) }
@@ -69,9 +72,12 @@ fun WhispersScreen(
         val nick = open
         if (nick != null) onOpen(nick) else { onClose(); onRefresh() }
     }
+    // However Whispers is left (back, the envelope, the menu button), no conversation stays open:
+    // whispers arriving while it's off screen count as unread.
+    DisposableEffect(Unit) { onDispose { onClose() } }
     val nick = open
     if (nick == null) {
-        BackTo("Menu", onBack)
+        BackTo(backLabel, onBack)
         ConversationList(inbox, onPick = { open = it })
     } else {
         BackTo("Whispers") { open = null }

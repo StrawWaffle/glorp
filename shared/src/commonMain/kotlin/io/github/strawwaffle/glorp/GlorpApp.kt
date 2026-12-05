@@ -8,6 +8,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -207,9 +209,10 @@ fun GlorpApp(
         val account by chat.account.collectAsStateWithLifecycle()
         val signingIn by chat.signingIn.collectAsStateWithLifecycle()
         val loginKeyCleared by chat.loginKeyCleared.collectAsStateWithLifecycle()
-        // Chat, the menu, or signing in. Back goes chat -> menu -> out of the
-        // app; signing in goes back to the menu.
-        var screen by rememberSaveable { mutableStateOf("chat") }
+        // Chat, the menu, or a screen in chat's place. Back goes chat -> menu ->
+        // out of the app; a screen goes back to where it was opened from (see Nav).
+        val nav = rememberSaveable(saver = Nav.Saver) { Nav() }
+        var screen by nav::screen
         var communityArg by rememberSaveable { mutableStateOf<String?>(null) }
         // A settings page to open straight to (the picture button's first tap).
         var settingsAt by rememberSaveable { mutableStateOf<String?>(null) }
@@ -255,12 +258,13 @@ fun GlorpApp(
         if (screen == "signin" && account != null) screen = "menu"
         // A login key an older version stored was cleared at launch: sign in again.
         LaunchedEffect(Unit) { if (chat.loginKeyCleared.value) screen = "signin" }
-        // Back: from anywhere to the menu, from the menu out of the app.
+        // Back: from a screen to chat or the menu, whichever it was opened from;
+        // from the menu out of the app.
         // Leaving sign-in with Back dismisses the login-key note, as its close button does.
         // Tags opens from Settings and goes back there.
         val back = {
             if (screen == "signin") chat.loginKeyNoted()
-            screen = if (screen == "tags") "settings" else "menu"
+            screen = if (screen == "tags") "settings" else nav.from
         }
         OnBack(enabled = screen != "menu" && (screen != "chat" || backFromChat), onBack = back)
         // Full screen while a player shows; Back leaves it first.
@@ -562,7 +566,11 @@ fun GlorpApp(
                         onPick = { chat.watch(it); if (it == null) following = true; playerShown = true },
                         onTogglePlayer = { playerShown = !playerShown },
                         onFullscreen = { fullscreenWanted = true },
-                        onWhispers = { communityArg = inbox.sorted.firstOrNull { it.unread > 0 }?.nick; screen = "whispers" },
+                        // The envelope opens and closes Whispers: open, it goes back to chat.
+                        onWhispers = {
+                            if (screen == "whispers") screen = "chat"
+                            else { communityArg = inbox.sorted.firstOrNull { it.unread > 0 }?.nick; screen = "whispers" }
+                        },
                         otherStreams = chat.input.options.otherStreams,
                         onOtherStreams = chat.input.options::treatOtherStreams,
                         linkersFeatured = chat::linkersFeatured,
@@ -578,7 +586,7 @@ fun GlorpApp(
                 }
             },
             // Every screen but the menu with a back row on top (iOS has no Back of its own).
-            instead = withBackRow(screen, back, when (screen) {
+            instead = withBackRow(screen, backLabel(screen, nav.from), back, when (screen) {
                 "menu" -> {
                     {
                         MainMenu(
@@ -716,7 +724,8 @@ fun GlorpApp(
                             onRefresh = { chat.loadConversations() },
                             onSend = chat::whisper,
                             onEmbed = { chat.watch(it); playerShown = true },
-                            onBack = { chat.closeConversation(); screen = "menu" },
+                            backLabel = backLabel(screen, nav.from),
+                            onBack = back,
                         )
                     }
                 }
@@ -729,7 +738,7 @@ fun GlorpApp(
                             emotes = emotes,
                             flairs = flairs,
                             account = account,
-                            onClose = { screen = "menu" },
+                            onClose = back,
                             onWatch = { chat.watch(it); playerShown = true; screen = "chat" },
                             onOpen = { target, arg -> communityArg = arg; screen = target },
                             argument = communityArg,
@@ -786,12 +795,42 @@ private const val TEXT_SCALE = "text-scale"
 private const val REPORTS_TO = "StrawWaffle"
 
 /**
- * [body] (a screen in chat's place) with a back row on top, but for the menu,
- * the screen everything else goes back to. Tags opens from Settings.
+ * Which screen shows, and where back goes from it: chat or the menu,
+ * whichever it was opened from. A screen opened from another screen (a
+ * report's whisper, a link in Rustle) goes back where that one would.
  */
-private fun withBackRow(screen: String, back: () -> Unit, body: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
+@Stable
+private class Nav(screen: String = "chat", from: String = "menu") {
+    private var current by mutableStateOf(screen)
+    var from by mutableStateOf(from)
+        private set
+
+    var screen: String
+        get() = current
+        set(value) {
+            if (value == current) return
+            if (current == "chat" || current == "menu") from = current
+            current = value
+        }
+
+    companion object {
+        val Saver = listSaver<Nav, String>(save = { listOf(it.screen, it.from) }, restore = { Nav(it[0], it[1]) })
+    }
+}
+
+/** What the back row says on [screen]: where back goes. Tags opens from Settings. */
+private fun backLabel(screen: String, from: String) = when {
+    screen == "tags" -> "Settings"
+    from == "chat" -> "Chat"
+    else -> "Menu"
+}
+
+/**
+ * [body] (a screen in chat's place) with a back row on top saying [label],
+ * but for the menu.
+ */
+private fun withBackRow(screen: String, label: String, back: () -> Unit, body: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
     if (body == null || screen == "menu") return body
-    val label = if (screen == "tags") "Settings" else "Menu"
     // Keyed by screen, so a page's place (a settings section) isn't carried to the next screen.
     return { key(screen) { ScreenWithBack(label, back) { body() } } }
 }
