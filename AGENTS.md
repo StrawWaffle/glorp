@@ -110,6 +110,34 @@
   whom, as the snapshot's `previous` says, your request) show only while the
   listener listens (the linked tab plays or is snoozed, or without one their
   name is on the list), and each kind can be turned off.
+- The userscript runs at `document-start` only so that a few lines of page
+  script (CSP allows inline) can read chat's frames: they wrap
+  `MessageEvent.prototype.data`'s getter, handle each chat frame once as
+  chat-gui reads it (MSG, JOIN, NAMES, UPDATEUSER) and hand
+  `[nick, "platform/id"]` pairs to the userscript as JSON text in a
+  `glorp-watching` CustomEvent on the document (no message text). Not the
+  WebSocket constructor: Violentmonkey can start the script after chat has
+  connected. Each step marks `<html data-glorp-ws>` (hooked, frames) and
+  Glorp's log says what was heard 30 s in. Each chat line gets its sender's
+  stream as `data-glorp-on`; everything else waits for DOMContentLoaded.
+  Per-stream rules (`streamRules`, synced: `hide`, `only`, `highlight:#hex`)
+  are CSS on that attribute, set from the "…" Glorp adds to each stream in
+  bigscreen's embed list (top page, `a.embed-link[data-platform][data-id]`).
+- Userscript settings (`buildPanel`): drawn over the whole page, on
+  bigscreen's top page like the lightbox, with a stylesheet of its own whose
+  rules are all `!important` (Glorp themes and bigscreen's own checkbox styles
+  reach it otherwise). It redraws on a change, but not while a mouse button
+  is down in it. Synced settings carry a "…" with "Only on this device"
+  (`state.local.deviceOnly`: read and set here, the account's value passes
+  through sync untouched). Look profiles: `profiles` and
+  `look.<id>.theme|mentionColor|greentextColor`, this device's pick local
+  (userscript `browser`, apps `mobile`); deleted profiles' values stay null;
+  the userscript no longer writes `theme`. The app's side is `chat/Looks.kt`,
+  which keeps `theme` level with the `mobile` profile for older versions.
+- Userscript test builds: `pages/userscript/test/glorp.user.js`, the branch's
+  script with `@version 3.45-test.N` and the test address as its update URL
+  (same name, so installing it replaces Glorp and keeps its settings). Published
+  only by adding that file to `main`; the real script stays as it is.
 - Userscript uploads take pictures by paste and pictures or videos (WebM,
   MP4) by paste or by a drop on chat. Videos are never encoded again: the
   "Video cleaning" block blanks the blocks holding location, make, model,

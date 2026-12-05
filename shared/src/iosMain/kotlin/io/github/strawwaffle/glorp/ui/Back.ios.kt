@@ -7,5 +7,3 @@ import androidx.compose.ui.backhandler.BackHandler
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal actual fun OnBack(enabled: Boolean, onBack: () -> Unit) = BackHandler(enabled, onBack)
-
-internal actual val backFromChat: Boolean = false

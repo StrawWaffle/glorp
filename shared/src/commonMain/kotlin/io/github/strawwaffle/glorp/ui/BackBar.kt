@@ -39,7 +39,7 @@ internal class BackStack {
 internal val LocalBackStack = staticCompositionLocalOf<BackStack?> { null }
 
 /**
- * A screen opened from the menu, with one back row on top: "‹ Menu", or
+ * A screen in chat's place, with one back row on top ("‹ Menu", the menu's "‹ Chat"), or
  * while a page inside it is open (a settings section, a poll), back to
  * where that page came from ("‹ Settings"). iOS has no system Back, so this
  * row is the way out there; the edge swipe and Android's Back do the same

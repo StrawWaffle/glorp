@@ -269,9 +269,3 @@ private fun Credit(thanks: Thanks) {
  */
 @Composable
 internal expect fun OnBack(enabled: Boolean, onBack: () -> Unit)
-
-/**
- * Whether back from chat itself goes to the menu, as Android's Back does.
- * Not on iOS: there it's an edge swipe, easily made by accident in chat.
- */
-internal expect val backFromChat: Boolean

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.45-test.2
+// @version      4.0.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -36,8 +36,8 @@
 // @connect      kick.com
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
-// @downloadURL  https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
+// @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
@@ -982,6 +982,9 @@
     var m = lookGet("mentionColor", ""), g = lookGet("greentextColor", ""), css = "";
     if (HEX.test(m)) css += ".msg-chat.msg-highlight,.msg-chat.msg-highlight:before{background-color:" + m + " !important}\n";
     if (HEX.test(g)) css += ".msg-chat .greentext{color:" + g + " !important}\n";
+    // Tier 5's rainbow names: the site's animation never ends, and while one runs anywhere in
+    // chat (even scrolled far off) Chrome repaints all of chat every frame. Twice, then held.
+    if (get("rainbowOnce", false) === true) css += ".msg-chat .user.flair42,.msg-chat .user.flair33{animation-iteration-count:2 !important}\n";
     if (lookStyle.textContent !== css) lookStyle.textContent = css;
   }
   function applyTheme() {
@@ -1112,44 +1115,73 @@
   // ---- What each chatter watches
   // chat-gui knows what each sender was watching (its MSG, JOIN, NAMES and UPDATEUSER
   // frames say), but puts only "same stream as you" on a line. So a few lines of page
-  // script, added before chat-gui connects, listen on chat's socket too and pass on
-  // just [nick, "platform/id"] pairs (no text) to this script. Each new line then
+  // script read chat's frames as chat-gui does and pass on just [nick, "platform/id"]
+  // pairs (no text) to this script. Each new line then
   // carries its sender's stream as it was when they wrote it (data-glorp-on), for the
   // per-stream rules below. Frames of other kinds aren't read; one JSON parse each.
   var watchingOf = new Map(); // nick (lower case) -> "platform/id" or ""
+  // How much the page script has passed on, for Glorp's log and the Hiding section.
+  var heard = { frames: 0, since: Date.now() };
   function listenToChatSocket() {
-    window.addEventListener("message", function (e) {
-      var d = e.source === window && e.data && e.data.glorpWatching;
+    // The page script hands over each frame's pairs as text in an event on the document:
+    // events and strings cross between the page and a manager's sandbox in every manager.
+    document.addEventListener("glorp-watching", function (e) {
+      var msg; try { msg = JSON.parse(String(e.detail)); } catch (x) { return; }
+      var d = msg && msg.pairs;
       if (!Array.isArray(d)) return;
-      if (e.data.glorpAll) watchingOf.clear();
+      if (!heard.frames) diag("streams", "hearing chat's connection");
+      heard.frames++;
+      if (msg.all) { watchingOf.clear(); heard.names = true; }
       d.forEach(function (p) { if (Array.isArray(p) && typeof p[0] === "string") watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : ""); });
+      // Someone's stream heard: their lines still without one (shown before Glorp heard, as when it
+      // started after chat) take it. One lookup per frame, by name.
+      if (!msg.all) d.forEach(function (p) {
+        if (!Array.isArray(p) || !p[1] || !/^[\w-]+$/.test(String(p[0]))) return;
+        document.querySelectorAll('#chat-output-frame .msg-chat.msg-user[data-username="' + String(p[0]).toLowerCase() + '"]:is(:not([data-glorp-on]),[data-glorp-on=""])')
+          .forEach(function (l) { l.dataset.glorpOn = p[1]; });
+      });
+      // chat's list of everyone: lines shown before it (the history chat loads first) get their sender's stream now.
+      if (msg.all) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
+        var on = watchingOf.get(String(l.getAttribute("data-username")).toLowerCase());
+        if (on) l.dataset.glorpOn = on;
+      });
     });
+    // The page script: chat-gui reads every frame through MessageEvent's `data`, so that
+    // getter is wrapped to see chat's frames as they're read. It works however late the
+    // manager starts this script (Violentmonkey can start it after chat has connected),
+    // and nothing about chat's own connection changes. chat-gui reads `data` twice a
+    // frame: each event is handled once.
     var code = "(" + function () {
-      var W = window.WebSocket;
-      if (!W || W.glorpWatching) return;
+      var proto = window.MessageEvent && MessageEvent.prototype, root = document.documentElement;
+      var desc = proto && Object.getOwnPropertyDescriptor(proto, "data");
+      if (!desc || !desc.get || proto.glorpWatching) return;
+      var W = window.WebSocket, seen = new WeakSet();
       var KINDS = { MSG: 1, JOIN: 1, NAMES: 1, UPDATEUSER: 1 };
+      function mark(step) { if (root && root.getAttribute("data-glorp-ws") !== step) root.setAttribute("data-glorp-ws", step); }
       function on(u) { return u && u.watching && u.watching.platform ? u.watching.platform + "/" + u.watching.id : ""; }
-      function G(url, protocols) {
-        var ws = protocols === undefined ? new W(url) : new W(url, protocols);
-        try {
-          if (/^wss?:\/\/chat\./.test(String(url))) ws.addEventListener("message", function (e) {
-            var d = e.data;
-            if (typeof d !== "string") return;
-            var sp = d.indexOf(" "), kind = d.slice(0, sp);
-            if (!KINDS[kind]) return;
-            var o; try { o = JSON.parse(d.slice(sp + 1)); } catch (x) { return; }
-            var out = [];
-            if (kind === "NAMES") (o.users || []).forEach(function (u) { if (u && u.nick) out.push([u.nick, on(u)]); });
-            else if (o && o.nick) out.push([o.nick, on(o)]);
-            if (out.length) window.postMessage({ glorpWatching: out, glorpAll: kind === "NAMES" }, location.origin);
-          });
-        } catch (x) { /* chat works as before */ }
-        return ws;
+      function handle(d) {
+        var sp = d.indexOf(" "), kind = d.slice(0, sp);
+        if (!KINDS[kind]) return;
+        var o; try { o = JSON.parse(d.slice(sp + 1)); } catch (x) { return; }
+        var out = [];
+        if (kind === "NAMES") (o.users || []).forEach(function (u) { if (u && u.nick) out.push([u.nick, on(u)]); });
+        else if (o && o.nick) out.push([o.nick, on(o)]);
+        if (!out.length) return;
+        mark("frames");
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES" }) }));
       }
-      G.prototype = W.prototype;
-      G.CONNECTING = 0; G.OPEN = 1; G.CLOSING = 2; G.CLOSED = 3;
-      G.glorpWatching = true;
-      window.WebSocket = G;
+      Object.defineProperty(proto, "data", { configurable: true, enumerable: desc.enumerable, get: function () {
+        var d = desc.get.call(this);
+        try {
+          if (typeof d === "string" && !seen.has(this)) {
+            var t = this.target;
+            if (W && t instanceof W && /^wss?:\/\/chat\./.test(t.url)) { seen.add(this); handle(d); }
+          }
+        } catch (x) { /* chat reads its frame as before */ }
+        return d;
+      } });
+      Object.defineProperty(proto, "glorpWatching", { value: true });
+      mark("hooked");
     } + ")();";
     function inject() {
       var root = document.head || document.documentElement;
@@ -1162,6 +1194,16 @@
       } catch (e) { /* no page script: per-stream rules see no streams */ }
       return true;
     }
+    // A little after start, in chat's page: what was heard, in Glorp's log.
+    setTimeout(function () {
+      if (!document.getElementById("chat-input-control")) return;
+      var known = 0; watchingOf.forEach(function (v) { if (v) known++; });
+      var step = document.documentElement.getAttribute("data-glorp-ws");
+      diag("streams", heard.frames ? "chat's connection: " + heard.frames + " frames, " + watchingOf.size + " people, " + known + " watching a stream" +
+          (heard.names ? "" : "; started after chat connected, so lines from before keep no stream until their senders write again") :
+        "heard nothing from chat's connection: " + (!step ? "the page script didn't run (blocked)" : step === "hooked" ? "no chat frame was read yet" : "frames were passed on but didn't reach Glorp") +
+          " [" + (step || "none") + "]");
+    }, 30000);
     // At document-start the page may not have its root element yet: added as soon as it
     // does, still before chat-gui's own script connects.
     if (!inject()) {
@@ -1171,7 +1213,10 @@
   }
   function markWatching(line) {
     var nick = line.getAttribute("data-username");
-    if (nick && line.dataset.glorpOn == null) line.dataset.glorpOn = watchingOf.get(nick.toLowerCase()) || "";
+    if (!nick || line.dataset.glorpOn != null) return;
+    line.dataset.glorpOn = watchingOf.get(nick.toLowerCase()) || "";
+    // The page script's word on this very frame comes a moment after chat drew the line: then again.
+    setTimeout(function () { var on = watchingOf.get(nick.toLowerCase()); if (on != null && on !== line.dataset.glorpOn) line.dataset.glorpOn = on; }, 0);
   }
 
   // ---- Rules per stream: hide, highlight or only one stream's chatters
@@ -1194,6 +1239,9 @@
     if (rule === "only") Object.keys(r).forEach(function (k) { if (r[k] === "only") delete r[k]; });
     if (rule) r[key] = rule; else delete r[key];
     set("streamRules", r);
+    var lines = document.querySelectorAll("#chat-output-frame .msg-chat.msg-user"), on = 0, known = 0;
+    lines.forEach(function (l) { if (l.dataset.glorpOn === key) on++; if (l.dataset.glorpOn) known++; });
+    diag("streams", (rule ? rule.replace(/:.*/, "") : "undo") + " " + key + ": " + on + " of " + lines.length + " lines are from its chatters (" + known + " with a stream; heard " + heard.frames + " frames)");
   }
   function streamColour(key) {
     var h = 0;
@@ -1206,21 +1254,31 @@
     Object.keys(r).forEach(function (k) {
       var on = ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]";
       if (r[k] === "hide") css += on + keep + "{display:none!important}\n";
-      else if (r[k].indexOf("highlight:") === 0) css += on + "{box-shadow:inset 3px 0 " + r[k].slice(10) + "!important}\n";
+      else if (r[k].indexOf("highlight:") === 0) css += on + "{box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
       else if (r[k] === "only") css += ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep + "{display:none!important}\n";
     });
     return css;
   }
+  // Marks after a stream's name in the list: hidden (an eye struck through), highlighted (a dot in its colour), only (a funnel).
+  var STREAM_ICONS = {
+    hide: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10 10 0 0 1 12 5c7 0 10 7 10 7a13 13 0 0 1-1.7 2.7M6.6 6.6A13 13 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m2 2 20 20"/></svg>',
+    highlight: '<svg viewBox="0 0 24 24" width="11" height="11"><circle cx="12" cy="12" r="9" fill="currentColor"/></svg>',
+    only: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></svg>',
+  };
   // The "..." on each stream in bigscreen's list of what chat is watching (the top page).
   var STREAM_MENU_CSS =
     "#chat-panel-embeds .embed-link{position:relative}" +
     ".glorp-embed-more{position:absolute;right:2px;top:50%;transform:translateY(-50%);display:none;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:rgba(0,0,0,.6);color:#ddd;font:14px/20px system-ui,sans-serif;cursor:pointer}" +
     "#chat-panel-embeds .embed-link:hover .glorp-embed-more,.glorp-embed-more.open{display:block}" +
     ".glorp-embed-more:hover{background:#333;color:#fff}" +
-    ".glorp-embed-state{margin-left:6px;padding:0 4px;border:1px solid currentColor;border-radius:3px;font-size:10px;opacity:.85;white-space:nowrap}" +
+    ".glorp-embed-state{display:inline-flex;align-items:center;margin-left:5px;vertical-align:middle;opacity:.9}.glorp-embed-state svg{display:block}" +
     "#glorp-embed-menu{position:fixed;z-index:2147483400;min-width:210px;padding:4px 0;border:1px solid #3a3a3a;border-radius:6px;background:#252525;color:#ddd;box-shadow:0 2px 8px rgba(0,0,0,.4);font:13px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
     "#glorp-embed-menu button{display:block;width:100%;padding:6px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
     "#glorp-embed-menu button:hover{background:#2f2f2f}#glorp-embed-menu button[aria-checked=true]::before{content:'\\2713  ';color:#b7fa44}" +
+    ".glorp-embed-swatches{display:flex;align-items:center;gap:6px;padding:2px 12px 8px 28px}" +
+    "#glorp-embed-menu .glorp-embed-swatch{display:inline-block;flex:none;width:18px;height:18px;padding:0;border:2px solid transparent;border-radius:50%;cursor:pointer}" +
+    "#glorp-embed-menu .glorp-embed-swatch:hover,#glorp-embed-menu .glorp-embed-swatch[aria-pressed=true]{border-color:#fff}" +
+    "#glorp-embed-menu .glorp-embed-pick{flex:none;width:24px;height:20px;padding:0;border:1px solid #555;border-radius:4px;background:none;cursor:pointer}" +
     "#glorp-embed-menu .glorp-embed-note{padding:2px 12px 6px;color:#8a8a8a;font-size:12px}#glorp-embed-menu hr{margin:4px 0;border:0;border-top:1px solid #3a3a3a}";
   var embedList = null, embedWatch = null;
   function topDoc() {
@@ -1260,11 +1318,17 @@
         a.appendChild(more);
       }
       var state = a.querySelector(".glorp-embed-state"), rule = r[key];
-      var text = !rule ? "" : rule === "hide" ? "hidden" : rule === "only" ? "only" : "highlighted";
-      if (!text) { if (state) state.remove(); return; }
-      if (!state) { state = doc.createElement("span"); state.className = "glorp-embed-state"; a.insertBefore(state, more); }
-      state.textContent = text;
-      state.style.color = rule.indexOf("highlight:") === 0 ? rule.slice(10) : "";
+      var kind = !rule ? "" : rule === "hide" ? "hide" : rule === "only" ? "only" : "highlight";
+      if (!kind) { if (state) state.remove(); return; }
+      if (!state) { state = doc.createElement("span"); state.className = "glorp-embed-state"; state.setAttribute("role", "img"); a.insertBefore(state, more); }
+      if (state.dataset.kind !== kind + rule) {
+        state.dataset.kind = kind + rule;
+        state.innerHTML = STREAM_ICONS[kind];
+        var tip = kind === "hide" ? "Glorp hides their chat" : kind === "only" ? "Glorp shows only their chat" : "Glorp highlights their chat";
+        state.title = tip;
+        state.setAttribute("aria-label", tip);
+      }
+      state.style.color = kind === "highlight" ? rule.slice(10) : "";
     });
   }
   function closeStreamMenu() {
@@ -1284,18 +1348,45 @@
       menu.appendChild(b);
     }
     var head = doc.createElement("div"); head.className = "glorp-embed-note"; head.textContent = "Chat from people watching " + name; menu.appendChild(head);
+    var lit = rule.indexOf("highlight:") === 0 ? rule.slice(10) : null;
     item("Hide their chat", "hide", rule === "hide");
-    item("Highlight their chat", "highlight:" + streamColour(key), rule.indexOf("highlight:") === 0);
+    item("Highlight their chat", "highlight:" + (lit || streamColour(key)), !!lit);
+    // The highlight's colour: a click on one highlights in it (or recolours the highlight).
+    var swatches = doc.createElement("div");
+    swatches.className = "glorp-embed-swatches";
+    STREAM_COLOURS.forEach(function (c) {
+      var sw = doc.createElement("button");
+      sw.type = "button"; sw.className = "glorp-embed-swatch"; sw.title = "Highlight in this colour"; sw.setAttribute("aria-label", "Highlight in " + c);
+      sw.style.background = c;
+      if (lit && lit.toLowerCase() === c) sw.setAttribute("aria-pressed", "true");
+      sw.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); setStreamRule(key, "highlight:" + c); closeStreamMenu(); });
+      swatches.appendChild(sw);
+    });
+    var pick = doc.createElement("input");
+    pick.type = "color"; pick.className = "glorp-embed-pick"; pick.title = "Another colour"; pick.value = lit || streamColour(key);
+    pick.addEventListener("change", function () { setStreamRule(key, "highlight:" + pick.value.toLowerCase()); closeStreamMenu(); });
+    swatches.appendChild(pick);
+    menu.appendChild(swatches);
     item("Only their chat", "only", rule === "only");
     var note = doc.createElement("div"); note.className = "glorp-embed-note"; note.textContent = "Kept until you undo it. Your own lines and mentions of you always show."; menu.appendChild(note);
     doc.body.appendChild(menu);
     var w = doc.defaultView, r = menu.getBoundingClientRect();
     menu.style.left = Math.max(4, Math.min(x, w.innerWidth - r.width - 4)) + "px";
     menu.style.top = Math.max(4, Math.min(y, w.innerHeight - r.height - 4)) + "px";
+    // Closed by a click anywhere else: on this page, in chat's frame (a page of its own, whose
+    // clicks never reach this one), or in the player (the top page loses focus to its frame).
     var away = function (e) { if (!menu.contains(e.target)) closeStreamMenu(); };
+    var inChat = function () { closeStreamMenu(); };
     var key2 = function (e) { if (e.key === "Escape") closeStreamMenu(); };
-    setTimeout(function () { doc.addEventListener("mousedown", away, true); doc.addEventListener("keydown", key2, true); }, 0);
-    menu._off = function () { doc.removeEventListener("mousedown", away, true); doc.removeEventListener("keydown", key2, true); };
+    var blur = function () { setTimeout(function () { if (doc.activeElement && doc.activeElement.tagName === "IFRAME") closeStreamMenu(); }, 0); };
+    setTimeout(function () {
+      doc.addEventListener("mousedown", away, true); doc.addEventListener("keydown", key2, true); w.addEventListener("blur", blur);
+      if (document !== doc) { document.addEventListener("mousedown", inChat, true); document.addEventListener("keydown", key2, true); }
+    }, 0);
+    menu._off = function () {
+      doc.removeEventListener("mousedown", away, true); doc.removeEventListener("keydown", key2, true); w.removeEventListener("blur", blur);
+      if (document !== doc) { document.removeEventListener("mousedown", inChat, true); document.removeEventListener("keydown", key2, true); }
+    };
   }
 
   // ---- Mention sound
@@ -2066,7 +2157,7 @@
     out.addEventListener("scroll", function (e) {
       if (e.target !== lines) return;
       var now = Date.now(), d = dist();
-      fs.scrolled(now, lines.scrollTop, d);
+      watchLines(fs.scrolled(now, lines.scrollTop, d));
       if (d >= 1 && fs.following() && !fs.yours(now)) repin("a scroll");
     }, true);
     lines.addEventListener("wheel", function () { fs.input(Date.now()); }, { passive: true });
@@ -2086,6 +2177,14 @@
     document.addEventListener("keydown", function (e) { if (scrollKey(e)) fs.input(Date.now()); }, true);
     // Sizes: chat itself (its area) and each of its lines (combos, pictures, titles).
     var heights = new WeakMap();
+    // Each line is watched only while chat follows: scrolled up, nothing is re-pinned, and
+    // watching every line of a long scrolled-up chat cost the page a tenth of its time.
+    var watching = false;
+    function watchLines(on) {
+      if (on === watching) return;
+      watching = on;
+      Array.prototype.forEach.call(lines.children, function (c) { if (on) ro.observe(c); else ro.unobserve(c); });
+    }
     var ro = new ResizeObserver(function (entries) {
       if (state.local.scrollLog === true) {
         entries.forEach(function (e) {
@@ -2100,8 +2199,9 @@
       repin("growth");
     });
     ro.observe(lines);
-    Array.prototype.forEach.call(lines.children, function (c) { ro.observe(c); });
+    watchLines(fs.following());
     new MutationObserver(function (rs) {
+      if (!watching) return;
       rs.forEach(function (r) {
         r.addedNodes.forEach(function (n) { if (n.nodeType === 1) ro.observe(n); });
         r.removedNodes.forEach(function (n) { if (n.nodeType === 1) ro.unobserve(n); });
@@ -5282,10 +5382,10 @@
       if (!info) return;
       card.appendChild(el("div", { "class": "glorp-inline-author" }, [el("strong", { text: info.title })]));
       if (info.author) card.appendChild(el("div", { "class": "glorp-reddit-by", text: "by u/" + info.author }));
-      // The post's text and first picture: only with "Show the post's text", from Reddit's JSON.
-      if (redditTextOn()) redditPost(media.key.slice(3)).then(function (post) {
+      // The post's picture (it opens large when clicked), and its text with "Show the post's text", from Reddit's JSON.
+      redditPost(media.key.slice(3)).then(function (post) {
         if (!post || !card.isConnected) return;
-        if (post.text) card.appendChild(el("div", { "class": "glorp-inline-text", text: post.text }));
+        if (post.text && redditTextOn()) card.appendChild(el("div", { "class": "glorp-inline-text", text: post.text }));
         if (post.picture) {
           var img = el("img", { "class": "glorp-inline-img", src: post.picture, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
           img.addEventListener("error", function () { img.remove(); });
@@ -5298,14 +5398,23 @@
   }
   // A Reddit post's text (the first 600 characters) and first picture, asked once per
   // page through the same queue as the titles, so Reddit gets two requests at a time at most.
+  var redditRefused = false;
   function redditPost(id) {
     var media = { key: "rdj:" + id, host: "www.reddit.com", api: "https://www.reddit.com/comments/" + id + ".json?raw_json=1&limit=1" };
     return askTitle(media).then(function (j) {
       var d = j && j[0] && j[0].data && j[0].data.children && j[0].data.children[0] && j[0].data.children[0].data;
-      if (!d) return null;
+      if (!d) {
+        // Reddit refuses anonymous requests from some networks: said once a page, for problem reports.
+        if (!redditRefused) { redditRefused = true; diag("reddit", "no answer for a post's picture and text (Reddit may be refusing this network)"); }
+        return null;
+      }
       var text = typeof d.selftext === "string" ? d.selftext.trim() : "";
       if (text.length > 600) text = text.slice(0, 600) + "…";
-      var pic = d.preview && d.preview.images && d.preview.images[0] && d.preview.images[0].source && d.preview.images[0].source.url;
+      // A picture post's own picture, else a gallery's first, else the link's preview.
+      var first = d.media_metadata && d.gallery_data && d.gallery_data.items && d.gallery_data.items[0] && d.media_metadata[d.gallery_data.items[0].media_id];
+      var pic = (/^https:\/\/i\.redd\.it\//.test(d.url || "") && /\.(?:png|jpe?g|gif|webp)$/i.test(d.url) ? d.url : null) ||
+        (first && first.s && (first.s.u || first.s.gif)) ||
+        (d.preview && d.preview.images && d.preview.images[0] && d.preview.images[0].source && d.preview.images[0].source.url);
       if (d.over_18 || d.spoiler) pic = null;
       return { text: text, picture: /^https:\/\//.test(pic || "") ? pic : null };
     });
@@ -5420,6 +5529,19 @@
         setTimeout(function () { renderUserInfo(menu); }, 300);
       } }) : null,
     ]));
+    box.appendChild(el("div", { "class": "glorp-tagrow glorp-logrow" }, [
+      el("button", { type: "button", "class": "btn btn-dark", text: "Log search", title: "Their messages, from rustlesearch.dev", onclick: function () {
+        var fields = searchPanel.querySelectorAll("input");
+        fields[0].value = nick; fields[1].value = "";
+        runSearch(nick, "");
+        openFinder("search");
+      } }),
+      el("button", { type: "button", "class": "btn btn-dark", text: "Mentions", title: "Messages naming them, from polecat.me", onclick: function () {
+        mentionsPanel._name.value = nick;
+        showMentionsOf(nick);
+        openFinder("mentions");
+      } }),
+    ]));
     var info = menu.querySelector(".user-info");
     var messages = info && Array.prototype.find.call(info.querySelectorAll(":scope > h5"), function (h) { return /^Messages/.test(h.textContent.trim()); });
     if (messages) info.insertBefore(box, messages);
@@ -5506,33 +5628,100 @@
   function namePattern(nick) {
     return new RegExp("^@?" + nick.replace(/[^\w]/g, "") + "[^\\w]*$", "i");
   }
-  function mentionLine(l, hit) {
+  /**
+   * [opts]: around (default true), a click on the line opens the chat around it;
+   * names, a click on the name offers their messages or their mentions;
+   * to, whom the line names (Mentions), for "Just these two".
+   */
+  // Names the window knows: everyone who wrote a line loaded in it (learned before drawing),
+  // and everyone in chat now (chat's own list, heard with what they watch).
+  var finderNicks = new Set();
+  function learnNicks(lines) { lines.forEach(function (l) { if (l && l.nick) finderNicks.add(String(l.nick).toLowerCase()); }); }
+  /** A word that is a known name, as written (an @ before and punctuation after left out), or null. */
+  function nameIn(word) {
+    var m = /^@?(\w{3,30})[^\w]*$/.exec(word);
+    if (!m) return null;
+    var key = m[1].toLowerCase();
+    return finderNicks.has(key) || watchingOf.has(key) ? m[1] : null;
+  }
+  function mentionLine(l, hit, opts) {
+    opts = opts || {};
     var text = el("span", { "class": "text" });
     (l.text || "").split(/(\s+)/).forEach(function (word) {
-      if (emoteNames && emoteNames.has(word)) text.appendChild(el("div", { "class": "emote " + word, title: word, text: word }));
-      else if (/^https?:\/\/\S+$/i.test(word)) text.appendChild(el("a", { "class": "externallink", href: word, target: "_blank", rel: "nofollow noopener", text: word }));
-      else if (hit && hit.test(word)) text.appendChild(el("span", { "class": "glorp-hit", text: word }));
+      if (emoteNames && emoteNames.has(word)) { text.appendChild(el("div", { "class": "emote " + word, title: word, text: word })); return; }
+      if (/^https?:\/\/\S+$/i.test(word)) { text.appendChild(el("a", { "class": "externallink", href: word, target: "_blank", rel: "nofollow noopener", text: word })); return; }
+      // A name in the message offers the same as the sender's: their messages, or mentions of them.
+      var who = opts.names ? nameIn(word) : null;
+      if (who) {
+        var span = el("span", { "class": "glorp-name" + (hit && hit.test(word) ? " glorp-hit" : ""), title: "Their messages, or mentions of them", text: word });
+        span.addEventListener("click", function (e) { openNickMenu(e, who); });
+        text.appendChild(span);
+      } else if (hit && hit.test(word)) text.appendChild(el("span", { "class": "glorp-hit", text: word }));
       else text.appendChild(document.createTextNode(word));
     });
     // polecat keeps each line's flairs (flair13, subscriber…): as classes, the site's flairs.css colours the name.
     var flairs = String(l.flairs || "").split(",").filter(function (f) { return /^[\w-]+$/.test(f); });
     var when = new Date(l.date);
-    var line = el("div", { "class": "msg-chat msg-user glorp-mention-line", title: "Show the conversation around this" }, [
+    var around = opts.around !== false;
+    var name = el("a", { "class": ["user"].concat(flairs).join(" "), text: l.nick });
+    var line = el("div", { "class": "msg-chat msg-user glorp-mention-line" + (around ? " glorp-around" : ""), title: around ? "Show the conversation around this" : "" }, [
       el("time", { "class": "time", text: ("0" + when.getHours()).slice(-2) + ":" + ("0" + when.getMinutes()).slice(-2) + " " }),
-      el("a", { "class": ["user"].concat(flairs).join(" "), text: l.nick }), el("span", { "class": "ctrl", text: ": " }), text,
+      name, el("span", { "class": "ctrl", text: ": " }), text,
     ]);
-    line.addEventListener("click", function (e) {
+    if (opts.names) {
+      name.title = "Their messages, or mentions of them";
+      name.addEventListener("click", function (e) { openNickMenu(e, l.nick); });
+    }
+    if (around) line.addEventListener("click", function (e) {
       if (e.target.closest("a[href]")) return; // a link in the message opens itself
-      openConvoAround(l);
+      openConvoAround(l, opts.to);
     });
     return line;
   }
+  // A name clicked in Mentions, Log search or Conversation: their messages, or what's said to them.
+  var nickMenu = null;
+  function closeNickMenu() { if (nickMenu) { nickMenu.remove(); nickMenu = null; } }
+  function openNickMenu(e, nick) {
+    e.preventDefault();
+    e.stopPropagation();
+    closeNickMenu();
+    var host = e.target.closest(".chat-menu-inner");
+    if (!host) return;
+    var box = host.getBoundingClientRect();
+    nickMenu = el("div", { "class": "glorp-nick-menu", role: "menu" }, [
+      el("div", { "class": "glorp-nick-title", text: nick }),
+      el("button", { type: "button", role: "menuitem", text: "Their messages (Log search)", onclick: function (ev) {
+        ev.stopPropagation(); closeNickMenu();
+        var fields = searchPanel.querySelectorAll("input");
+        fields[0].value = nick; fields[1].value = "";
+        runSearch(nick, "");
+        openFinder("search");
+      } }),
+      el("button", { type: "button", role: "menuitem", text: "Mentions of them", onclick: function (ev) {
+        ev.stopPropagation(); closeNickMenu();
+        mentionsPanel._name.value = nick;
+        showMentionsOf(nick);
+        openFinder("mentions");
+      } }),
+    ]);
+    nickMenu.style.left = Math.max(4, Math.min(e.clientX - box.left, box.width - 210)) + "px";
+    nickMenu.style.top = (e.clientY - box.top + 6) + "px";
+    host.appendChild(nickMenu);
+    setTimeout(function () {
+      document.addEventListener("click", function off(ev) {
+        if (nickMenu && nickMenu.contains(ev.target)) return;
+        document.removeEventListener("click", off, true);
+        closeNickMenu();
+      }, true);
+    }, 0);
+  }
+
   // ---- Conversation: polecat.me's convo, chat between two times
   // For everyone, or a few names (only to each other, if asked), oldest first, 200
   // lines a page. A line clicked in Mentions, Log search or Links opens here, 10
   // minutes either side, marked. Asked only when shown or scrolled to the end; what
   // was loaded is kept for the page, so going back to it asks nothing.
-  var CONVO_AROUND = 10 * 60000, CONVO_PAGE = 200, CONVO_USERS = 10;
+  var CONVO_AROUND = 10 * 60000, CONVO_PAGE = 200, CONVO_USERS = 10, CONVO_STEP = 10 * 60000, CONVO_PAIR = 60 * 60000, CONVO_SEEK = 2000;
   var convo = { users: [], from: null, to: null, mutual: false, mark: null, lines: [], next: null, loading: false, ended: false, failed: false };
   var convoKept = new Map();
   var convoPanel = null;
@@ -5558,25 +5747,93 @@
       if (c !== convo) return;
       c.loading = false;
       renderConvo(true);
+      // A busy stretch: pages until the marked line is in.
+      var last = c.lines[c.lines.length - 1];
+      if (c.mark && !c.failed && !c.ended && c.lines.length < CONVO_SEEK && last && last.date < c.mark.date + 2000 &&
+        !c.lines.some(function (m) { return isMarked(m, c.mark); })) moreConvo();
     });
+  }
+  /** Ten minutes more before: only that stretch is asked (a few pages at most), put ahead of what's loaded. */
+  function earlierConvo() {
+    var c = convo;
+    if (c.extending || c.from == null) return;
+    c.extending = true; c.extendFailed = false; renderConvo();
+    var from = c.from - CONVO_STEP, got = [], pages = 0;
+    function page(after) {
+      return polecatGet("/api/convo_range?from=" + utcParam(from) + "&to=" + utcParam(c.from) + "&size=" + CONVO_PAGE +
+        (c.users.length ? "&users=" + c.users.map(encodeURIComponent).join(",") : "") + (after != null ? "&after_id=" + after : "")).then(function (body) {
+        (body.messages || []).forEach(function (m) { got.push(m); });
+        if (body.next_after_id != null && ++pages < 5) return page(body.next_after_id);
+      });
+    }
+    page(null).then(function () {
+      c.extending = false;
+      if (c !== convo) return;
+      var known = new Set(c.lines.map(function (m) { return m.id; }));
+      var wider = { users: c.users, from: from, to: c.to, mutual: c.mutual, mark: c.mark, lines: got.filter(function (m) { return !known.has(m.id); }).concat(c.lines),
+        next: c.next, loading: false, ended: c.ended, failed: false };
+      keepConvo(wider);
+      convo = wider;
+      fillConvoForm();
+      renderConvo(false, true);
+    }).catch(function () { c.extending = false; c.extendFailed = true; if (c === convo) renderConvo(); });
+  }
+  /** Ten minutes more after (up to now): carries on from the last line loaded. */
+  function laterConvo() {
+    var c = convo;
+    if (c.to == null) return;
+    var to = c.to + CONVO_STEP;
+    if (to > Date.now()) to = null;
+    var key = convoKey({ users: c.users, from: c.from, to: to });
+    var last = c.lines[c.lines.length - 1];
+    var wider = convoKept.get(key) || { users: c.users, from: c.from, to: to, mutual: c.mutual, mark: c.mark, lines: c.lines.slice(),
+      next: last ? last.id : null, loading: false, ended: false, failed: false };
+    keepConvo(wider);
+    convo = wider;
+    fillConvoForm();
+    renderConvo();
+    if (!wider.ended) moreConvo();
+  }
+  function keepConvo(c) {
+    var key = convoKey(c);
+    convoKept.delete(key);
+    convoKept.set(key, c);
+    while (convoKept.size > 20) convoKept.delete(convoKept.keys().next().value);
+  }
+  /** The marked line's writer and the person it names (from the lines loaded, or whom the mentions were of), while showing everyone. */
+  function convoPair(c) {
+    var mark = c.mark;
+    if (!mark || c.users.length) return null;
+    var nicks = new Map();
+    c.lines.forEach(function (m) { nicks.set(String(m.nick).toLowerCase(), m.nick); });
+    var other = null;
+    String(mark.text || "").split(/\W+/).some(function (w) {
+      var n = nicks.get(w.toLowerCase());
+      if (n && n.toLowerCase() !== mark.nick) { other = n; return true; }
+      return false;
+    });
+    if (!other && mark.to && mark.to.toLowerCase() !== mark.nick) other = mark.to;
+    return other ? [nicks.get(mark.nick) || mark.nick, other] : null;
   }
   /** Shows the conversation [q] (users, from, to, mark), from what's kept if it was loaded before. */
   function showConvo(q) {
     var key = convoKey(q);
     convo = convoKept.get(key) || { users: q.users, from: q.from, to: q.to, mutual: false, lines: [], next: null, loading: false, ended: false, failed: false };
     convo.mark = q.mark || null;
-    convoKept.set(key, convo);
-    while (convoKept.size > 20) convoKept.delete(convoKept.keys().next().value);
+    if (q.mutual != null) convo.mutual = q.mutual && q.users.length > 1;
+    convo.scrollToMark = true;
+    keepConvo(convo);
+    convoEditing = false;
     fillConvoForm();
     renderConvo(true);
     if (!convo.lines.length && !convo.ended) moreConvo();
   }
-  /** A line clicked: the chat around it. */
-  function openConvoAround(l) {
+  /** A line clicked: the chat around it; [to] is whom it names, when known. */
+  function openConvoAround(l, to) {
     var at = l.ts ? Date.parse(l.ts) : l.date;
     if (!isFinite(at)) return;
     openFinder("convo");
-    showConvo({ users: [], from: at - CONVO_AROUND, to: at + CONVO_AROUND, mark: { nick: String(l.nick || "").toLowerCase(), date: at, text: String(l.text || "").trim() } });
+    showConvo({ users: [], from: at - CONVO_AROUND, to: at + CONVO_AROUND, mark: { nick: String(l.nick || "").toLowerCase(), date: at, text: String(l.text || "").trim(), to: to || null } });
   }
   function isMarked(m, mark) {
     return !!mark && String(m.nick).toLowerCase() === mark.nick && Math.abs(m.date - mark.date) < 2000 && (!mark.text || String(m.text || "").trim() === mark.text);
@@ -5585,15 +5842,21 @@
     var day = new Date(mark.date).toISOString().slice(0, 10);
     return "https://rustlesearch.dev/?username=" + encodeURIComponent(mark.nick) + "&start_date=" + day + "&end_date=" + day + "&channel=Destinygg";
   }
-  function renderConvo(scrollToMark) {
+  function renderConvo(scrollToMark, keepPlace) {
     var box = convoPanel && convoPanel.querySelector("#glorp-convo-list");
     if (!box) return;
     var c = convo;
+    var scroller = convoPanel.querySelector(".scrollable");
+    var fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    renderConvoSummary();
     box.textContent = "";
     if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Pick a start time (and names, if you like), or click a line in Mentions, Log search or Links to see the chat around it." })); return; }
+    if (c.lines.length || c.ended) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [c.extending ? "Loading\u2026" :
+      el("a", { href: "#", text: c.extendFailed ? "polecat.me didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]));
     var names = c.users.map(function (u) { return u.toLowerCase(); });
     var mutual = c.mutual && names.length > 1;
     var day = null, marked = null, shown = 0;
+    learnNicks(c.lines);
     c.lines.forEach(function (m) {
       if (mutual) {
         var from = String(m.nick).toLowerCase(), words = String(m.text || "").toLowerCase().split(/[^\w]+/);
@@ -5601,8 +5864,7 @@
       }
       var d = new Date(m.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      var line = mentionLine(m);
-      line.removeAttribute("title");
+      var line = mentionLine(m, null, { around: false, names: true });
       line.classList.add("glorp-convo-line");
       if (isMarked(m, c.mark)) { line.classList.add("glorp-convo-mark"); marked = line; }
       box.appendChild(line);
@@ -5614,11 +5876,40 @@
       // polecat doesn't log that far back (or that moment): rustlesearch.dev might.
       box.appendChild(el("p", { "class": "glorp-note" }, [c.lines.length ? "No lines to each other here. " : "polecat.me has no chat logged then. ",
         c.mark ? el("a", { href: rustleDay(c.mark), target: "_blank", rel: "noopener", text: "Look on rustlesearch.dev" }) : null]));
-    } else if (c.ended) box.appendChild(el("p", { "class": "glorp-note", text: "End of this stretch." }));
-    if (scrollToMark && marked) {
-      var scroller = convoPanel.querySelector(".scrollable");
-      if (scroller) scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
+    } else if (c.ended && c.to != null && c.to < Date.now()) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [
+      el("a", { href: "#", text: "10 minutes later", onclick: function (e) { e.preventDefault(); laterConvo(); } })]));
+    else if (c.ended) box.appendChild(el("p", { "class": "glorp-note", text: "Up to now." }));
+    if (keepPlace) scroller.scrollTop = scroller.scrollHeight - fromBottom;
+    else if (scrollToMark && marked && c.scrollToMark) {
+      c.scrollToMark = false;
+      scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
     }
+  }
+  /** Once a conversation shows, the form folds to one line (who, when, Edit), with the pair or everyone to switch to. */
+  var convoEditing = false;
+  function renderConvoSummary() {
+    if (!convoPanel) return;
+    var c = convo, form = convoPanel.querySelector(".glorp-convo-form"), sum = convoPanel.querySelector(".glorp-convo-summary");
+    var folded = c.from != null && !convoEditing;
+    form.hidden = folded;
+    sum.hidden = !folded;
+    if (!folded) return;
+    sum.textContent = "";
+    var when = function (ms) { return new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
+    var sameDay = c.to != null && new Date(c.to).toDateString() === new Date(c.from).toDateString();
+    var who = c.users.length ? c.users.join(", ") + (c.mutual && c.users.length > 1 ? " (to each other)" : "") : "Everyone";
+    sum.appendChild(el("div", { "class": "glorp-convo-what" }, [
+      el("span", { text: who + " \u00b7 " + when(c.from) + " to " + (c.to == null ? "now" : sameDay ? new Date(c.to).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when(c.to)) }),
+      el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Edit", onclick: function () { convoEditing = true; fillConvoForm(); renderConvoSummary(); } }),
+    ]));
+    if (!c.mark) return;
+    var pair = convoPair(c);
+    if (pair) sum.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Just " + pair[0] + " and " + pair[1], onclick: function () {
+      showConvo({ users: pair, from: c.mark.date - CONVO_PAIR, to: c.mark.date + CONVO_PAIR, mark: c.mark, mutual: true });
+    } }));
+    else if (c.users.length) sum.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Everyone around it", onclick: function () {
+      showConvo({ users: [], from: c.mark.date - CONVO_AROUND, to: c.mark.date + CONVO_AROUND, mark: c.mark });
+    } }));
   }
   function localInput(ms) {
     if (ms == null) return "";
@@ -5648,10 +5939,11 @@
           var a = from.value ? new Date(from.value).getTime() : null, b = to.value ? new Date(to.value).getTime() : null;
           if (a == null || !isFinite(a)) { from.focus(); return; }
           if (b != null && b <= a) b = null;
-          showConvo({ users: list, from: a, to: b });
+          showConvo({ users: list, from: a, to: b, mutual: mutual.checked });
         } }, [users, el("div", { "class": "glorp-convo-times" }, [from, to]),
           el("div", { "class": "glorp-convo-row" }, [el("label", { title: "Only lines where one of these names mentions another" }, [mutual, " Only to each other"]),
             el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })])]),
+        el("div", { "class": "glorp-convo-summary", hidden: "" }),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-convo-list", "class": "chat-lines" })]),
         el("p", { "class": "glorp-note glorp-credit" }, ["From ", el("a", { href: POLECAT + "/convo", target: "_blank", rel: "noopener", text: "polecat.me" }), "'s chat logs \u00b7 ",
           el("a", { href: "#", text: "Open there", onclick: function (e) {
@@ -5711,10 +6003,12 @@
     if (!m.nick) { box.appendChild(el("p", { "class": "glorp-note", text: "Type a name above to see the messages naming it." })); return; }
     var day = null;
     var hit = namePattern(m.nick);
+    finderNicks.add(m.nick.toLowerCase());
+    learnNicks(m.lines);
     m.lines.forEach(function (l) {
       var d = new Date(l.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      box.appendChild(mentionLine(l, hit));
+      box.appendChild(mentionLine(l, hit, { names: true, to: m.nick }));
     });
     var end = m.loading ? "Loading…" : m.failed ? "polecat.me isn't answering, or asked to wait a minute. Scroll again to retry."
       : m.ended ? (m.lines.length ? "No older mentions." : "No mentions of " + m.nick + ".") : "";
@@ -5813,10 +6107,11 @@
       return;
     }
     var day = null;
+    learnNicks(q.lines);
     q.lines.forEach(function (l) {
       var d = new Date(l.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      box.appendChild(mentionLine(l));
+      box.appendChild(mentionLine(l, null, { names: true }));
     });
     var end = q.loading ? "Loading…" : q.failed ? q.failed
       : q.ended ? (q.lines.length ? "No older messages." : "No messages found.") : "";
@@ -6068,9 +6363,18 @@
     if (host === "polecat.me" && url.pathname.replace(/\/+$/, "") === "/mentions" && mentionsPanel) {
       var who = ((p.get("usernames") || p.get("username") || "").split(",")[0] || "").trim();
       if (!who) return false;
-      openFinder("mentions");
       mentionsPanel._name.value = who;
       showMentionsOf(who);
+      openFinder("mentions");
+      return true;
+    }
+    if (host === "polecat.me" && url.pathname.replace(/\/+$/, "") === "/convo" && convoPanel) {
+      var since = Date.parse(p.get("from") || "");
+      if (!isFinite(since)) return false;
+      var until = p.get("to") ? Date.parse(p.get("to")) : null;
+      var names = (p.get("users") || "").split(",").map(function (u) { return u.trim(); }).filter(function (u) { return /^\w{1,30}$/.test(u); }).slice(0, CONVO_USERS);
+      openFinder("convo");
+      showConvo({ users: names, from: since, to: isFinite(until) ? until : null, mutual: p.get("mutual") === "true" });
       return true;
     }
     return false;
@@ -6627,6 +6931,7 @@
     "#glorp-settings .glorp-update-top{padding:8px 10px;border-radius:4px;background:rgba(183,250,68,.1);color:#ddd}" +
     "#glorp-settings .glorp-synced{margin-left:8px;padding:0 4px;border:1px solid #3c4a30;border-radius:3px;color:#9eb38c;font-size:11px;font-weight:normal;white-space:nowrap}" +
     "#glorp-settings .glorp-count{color:#9a9a9a}" +
+    "#glorp-settings .gs-warn{padding:8px 10px;border-radius:4px;background:rgba(255,201,77,.1);color:#ffc94d}" +
     "#glorp-settings .gs-stream-rule{display:flex;align-items:center;gap:10px;margin:4px 0}#glorp-settings .gs-stream-key{min-width:12em}#glorp-settings .gs-stream-rule .glorp-note{margin:0}" +
     "#glorp-settings .gs-profile{display:flex;align-items:center;gap:12px;margin:0 0 14px;padding:10px 12px;border:1px solid #333;border-radius:6px;background:#232323}" +
     "#glorp-settings .gs-profile-text{flex:1;min-width:0}#glorp-settings .gs-profile-text label{margin:0;font-weight:600}" +
@@ -6863,6 +7168,9 @@
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
       { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
+    form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
+      { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
+        "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));
     form.appendChild(checkRow("Sound when someone mentions you", soundOn(), function (v) { set("mentionSound", v); if (v) chime(soundVolume()); },
       { key: "mentionSound", title: "A short chime for new lines that mention you or one of chat's own highlight words. Browsers play sound only after you've clicked the page once." }));
     var volLabel = el("label", { "for": "glorp-sound-volume", text: "Volume: " + soundVolume() + "%" });
@@ -6900,6 +7208,8 @@
   }
   function fillHiding(form) {
     var rules = streamRules(), keys = Object.keys(rules);
+    if (!heard.frames && Date.now() - heard.since > 20000) form.appendChild(el("p", { "class": "glorp-note gs-warn",
+      text: "Glorp hasn't heard what chatters are watching on this page, so the stream rules below can't match anyone here yet. If this stays, Report a problem in About sends Glorp's log." }));
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams" }), syncMark("streamRules", rules),
       el("p", { "class": "glorp-note glorp-under", text: keys.length ? "Chat from people watching these streams, as set from the \u22ef beside each stream in bigscreen's list (or right-click it)." :
         "None yet. On bigscreen, the \u22ef beside a stream in the list of what chat is watching (or a right-click on it) hides, highlights or shows only the chat of people watching it." })]));
@@ -6908,6 +7218,8 @@
       form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
         el("span", { "class": "gs-stream-key", text: k }),
         el("span", { "class": "glorp-note", style: r.indexOf("highlight:") === 0 ? "color:" + r.slice(10) : "", text: what }),
+        r.indexOf("highlight:") === 0 ? el("input", { type: "color", "class": "gs-color", value: r.slice(10), title: "The highlight's colour",
+          onchange: function (e) { setStreamRule(k, "highlight:" + e.target.value.toLowerCase()); } }) : null,
         el("button", { type: "button", "class": "btn glorp-secondary", text: "Undo", onclick: function () { setStreamRule(k, ""); } }),
       ]));
     });
@@ -6949,11 +7261,11 @@
     });
     [["videos", videosOn(), "Videos", "Imgur videos and .mp4/.webm links from the picture hosts: a tile under the message, downloaded and played only when you click it (up to " + sizeText(VIDEO_MAX) + ")"],
       ["youtubeCards", youtubeCardsOn(), "YouTube", "A card with the video's picture and title; it plays in the large view"],
-      ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, its subreddit and who posted it"]].forEach(function (o) {
+      ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, subreddit, who posted it and its picture, asked of Reddit for each post shown"]].forEach(function (o) {
       form.appendChild(checkRow(o[2], o[1], function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, key: o[0], title: o[3] }));
     });
     form.appendChild(checkRow("Show the post's text", redditTextOn(), function (v) { set("redditText", v); },
-      { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post and its picture, asked of Reddit for each post shown" }));
+      { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post under its title (its picture shows either way)" }));
     form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), function (v) { set("previewsLarge", v); },
       { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
@@ -7176,9 +7488,9 @@
   }
 
   function syncClock(ms) { return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
-  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here and in the Glorp app, with the eye button's step. " +
-    "They go through Glorp's server, tied to your destiny.gg account, " +
-    "and the server can read them. Everything else in this panel stays in this browser.";
+  var SYNC_ABOUT = "Keeps the settings marked \u201csynced\u201d the same here, in your other browsers and in the Glorp app, with the look profiles and the eye button's step. " +
+    "A setting's \u22ef keeps it on this device only. They go through Glorp's server, tied to your destiny.gg account, " +
+    "and the server can read them. The rest (chat over the stream, the radio, where things sit) stays in this browser.";
   function renderSync() {
     var box = panel && panel.querySelector("#glorp-sync");
     if (!box) return;
@@ -7238,8 +7550,10 @@
       UPLOAD_CSS +
       "#glorp-search .chat-menu-inner,#glorp-convo .chat-menu-inner,#glorp-links .chat-menu-inner,#glorp-names .chat-menu-inner{display:flex;flex-direction:column}" +
       // The three tabs in the window's bar.
-      ".glorp-tabs{display:flex;gap:2px;flex:1;min-width:0}" +
-      ".glorp-tab{padding:.2em .55em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
+      // As wide as chat, so the three tabs fit on one line; in a very narrow chat they scroll sideways.
+      "#glorp-mentions,#glorp-search,#glorp-convo{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
+      ".glorp-tabs{display:flex;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
+      ".glorp-tab{flex:none;padding:.2em .5em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
       ".glorp-tab:hover{opacity:1}.glorp-tab[aria-selected=true]{opacity:1;border-bottom-color:currentColor}" +
       "#glorp-mentions .toolbar h5,#glorp-search .toolbar h5,#glorp-convo .toolbar h5{display:flex;align-items:center;gap:.4em}" +
       "#glorp-convo .glorp-convo-form{display:flex;flex-direction:column;gap:.4em;margin:.6em}" +
@@ -7250,6 +7564,17 @@
       "#glorp-convo .glorp-mention-line{padding:.15em .6em}#glorp-convo .glorp-convo-mark{background:rgba(183,250,68,.14);box-shadow:inset 3px 0 #b7fa44}" +
       "#glorp-convo .glorp-day{text-align:center;font-size:.85em;opacity:.6;margin:.6em 0 .2em}" +
       "#glorp-convo .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-convo .glorp-credit{margin:.4em .6em}" +
+      "#glorp-convo .glorp-convo-more{text-align:center;opacity:1}" +
+      "#glorp-convo .glorp-convo-summary{display:flex;flex-wrap:wrap;gap:.4em;margin:.5em .6em}#glorp-convo .glorp-convo-summary[hidden],#glorp-convo .glorp-convo-form[hidden]{display:none}" +
+      "#glorp-convo .glorp-convo-what{display:flex;align-items:center;gap:.4em;width:100%}#glorp-convo .glorp-convo-what span{flex:1;min-width:0}" +
+      // When each line was said matters here, whatever chat's own timestamp setting.
+      "#glorp-mentions .glorp-mention-line .time,#glorp-search .glorp-mention-line .time,#glorp-convo .glorp-mention-line .time{display:inline !important;opacity:.55;font-size:.85em}" +
+      "#glorp-mentions .glorp-mention-line .user,#glorp-search .glorp-mention-line .user,#glorp-convo .glorp-mention-line .user{cursor:pointer}" +
+      ".glorp-mention-line .glorp-name{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}.glorp-mention-line .glorp-name:hover{text-decoration-style:solid}" +
+      ".glorp-menu .chat-menu-inner{position:relative}" +
+      ".glorp-nick-menu{position:absolute;z-index:10;min-width:200px;background:#1b1b1b;border:1px solid #333;border-radius:.4em;box-shadow:0 4px 14px rgba(0,0,0,.5);padding:.3em 0;display:flex;flex-direction:column}" +
+      ".glorp-nick-menu .glorp-nick-title{padding:.3em .8em;font-weight:600;opacity:.8}" +
+      ".glorp-nick-menu button{background:none;border:0;color:inherit;font:inherit;text-align:left;padding:.4em .8em;cursor:pointer}.glorp-nick-menu button:hover{background:rgba(127,127,127,.18)}" +
       // The paperclip, where the site puts its sub-only mark (moved over beside it).
       "#chat-input-control{padding-right:2.1em !important}" +
       "#chat-glorp-upload-btn{position:absolute;top:.6em;right:.3em;width:1.5em;height:1.5em;cursor:pointer}" +
