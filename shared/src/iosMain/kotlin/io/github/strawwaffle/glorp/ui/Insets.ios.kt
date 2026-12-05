@@ -15,7 +15,14 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.strawwaffle.glorp.diag.AppLog
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import kotlin.math.roundToInt
 import platform.UIKit.UIApplication
+import platform.UIKit.UIDevice
+import platform.UIKit.UIUserInterfaceIdiomPad
+import platform.UIKit.UIWindow
 import platform.UIKit.UIInterfaceOrientationLandscapeLeft
 import platform.UIKit.UIInterfaceOrientationLandscapeRight
 import platform.UIKit.UIWindowScene
@@ -25,6 +32,14 @@ import platform.UIKit.UIWindowScene
  * the rounded corners, not the whole safe area iOS reports for both sides.
  */
 private val CORNER = 20.dp
+
+/**
+ * An iPad has no cutout at its sides, yet iPadOS reports 20 pt there, upright
+ * and sideways (a tester's iPad, 4 Dec), which left an empty strip at both
+ * edges. Its sides keep off nothing; the top (status bar, window controls)
+ * and the bottom (home indicator) stay as reported.
+ */
+private val sidesFree = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
 
 @Composable
 internal actual fun Modifier.screenPadding(): Modifier {
@@ -56,11 +71,13 @@ private class SafeArea(
     private val keyboardTakesBottom: Boolean,
 ) : WindowInsets {
     override fun getLeft(density: Density, layoutDirection: LayoutDirection): Int {
+        if (sidesFree) return 0
         val inset = safe.getLeft(density, layoutDirection)
         return if (islandLeft == false) minOf(inset, with(density) { CORNER.roundToPx() }) else inset
     }
 
     override fun getRight(density: Density, layoutDirection: LayoutDirection): Int {
+        if (sidesFree) return 0
         val inset = safe.getRight(density, layoutDirection)
         return if (islandLeft == true) minOf(inset, with(density) { CORNER.roundToPx() }) else inset
     }
@@ -81,7 +98,19 @@ private class SafeArea(
 private fun islandOnLeft(): Boolean? {
     val turns = ScreenTurns.count
     val size = LocalWindowInfo.current.containerSize
-    return remember(turns, size) { readIslandOnLeft() }
+    return remember(turns, size) { logSafeArea(); readIslandOnLeft() }
+}
+
+/** The window's size and the safe area UIKit reports, in points, to the app log: what a report shows of the screen's edges. */
+@OptIn(ExperimentalForeignApi::class)
+private fun logSafeArea() {
+    val scene = UIApplication.sharedApplication.connectedScenes.firstOrNull { it is UIWindowScene } as? UIWindowScene ?: return
+    val window = scene.windows.firstOrNull { (it as? UIWindow)?.isKeyWindow() == true } as? UIWindow
+        ?: scene.windows.firstOrNull() as? UIWindow ?: return
+    val size = window.bounds.useContents { "${size.width.roundToInt()}x${size.height.roundToInt()}" }
+    val safe = window.safeAreaInsets.useContents { "top $top, left $left, bottom $bottom, right $right" }
+    val idiom = if (sidesFree) "iPad" else "iPhone"
+    AppLog.note("screen", "$idiom window $size pt, orientation ${scene.interfaceOrientation}, safe area $safe")
 }
 
 private fun readIslandOnLeft(): Boolean? {

@@ -102,11 +102,24 @@ or copy the report so you can send it another way.
   corners) on the other (`ui/Insets.ios.kt`, from the window scene's
   interface orientation, read again after each turn). The bar's and the
   message box's backgrounds go on to the screen's edges and bottom
-  (`SidewaysLayout`, the same on Android).
+  (`SidewaysLayout`, the same on Android). An iPad's sides keep off nothing,
+  upright or sideways: iPadOS reports 20 pt there with no cutout to keep off
+  (a tester's iPad mini 5, full screen). The window's size and the safe area
+  UIKit reports go to the app log at start and after each turn (`screen:`).
+- Emotes and badges that play by themselves (GIF, animated PNG, WebP) and
+  AVIF go through ImageIO (`ui/ImageIoDecoder.kt`; Coil has no animated
+  decoder on iOS): every frame decoded whole, played on one shared clock
+  (`FrameTicker`) that runs only while one is drawn, delays of 10 ms or
+  less counted as 100 ms and the file's loop count kept, as browsers do.
+  At most 8 MB of frames a picture, else its first frame. Pictures under
+  messages still show their first frame.
 - iOS has no Back: every screen from the menu has a back row on top
   (`ScreenWithBack`, `ui/BackBar.kt`; inside a page it goes to that page's
   parent, `BackTo`), and the swipe in from the left edge goes back too
-  (`OnBack` is Compose's `BackHandler`), but not from chat itself.
+  (`OnBack` is Compose's `BackHandler`), but not from chat itself. A screen
+  goes back to where it was opened from: "‹ Chat" from chat (the bar's
+  envelope, a whisper banner, a link), "‹ Menu" from the menu (`Nav` in
+  `GlorpApp.kt`). The envelope closes Whispers when they're open.
 - Upright, the message box's background goes on under the home indicator;
   its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the
