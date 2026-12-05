@@ -108,6 +108,21 @@ class InlinePictures(private val http: HttpClient, private val context: Platform
     internal val loader: ImageLoader by lazy { chatPictureLoader(context, http) }
 
     private val posts = LinkedHashMap<String, LinkPreview.Post>()
+    private val reddits = LinkedHashMap<String, io.github.strawwaffle.glorp.site.RedditPost?>()
+
+    internal fun cachedReddit(id: String): io.github.strawwaffle.glorp.site.RedditPost? = reddits[id]
+
+    /** Whether Reddit was asked for [id] already (and maybe didn't answer). */
+    internal fun redditAsked(id: String): Boolean = reddits.containsKey(id)
+
+    /** A Reddit post, asked once (a failed answer too, so Reddit isn't asked again for it). */
+    internal suspend fun reddit(id: String): io.github.strawwaffle.glorp.site.RedditPost? {
+        if (reddits.containsKey(id)) return reddits[id]
+        val post = io.github.strawwaffle.glorp.site.loadRedditPost(http, id)
+        reddits[id] = post
+        while (reddits.size > POSTS) reddits.remove(reddits.keys.first())
+        return post
+    }
 
     internal fun cachedPost(id: String): LinkPreview.Post? = posts[id]
 
@@ -222,11 +237,110 @@ private fun rememberPicture(inline: InlinePictures, url: String, width: Dp, heig
 
 /** The previews of one message, under its text. */
 @Composable
-internal fun InlinePreviewRow(previews: List<InlinePreview>, inline: InlinePictures) {
+internal fun InlinePreviewRow(previews: List<InlinePreview>, inline: InlinePictures, onWatch: (io.github.strawwaffle.glorp.site.Embed) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         for (preview in previews) when (preview) {
             is InlinePreview.Picture -> InlinePicture(preview.url, preview.full, preview.link, inline)
             is InlinePreview.Post -> InlinePost(preview, inline)
+            is InlinePreview.Video -> InlineVideo(preview, inline) { onWatch(io.github.strawwaffle.glorp.site.Embed(io.github.strawwaffle.glorp.video.FILE_PLATFORM, preview.url)) }
+            is InlinePreview.Youtube -> InlineYoutube(preview, inline) { onWatch(preview.embed) }
+            is InlinePreview.Reddit -> InlineReddit(preview, inline)
+        }
+    }
+}
+
+/** A play mark over a picture. */
+@Composable
+private fun PlayMark(size: Dp) {
+    Box(Modifier.size(size).clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.65f)), contentAlignment = Alignment.Center) {
+        Text("\u25B6", color = Palette.White, fontSize = (size.value * 0.42f).sp)
+    }
+}
+
+/**
+ * A video under its message: Imgur's thumbnail with a play mark, or a plain
+ * tile with its host. Nothing of the video is fetched until it's tapped; then
+ * it plays in Glorp's own player.
+ */
+@Composable
+private fun InlineVideo(preview: InlinePreview.Video, inline: InlinePictures, onPlay: () -> Unit) {
+    val (onScreen, watch) = rememberOnScreen()
+    val thumb = preview.thumb
+    if (thumb != null) {
+        val height = InlinePictures.PICTURE_HEIGHT
+        val loaded = rememberPicture(inline, thumb, InlinePictures.PICTURE_WIDTH, height, onScreen, 0)
+        Box(watch.height(height).width(if (loaded is Loaded.Picture) (height * (loaded.width.toFloat() / loaded.height.coerceAtLeast(1))).coerceIn(96.dp, InlinePictures.PICTURE_WIDTH) else 160.dp)
+            .clip(RoundedCornerShape(6.dp)).background(Palette.Navy).clickable(onClickLabel = "Play the video", onClick = onPlay),
+            contentAlignment = Alignment.Center) {
+            if (loaded is Loaded.Picture) Image(loaded.painter, contentDescription = "A video from ${preview.host}; tap to play it", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+            PlayMark(40.dp)
+        }
+    } else {
+        Row(watch.widthIn(max = 280.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Navy)
+            .clickable(onClickLabel = "Play the video", onClick = onPlay).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PlayMark(28.dp)
+            Column {
+                Text("Video \u00b7 ${preview.host}", color = Palette.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Tap to play it here", color = Palette.TextDim, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+/** A YouTube video as its picture with a play mark; it plays in Glorp's player from where the link starts. */
+@Composable
+private fun InlineYoutube(preview: InlinePreview.Youtube, inline: InlinePictures, onPlay: () -> Unit) {
+    val (onScreen, watch) = rememberOnScreen()
+    val height = InlinePictures.PICTURE_HEIGHT
+    val loaded = rememberPicture(inline, "https://i.ytimg.com/vi/${preview.embed.id}/hqdefault.jpg", InlinePictures.PICTURE_WIDTH, height, onScreen, 0)
+    Box(watch.height(height).width(minOf(InlinePictures.PICTURE_WIDTH, height * 16 / 9)).clip(RoundedCornerShape(6.dp)).background(Palette.Black)
+        .clickable(onClickLabel = "Play it here", onClick = onPlay), contentAlignment = Alignment.Center) {
+        if (loaded is Loaded.Picture) Image(loaded.painter, contentDescription = "A YouTube video; tap to play it here", contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        PlayMark(40.dp)
+        preview.embed.startSeconds?.takeIf { it > 0 }?.let { s ->
+            Text("from ${s / 60}:${(s % 60).toString().padStart(2, '0')}", color = Palette.White, fontSize = 11.sp,
+                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.7f), RoundedCornerShape(3.dp)).padding(horizontal = 4.dp))
+        }
+    }
+}
+
+/**
+ * A Reddit post as a card: subreddit, title, who posted it and its picture
+ * (tap it to open large), its text with "Show the post's text". Tapping the
+ * card opens the post. One request to Reddit when the line is on screen.
+ */
+@Composable
+private fun InlineReddit(preview: InlinePreview.Reddit, inline: InlinePictures) {
+    val (onScreen, watch) = rememberOnScreen()
+    val uri = LocalUriHandler.current
+    var post by remember(preview.id) { mutableStateOf(inline.cachedReddit(preview.id)) }
+    var asked by remember(preview.id) { mutableStateOf(inline.redditAsked(preview.id)) }
+    LaunchedEffect(preview.id, onScreen) { if (onScreen && !asked) { post = inline.reddit(preview.id); asked = true } }
+    // Reddit refuses anonymous requests from some networks: then no card (the message shows the post's title already).
+    if (asked && post == null) return
+    Row(
+        watch.widthIn(max = 360.dp).fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Palette.Navy)
+            .clickable(onClickLabel = "Open the post") { runCatching { uri.openUri(preview.link) } }.padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        val p = post
+        Column(Modifier.weight(1f)) {
+            Text(if (p != null && p.subreddit.isNotEmpty()) "r/${p.subreddit}" else "Reddit", color = Palette.TextDim, fontSize = 12.sp)
+            if (p != null) {
+                Text(p.title, color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                p.author?.let { Text("by u/$it", color = Palette.TextDim, fontSize = 12.sp) }
+                if (preview.text && p.text.isNotBlank()) Text(p.text, color = Palette.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        val image = p?.picture
+        if (image != null) {
+            val side = InlinePictures.CARD_HEIGHT - 16.dp
+            val loaded = rememberPicture(inline, image, side * 2, side, onScreen, 0)
+            Box(Modifier.size(side).clip(RoundedCornerShape(4.dp)).background(Palette.Black)) {
+                if (loaded is Loaded.Picture) Image(loaded.painter, contentDescription = "The post's picture; tap to open it large", contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(side).clickable { inline.viewing = InlinePictures.Viewing(image, preview.link) })
+            }
         }
     }
 }

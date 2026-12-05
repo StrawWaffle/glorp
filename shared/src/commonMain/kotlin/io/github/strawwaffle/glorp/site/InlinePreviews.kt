@@ -14,6 +14,11 @@ data class InlineOptions(
     val nsfl: Boolean = false,
     /** The site's own "preview images from any site" (`previewallimages`). */
     val anyHost: Boolean = false,
+    /** Video links as tiles, YouTube and Reddit as cards (each on unless turned off), a Reddit post's text (off). */
+    val videos: Boolean = true,
+    val youtube: Boolean = true,
+    val reddit: Boolean = true,
+    val redditText: Boolean = false,
 )
 
 /** One preview under a message, for the link [link]. */
@@ -28,6 +33,28 @@ sealed interface InlinePreview {
 
     /** An X post, shown as a small card once api.fxtwitter.com has it. */
     data class Post(override val link: String, val id: String) : InlinePreview
+
+    /** A video file ([url]: .mp4 or .webm; Imgur's .gifv as its .mp4), with Imgur's [thumb] when there is one; it plays in Glorp's player. */
+    data class Video(override val link: String, val url: String, val thumb: String?, val host: String) : InlinePreview
+
+    /** A YouTube video as a card (its picture); it plays in Glorp's player from where the link starts. */
+    data class Youtube(override val link: String, val embed: io.github.strawwaffle.glorp.site.Embed) : InlinePreview
+
+    /** A Reddit post as a card: subreddit, title, picture, and its text with [text]. */
+    data class Reddit(override val link: String, val id: String, val text: Boolean) : InlinePreview
+}
+
+/** A link to a video file Glorp plays: Imgur's .gifv/.mp4 (with its thumbnail), or any https .mp4/.webm. */
+fun videoLink(link: String): InlinePreview.Video? {
+    val url = runCatching { Url(link) }.getOrNull() ?: return null
+    if (url.protocol.name != "https") return null
+    val host = url.host.lowercase()
+    if (host == "imgur.com" || host == "www.imgur.com" || host == "m.imgur.com" || host == "i.imgur.com") {
+        val m = Regex("""^/(\w{5,8})\.(?:gifv|mp4)$""").find(url.encodedPath) ?: return null
+        return InlinePreview.Video(link, "https://i.imgur.com/${m.groupValues[1]}.mp4", "https://i.imgur.com/${m.groupValues[1]}m.jpg", "Imgur")
+    }
+    if (!Regex("""\.(?:mp4|webm)$""", RegexOption.IGNORE_CASE).containsMatchIn(url.encodedPath)) return null
+    return InlinePreview.Video(link, link, null, host.removePrefix("www.").removePrefix("files."))
 }
 
 /** At most this many previews under one message, as the userscript's `INLINE_MAX`. */
@@ -49,6 +76,9 @@ fun inlinePreviews(messageText: String, links: List<String>, options: InlineOpti
     val out = ArrayList<InlinePreview>(INLINE_MAX)
     for (link in links) {
         if (out.size >= INLINE_MAX) break
+        if (options.youtube) youtubeEmbed(link)?.let { out += InlinePreview.Youtube(link, it); continue }
+        if (options.reddit) redditPostId(link)?.let { out += InlinePreview.Reddit(link, it, options.redditText); continue }
+        videoLink(link)?.let { if (options.videos) out += it; continue }
         val id = xPostId(link)
         if (id != null) {
             out += InlinePreview.Post(link, id)

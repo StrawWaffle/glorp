@@ -119,6 +119,8 @@ class Resolver(private val client: HttpClient, private val youtube: YouTubePlugi
             LinkersStream.PLATFORM -> LinkersStream.resolve(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
             PicartoStream.PLATFORM -> PicartoStream.resolve(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT)
             "rumble" -> rumble(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT, embed.startSeconds)
+            // A video file linked in chat (see site.videoLink): played as it is.
+            FILE_PLATFORM -> if (embed.id.startsWith("https://")) Resolution.Native(Playable(embed.id, null, live = false, format = Playable.Format.Mp4, key = embed.id)) else Resolution.Web
             else -> Resolution.Web
         }.let { found ->
             // Every stream carries its embed, for the media notification's title (and a recording's place).
@@ -387,3 +389,6 @@ internal fun kickTime(text: String?): Long? {
     val iso = if (' ' in t && !t.endsWith("Z") && '+' !in t) t.replace(' ', 'T') + "Z" else t.replace(' ', 'T')
     return runCatching { kotlin.time.Instant.parse(iso).toEpochMilliseconds() }.getOrNull()
 }
+
+/** The platform of a video file linked in chat; its id is the file's address. */
+const val FILE_PLATFORM = "file"

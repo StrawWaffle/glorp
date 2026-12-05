@@ -2,6 +2,7 @@ package io.github.strawwaffle.glorp.site
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** The userscript's `inline` rules (pages/userscript/glorp.user.js), with the lines its Playwright checks play. */
 class InlinePreviewsTest {
@@ -52,7 +53,8 @@ class InlinePreviewsTest {
     fun theHostsAndEndingsChatGuiTrusts() {
         // Imgur pages by their thumbnail, opening large as the original.
         assertEquals(listOf(InlinePreview.Picture("https://imgur.com/AbC123x", "https://i.imgur.com/AbC123xm.jpg", "https://i.imgur.com/AbC123x.jpg")), previews("https://imgur.com/AbC123x"))
-        assertEquals(listOf(InlinePreview.Picture("https://i.imgur.com/AbC123x.gifv", "https://i.imgur.com/AbC123xm.jpg", "https://i.imgur.com/AbC123xm.jpg")), previews("https://i.imgur.com/AbC123x.gifv"))
+        // Imgur's .gifv is a video: a tile with its thumbnail, played in Glorp's player (InlineMediaTest).
+        assertEquals(listOf(InlinePreview.Video("https://i.imgur.com/AbC123x.gifv", "https://i.imgur.com/AbC123x.mp4", "https://i.imgur.com/AbC123xm.jpg", "Imgur")), previews("https://i.imgur.com/AbC123x.gifv"))
         assertEquals("https://i.imgur.com/AbC123x.png", (previews("https://i.imgur.com/AbC123x.png").single() as InlinePreview.Picture).url)
         // Upload hosts' short links are the file itself.
         for (host in listOf("catbox.moe", "files.catbox.moe", "kappa.lol", "gachi.gay", "femboy.beauty", "segs.lol")) {
@@ -61,7 +63,8 @@ class InlinePreviewsTest {
         assertEquals("https://pbs.twimg.com/media/x.jpg", (previews("https://pbs.twimg.com/media/x.jpg").single() as InlinePreview.Picture).url)
         // Extensions: png, jpg, jpeg, gif, webp, avif, any case; nothing else.
         for (ext in listOf("png", "jpg", "jpeg", "gif", "webp", "avif", "JPG")) assertEquals(1, previews("https://files.catbox.moe/a.$ext").size, ext)
-        for (ext in listOf("mp4", "webm", "svg", "html")) assertEquals(0, previews("https://files.catbox.moe/a.$ext").size, ext)
+        for (ext in listOf("svg", "html")) assertEquals(0, previews("https://files.catbox.moe/a.$ext").size, ext)
+        for (ext in listOf("mp4", "webm")) assertTrue(previews("https://files.catbox.moe/a.$ext").single() is InlinePreview.Video, ext)
         // Other sites only with the site's "preview images from any site"; never over plain http.
         assertEquals(emptyList(), previews("https://example.com/cat.jpg"))
         assertEquals(1, previews("https://example.com/cat.jpg", on.copy(anyHost = true)).size)

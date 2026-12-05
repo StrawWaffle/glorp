@@ -827,7 +827,7 @@ internal fun ChatRow(
         } else {
             Column(rowLook) {
                 ChatRowText(prepared, density, Modifier.fillMaxWidth(), look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold) { revealed = true }
-                InlinePreviewRow(previews, inline)
+                InlinePreviewRow(previews, inline, onEmbed)
             }
         }
         return

@@ -290,6 +290,22 @@ fun SettingsScreen(
             SwitchRow("Show NSFL", "Pictures in messages marked NSFL too", options.inlineNsfl, enabled = options.inlinePictures, sub = true, options::showInlineNsfl)
         }
         item {
+            SwitchRow("Videos", "Imgur videos and .mp4 or .webm links as a tile; tap it to play it in Glorp's player (nothing is fetched before)",
+                options.videos, enabled = options.inlinePictures, sub = true, options::showVideos)
+        }
+        item {
+            SwitchRow("YouTube", "Its picture under the message; tap it to play it here, from where the link starts",
+                options.youtubeCards, enabled = options.inlinePictures, sub = true, options::showYoutubeCards)
+        }
+        item {
+            SwitchRow("Reddit posts", "A card with the subreddit, title and picture, asked of Reddit (which refuses some networks)",
+                options.redditCards, enabled = options.inlinePictures, sub = true, options::showRedditCards)
+        }
+        item {
+            SwitchRow("Show the post's text", "The first lines of a Reddit post on its card",
+                options.redditText, enabled = options.inlinePictures && options.redditCards, sub = true, options::showRedditText)
+        }
+        item {
             SwitchRow(
                 "Preview pictures from any site",
                 "Tapping a picture's link shows it first, from any site rather than only imgur, catbox and the like. " +
