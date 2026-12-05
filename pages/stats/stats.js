@@ -102,6 +102,7 @@
     var plot = el("div", "plot");
     d.days.forEach(function (day) {
       var col = el("div", "day");
+      col.setAttribute("role", "img"); // a labelled picture of the day's checks, for screen readers
       col.tabIndex = 0;
       col.setAttribute("aria-label", shortDate(day.date) + ": " + (day.total ? day.parts.filter(function (p) { return p.n; }).map(function (p) { return p.label + " " + p.n; }).join(", ") : "no checks"));
       day.parts.forEach(function (p) {

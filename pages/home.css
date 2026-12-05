@@ -67,7 +67,7 @@ ul.checks li::before {
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) .intro h1 { color: var(--primary-shadow); }
+  :root:not([data-theme="dark"]) .intro h1 { color: #659823; } /* 3.1:1 on the light background (large text); the shadow green is 2.2:1 */
 }
 :root[data-theme="light"] .intro h1 { color: var(--primary-shadow); }
 
