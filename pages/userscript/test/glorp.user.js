@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.45-test.5
+// @version      3.45-test.6
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1120,28 +1120,33 @@
   // How much the page script has passed on, for Glorp's log and the Hiding section.
   var heard = { frames: 0, since: Date.now() };
   function listenToChatSocket() {
-    window.addEventListener("message", function (e) {
-      // From this page (a script manager's sandbox may not see the page's window as its own).
-      var d = e.origin === location.origin && e.data && e.data.glorpWatching;
+    // The page script hands over each frame's pairs as text in an event on the document:
+    // events and strings cross between the page and a manager's sandbox in every manager.
+    document.addEventListener("glorp-watching", function (e) {
+      var msg; try { msg = JSON.parse(String(e.detail)); } catch (x) { return; }
+      var d = msg && msg.pairs;
       if (!Array.isArray(d)) return;
       if (!heard.frames) diag("streams", "hearing chat's connection");
       heard.frames++;
-      if (e.data.glorpAll) { watchingOf.clear(); heard.names = true; }
+      if (msg.all) { watchingOf.clear(); heard.names = true; }
       d.forEach(function (p) { if (Array.isArray(p) && typeof p[0] === "string") watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : ""); });
       // chat's list of everyone: lines shown before it (the history chat loads first) get their sender's stream now.
-      if (e.data.glorpAll) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
+      if (msg.all) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
         var on = watchingOf.get(String(l.getAttribute("data-username")).toLowerCase());
         if (on) l.dataset.glorpOn = on;
       });
     });
     var code = "(" + function () {
-      var W = window.WebSocket;
+      var W = window.WebSocket, root = document.documentElement;
       if (!W || W.glorpWatching) return;
+      // Each step marks the page, for Glorp's log: the script ran, chat's socket opened, frames came.
+      if (root) root.setAttribute("data-glorp-ws", "wrapped");
       var KINDS = { MSG: 1, JOIN: 1, NAMES: 1, UPDATEUSER: 1 };
       function on(u) { return u && u.watching && u.watching.platform ? u.watching.platform + "/" + u.watching.id : ""; }
       function G(url, protocols) {
         var ws = protocols === undefined ? new W(url) : new W(url, protocols);
         try {
+          if (/^wss?:\/\/chat\./.test(String(url))) root && root.setAttribute("data-glorp-ws", "socket");
           if (/^wss?:\/\/chat\./.test(String(url))) ws.addEventListener("message", function (e) {
             var d = e.data;
             if (typeof d !== "string") return;
@@ -1151,7 +1156,9 @@
             var out = [];
             if (kind === "NAMES") (o.users || []).forEach(function (u) { if (u && u.nick) out.push([u.nick, on(u)]); });
             else if (o && o.nick) out.push([o.nick, on(o)]);
-            if (out.length) window.postMessage({ glorpWatching: out, glorpAll: kind === "NAMES" }, location.origin);
+            if (!out.length) return;
+            if (root && root.getAttribute("data-glorp-ws") !== "frames") root.setAttribute("data-glorp-ws", "frames");
+            document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES" }) }));
           });
         } catch (x) { /* chat works as before */ }
         return ws;
@@ -1176,8 +1183,10 @@
     setTimeout(function () {
       if (!document.getElementById("chat-input-control")) return;
       var known = 0; watchingOf.forEach(function (v) { if (v) known++; });
+      var step = document.documentElement.getAttribute("data-glorp-ws");
       diag("streams", heard.frames ? "chat's connection: " + heard.frames + " frames, " + watchingOf.size + " people, " + known + " watching a stream" + (heard.names ? "" : " (no NAMES yet)") :
-        "heard nothing from chat's connection: Glorp started after chat connected, so per-stream rules can't see streams on this page");
+        "heard nothing from chat's connection: " + (!step ? "the page script didn't run (blocked)" : step === "wrapped" ? "the page script ran after chat had connected" :
+          step === "socket" ? "chat's socket was caught but sent nothing Glorp reads" : "frames were passed on but didn't reach Glorp") + " [" + (step || "none") + "]");
     }, 30000);
     // At document-start the page may not have its root element yet: added as soon as it
     // does, still before chat-gui's own script connects.
