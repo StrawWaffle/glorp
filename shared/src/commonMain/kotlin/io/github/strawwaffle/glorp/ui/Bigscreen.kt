@@ -227,6 +227,11 @@ internal fun label(embed: Embed, live: LiveState): String {
     if (embed.platform == io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM) {
         return io.github.strawwaffle.glorp.community.DvrReplays.item(embed.id)?.title ?: "Replay"
     }
+    // A video link from chat: where it's from, not its whole address.
+    if (embed.platform == io.github.strawwaffle.glorp.video.FILE_PLATFORM) {
+        val host = runCatching { io.ktor.http.Url(embed.id).host.removePrefix("www.") }.getOrNull()
+        return listOfNotNull("Video", host).joinToString(" · ")
+    }
     io.github.strawwaffle.glorp.video.PlayerTitles[embed.key]?.let { return "${PlatformIcons.name(embed.platform)}: $it" }
     // Picked from a link to a platform bigscreen doesn't have (Linkers, Picarto): its key would read as a path.
     if (!embed.onBigscreen) return "${embed.id} on ${PlatformIcons.name(embed.platform)}"
