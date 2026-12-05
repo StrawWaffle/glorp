@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 /**
  * The few icons Glorp draws, from Google's Material icons (Apache 2.0), as
  * path data rather than a library of thousands; [Cinema], [Lock],
- * [LockOpen] and DGG Radio's ([ThumbsUp] to [History]) are Lucide's (ISC, from Feather, MIT: docs/licenses/Lucide-LICENSE.txt).
+ * [LockOpen], [Search] and DGG Radio's ([ThumbsUp] to [History]) are Lucide's (ISC, from Feather, MIT: docs/licenses/Lucide-LICENSE.txt).
  */
 private const val LOCK_BODY = "M5,11h14a2,2 0 0 1 2,2v7a2,2 0 0 1 -2,2H5a2,2 0 0 1 -2,-2v-7a2,2 0 0 1 2,-2z"
 
@@ -91,6 +91,7 @@ internal object GlorpIcons {
     val Headphones = outline("Listening", "M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3")
     val ListMusic = outline("Queue", "M21 15V6", "M18.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z", "M12 12H3", "M16 6H3", "M12 18H3")
     val Trash = outline("Take back", "M3 6h18", "M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6", "M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2", "M10 11v6", "M14 11v6")
+    val Search = outline("Search", "m21 21-4.34-4.34", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0")
     val ToTop = outline("To the top", "M5 3h14", "m18 13-6-6-6 6", "M12 7v14")
     val RadioTower = outline(
         "DGG Radio", "M4.9 16.1C1 12.2 1 5.8 4.9 1.9", "M7.8 4.7a6.14 6.14 0 0 0-.8 7.5", "M10 9a2 2 0 1 0 4 0a2 2 0 1 0-4 0",

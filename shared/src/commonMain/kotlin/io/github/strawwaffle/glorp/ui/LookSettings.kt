@@ -54,7 +54,7 @@ private val GREENTEXT_SWATCHES = listOf("#6ca528", "#8fd13a", "#4fb3e8", "#e8d14
 @Composable
 internal fun LookProfileSettings(looks: Looks) {
     var asking by remember { mutableStateOf<String?>(null) } // "new", "rename" or "delete"
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.found("Look profile").fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Look profile", color = Palette.White, fontSize = 15.sp)
         Text("The theme and colours below belong to it, and sync with your other devices. This phone uses the one picked here.", color = Palette.TextDim, fontSize = 12.sp)
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -107,7 +107,7 @@ internal fun LookColours(looks: Looks) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ColourRow(title: String, detail: String, swatches: List<String>, current: String?, onPick: (String?) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.found(title).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(title, color = Palette.White, fontSize = 15.sp)
         Text(detail, color = Palette.TextDim, fontSize = 12.sp)
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -146,7 +146,7 @@ private fun Chip(text: String, picked: Boolean, onClick: () -> Unit) {
 /** Settings, Hiding: the streams with a rule (from the list of what chat is watching), each to undo. */
 @Composable
 internal fun StreamRulesSettings(options: LocalOptions) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.found("Streams").fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Streams", color = Palette.White, fontSize = 15.sp)
         Text(
             if (options.streamRules.isEmpty()) "None yet. Hold a stream in the list of what chat is watching to hide, highlight or show only the chat of people watching it."

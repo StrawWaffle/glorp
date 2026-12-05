@@ -35,6 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -140,7 +144,12 @@ fun SettingsScreen(
     var choosingFlairs by remember { mutableStateOf(false) }
     // A list of categories, each its own page, as Android's settings are.
     var section by rememberSaveable { mutableStateOf(if (openAt == "uploads") SettingsSection.Uploads else null) }
-    if (section != null) BackTo("Settings") { section = null }
+    // The search on the list of sections, and the setting a result opened.
+    var query by rememberSaveable { mutableStateOf("") }
+    var found by remember { mutableStateOf<FoundSetting?>(null) }
+    if (section != null) BackTo("Settings") { section = null; found = null }
+    // With a search typed, Back clears it first.
+    OnBack(enabled = section == null && query.isNotEmpty()) { query = "" }
     val sections = SettingsSection.entries.filter {
         when (it) {
             SettingsSection.Notifications -> notify != null && notifyOptions != null
@@ -150,7 +159,48 @@ fun SettingsScreen(
             else -> true
         }
     }
-    LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
+    // Rows that show only on some devices or in some states, for the search.
+    val present = buildSet {
+        if (looks != null) add(Needs.Looks)
+        if (radio != null) add(Needs.Radio)
+        if (controlc != null && io.github.strawwaffle.glorp.upload.ControlC.OPEN) add(Needs.ControlC)
+        if (sync?.connected == true) add(Needs.SyncConnected)
+        if (updateCheck != null) add(Needs.UpdateCheck)
+        if (testVersions != null) add(Needs.TestVersions)
+    }
+    val results = if (section == null && query.isNotBlank()) {
+        searchSettings(query).filter { it.section in sections && (it.needs == null || it.needs in present) }
+    } else emptyList()
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    var listTop by remember { mutableStateOf(0f) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // Each page (the list, a section) starts at its top; a section a result opened scrolls below.
+    LaunchedEffect(section) { if (found == null) list.scrollToItem(0) }
+    // A result opened its section: page down until its row (or the row it shows under) is laid
+    // out, bring it near the top and flash it. A section is a few screens at most.
+    LaunchedEffect(found) {
+        val target = found ?: return@LaunchedEffect
+        list.scrollToItem(0)
+        androidx.compose.runtime.withFrameNanos { }
+        var pages = 0
+        while (target.y == null && target.underY == null && list.canScrollForward && pages++ < 20) {
+            list.scrollBy(list.layoutInfo.viewportSize.height * 0.8f)
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        androidx.compose.runtime.withFrameNanos { }
+        val y = target.y ?: target.underY
+        if (y != null) {
+            list.animateScrollBy(y - listTop - with(density) { 56.dp.toPx() })
+        }
+        target.flash.snapTo(1f)
+        target.flash.animateTo(0f, androidx.compose.animation.core.tween(1600))
+    }
+    androidx.compose.runtime.CompositionLocalProvider(LocalFoundSetting provides found) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(Palette.Black)
+            .onGloballyPositioned { listTop = it.positionInRoot().y },
+        state = list,
+    ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
                 Text(
@@ -163,6 +213,29 @@ fun SettingsScreen(
             }
         }
         if (section == null) {
+            item(key = "search") {
+                SettingsSearchField(query) { query = it }
+            }
+        }
+        if (section == null && query.isNotBlank()) {
+            if (results.isEmpty()) {
+                item(key = "nothing") {
+                    Text(
+                        "No setting matches \u201c${query.trim()}\u201d.",
+                        color = Palette.TextDim,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            }
+            items(results, key = { "found:" + it.section.name + ":" + it.title }) { entry ->
+                SearchResult(entry) {
+                    section = entry.section
+                    found = FoundSetting(entry.title, entry.under)
+                }
+            }
+        }
+        if (section == null && query.isBlank()) {
             items(sections, key = { it.name }) { s ->
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable { section = s }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -381,7 +454,7 @@ fun SettingsScreen(
         item {
             val hidden = options.hiddenFlairs.size
             Column(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { choosingFlairs = !choosingFlairs }
+                Modifier.found("Flair icons to hide").fillMaxWidth().heightIn(min = 56.dp).clickable { choosingFlairs = !choosingFlairs }
                     .padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
                 Text("Flair icons to hide", color = Palette.White, fontSize = 15.sp)
@@ -431,7 +504,7 @@ fun SettingsScreen(
         }
         item {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onTags).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.found("Tagged people").fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onTags).padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
@@ -535,10 +608,62 @@ fun SettingsScreen(
         }
         item { Spacer(Modifier.height(24.dp)) }
     }
+    }
+}
+
+/** The search over every section's settings, at the top of the list of sections. */
+@Composable
+private fun SettingsSearchField(query: String, onQuery: (String) -> Unit) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    androidx.compose.material3.OutlinedTextField(
+        query,
+        onValueChange = onQuery,
+        singleLine = true,
+        placeholder = { Text("Search settings", color = Palette.TextDim, fontSize = 15.sp) },
+        leadingIcon = { androidx.compose.material3.Icon(GlorpIcons.Search, contentDescription = null, tint = Palette.TextDim, modifier = Modifier.size(20.dp)) },
+        trailingIcon = if (query.isEmpty()) null else {
+            {
+                androidx.compose.material3.IconButton(onClick = { onQuery("") }) {
+                    androidx.compose.material3.Icon(GlorpIcons.X, contentDescription = "Clear the search", tint = Palette.TextDim, modifier = Modifier.size(20.dp))
+                }
+            }
+        },
+        textStyle = TextStyle(color = Palette.White, fontSize = 15.sp),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
+        shape = RoundedCornerShape(8.dp),
+        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedTextColor = Palette.White,
+            unfocusedTextColor = Palette.White,
+            focusedBorderColor = Palette.Blue,
+            unfocusedBorderColor = Palette.NavyLight,
+            cursorColor = Palette.White,
+            focusedContainerColor = Palette.Navy,
+            unfocusedContainerColor = Palette.Navy,
+        ),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
+}
+
+/** A setting the search found: its title, its section and what it does; a tap opens it. */
+@Composable
+private fun SearchResult(entry: Findable, onOpen: () -> Unit) {
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .clickable(onClickLabel = "Open ${entry.title} in ${entry.section.title}") { keyboard?.hide(); onOpen() }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Text(entry.title, color = Palette.White, fontSize = 15.sp)
+        Text(entry.section.title, color = Palette.Blue, fontSize = 12.sp)
+        entry.detail?.let {
+            Text(it, color = Palette.TextDim, fontSize = 12.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+    }
 }
 
 /** The settings' categories, each a page of its own. */
-private enum class SettingsSection(val title: String, val summary: String) {
+internal enum class SettingsSection(val title: String, val summary: String) {
     Look("Look", "Theme, chat text size and font"),
     Chat("Chat", "Timestamps, link titles and previews, how much chat is kept, warnings"),
     Hiding("Hiding", "Hidden words, messages and flair icons, and chat from other streams"),
@@ -577,7 +702,7 @@ internal fun SwitchRow(title: String, detail: String?, on: Boolean, onChange: (B
 internal fun SwitchRow(title: String, detail: String?, on: Boolean, enabled: Boolean, sub: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         // A switch to TalkBack, saying whether it's on.
-        Modifier.fillMaxWidth().heightIn(min = 56.dp)
+        Modifier.found(title).fillMaxWidth().heightIn(min = 56.dp)
             .toggleable(value = on, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
             .padding(start = if (sub) 32.dp else 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)
             .then(if (enabled) Modifier else Modifier.alpha(0.4f)),
@@ -602,7 +727,7 @@ private val overlayShades = listOf("Clear" to 0f, "Light" to 0.2f, "Medium" to 0
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> Choices(title: String, detail: String?, values: List<T>, current: T, label: (T) -> String, onPick: (T) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.found(title).fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(title, color = Palette.White, fontSize = 15.sp)
         detail?.let { Text(it, color = Palette.TextDim, fontSize = 12.sp) }
         // Wraps onto a second line on a narrow phone or with large text.
@@ -631,7 +756,7 @@ private fun WordsSetting(title: String, empty: String, words: List<String>, onSa
     val draft = editing
     if (draft == null) {
         Column(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable {
+            Modifier.found(title).fillMaxWidth().heightIn(min = 56.dp).clickable {
                 val text = words.joinToString(", ")
                 editing = TextFieldValue(text, TextRange(text.length))
             }.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -651,7 +776,7 @@ private fun WordsSetting(title: String, empty: String, words: List<String>, onSa
         onSave(highlightWords(draft.text))
         editing = null
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
+    Column(Modifier.found(title).fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
         Text("$title, between commas", color = Palette.White, fontSize = 15.sp)
         BasicTextField(
             draft,
@@ -783,7 +908,7 @@ private fun NotificationSettings(
             label = { if (it < 60) "$it min" else "${it / 60} h" },
         ) { options.setInterval(it); interval = it; onChanged() }
         Column(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { notify.openSystemSettings() }.padding(horizontal = 16.dp, vertical = 8.dp),
+            Modifier.found("Sound and vibration").fillMaxWidth().heightIn(min = 56.dp).clickable { notify.openSystemSettings() }.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             Text("Sound and vibration", color = Palette.White, fontSize = 15.sp)
             Text("Android's settings for each kind set its sound and vibration, or silence it or turn it off", color = Palette.TextDim, fontSize = 12.sp)
@@ -809,7 +934,7 @@ private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync, onSyn
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
     val nick = sync.nick
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.found("Sync with destiny.gg").padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
         Text(
             "Keeps Glorp's own settings the same in Glorp on your other phones and in the Glorp userscript on a computer: " +
                 "your theme, name icons, hidden phrases and flairs, alert words, sticky mentions, link titles and other-stream setting. " +
@@ -867,7 +992,7 @@ private fun count(n: Int, what: String) = if (n == 1) "1 $what" else "$n ${what}
 @Composable
 private fun LinkRow(title: String, detail: String?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.found(title).fillMaxWidth().heightIn(min = 56.dp).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
