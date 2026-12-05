@@ -55,7 +55,7 @@ data class Playable(
      */
     val recording: (suspend () -> LiveRecording?)? = null,
 ) {
-    enum class Format { Hls, Mp4, Dash }
+    enum class Format { Hls, Mp4, Dash, Webm }
 }
 
 /**
@@ -125,7 +125,7 @@ class Resolver(
             "rumble" -> rumble(client, embed.id, io.github.strawwaffle.glorp.chat.ChatSocket.USER_AGENT, embed.startSeconds)
             // A video file linked in chat (see site.videoLink): played as it is.
             RadioTracks.PLATFORM -> radioTrack(embed.id.substringAfter(':'))
-            FILE_PLATFORM -> if (embed.id.startsWith("https://")) Resolution.Native(Playable(embed.id, null, live = false, format = Playable.Format.Mp4, key = embed.id)) else Resolution.Web
+            FILE_PLATFORM -> if (embed.id.startsWith("https://")) Resolution.Native(Playable(embed.id, null, live = false, format = fileFormat(embed.id), key = embed.id)) else Resolution.Web
             else -> Resolution.Web
         }.let { found ->
             // Every stream carries its embed, for the media notification's title (and a recording's place).
@@ -424,3 +424,7 @@ internal fun kickTime(text: String?): Long? {
 
 /** The platform of a video file linked in chat; its id is the file's address. */
 const val FILE_PLATFORM = "file"
+
+/** A linked video file's format, from its address: WebM by its extension, else MP4. */
+internal fun fileFormat(url: String): Playable.Format =
+    if (url.substringBefore('?').substringBefore('#').endsWith(".webm", ignoreCase = true)) Playable.Format.Webm else Playable.Format.Mp4

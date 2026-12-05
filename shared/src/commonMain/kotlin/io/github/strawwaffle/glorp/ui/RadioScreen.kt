@@ -261,13 +261,17 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
         item(key = "buttons") {
             Column(Modifier.padding(top = 12.dp)) {
                 FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Tracks play through the YouTube and SoundCloud plugins, which iOS doesn't run
+                    // yet; there each track would fall back to the station's page, loaded again
+                    // every track, so Listen waits for them.
                     if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
-                    else Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
+                    else if (listenHere) Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
                     station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
                     if (radio.signedIn == null) Button("Sign in", GlorpIcons.LogIn, primary = false, onClick = onSignIn)
                 }
                 Text(
-                    if (radio.soundOnly) "Listen plays each track here, sound only (Settings, Player)." else "Listen plays each track here, with its picture.",
+                    if (!listenHere) "Listening here isn't on iPhone yet."
+                    else if (radio.soundOnly) "Listen plays each track here, sound only (Settings, Player)." else "Listen plays each track here, with its picture.",
                     color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
@@ -560,3 +564,6 @@ internal fun RadioSettings(radio: Radio) {
         radio::marks,
     )
 }
+
+/** Whether Listen can play the station's tracks here: through the Grayjay plugins (not on iOS yet). */
+private val listenHere: Boolean get() = io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked

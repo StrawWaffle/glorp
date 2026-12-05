@@ -138,6 +138,11 @@ or copy the report so you can send it another way.
   `GlorpApp.kt`). The envelope closes Whispers when they're open. The menu
   has a "‹ Chat" row too, and Back (Android's, the iOS swipe) on the menu
   closes it to chat; Back on chat leaves the app on Android.
+- Mentions' sound (`notify/Chime.ios.kt`): the chime's samples as a WAV in the
+  temporary folder, played as a system sound, so it mixes with the stream and
+  keeps quiet on silent. Video links: .mp4 and Imgur play in AVPlayer; .webm
+  links get no tile (AVPlayer can't play WebM). DGG Radio has no Listen yet:
+  its tracks play through the Grayjay plugins, which iOS doesn't run.
 - Upright, the message box's background goes on under the home indicator;
   its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the

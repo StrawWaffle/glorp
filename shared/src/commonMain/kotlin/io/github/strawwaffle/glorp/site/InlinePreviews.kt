@@ -44,7 +44,11 @@ sealed interface InlinePreview {
     data class Reddit(override val link: String, val id: String, val text: Boolean) : InlinePreview
 }
 
-/** A link to a video file Glorp plays: Imgur's .gifv/.mp4 (with its thumbnail), or any https .mp4/.webm. */
+/**
+ * A link to a video file Glorp plays: Imgur's .gifv/.mp4 (with its thumbnail),
+ * or any https .mp4, or .webm where the player plays WebM (not iOS's AVPlayer:
+ * there a .webm link stays a link).
+ */
 fun videoLink(link: String): InlinePreview.Video? {
     val url = runCatching { Url(link) }.getOrNull() ?: return null
     if (url.protocol.name != "https") return null
@@ -54,6 +58,9 @@ fun videoLink(link: String): InlinePreview.Video? {
         return InlinePreview.Video(link, "https://i.imgur.com/${m.groupValues[1]}.mp4", "https://i.imgur.com/${m.groupValues[1]}m.jpg", "Imgur")
     }
     if (!Regex("""\.(?:mp4|webm)$""", RegexOption.IGNORE_CASE).containsMatchIn(url.encodedPath)) return null
+    if (url.encodedPath.endsWith(".webm", ignoreCase = true) &&
+        io.github.strawwaffle.glorp.video.Playable.Format.Webm !in io.github.strawwaffle.glorp.ui.nativeFormats
+    ) return null
     return InlinePreview.Video(link, link, null, host.removePrefix("www.").removePrefix("files."))
 }
 

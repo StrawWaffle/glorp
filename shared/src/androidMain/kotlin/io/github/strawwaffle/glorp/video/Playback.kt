@@ -271,6 +271,7 @@ object Playback {
                     Playable.Format.Hls -> MimeTypes.APPLICATION_M3U8
                     Playable.Format.Mp4 -> MimeTypes.VIDEO_MP4
                     Playable.Format.Dash -> MimeTypes.APPLICATION_MPD
+                    Playable.Format.Webm -> MimeTypes.VIDEO_WEBM
                 },
             )
             .setLiveConfiguration(
