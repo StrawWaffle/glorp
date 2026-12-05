@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      3.45-test.7
+// @version      3.45-test.8
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1272,6 +1272,10 @@
     "#glorp-embed-menu{position:fixed;z-index:2147483400;min-width:210px;padding:4px 0;border:1px solid #3a3a3a;border-radius:6px;background:#252525;color:#ddd;box-shadow:0 2px 8px rgba(0,0,0,.4);font:13px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
     "#glorp-embed-menu button{display:block;width:100%;padding:6px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
     "#glorp-embed-menu button:hover{background:#2f2f2f}#glorp-embed-menu button[aria-checked=true]::before{content:'\\2713  ';color:#b7fa44}" +
+    ".glorp-embed-swatches{display:flex;align-items:center;gap:6px;padding:2px 12px 8px 28px}" +
+    "#glorp-embed-menu .glorp-embed-swatch{display:inline-block;flex:none;width:18px;height:18px;padding:0;border:2px solid transparent;border-radius:50%;cursor:pointer}" +
+    "#glorp-embed-menu .glorp-embed-swatch:hover,#glorp-embed-menu .glorp-embed-swatch[aria-pressed=true]{border-color:#fff}" +
+    "#glorp-embed-menu .glorp-embed-pick{flex:none;width:24px;height:20px;padding:0;border:1px solid #555;border-radius:4px;background:none;cursor:pointer}" +
     "#glorp-embed-menu .glorp-embed-note{padding:2px 12px 6px;color:#8a8a8a;font-size:12px}#glorp-embed-menu hr{margin:4px 0;border:0;border-top:1px solid #3a3a3a}";
   var embedList = null, embedWatch = null;
   function topDoc() {
@@ -1341,18 +1345,45 @@
       menu.appendChild(b);
     }
     var head = doc.createElement("div"); head.className = "glorp-embed-note"; head.textContent = "Chat from people watching " + name; menu.appendChild(head);
+    var lit = rule.indexOf("highlight:") === 0 ? rule.slice(10) : null;
     item("Hide their chat", "hide", rule === "hide");
-    item("Highlight their chat", "highlight:" + streamColour(key), rule.indexOf("highlight:") === 0);
+    item("Highlight their chat", "highlight:" + (lit || streamColour(key)), !!lit);
+    // The highlight's colour: a click on one highlights in it (or recolours the highlight).
+    var swatches = doc.createElement("div");
+    swatches.className = "glorp-embed-swatches";
+    STREAM_COLOURS.forEach(function (c) {
+      var sw = doc.createElement("button");
+      sw.type = "button"; sw.className = "glorp-embed-swatch"; sw.title = "Highlight in this colour"; sw.setAttribute("aria-label", "Highlight in " + c);
+      sw.style.background = c;
+      if (lit && lit.toLowerCase() === c) sw.setAttribute("aria-pressed", "true");
+      sw.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); setStreamRule(key, "highlight:" + c); closeStreamMenu(); });
+      swatches.appendChild(sw);
+    });
+    var pick = doc.createElement("input");
+    pick.type = "color"; pick.className = "glorp-embed-pick"; pick.title = "Another colour"; pick.value = lit || streamColour(key);
+    pick.addEventListener("change", function () { setStreamRule(key, "highlight:" + pick.value.toLowerCase()); closeStreamMenu(); });
+    swatches.appendChild(pick);
+    menu.appendChild(swatches);
     item("Only their chat", "only", rule === "only");
     var note = doc.createElement("div"); note.className = "glorp-embed-note"; note.textContent = "Kept until you undo it. Your own lines and mentions of you always show."; menu.appendChild(note);
     doc.body.appendChild(menu);
     var w = doc.defaultView, r = menu.getBoundingClientRect();
     menu.style.left = Math.max(4, Math.min(x, w.innerWidth - r.width - 4)) + "px";
     menu.style.top = Math.max(4, Math.min(y, w.innerHeight - r.height - 4)) + "px";
+    // Closed by a click anywhere else: on this page, in chat's frame (a page of its own, whose
+    // clicks never reach this one), or in the player (the top page loses focus to its frame).
     var away = function (e) { if (!menu.contains(e.target)) closeStreamMenu(); };
+    var inChat = function () { closeStreamMenu(); };
     var key2 = function (e) { if (e.key === "Escape") closeStreamMenu(); };
-    setTimeout(function () { doc.addEventListener("mousedown", away, true); doc.addEventListener("keydown", key2, true); }, 0);
-    menu._off = function () { doc.removeEventListener("mousedown", away, true); doc.removeEventListener("keydown", key2, true); };
+    var blur = function () { setTimeout(function () { if (doc.activeElement && doc.activeElement.tagName === "IFRAME") closeStreamMenu(); }, 0); };
+    setTimeout(function () {
+      doc.addEventListener("mousedown", away, true); doc.addEventListener("keydown", key2, true); w.addEventListener("blur", blur);
+      if (document !== doc) { document.addEventListener("mousedown", inChat, true); document.addEventListener("keydown", key2, true); }
+    }, 0);
+    menu._off = function () {
+      doc.removeEventListener("mousedown", away, true); doc.removeEventListener("keydown", key2, true); w.removeEventListener("blur", blur);
+      if (document !== doc) { document.removeEventListener("mousedown", inChat, true); document.removeEventListener("keydown", key2, true); }
+    };
   }
 
   // ---- Mention sound
@@ -6968,6 +6999,8 @@
       form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
         el("span", { "class": "gs-stream-key", text: k }),
         el("span", { "class": "glorp-note", style: r.indexOf("highlight:") === 0 ? "color:" + r.slice(10) : "", text: what }),
+        r.indexOf("highlight:") === 0 ? el("input", { type: "color", "class": "gs-color", value: r.slice(10), title: "The highlight's colour",
+          onchange: function (e) { setStreamRule(k, "highlight:" + e.target.value.toLowerCase()); } }) : null,
         el("button", { type: "button", "class": "btn glorp-secondary", text: "Undo", onclick: function () { setStreamRule(k, ""); } }),
       ]));
     });
