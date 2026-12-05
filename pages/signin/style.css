@@ -5,24 +5,50 @@
  * near-black, with faint Glorp silhouettes behind everything.
  */
 
-/* optional: a face that comes late is skipped rather than swapped in, which would move the page. */
+/* swap: the real faces always show once they arrive. The "fallback" faces below are system fonts
+   sized to match them (same average width, same line box), so the swap barely moves the page. */
 @font-face {
   font-family: "Nunito";
   src: url("../fonts/nunito-latin-wght-normal.woff2") format("woff2");
   font-weight: 200 1000;
-  font-display: optional;
+  font-display: swap;
 }
 @font-face {
   font-family: "Gaegu";
   src: url("../fonts/gaegu-latin-400-normal.woff2") format("woff2");
   font-weight: 400;
-  font-display: optional;
+  font-display: swap;
 }
 @font-face {
   font-family: "Gaegu";
   src: url("../fonts/gaegu-latin-700-normal.woff2") format("woff2");
   font-weight: 700;
-  font-display: optional;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Nunito fallback";
+  src: local("Arial"), local("ArialMT"), local("Helvetica");
+  font-weight: 200 599;
+  size-adjust: 101.64%; ascent-override: 99.47%; descent-override: 34.73%; line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Nunito fallback";
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Helvetica Bold");
+  font-weight: 600 1000;
+  size-adjust: 99.98%; ascent-override: 101.12%; descent-override: 35.31%; line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Gaegu fallback";
+  src: local("Comic Sans MS"), local("ComicSansMS");
+  font-weight: 400;
+  size-adjust: 92.15%; ascent-override: 82.47%; descent-override: 26.04%; line-gap-override: 27.13%;
+}
+@font-face {
+  font-family: "Gaegu fallback";
+  src: local("Comic Sans MS Bold"), local("ComicSansMS-Bold");
+  font-weight: 700;
+  size-adjust: 86.62%; ascent-override: 87.74%; descent-override: 27.71%; line-gap-override: 28.86%;
 }
 
 :root {
@@ -95,7 +121,7 @@ html { background: var(--bg); }
 body {
   margin: 0;
   color: var(--text);
-  font: 16px/1.6 "Nunito", ui-rounded, system-ui, sans-serif;
+  font: 16px/1.6 "Nunito", "Nunito fallback", ui-rounded, system-ui, sans-serif;
 }
 
 /* Glorps drifting faintly behind the page. */
@@ -126,7 +152,7 @@ header {
 header img { width: 64px; height: auto; flex: none; }
 
 h1, h2, .hand {
-  font-family: "Gaegu", "Nunito", cursive;
+  font-family: "Gaegu", "Gaegu fallback", "Nunito", "Nunito fallback", cursive;
   font-weight: 700;
   line-height: 1.1;
 }
@@ -185,7 +211,7 @@ ol.steps > li::before {
   border-radius: 50%;
   display: grid;
   place-items: center;
-  font: 700 22px/1 "Gaegu", "Nunito", cursive;
+  font: 700 22px/1 "Gaegu", "Gaegu fallback", "Nunito", "Nunito fallback", cursive;
   color: var(--primary-text);
   background: var(--primary);
   box-shadow: 0 3px 0 var(--primary-shadow);
@@ -222,7 +248,7 @@ button {
   align-items: center;
   justify-self: start;
   gap: 8px;
-  font: 800 16px/1.2 "Nunito", ui-rounded, system-ui, sans-serif;
+  font: 800 16px/1.2 "Nunito", "Nunito fallback", ui-rounded, system-ui, sans-serif;
   color: var(--text);
   background: var(--button);
   border: 2px solid var(--panel-border);
