@@ -16,6 +16,11 @@ import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.NSHTTPCookie
+import platform.Foundation.NSHTTPCookieDomain
+import platform.Foundation.NSHTTPCookieName
+import platform.Foundation.NSHTTPCookiePath
+import platform.Foundation.NSHTTPCookieSecure
+import platform.Foundation.NSHTTPCookieValue
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLRequest
 import platform.Foundation.distantPast
@@ -42,14 +47,16 @@ internal actual fun SiteLoginView(
     startUrl: String,
     origin: String,
     onProgress: (Int) -> Unit,
-    onLanded: (String?) -> Unit,
+    onLanded: ((String?) -> Unit)?,
     goBack: (() -> Boolean) -> Unit,
     trace: SignInTrace,
     modifier: Modifier,
+    plant: String?,
 ) {
     val progress by rememberUpdatedState(onProgress)
     val landed by rememberUpdatedState(onLanded)
-    val login = remember { LoginWebView(startUrl, origin, trace, { progress(it) }, { landed(it) }) }
+    val stays = onLanded == null
+    val login = remember { LoginWebView(startUrl, origin, trace, { progress(it) }, if (stays) null else { cookies -> landed?.invoke(cookies) }, plant) }
     remember(login) { goBack { login.back() } }
     DisposableEffect(login) { onDispose { login.close() } }
     UIKitView(factory = { login.view }, modifier = modifier)
@@ -57,11 +64,13 @@ internal actual fun SiteLoginView(
 
 @OptIn(ExperimentalForeignApi::class)
 private class LoginWebView(
-    startUrl: String,
+    private val startUrl: String,
     private val origin: String,
     private val trace: SignInTrace,
     private val progress: (Int) -> Unit,
-    private val landed: (String?) -> Unit,
+    /** Null: a page to stay on (see SiteLoginView). */
+    private val landed: ((String?) -> Unit)?,
+    plant: String?,
 ) : NSObject(), WKNavigationDelegateProtocol, WKUIDelegateProtocol {
     private val store = WKWebsiteDataStore.nonPersistentDataStore()
     val view = WKWebView(
@@ -80,8 +89,33 @@ private class LoginWebView(
         trace.note("web view opened (WKWebView)")
         view.navigationDelegate = this
         view.UIDelegate = this
-        NSURL.URLWithString(startUrl)?.let { view.loadRequest(NSURLRequest(it)) }
+        // The app's own login first, so the page opens signed in (forgotten with everything else).
+        val host = NSURL.URLWithString(origin)?.host
+        val cookies = plant?.split(';')?.map { it.trim() }?.filter { '=' in it && host != null }?.mapNotNull {
+            NSHTTPCookie.cookieWithProperties(
+                mapOf<Any?, Any?>(
+                    NSHTTPCookieName to it.substringBefore('='),
+                    NSHTTPCookieValue to it.substringAfter('='),
+                    NSHTTPCookieDomain to host,
+                    NSHTTPCookiePath to "/",
+                    NSHTTPCookieSecure to "TRUE",
+                ),
+            )
+        }.orEmpty()
+        plantThenLoad(cookies)
     }
+
+    private fun plantThenLoad(cookies: List<NSHTTPCookie>) {
+        val next = cookies.firstOrNull()
+        if (next == null) {
+            NSURL.URLWithString(startUrl)?.let { view.loadRequest(NSURLRequest(it)) }
+            return
+        }
+        store.httpCookieStore.setCookie(next) { plantThenLoad(cookies.drop(1)) }
+    }
+
+    /** A page to stay on: signing in there goes back to it, twice at most. */
+    private var returns = 0
 
     fun back(): Boolean {
         if (done || !view.canGoBack) return false
@@ -102,6 +136,11 @@ private class LoginWebView(
 
     private fun finish(url: String?) {
         if (done) return
+        val landed = landed
+        if (landed == null) {
+            if (returns++ < 2) NSURL.URLWithString(startUrl)?.let { view.loadRequest(NSURLRequest(it)) }
+            return
+        }
         done = true
         trace.landed(url)
         view.stopLoading()

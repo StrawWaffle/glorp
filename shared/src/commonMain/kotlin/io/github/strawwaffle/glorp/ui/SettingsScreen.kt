@@ -122,6 +122,8 @@ fun SettingsScreen(
     onTestVersions: (Boolean) -> Unit = {},
     /** Settings sync with other Glorps and the userscript; null where it isn't available. */
     sync: io.github.strawwaffle.glorp.chat.GlorpSync? = null,
+    /** Opens Glorp sync's "Allow" page (the address GlorpSync.connect gave) in the app's sign-in view. */
+    onSyncSignIn: (String) -> Unit = {},
     /** Uploading pictures; null where the platform has no photo picker. */
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
     /** The ControlC account, one of the upload hosts. */
@@ -171,7 +173,7 @@ fun SettingsScreen(
             }
         }
         if (section == SettingsSection.Sync && sync != null) {
-            item { SyncSettings(sync) }
+            item { SyncSettings(sync, onSyncSignIn) }
         }
         if (section == SettingsSection.Look) {
         item {
@@ -773,14 +775,13 @@ private fun NotificationSettings(
 }
 
 /**
- * Sync: connect with destiny.gg (the browser signs in, the app waits for the
- * server to hand over this device's token), then pause, delete what's stored
- * or disconnect.
+ * Sync: connect with destiny.gg (its "Allow" page in the app's sign-in view,
+ * signed in with the app's own login; the app waits for the server to hand
+ * over this device's token), then pause, delete what's stored or disconnect.
  */
 @Composable
-private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync) {
+private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync, onSyncSignIn: (String) -> Unit) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var confirmDelete by remember { mutableStateOf(false) }
     val nick = sync.nick
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp)) {
@@ -790,24 +791,13 @@ private fun SyncSettings(sync: io.github.strawwaffle.glorp.chat.GlorpSync) {
                 "They go through Glorp's server, tied to your destiny.gg account, and the server can read them.",
             color = Palette.TextDim, fontSize = 14.sp,
         )
-        // iOS signs in in a sheet over the app, closed here once the server has the sign-in (or it ran out, or Cancel).
-        var inSheet by remember { mutableStateOf(false) }
-        LaunchedEffect(sync.claiming) { if (!sync.claiming) { closeSignInSheet(); inSheet = false } }
         if (nick == null) {
             if (sync.claiming) {
-                Text(
-                    if (inSheet) "Sign in on destiny.gg. Glorp connects as soon as you have." else "Sign in on destiny.gg in your browser, then come back here.",
-                    color = Palette.White, fontSize = 15.sp,
-                )
+                Text("Waiting for destiny.gg to say it's allowed.", color = Palette.White, fontSize = 15.sp)
                 androidx.compose.material3.OutlinedButton(onClick = { sync.cancelConnect() }) { Text("Cancel", color = Palette.White) }
             } else {
                 androidx.compose.material3.Button(
-                    onClick = {
-                        sync.connect()?.let { url ->
-                            inSheet = openSignInSheet(url)
-                            if (!inSheet) runCatching { uriHandler.openUri(url) }.onFailure { sync.cancelConnect() }
-                        }
-                    },
+                    onClick = { sync.connect()?.let(onSyncSignIn) },
                     colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
                 ) { Text("Sync with destiny.gg") }
             }

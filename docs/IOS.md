@@ -120,10 +120,11 @@ or copy the report so you can send it another way.
   "What chat is watching" list. With the app off screen, next and previous
   swap the stream in the same AVPlayer (`playInBackground`), skipping ones
   only a web player can play.
-- Glorp sync's destiny.gg sign-in opens in Apple's sign-in sheet
-  (`ASWebAuthenticationSession`, `ui/SignInSheet.ios.kt`) over the app, with
-  Safari's logins, instead of in Safari; the app closes it once its server
-  has the sign-in. (The chat sign-in is the app's own web view, above.)
+- Glorp sync's "Allow" opens in the same kind of web view as the chat
+  sign-in (`SyncSignIn` in `ui/SiteLogin.kt`), the same on Android, with the
+  chat login put in for the site so it opens signed in; it closes once the
+  server has the sign-in. The sign-in screen can carry straight on to it
+  ("Also connect Glorp sync", off until switched on).
 - iOS has no Back: every screen from the menu has a back row on top
   (`ScreenWithBack`, `ui/BackBar.kt`; inside a page it goes to that page's
   parent, `BackTo`), and the swipe in from the left edge goes back too

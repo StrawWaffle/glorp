@@ -43,6 +43,12 @@ internal expect val siteLoginAvailable: Boolean
  * all storage the web view had. [goBack] gets a function that steps back a
  * page in the web view and says whether there was one.
  *
+ * With no [onLanded] it is a page of the site to stay on (Glorp sync's
+ * "Allow", see [SyncSignIn]): nothing is handed over, and signing in there
+ * (landing on the profile) goes back to [startUrl]. [plant] is a login
+ * (`sid=…; rememberme=…`) put in for [origin] before the first page, so the
+ * page opens signed in; it is forgotten with everything else.
+ *
  * Cookie values never reach a log.
  */
 @Composable
@@ -50,11 +56,12 @@ internal expect fun SiteLoginView(
     startUrl: String,
     origin: String,
     onProgress: (Int) -> Unit,
-    onLanded: (String?) -> Unit,
+    onLanded: ((String?) -> Unit)?,
     goBack: (() -> Boolean) -> Unit,
     /** Where the attempt's steps are logged. */
     trace: SignInTrace,
     modifier: Modifier,
+    plant: String? = null,
 )
 
 /**
@@ -143,5 +150,58 @@ internal fun SiteSignIn(
                 }
             }
         }
+    }
+}
+
+/**
+ * Glorp sync's "Allow" on destiny.gg, in the same kind of web view as the
+ * sign-in: opened by [url] (`/sync/login` on Glorp's server, which sends it on
+ * to destiny.gg's authorize page), with the app's own destiny.gg login put in
+ * ([plant], when chat is signed in to the same site) so it's one tap. The app
+ * learns the result from its server (GlorpSync's claim); [connected] closes it.
+ */
+@Composable
+internal fun SyncSignIn(
+    url: String,
+    origin: String,
+    plant: String?,
+    connected: Boolean,
+    onClose: () -> Unit,
+) {
+    var progress by remember { mutableIntStateOf(0) }
+    var webBack by remember { mutableStateOf<() -> Boolean>({ false }) }
+    val trace = remember { SignInTrace() }
+    val closeNow by androidx.compose.runtime.rememberUpdatedState(onClose)
+    androidx.compose.runtime.LaunchedEffect(connected) { if (connected) closeNow() }
+    OnBack(enabled = true) { if (!webBack()) onClose() }
+    Column(Modifier.fillMaxSize().background(Palette.Black).screenPadding()) {
+        Row(Modifier.fillMaxWidth().background(Palette.Navy), verticalAlignment = Alignment.CenterVertically) {
+            BackButton("Settings", onClose)
+            Text("Glorp sync", color = Palette.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        }
+        if (progress in 0..99) {
+            LinearProgressIndicator(
+                progress = { progress / 100f },
+                color = Palette.Glorp,
+                trackColor = Palette.Navy,
+                modifier = Modifier.fillMaxWidth().height(3.dp),
+            )
+        }
+        Text(
+            "Allow Glorp sync on destiny.gg. This closes by itself once it's connected.",
+            color = Palette.TextDim,
+            fontSize = 13.sp,
+            modifier = Modifier.fillMaxWidth().background(Palette.Navy).padding(horizontal = 12.dp, vertical = 8.dp),
+        )
+        SiteLoginView(
+            startUrl = url,
+            origin = origin,
+            onProgress = { progress = it },
+            onLanded = null,
+            goBack = { webBack = it },
+            trace = trace,
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            plant = plant,
+        )
     }
 }

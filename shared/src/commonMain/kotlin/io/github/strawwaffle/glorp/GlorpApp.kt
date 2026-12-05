@@ -85,6 +85,7 @@ import io.github.strawwaffle.glorp.ui.PictureInPicture
 import io.github.strawwaffle.glorp.ui.SignInScreen
 import io.github.strawwaffle.glorp.ui.SiteSignIn
 import io.github.strawwaffle.glorp.ui.siteLoginAvailable
+import io.github.strawwaffle.glorp.ui.SyncSignIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -222,6 +223,9 @@ fun GlorpApp(
         LaunchedEffect(screen) { if (screen != "settings") settingsAt = null }
         // The site's login page, over everything while it's open; the screen to show once signed in.
         var siteSignIn by rememberSaveable { mutableStateOf<String?>(null) }
+        // Glorp sync's "Allow" page in the same kind of view, over everything; asked for on the sign-in screen or in Settings.
+        var syncPage by rememberSaveable { mutableStateOf<String?>(null) }
+        var syncAfterSignIn by rememberSaveable { mutableStateOf(false) }
         val live by chat.live.collectAsStateWithLifecycle()
         val picked by chat.picked.collectAsStateWithLifecycle()
         val poll by chat.poll.collectAsStateWithLifecycle()
@@ -722,6 +726,7 @@ fun GlorpApp(
                             testVersions = testVersions,
                             onTestVersions = { on -> testVersions = on; updates?.testVersions = on },
                             sync = sync.takeIf { it.available },
+                            onSyncSignIn = { syncPage = it },
                             uploads = uploadSettings.takeIf { pictures != null },
                             controlc = controlc,
                             recentUploads = recentUploads,
@@ -760,6 +765,8 @@ fun GlorpApp(
                                 { siteSignIn = "chat" }
                             } else null,
                             note = if (loginKeyCleared) "Glorp no longer signs in with login keys, so you've been signed out. Sign in again with ${chat.host}." else null,
+                            syncAfter = syncAfterSignIn.takeIf { sync.available && !sync.connected },
+                            onSyncAfter = { syncAfterSignIn = it },
                         )
                     }
                 }
@@ -823,10 +830,27 @@ fun GlorpApp(
                 onCookies = { session, result ->
                     chat.signIn(session) { error ->
                         result(error)
-                        if (error == null) { siteSignIn = null; screen = next }
+                        if (error == null) {
+                            siteSignIn = null
+                            screen = next
+                            if (syncAfterSignIn && sync.available && !sync.connected) syncPage = sync.connect()
+                        }
                     }
                 },
                 onClose = { siteSignIn = null },
+            )
+        }
+        syncPage?.let { url ->
+            SyncSignIn(
+                url = url,
+                origin = origin,
+                // The chat login, for the same site: Allow shows signed in. Planted only in that view.
+                plant = (sessions.load() as? io.github.strawwaffle.glorp.auth.Session.Cookies)?.cookieHeader,
+                connected = sync.connected,
+                onClose = {
+                    if (!sync.connected) sync.cancelConnect()
+                    syncPage = null
+                },
             )
         }
         }

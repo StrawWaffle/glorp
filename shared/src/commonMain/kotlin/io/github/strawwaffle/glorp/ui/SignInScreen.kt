@@ -1,6 +1,7 @@
 package io.github.strawwaffle.glorp.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,9 @@ fun SignInScreen(
     onSiteSignIn: (() -> Unit)?,
     /** Why the screen opened by itself (a login key an older version stored was cleared); null otherwise. */
     note: String? = null,
+    /** Whether to connect Glorp sync right after signing in; null where it can't be (no server, or connected already). */
+    syncAfter: Boolean? = null,
+    onSyncAfter: (Boolean) -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize().background(Palette.Black)) {
         Row(
@@ -56,7 +60,10 @@ fun SignInScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 note?.let { Text(it, color = Palette.Orange, fontSize = 14.sp) }
-                if (onSiteSignIn != null) SiteOption(host, busy, onSiteSignIn)
+                if (onSiteSignIn != null) {
+                    SiteOption(host, busy, onSiteSignIn)
+                    if (syncAfter != null) SyncAfterOption(syncAfter, onSyncAfter)
+                }
                 else Option(
                     "Signing in isn't available here yet",
                     "This version of Glorp can't sign in to $host yet. Chat works signed out: you can read it, " +
@@ -95,4 +102,23 @@ private fun SiteOption(host: String, busy: Boolean, open: () -> Unit) = Option(
         enabled = !busy,
         colors = ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
     ) { Text("Sign in with $host") }
+}
+
+/** Glorp sync's "Allow" straight after signing in, in the same view: asked for, never assumed (the settings go to Glorp's server). */
+@Composable
+private fun SyncAfterOption(on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Palette.Navy, RoundedCornerShape(10.dp)).clickable { onChange(!on) }.padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Also connect Glorp sync", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+                "Glorp's own settings the same on your other phones and the userscript. They go through Glorp's server, " +
+                    "tied to your account. One more tap after signing in: Allow.",
+                color = Palette.TextDim, fontSize = 13.sp,
+            )
+        }
+        androidx.compose.material3.Switch(checked = on, onCheckedChange = onChange)
+    }
 }

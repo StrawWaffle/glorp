@@ -37,16 +37,17 @@ internal actual fun SiteLoginView(
     startUrl: String,
     origin: String,
     onProgress: (Int) -> Unit,
-    onLanded: (String?) -> Unit,
+    onLanded: ((String?) -> Unit)?,
     goBack: (() -> Boolean) -> Unit,
     trace: io.github.strawwaffle.glorp.auth.SignInTrace,
     modifier: Modifier,
+    plant: String?,
 ) {
     // Bumped when the web view's renderer is gone: a dead web view can't be
     // used again, so a new one starts the login over.
     var views by remember { mutableIntStateOf(0) }
     key(views) {
-        SignInWebView(startUrl, origin, onProgress, onLanded, goBack, trace, modifier) { detail ->
+        SignInWebView(startUrl, origin, onProgress, onLanded, goBack, trace, modifier, plant) { detail ->
             trace.note("web view's renderer ${detail.how()}; starting again")
             views++
         }
@@ -59,10 +60,11 @@ private fun SignInWebView(
     startUrl: String,
     origin: String,
     onProgress: (Int) -> Unit,
-    onLanded: (String?) -> Unit,
+    onLanded: ((String?) -> Unit)?,
     goBack: (() -> Boolean) -> Unit,
     trace: io.github.strawwaffle.glorp.auth.SignInTrace,
     modifier: Modifier,
+    plant: String?,
     onGone: (RenderProcessGoneDetail) -> Unit,
 ) {
     val context = LocalContext.current
@@ -97,8 +99,15 @@ private fun SignInWebView(
         }
     }
 
+    // A page to stay on: signing in there goes back to it, twice at most.
+    var returns by remember { mutableIntStateOf(0) }
+
     fun finish(page: WebView, url: String?) {
         if (done) return
+        if (landed == null) {
+            if (returns++ < 2) page.loadUrl(startUrl)
+            return
+        }
         done = true
         val cookies = CookieManager.getInstance().getCookie(origin)
         trace.landed(url)
@@ -107,7 +116,7 @@ private fun SignInWebView(
         page.stopLoading()
         page.loadUrl("about:blank")
         forget()
-        landed(cookies)
+        landed?.invoke(cookies)
     }
 
     remember(view) {
@@ -184,7 +193,14 @@ private fun SignInWebView(
 
     DisposableEffect(view) {
         // Loaded once the view has its size, so the page's viewport is right from the start.
-        val load = { view.loadUrl(startUrl) }
+        val load = {
+            // The app's own login, so the page opens signed in (forgotten with everything else).
+            plant?.split(';')?.map { it.trim() }?.filter { '=' in it }?.forEach {
+                CookieManager.getInstance().setCookie(origin, "$it; Path=/; Secure")
+            }
+            if (plant != null) CookieManager.getInstance().flush()
+            view.loadUrl(startUrl)
+        }
         val waitForSize = object : View.OnLayoutChangeListener {
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
                 if (v.height > 0) {
