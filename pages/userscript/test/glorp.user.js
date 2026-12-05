@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.0.1-test.3
+// @version      4.0.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -36,8 +36,8 @@
 // @connect      kick.com
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
-// @downloadURL  https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
+// @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
