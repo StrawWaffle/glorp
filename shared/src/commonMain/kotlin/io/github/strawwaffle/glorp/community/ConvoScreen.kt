@@ -327,6 +327,7 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
     val names = convo.query.users.map { it.lowercase() }
     val mutual = convos.mutual && names.size > 1
     val items: List<Any> = remember(convo.lines, mutual, mark) {
+        val known = convo.lines.mapTo(HashSet()) { it.nick.lowercase() }
         buildList {
             var day: String? = null
             var last: ChatLine? = null
@@ -339,7 +340,7 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
                 val stamp = stamp(m.at, local = true)
                 val date = stamp.take(10)
                 if (date != day) { add(dayLabel(date)); day = date; last = null }
-                val line = ChatLine.user(m.nick, m.flairs, m.text, m.at, subTier = Int.MAX_VALUE)
+                val line = ChatLine.user(m.nick, m.flairs, m.text, m.at, subTier = Int.MAX_VALUE).withNames(known, env.inChat)
                 add(ConvoItem(m.id, line, stamp.substring(11, 16), mark?.matches(m) == true, last != null && continues(last, line)))
                 last = line
             }

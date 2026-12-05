@@ -530,8 +530,9 @@ private fun chatLine(nick: String, text: String, at: Long) = ChatLine.user(nick,
  * often far apart, so chat's runs of one sender (the name left out after the
  * first) aren't used here.
  */
-private fun items(results: List<LogMessage>, local: Boolean): List<Item> {
+private fun items(results: List<LogMessage>, local: Boolean, inChat: (String) -> Boolean): List<Item> {
     val out = ArrayList<Item>(results.size + 8)
+    val known = results.mapTo(HashSet()) { it.username.lowercase() }
     var day: String? = null
     for (message in results) {
         val stamp = stamp(message.at, local)
@@ -540,7 +541,7 @@ private fun items(results: List<LogMessage>, local: Boolean): List<Item> {
             out += Item.Day(dayLabel(date))
             day = date
         }
-        out += Item.Line(message, chatLine(message.username, message.text, message.at), continued = false, time = stamp.substring(11, 16))
+        out += Item.Line(message, chatLine(message.username, message.text, message.at).withNames(known, inChat), continued = false, time = stamp.substring(11, 16))
     }
     return out
 }
@@ -578,7 +579,7 @@ internal fun dayLabel(date: String): String {
 
 @Composable
 private fun Results(env: CommunityEnv, search: SearchState, list: LazyListState, local: Boolean, onNick: (String) -> Unit, onLine: (LogMessage) -> Unit) {
-    val shown = remember(search.results, local) { items(search.results, local) }
+    val shown = remember(search.results, local) { items(search.results, local, env.inChat) }
     val me = env.account?.nick
     val mention = remember(me) { me?.let(::mentionPattern) }
     // Near the end, the next page (unless the cap is reached: then it waits for a tap).
@@ -687,7 +688,8 @@ private fun ContextSheet(
                 surrounds.lines.isEmpty() -> Hint("Nothing logged around it.")
                 else -> {
                     val lines = remember(surrounds) {
-                        surrounds.lines.map { chatLine(it.nick, it.text, it.at) to stamp(it.at, local).substring(11, 16) }
+                        val known = surrounds.lines.mapTo(HashSet()) { it.nick.lowercase() }
+                        surrounds.lines.map { chatLine(it.nick, it.text, it.at).withNames(known, env.inChat) to stamp(it.at, local).substring(11, 16) }
                     }
                     val me = env.account?.nick
                     val mention = remember(me) { me?.let(::mentionPattern) }

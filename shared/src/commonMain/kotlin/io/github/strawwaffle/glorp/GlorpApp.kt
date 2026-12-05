@@ -831,6 +831,7 @@ fun GlorpApp(
                             onOpen = { target, arg -> communityArg = arg; screen = target },
                             argument = communityArg,
                             titles = chat.linkTitles,
+                            inChat = chat::inChat,
                         ) }
                         when (screen) {
                             // A new link or name starts the search afresh, even with the screen open.

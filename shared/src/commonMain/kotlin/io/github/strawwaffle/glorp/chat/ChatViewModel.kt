@@ -1270,6 +1270,9 @@ class ChatViewModel(
     /** Who is in chat now, in lower case: from the roster on connect, then joins and quits. */
     private val present = HashSet<String>()
 
+    /** Whether [lowerNick] (lower case) is in chat now. */
+    fun inChat(lowerNick: String): Boolean = lowerNick in present
+
     private fun received(incoming: ChatLine): Boolean {
         // Names of people in chat now become tappable in it, as chat-gui marks them when a message comes.
         val line = if (incoming.kind != ChatLine.Kind.User || present.isEmpty()) incoming

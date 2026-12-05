@@ -157,6 +157,7 @@ fun MentionsScreen(
             state.lines.isEmpty() && state.ended -> Hint("No mentions of $shown.")
         }
         if (state.lines.isEmpty()) return@Column
+        val known = remember(state.lines) { state.lines.mapTo(HashSet()) { it.nick.lowercase() }.apply { add(shown.lowercase()) } }
         val soughtIndex = if (sought == null) -1 else items.indexOfFirst { it is PolecatLine && it.id == sought }
         LaunchedEffect(soughtIndex) { if (soughtIndex >= 0) list.scrollToItem(maxOf(0, soughtIndex - 2)) }
         if (sought != null && soughtIndex < 0 && !state.loading && (state.ended || state.lines.size >= MentionsState.SEEK_PAGES * Polecat.PAGE)) {
@@ -167,7 +168,7 @@ fun MentionsScreen(
                 when (item) {
                     is String -> item(key = "day$i", contentType = "day") { DayDivider(dayLabel(item)) }
                     is PolecatLine -> item(key = item.id, contentType = "line") {
-                        val line = remember(item) { ChatLine.user(item.nick, item.flairs, item.text, item.at, subTier = Int.MAX_VALUE) }
+                        val line = remember(item, known) { ChatLine.user(item.nick, item.flairs, item.text, item.at, subTier = Int.MAX_VALUE).withNames(known, env.inChat) }
                         LogRow(env, line, false, stamp(item.at, local = true).substring(11, 16), item.id == sought, me, null, onNick = { env.onOpen("nick", it) }) {
                             if (onLine != null) onLine(item, shown) else env.onOpen("rustle", LogMessage("Destinygg", item.text, Instant.fromEpochMilliseconds(item.at).toString(), item.nick, item.at).siteLink())
                         }
