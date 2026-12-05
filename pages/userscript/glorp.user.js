@@ -1123,6 +1123,11 @@
       if (!Array.isArray(d)) return;
       if (e.data.glorpAll) watchingOf.clear();
       d.forEach(function (p) { if (Array.isArray(p) && typeof p[0] === "string") watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : ""); });
+      // chat's list of everyone: lines shown before it (the history chat loads first) get their sender's stream now.
+      if (e.data.glorpAll) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
+        var on = watchingOf.get(String(l.getAttribute("data-username")).toLowerCase());
+        if (on) l.dataset.glorpOn = on;
+      });
     });
     var code = "(" + function () {
       var W = window.WebSocket;
@@ -1171,7 +1176,10 @@
   }
   function markWatching(line) {
     var nick = line.getAttribute("data-username");
-    if (nick && line.dataset.glorpOn == null) line.dataset.glorpOn = watchingOf.get(nick.toLowerCase()) || "";
+    if (!nick || line.dataset.glorpOn != null) return;
+    line.dataset.glorpOn = watchingOf.get(nick.toLowerCase()) || "";
+    // The page script's word on this very frame comes a moment after chat drew the line: then again.
+    setTimeout(function () { var on = watchingOf.get(nick.toLowerCase()); if (on != null && on !== line.dataset.glorpOn) line.dataset.glorpOn = on; }, 0);
   }
 
   // ---- Rules per stream: hide, highlight or only one stream's chatters
@@ -1206,18 +1214,24 @@
     Object.keys(r).forEach(function (k) {
       var on = ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]";
       if (r[k] === "hide") css += on + keep + "{display:none!important}\n";
-      else if (r[k].indexOf("highlight:") === 0) css += on + "{box-shadow:inset 3px 0 " + r[k].slice(10) + "!important}\n";
+      else if (r[k].indexOf("highlight:") === 0) css += on + "{box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
       else if (r[k] === "only") css += ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep + "{display:none!important}\n";
     });
     return css;
   }
+  // Marks after a stream's name in the list: hidden (an eye struck through), highlighted (a dot in its colour), only (a funnel).
+  var STREAM_ICONS = {
+    hide: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.7 5.1A10 10 0 0 1 12 5c7 0 10 7 10 7a13 13 0 0 1-1.7 2.7M6.6 6.6A13 13 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/><path d="m2 2 20 20"/></svg>',
+    highlight: '<svg viewBox="0 0 24 24" width="11" height="11"><circle cx="12" cy="12" r="9" fill="currentColor"/></svg>',
+    only: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z"/></svg>',
+  };
   // The "..." on each stream in bigscreen's list of what chat is watching (the top page).
   var STREAM_MENU_CSS =
     "#chat-panel-embeds .embed-link{position:relative}" +
     ".glorp-embed-more{position:absolute;right:2px;top:50%;transform:translateY(-50%);display:none;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:rgba(0,0,0,.6);color:#ddd;font:14px/20px system-ui,sans-serif;cursor:pointer}" +
     "#chat-panel-embeds .embed-link:hover .glorp-embed-more,.glorp-embed-more.open{display:block}" +
     ".glorp-embed-more:hover{background:#333;color:#fff}" +
-    ".glorp-embed-state{margin-left:6px;padding:0 4px;border:1px solid currentColor;border-radius:3px;font-size:10px;opacity:.85;white-space:nowrap}" +
+    ".glorp-embed-state{display:inline-flex;align-items:center;margin-left:5px;vertical-align:middle;opacity:.9}.glorp-embed-state svg{display:block}" +
     "#glorp-embed-menu{position:fixed;z-index:2147483400;min-width:210px;padding:4px 0;border:1px solid #3a3a3a;border-radius:6px;background:#252525;color:#ddd;box-shadow:0 2px 8px rgba(0,0,0,.4);font:13px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
     "#glorp-embed-menu button{display:block;width:100%;padding:6px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
     "#glorp-embed-menu button:hover{background:#2f2f2f}#glorp-embed-menu button[aria-checked=true]::before{content:'\\2713  ';color:#b7fa44}" +
@@ -1260,11 +1274,17 @@
         a.appendChild(more);
       }
       var state = a.querySelector(".glorp-embed-state"), rule = r[key];
-      var text = !rule ? "" : rule === "hide" ? "hidden" : rule === "only" ? "only" : "highlighted";
-      if (!text) { if (state) state.remove(); return; }
-      if (!state) { state = doc.createElement("span"); state.className = "glorp-embed-state"; a.insertBefore(state, more); }
-      state.textContent = text;
-      state.style.color = rule.indexOf("highlight:") === 0 ? rule.slice(10) : "";
+      var kind = !rule ? "" : rule === "hide" ? "hide" : rule === "only" ? "only" : "highlight";
+      if (!kind) { if (state) state.remove(); return; }
+      if (!state) { state = doc.createElement("span"); state.className = "glorp-embed-state"; state.setAttribute("role", "img"); a.insertBefore(state, more); }
+      if (state.dataset.kind !== kind + rule) {
+        state.dataset.kind = kind + rule;
+        state.innerHTML = STREAM_ICONS[kind];
+        var tip = kind === "hide" ? "Glorp hides their chat" : kind === "only" ? "Glorp shows only their chat" : "Glorp highlights their chat";
+        state.title = tip;
+        state.setAttribute("aria-label", tip);
+      }
+      state.style.color = kind === "highlight" ? rule.slice(10) : "";
     });
   }
   function closeStreamMenu() {

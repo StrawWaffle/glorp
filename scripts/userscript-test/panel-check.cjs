@@ -389,6 +389,14 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
         .filter((l) => getComputedStyle(l).display !== "none").map((l) => l.getAttribute("data-username")));
       assert.deepStrictEqual(await frame.$$eval(".msg-chat[data-glorp-on]", (l) => l.map((x) => x.getAttribute("data-username") + "=" + x.dataset.glorpOn)),
         ["alice=kick/xqc", "bob=youtube/abcdefghijk", "kettle="]);
+      // Chat's list of everyone (NAMES) fills in lines shown before it, such as the history.
+      await frame.evaluate(() => {
+        window.postMessage({ glorpWatching: [["Alice", "kick/xqc"], ["Bob", "youtube/abcdefghijk"], ["Kettle", "kick/xqc"]], glorpAll: true }, location.origin);
+        return new Promise((r) => setTimeout(r, 50));
+      });
+      assert.deepStrictEqual(await frame.$$eval(".msg-chat[data-username=kettle]", (l) => l.map((x) => x.dataset.glorpOn)), ["kick/xqc", "kick/xqc"]);
+      // Back as it was for the checks below.
+      await frame.evaluate(() => document.querySelectorAll(".msg-chat[data-username=kettle]").forEach((l) => { l.dataset.glorpOn = ""; }));
       // The "..." on a stream in the list (shown on hover) and its menu.
       await top.waitForSelector("a[data-id=xqc] .glorp-embed-more", { state: "attached" });
       await top.hover("a[data-id=xqc]");
@@ -396,7 +404,8 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await shot(top, "stream-menu");
       await top.click("#glorp-embed-menu button:has-text('Hide their chat')");
       assert.deepStrictEqual(await shown(), ["bob", "kettle"]);
-      assert.strictEqual(await top.textContent("a[data-id=xqc] .glorp-embed-state"), "hidden");
+      assert.strictEqual(await top.getAttribute("a[data-id=xqc] .glorp-embed-state", "title"), "Glorp hides their chat");
+      assert.strictEqual(await top.locator("a[data-id=xqc] .glorp-embed-state svg").count(), 1);
       // Only one stream's chat: the other stream's chatters go, your own lines stay.
       await top.click("a[data-id=abcdefghijk]", { button: "right" });
       await top.click("#glorp-embed-menu button:has-text('Only their chat')");
