@@ -119,6 +119,10 @@ footer ul.thanks li { margin: 2px 0; }
 .switch.tall .stage img { width: 100%; }
 .switch.wide { margin-top: 16px; }
 .switch.wide .stage img { width: 100%; }
+/* Phone and browser pictures in one switch: a fixed height either fits, as the hero's. */
+.switch.mixed { margin-top: 16px; }
+.switch.mixed .stage { height: 560px; display: flex; justify-content: center; align-items: center; }
+.switch.mixed .stage img { width: auto; max-width: 100%; max-height: 100%; }
 .switch figcaption { font: 700 18px/1.25 "Gaegu", "Nunito", cursive; text-align: center; margin-top: 8px; }
 
 /* The top picture: phone, tablet or browser, in a box that keeps its height. */
@@ -157,6 +161,7 @@ footer ul.thanks li { margin: 2px 0; }
 
 @media (max-width: 520px) {
   .switch.hero .stage { height: 380px; }
+  .switch.mixed .stage { height: 440px; }
   h2.group { font-size: 30px; }
 }
 
