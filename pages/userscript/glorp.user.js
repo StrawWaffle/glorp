@@ -5633,13 +5633,30 @@
    * names, a click on the name offers their messages or their mentions;
    * to, whom the line names (Mentions), for "Just these two".
    */
+  // Names the window knows: everyone who wrote a line loaded in it (learned before drawing),
+  // and everyone in chat now (chat's own list, heard with what they watch).
+  var finderNicks = new Set();
+  function learnNicks(lines) { lines.forEach(function (l) { if (l && l.nick) finderNicks.add(String(l.nick).toLowerCase()); }); }
+  /** A word that is a known name, as written (an @ before and punctuation after left out), or null. */
+  function nameIn(word) {
+    var m = /^@?(\w{3,30})[^\w]*$/.exec(word);
+    if (!m) return null;
+    var key = m[1].toLowerCase();
+    return finderNicks.has(key) || watchingOf.has(key) ? m[1] : null;
+  }
   function mentionLine(l, hit, opts) {
     opts = opts || {};
     var text = el("span", { "class": "text" });
     (l.text || "").split(/(\s+)/).forEach(function (word) {
-      if (emoteNames && emoteNames.has(word)) text.appendChild(el("div", { "class": "emote " + word, title: word, text: word }));
-      else if (/^https?:\/\/\S+$/i.test(word)) text.appendChild(el("a", { "class": "externallink", href: word, target: "_blank", rel: "nofollow noopener", text: word }));
-      else if (hit && hit.test(word)) text.appendChild(el("span", { "class": "glorp-hit", text: word }));
+      if (emoteNames && emoteNames.has(word)) { text.appendChild(el("div", { "class": "emote " + word, title: word, text: word })); return; }
+      if (/^https?:\/\/\S+$/i.test(word)) { text.appendChild(el("a", { "class": "externallink", href: word, target: "_blank", rel: "nofollow noopener", text: word })); return; }
+      // A name in the message offers the same as the sender's: their messages, or mentions of them.
+      var who = opts.names ? nameIn(word) : null;
+      if (who) {
+        var span = el("span", { "class": "glorp-name" + (hit && hit.test(word) ? " glorp-hit" : ""), title: "Their messages, or mentions of them", text: word });
+        span.addEventListener("click", function (e) { openNickMenu(e, who); });
+        text.appendChild(span);
+      } else if (hit && hit.test(word)) text.appendChild(el("span", { "class": "glorp-hit", text: word }));
       else text.appendChild(document.createTextNode(word));
     });
     // polecat keeps each line's flairs (flair13, subscriber…): as classes, the site's flairs.css colours the name.
@@ -5839,6 +5856,7 @@
     var names = c.users.map(function (u) { return u.toLowerCase(); });
     var mutual = c.mutual && names.length > 1;
     var day = null, marked = null, shown = 0;
+    learnNicks(c.lines);
     c.lines.forEach(function (m) {
       if (mutual) {
         var from = String(m.nick).toLowerCase(), words = String(m.text || "").toLowerCase().split(/[^\w]+/);
@@ -5985,6 +6003,8 @@
     if (!m.nick) { box.appendChild(el("p", { "class": "glorp-note", text: "Type a name above to see the messages naming it." })); return; }
     var day = null;
     var hit = namePattern(m.nick);
+    finderNicks.add(m.nick.toLowerCase());
+    learnNicks(m.lines);
     m.lines.forEach(function (l) {
       var d = new Date(l.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
@@ -6087,6 +6107,7 @@
       return;
     }
     var day = null;
+    learnNicks(q.lines);
     q.lines.forEach(function (l) {
       var d = new Date(l.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
@@ -7549,6 +7570,7 @@
       // When each line was said matters here, whatever chat's own timestamp setting.
       "#glorp-mentions .glorp-mention-line .time,#glorp-search .glorp-mention-line .time,#glorp-convo .glorp-mention-line .time{display:inline !important;opacity:.55;font-size:.85em}" +
       "#glorp-mentions .glorp-mention-line .user,#glorp-search .glorp-mention-line .user,#glorp-convo .glorp-mention-line .user{cursor:pointer}" +
+      ".glorp-mention-line .glorp-name{cursor:pointer;text-decoration:underline dotted;text-underline-offset:2px}.glorp-mention-line .glorp-name:hover{text-decoration-style:solid}" +
       ".glorp-menu .chat-menu-inner{position:relative}" +
       ".glorp-nick-menu{position:absolute;z-index:10;min-width:200px;background:#1b1b1b;border:1px solid #333;border-radius:.4em;box-shadow:0 4px 14px rgba(0,0,0,.5);padding:.3em 0;display:flex;flex-direction:column}" +
       ".glorp-nick-menu .glorp-nick-title{padding:.3em .8em;font-weight:600;opacity:.8}" +
