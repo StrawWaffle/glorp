@@ -5,23 +5,24 @@
  * near-black, with faint Glorp silhouettes behind everything.
  */
 
+/* optional: a face that comes late is skipped rather than swapped in, which would move the page. */
 @font-face {
   font-family: "Nunito";
   src: url("../fonts/nunito-latin-wght-normal.woff2") format("woff2");
   font-weight: 200 1000;
-  font-display: swap;
+  font-display: optional;
 }
 @font-face {
   font-family: "Gaegu";
   src: url("../fonts/gaegu-latin-400-normal.woff2") format("woff2");
   font-weight: 400;
-  font-display: swap;
+  font-display: optional;
 }
 @font-face {
   font-family: "Gaegu";
   src: url("../fonts/gaegu-latin-700-normal.woff2") format("woff2");
   font-weight: 700;
-  font-display: swap;
+  font-display: optional;
 }
 
 :root {
