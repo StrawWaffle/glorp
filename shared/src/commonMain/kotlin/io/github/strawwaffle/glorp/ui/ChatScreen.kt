@@ -373,8 +373,16 @@ private fun ChatBody(
                     )
                 }
             }
-            CompositionLocalProvider(LocalChatFocus provides focus, LocalChatLook provides look) {
-            LazyColumn(Modifier.fillMaxSize().onSizeChanged { listWidth = it.width }, state = list, reverseLayout = true) {
+            // A tap on chat that isn't on a name, link or emote puts the keyboard away (iOS has no Back for it).
+            val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+            val blankTap = remember(focusManager) { { focusManager.clearFocus() } }
+            CompositionLocalProvider(LocalChatFocus provides focus, LocalChatLook provides look, LocalChatBlankTap provides blankTap) {
+            LazyColumn(
+                // Below the lines too; a tap on a line is the line's (ChatText), which passes on taps on nothing.
+                Modifier.fillMaxSize().onSizeChanged { listWidth = it.width }.pointerInput(blankTap) { detectTapGestures { blankTap() } },
+                state = list,
+                reverseLayout = true,
+            ) {
                 items(displayed, key = { it.line.id }, contentType = { it.line.kind }) { shown ->
                     val marked = remember(shown.line, highlighter) {
                         shown.line.kind == ChatLine.Kind.User && highlighter.highlights(shown.line.nick, shown.line.text)
@@ -651,6 +659,9 @@ internal class ChatFocus(val nick: String) {
 }
 
 internal val LocalChatFocus = compositionLocalOf<ChatFocus?> { null }
+
+/** What a tap on chat that hits nothing does: puts the keyboard away. */
+internal val LocalChatBlankTap = staticCompositionLocalOf<(() -> Unit)?> { null }
 
 /** Links the app opens itself (rustlesearch.dev searches); true when it took the link, false for the browser. */
 val LocalOpenLink = staticCompositionLocalOf<(String) -> Boolean> { { false } }

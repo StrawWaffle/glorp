@@ -109,6 +109,8 @@ fun SettingsScreen(
     /** Whether Send has to be held. */
     holdToSend: Boolean = false,
     onHoldToSend: (Boolean) -> Unit = {},
+    showSent: Boolean = true,
+    onShowSent: (Boolean) -> Unit = {},
     appFont: AppFont = AppFont.Phone,
     onAppFont: (AppFont) -> Unit = {},
     textScale: Float = 1f,
@@ -240,6 +242,14 @@ fun SettingsScreen(
                     "The keyboard's own send key does nothing then. Kept on this phone",
                 holdToSend,
                 onHoldToSend,
+            )
+        }
+        item {
+            SwitchRow(
+                "Show what you sent",
+                "Your last messages above the message box while it's empty, to send one again. Kept on this phone",
+                showSent,
+                onShowSent,
             )
         }
         item {

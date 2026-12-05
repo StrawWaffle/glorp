@@ -170,6 +170,7 @@ fun ChatInput(
     val alertWords = state.options.alertWords
     val warning = remember(draft.text, watch.nukes, watch.phrases, watch.mutelinks, alertWords) { watch.check(draft.text, alertWords) }
     val holdToSend = LocalHoldToSend.current
+    val showSent = LocalShowSent.current
     // How far a held Send has got: shown across the message box too, which the thumb doesn't cover.
     val holdProgress = remember { Animatable(0f) }
     val send = {
@@ -193,7 +194,7 @@ fun ChatInput(
         }
         when {
             suggestions.isNotEmpty() -> SuggestionStrip(suggestions, emotes, ::take)
-            focused && draft.text.isEmpty() && state.history.recent.isNotEmpty() -> HistoryStrip(state.history.recent) {
+            showSent && focused && draft.text.isEmpty() && state.history.recent.isNotEmpty() -> HistoryStrip(state.history.recent) {
                 state.setDraft(it)
             }
         }
@@ -283,6 +284,9 @@ fun ChatInput(
 
 /** Whether Send has to be held (Settings → Chat), so a stray tap doesn't post a half-written message. */
 val LocalHoldToSend = compositionLocalOf { false }
+
+/** The "Sent:" strip of your last messages above an empty message box (Settings → Chat, on by default). */
+val LocalShowSent = compositionLocalOf { true }
 
 /** How long Send is held to send, with Hold to send on. */
 private const val HOLD_TO_SEND_MS = 600

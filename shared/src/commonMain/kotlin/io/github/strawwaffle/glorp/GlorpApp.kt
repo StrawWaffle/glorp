@@ -145,6 +145,7 @@ fun GlorpApp(
     var liveDelay by remember { mutableStateOf(io.github.strawwaffle.glorp.ui.LiveDelay.of(prefs.get(LIVE_DELAY))) }
     var steadierOnMobile by remember { mutableStateOf(prefs.get(STEADIER_ON_MOBILE) == "true") }
     var holdToSend by remember { mutableStateOf(prefs.get(HOLD_TO_SEND) == "true") }
+    var showSent by remember { mutableStateOf(prefs.get(SHOW_SENT) != "false") }
     var colorTheme by remember {
         mutableStateOf((ColorTheme.entries.firstOrNull { it.name == prefs.get(COLOR_THEME) } ?: ColorTheme.Glorp).also { Palette.theme = it })
     }
@@ -157,6 +158,7 @@ fun GlorpApp(
         io.github.strawwaffle.glorp.ui.LocalLiveDelay provides liveDelay,
         io.github.strawwaffle.glorp.ui.LocalSteadierOnMobile provides steadierOnMobile,
         io.github.strawwaffle.glorp.ui.LocalHoldToSend provides holdToSend,
+        io.github.strawwaffle.glorp.ui.LocalShowSent provides showSent,
     ) { GlorpTheme(colorTheme, appFont) {
         val chat = viewModel { ChatViewModel(origin, sessions, prefs).also { vm ->
             initialEmbed?.let(Embed::parse)?.let(vm::watch)
@@ -705,6 +707,8 @@ fun GlorpApp(
                             onSteadierOnMobile = { steadierOnMobile = it; prefs.put(STEADIER_ON_MOBILE, it.toString()) },
                             holdToSend = holdToSend,
                             onHoldToSend = { holdToSend = it; prefs.put(HOLD_TO_SEND, it.toString()) },
+                            showSent = showSent,
+                            onShowSent = { showSent = it; prefs.put(SHOW_SENT, it.toString()) },
                             appFont = appFont,
                             onAppFont = { appFont = it; prefs.put(APP_FONT, it.name) },
                             textScale = textScale,
@@ -840,6 +844,7 @@ private const val CATCH_UP = "catch-up"
 private const val LIVE_DELAY = "live-delay"
 private const val STEADIER_ON_MOBILE = "steadier-on-mobile"
 private const val HOLD_TO_SEND = "hold-to-send"
+private const val SHOW_SENT = "show-sent"
 private const val APP_FONT = "app-font"
 private const val COLOR_THEME = "color-theme"
 private const val TEXT_SCALE = "text-scale"

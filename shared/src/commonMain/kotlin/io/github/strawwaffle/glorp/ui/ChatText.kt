@@ -484,14 +484,15 @@ internal fun ChatText(
         }
         if (actions.isNotEmpty()) customActions = actions
     }
-    val taps = Modifier.pointerInput(prepared, onHold, onHoldLink) {
+    val blankTap = LocalChatBlankTap.current
+    val taps = Modifier.pointerInput(prepared, onHold, onHoldLink, blankTap) {
         detectTapGestures(
             onLongPress = { at ->
                 val hit = holder.hit(prepared, at, this)
                 if (hit is LineTap.Url && onHoldLink != null) onHoldLink(hit.url)
                 else onHold?.invoke((hit as? LineTap.Nick)?.nick)
             },
-            onTap = { at -> holder.hit(prepared, at, this)?.let(onTap) },
+            onTap = { at -> holder.hit(prepared, at, this)?.let(onTap) ?: blankTap?.invoke() },
         )
     }
     val drawText = Modifier.drawBehind {
