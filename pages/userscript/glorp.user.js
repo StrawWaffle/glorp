@@ -23,9 +23,7 @@
 // @connect      femboy.beauty
 // @connect      catbox.moe
 // @connect      litterbox.catbox.moe
-// @connect      kappa.lol
 // @connect      gachi.gay
-// @connect      segs.lol
 // @connect      imgur.com
 // @connect      controlc.com
 // @connect      cdn.jsdelivr.net
@@ -1076,9 +1074,10 @@
     markEye();
     watchSwitches();
   }
-  // A line in Glorp's log each time bigscreen switches stream, to see what the eye's
-  // steps did with chat: chat-gui marks each line against the stream you watch now
-  // (its UPDATEUSER comes within a moment of the switch). Counts only, no names.
+  // On each bigscreen stream switch: emote combos marked again (below), and a line in
+  // Glorp's log of what the eye's steps did with chat. chat-gui marks each line against
+  // the stream you watch now (its UPDATEUSER comes within a moment of the switch), so
+  // the eye's dimming and hiding follow the switch. Counts only, no names.
   function watchSwitches() {
     var top = null;
     try { if (window.top !== window && window.top.location.hostname === location.hostname) top = window.top; } catch (e) { top = null; }
@@ -1087,6 +1086,12 @@
     top.addEventListener("hashchange", function () {
       var from = embed;
       embed = top.location.hash;
+      if (from === embed) return;
+      // chat-gui marks every user line again for the new stream, but not emote combos,
+      // which have no one sender and keep the mark from when they ran. A combo marked
+      // "same stream" had people on the old one: now another stream. One that wasn't
+      // may have had people on the new one: shown, rather than hidden by a guess.
+      document.querySelectorAll("#chat-output-frame .msg-chat.msg-emote").forEach(function (l) { l.classList.toggle("watching-same"); });
       setTimeout(function () {
         var lines = document.querySelectorAll("#chat-output-frame .msg-chat:is(.msg-user,.msg-emote)");
         var same = 0, shown = 0;
@@ -4104,7 +4109,7 @@
   // pages by their thumbnail, and X posts from api.fxtwitter.com, as chat-gui
   // asks it. destiny.gg keeps no preview of its own; links are looked up here.
   var IMGUR_HOSTS = ["imgur.com", "www.imgur.com", "m.imgur.com"];
-  var SHORT_LINK_HOSTS = ["catbox.moe", "files.catbox.moe", "kappa.lol", "gachi.gay", "femboy.beauty", "segs.lol"];
+  var SHORT_LINK_HOSTS = ["catbox.moe", "files.catbox.moe", "gachi.gay", "femboy.beauty"];
   var KNOWN_IMAGE_HOSTS = IMGUR_HOSTS.concat(["i.imgur.com"], SHORT_LINK_HOSTS, ["pbs.twimg.com"]);
   function chatSetting(key) {
     try { var m = new Map(JSON.parse(localStorage.getItem("chat.settings")) || []); return m.get(key); } catch (e) { return undefined; }
@@ -4148,12 +4153,14 @@
       var m = /^\/(\w{5,8})\.(?:gifv|mp4)$/.exec(url.pathname);
       return m ? { url: "https://i.imgur.com/" + m[1] + ".mp4", thumb: "https://i.imgur.com/" + m[1] + "m.jpg", host: "Imgur" } : null;
     }
-    // Only hosts listed under @connect, so the manager never asks about a new one.
-    if (SHORT_LINK_HOSTS.indexOf(url.hostname) >= 0 && /\.(?:mp4|webm)$/i.test(url.pathname)) return { url: url.href, thumb: null, host: url.hostname.replace(/^files\./, "") };
-    return null;
+    if (!/\.(?:mp4|webm)$/i.test(url.pathname)) return null;
+    // Hosts listed under @connect play straight away. Any other is a tile that asks
+    // nothing until it's clicked; the manager may then ask to allow that site.
+    var listed = SHORT_LINK_HOSTS.indexOf(url.hostname) >= 0;
+    return { url: url.href, thumb: null, host: listed ? url.hostname.replace(/^files\./, "") : url.hostname, unlisted: !listed };
   }
   function sizeText(n) { return n >= 1048576 ? (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
-  // What a short link (femboy.beauty, kappa.lol and the like: no file type in it) is,
+  // What a short link (femboy.beauty, gachi.gay and the like: no file type in it) is,
   // asked once with HEAD and remembered for the page: { kind: "image"|"video"|null, size }.
   var PROBE_KEEP = 300, probes = new Map();
   function probeLink(href) {
@@ -4181,7 +4188,8 @@
   }
   /** A video under its message: a thumbnail with a play mark, or a plain tile. Opens in the large view. */
   function videoTile(v, href, size) {
-    var a = el("a", { "class": "glorp-inline glorp-inline-video", href: href, target: "_blank", rel: "nofollow noopener", title: "Play" });
+    var a = el("a", { "class": "glorp-inline glorp-inline-video", href: href, target: "_blank", rel: "nofollow noopener",
+      title: v.unlisted ? "Play here. Your script manager may ask to let Glorp reach " + v.host + " first." : "Play" });
     a.dataset.glorpVideo = v.url;
     if (v.thumb) {
       var img = el("img", { "class": "glorp-inline-img", src: v.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
@@ -4191,8 +4199,9 @@
       a.appendChild(el("span", { "class": "glorp-video-badge", text: v.host + " · video" }));
     } else a.appendChild(plain());
     function plain() {
-      var small = el("small", { text: size ? sizeText(size) + " · click to play" : "click to play" });
-      if (!size) probeLink(v.url).then(function (r) { if (r.size) { a.dataset.glorpSize = String(r.size); small.textContent = sizeText(r.size) + " · click to play"; } });
+      var small = el("small", { text: size ? sizeText(size) + " · click to play" : v.unlisted ? "click to play here" : "click to play" });
+      // A host Glorp doesn't list isn't asked anything before the click.
+      if (!size && !v.unlisted) probeLink(v.url).then(function (r) { if (r.size) { a.dataset.glorpSize = String(r.size); small.textContent = sizeText(r.size) + " · click to play"; } });
       else a.dataset.glorpSize = String(size);
       return el("span", { "class": "glorp-video-plain" }, [
         el("span", { "class": "glorp-video-icon", "aria-hidden": "true" }),
