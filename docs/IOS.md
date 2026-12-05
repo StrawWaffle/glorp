@@ -135,7 +135,9 @@ or copy the report so you can send it another way.
   (`OnBack` is Compose's `BackHandler`), but not from chat itself. A screen
   goes back to where it was opened from: "‹ Chat" from chat (the bar's
   envelope, a whisper banner, a link), "‹ Menu" from the menu (`Nav` in
-  `GlorpApp.kt`). The envelope closes Whispers when they're open.
+  `GlorpApp.kt`). The envelope closes Whispers when they're open. The menu
+  has a "‹ Chat" row too, and Back (Android's, the iOS swipe) on the menu
+  closes it to chat; Back on chat leaves the app on Android.
 - Upright, the message box's background goes on under the home indicator;
   its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the

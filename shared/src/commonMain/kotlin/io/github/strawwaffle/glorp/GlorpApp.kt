@@ -25,7 +25,6 @@ import io.github.strawwaffle.glorp.chat.SocketState
 import io.github.strawwaffle.glorp.ui.Bigscreen
 import io.github.strawwaffle.glorp.ui.ChatScreen
 import io.github.strawwaffle.glorp.ui.ScreenWithBack
-import io.github.strawwaffle.glorp.ui.backFromChat
 import io.github.strawwaffle.glorp.ui.SidewaysChat
 import io.github.strawwaffle.glorp.ui.ChatLook
 import io.github.strawwaffle.glorp.ui.LocalChatLook
@@ -318,14 +317,18 @@ fun GlorpApp(
         // A login key an older version stored was cleared at launch: sign in again.
         LaunchedEffect(Unit) { if (chat.loginKeyCleared.value) screen = "signin" }
         // Back: from a screen to chat or the menu, whichever it was opened from;
-        // from the menu out of the app.
+        // from the menu to chat (it closes like a drawer); from chat out of the app.
         // Leaving sign-in with Back dismisses the login-key note, as its close button does.
         // Tags opens from Settings and goes back there.
         val back = {
             if (screen == "signin") chat.loginKeyNoted()
-            screen = if (screen == "tags") "settings" else nav.from
+            screen = when (screen) {
+                "tags" -> "settings"
+                "menu" -> "chat"
+                else -> nav.from
+            }
         }
-        OnBack(enabled = screen != "menu" && (screen != "chat" || backFromChat), onBack = back)
+        OnBack(enabled = screen != "chat", onBack = back)
         // Full screen while a player shows; Back leaves it first.
         var fullscreenWanted by rememberSaveable { mutableStateOf(false) }
         val fullscreen = fullscreenWanted && playerShown && embed != null
@@ -644,7 +647,7 @@ fun GlorpApp(
                     WhisperBanner(heard.nick, heard.text, onOpen = { banner = null; communityArg = heard.nick; screen = "whispers" }, onClose = { banner = null })
                 }
             },
-            // Every screen but the menu with a back row on top (iOS has no Back of its own).
+            // Every screen with a back row on top (iOS has no Back of its own); the menu's goes to chat.
             instead = withBackRow(screen, backLabel(screen, nav.from), back, when (screen) {
                 "menu" -> {
                     {
@@ -930,19 +933,21 @@ private class Nav(screen: String = "chat", from: String = "menu") {
     }
 }
 
-/** What the back row says on [screen]: where back goes. Tags opens from Settings. */
+/** What the back row says on [screen]: where back goes. Tags opens from Settings; the menu closes to chat. */
 private fun backLabel(screen: String, from: String) = when {
     screen == "tags" -> "Settings"
+    screen == "menu" -> "Chat"
     from == "chat" -> "Chat"
     else -> "Menu"
 }
 
 /**
- * [body] (a screen in chat's place) with a back row on top saying [label],
- * but for the menu.
+ * [body] (a screen in chat's place) with a back row on top saying [label]:
+ * the menu's too ("‹ Chat"), so a menu opened sideways, beside the player,
+ * shows a way back where the screen is.
  */
 private fun withBackRow(screen: String, label: String, back: () -> Unit, body: (@Composable () -> Unit)?): (@Composable () -> Unit)? {
-    if (body == null || screen == "menu") return body
+    if (body == null) return body
     // Keyed by screen, so a page's place (a settings section) isn't carried to the next screen.
     return { key(screen) { ScreenWithBack(label, back) { body() } } }
 }
