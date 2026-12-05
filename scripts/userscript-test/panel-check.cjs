@@ -29,7 +29,18 @@ const GM_STUB = `(function () {
   window.GM = {
     getValue: function (k, d) { return Promise.resolve(k in store ? JSON.parse(store[k]) : d); },
     setValue: function (k, v) { store[k] = JSON.stringify(v); return Promise.resolve(); },
-    xmlHttpRequest: function (o) { setTimeout(function () { if (o.onload) o.onload({ status: 404, responseText: "", responseHeaders: "" }); }, 10); return { abort: function () {} }; },
+    // polecat.me's mentions and convo answer with made-up lines; everything else 404.
+    xmlHttpRequest: function (o) {
+      (window.__glorpAsked = window.__glorpAsked || []).push(o.url);
+      var body = "", status = 404, t = Date.UTC(2026, 11, 4, 14, 0, 0);
+      if (/polecat\\.me\\/api\\/mentions\\//.test(o.url)) { status = 200; body = JSON.stringify([{ id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" }]); }
+      if (/polecat\\.me\\/api\\/convo_range/.test(o.url)) { status = 200; body = JSON.stringify({ messages: [
+        { id: 1, date: t, nick: "Kettle", flairs: "", text: "300 pieces of blue sky" },
+        { id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" },
+        { id: 3, date: t + 90000, nick: "Kettle", flairs: "", text: "QuietMarmot genius" }], next_after_id: null }); }
+      setTimeout(function () { if (o.onload) o.onload({ status: status, responseText: body, responseHeaders: "" }); }, 10);
+      return { abort: function () {} };
+    },
   };
   window.GM_info = { script: { version: "9.99" } };
   window.GM_registerMenuCommand = function () {};
@@ -42,7 +53,7 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 #chat-output-frame{flex:1;overflow:auto}.chat-tool-btn{display:inline-block;width:24px;height:24px;margin:2px;background:#333;cursor:pointer}.btn-icon{display:block;width:100%;height:100%}</style>
 <div id="chat" class="chat"><div id="chat-output-frame"><div class="chat-lines">
 <div class="msg-chat msg-user"><a class="user">Kettle</a><span class="text">hello</span></div></div></div>
-<div id="chat-input-frame"><textarea id="chat-input-control" placeholder="Write something Kettle ..."></textarea></div>
+<div id="chat-input-frame"><div id="chat-input-wrap" style="position:relative"><textarea id="chat-input-control" placeholder="Write something Kettle ..."></textarea></div></div>
 <div id="chat-tools-wrap"><div class="chat-tools-group"><a id="chat-emoticon-btn" class="chat-tool-btn"></a><a id="chat-whisper-btn" class="chat-tool-btn"></a></div>
 <div class="chat-tools-group"><a id="chat-watching-focus-btn" class="chat-tool-btn"><i class="btn-icon"></i></a><a id="chat-settings-btn" class="chat-tool-btn"></a><a id="chat-users-btn" class="chat-tool-btn"></a></div></div></div>
 <script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
@@ -202,6 +213,50 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.deepStrictEqual(g.settings.profiles.v.map((p) => p.id), ["browser", "mobile"]);
       assert.strictEqual(g.settings["look." + work.id + ".theme"].v, null, "kept as deleted");
       assert.strictEqual(await page.inputValue("#glorp-profile"), "browser");
+      await page.keyboard.press("Escape");
+    });
+
+    await test("under chat: the @ opens Mentions, Log search and Conversation as tabs; no search or name-icons button", async () => {
+      assert.strictEqual(await page.locator("#chat-glorp-search-btn, #chat-glorp-names-btn").count(), 0);
+      await page.click("#chat-glorp-mentions-btn");
+      await page.waitForSelector("#glorp-mentions.active .glorp-mention-line");
+      assert.deepStrictEqual(await page.$$eval("#glorp-mentions .glorp-tab", (l) => l.map((t) => t.textContent + ":" + t.getAttribute("aria-selected"))),
+        ["Mentions:true", "Log search:false", "Conversation:false"]);
+      await page.click("#glorp-mentions .glorp-tab:has-text('Log search')");
+      assert(await page.locator("#glorp-search.active").count() === 1 && await page.locator("#glorp-mentions.active").count() === 0);
+      // The @ closes the window, and opens it again on the tab used last.
+      await page.click("#chat-glorp-mentions-btn");
+      assert.strictEqual(await page.locator(".chat-menu.active").count(), 0);
+      await page.click("#chat-glorp-mentions-btn");
+      assert.strictEqual(await page.locator("#glorp-search.active").count(), 1);
+      await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
+    });
+
+    await test("a mention clicked opens its conversation in the third tab, marked, 10 minutes either side", async () => {
+      await page.click("#glorp-mentions .glorp-mention-line");
+      await page.waitForSelector("#glorp-convo.active .glorp-convo-mark");
+      assert.strictEqual(await page.textContent("#glorp-convo .glorp-convo-mark .user"), "QuietMarmot");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 3);
+      const asked = (await page.evaluate(() => window.__glorpAsked)).filter((u) => /convo_range/.test(u));
+      assert.deepStrictEqual(asked, ["https://polecat.me/api/convo_range?from=2026-12-04T13:51Z&to=2026-12-04T14:11Z&size=200"]);
+      await shot(page, "finder-convo");
+      // Only to each other, with two names.
+      await page.fill("#glorp-convo input[placeholder^='Names']", "Kettle, QuietMarmot");
+      await page.click("#glorp-convo button[type=submit]");
+      await page.waitForSelector("#glorp-convo .glorp-convo-line");
+      await page.check("#glorp-convo .glorp-convo-row input[type=checkbox]");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 2);
+      await page.keyboard.press("Escape");
+    });
+
+    await test("the paperclip: with uploads off it opens their settings; a button can be hidden from Chat", async () => {
+      await page.click("#chat-glorp-upload-btn");
+      assert.strictEqual((await state(page)).heading, "Uploads");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Chat')");
+      await page.locator("#glorp-settings .form-group:has(label:has-text('Upload (the paperclip)')) input").uncheck();
+      assert(!(await page.isVisible("#chat-glorp-upload-btn")));
+      await page.locator("#glorp-settings .form-group:has(label:has-text('Upload (the paperclip)')) input").check();
+      assert(await page.isVisible("#chat-glorp-upload-btn"));
       await page.keyboard.press("Escape");
     });
 
