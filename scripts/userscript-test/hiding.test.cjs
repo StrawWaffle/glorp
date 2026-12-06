@@ -73,4 +73,36 @@ test("whisper conversations: their windows' lines are watched like main chat's, 
   assert(/seen\.observe\(lines, \{ childList: true \}\)/.test(watch), "and each one's lines watched");
 });
 
+test("a run's next shown line gets its name back, whatever hid the line before it", () => {
+  const block = src.slice(src.indexOf("  function nickOf(msg) {"), src.indexOf("  function hidesLine(msg) {")) +
+    src.slice(src.indexOf("  function markRunHead(msg) {"), src.indexOf("  function hideLine(msg) {"));
+  // Lines as chat-gui draws them: who wrote it, whether it continues a run, and whether CSS hides it.
+  function lines(spec) {
+    const out = spec.map(([nick, cont, hidden]) => {
+      const cls = new Set(["msg-chat", "msg-user"].concat(cont ? ["msg-continue"] : []));
+      return {
+        hidden,
+        classList: { contains: (c) => cls.has(c), toggle: (c, on) => (on ? cls.add(c) : cls.delete(c)) },
+        querySelector: () => ({ textContent: nick }),
+      };
+    });
+    out.forEach((l, i) => { l.previousElementSibling = out[i - 1] || null; });
+    return out;
+  }
+  const markRunHead = new Function("getComputedStyle", block + "\nreturn markRunHead;")((l) => ({ display: l.hidden ? "none" : "block" }));
+  const head = (l) => { markRunHead(l); return l.classList.contains("glorp-run-head"); };
+  // anpan, then Doppo's line a stream rule hides, then Doppo's next line, which chat-gui ran on from it.
+  const [, , next] = lines([["anpan", false, false], ["Doppo", false, true], ["Doppo", true, false]]);
+  assert(head(next), "the name shows again after a line CSS hides");
+  // A run with nothing hidden keeps chat-gui's look.
+  const [, kept] = lines([["Doppo", false, false], ["Doppo", true, false]]);
+  assert(!head(kept));
+  // A hidden line between two of the same person's shown lines: still one run.
+  const [, , same] = lines([["Doppo", false, false], ["Doppo", true, true], ["Doppo", true, false]]);
+  assert(!head(same));
+  // The first line in chat continuing a run whose start was hidden.
+  const [, first] = lines([["Doppo", false, true], ["Doppo", true, false]]);
+  assert(head(first));
+});
+
 console.log(tests + " tests passed");
