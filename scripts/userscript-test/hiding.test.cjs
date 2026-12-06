@@ -89,11 +89,13 @@ test("a run's next shown line gets its name back, whatever hid the line before i
     out.forEach((l, i) => { l.previousElementSibling = out[i - 1] || null; });
     return out;
   }
-  const markRunHead = new Function("getComputedStyle", block + "\nreturn markRunHead;")((l) => ({ display: l.hidden ? "none" : "block" }));
+  const runStats = { namesBack: { hidden: 0, chat: 0 } };
+  const markRunHead = new Function("getComputedStyle", "runStats", block + "\nreturn markRunHead;")((l) => ({ display: l.hidden ? "none" : "block" }), runStats);
   const head = (l) => { markRunHead(l); return l.classList.contains("glorp-run-head"); };
   // anpan, then Doppo's line a stream rule hides, then Doppo's next line, which chat-gui ran on from it.
   const [, , next] = lines([["anpan", false, false], ["Doppo", false, true], ["Doppo", true, false]]);
   assert(head(next), "the name shows again after a line CSS hides");
+  assert.strictEqual(runStats.namesBack.hidden, 1, "and Glorp's log counts it");
   // A run with nothing hidden keeps chat-gui's look.
   const [, kept] = lines([["Doppo", false, false], ["Doppo", true, false]]);
   assert(!head(kept));
