@@ -162,7 +162,7 @@ if [ "$code" != 200 ]; then
 fi
 
 # A test version (0.1.23-test.1) is a pre-release there, as in releases.json.
-id=$(curl -sf "${auth[@]}" "https://api.github.com/repos/$repo/releases/tags/$tag" | python -c 'import json,sys; print(json.load(sys.stdin)["id"])' | tr -d '\r' || true)
+id=$(curl -sf "${auth[@]}" "https://api.github.com/repos/$repo/releases/tags/$tag" | python -c 'import json,sys; print(json.load(sys.stdin)["id"])' 2>/dev/null | tr -d '\r' || true)
 if [ -z "$id" ]; then
   body=$(python -c 'import json,sys; v=sys.argv[2]; print(json.dumps({"tag_name":sys.argv[1],"name":"Glorp "+v+(" (test)" if "-test." in v else ""),"prerelease":"-test." in v,"body":open(sys.argv[3],encoding="utf-8").read()}))' "$tag" "$version" "$notes")
   id=$(curl -sf "${auth[@]}" -X POST "https://api.github.com/repos/$repo/releases" -d "$body" | python -c 'import json,sys; print(json.load(sys.stdin)["id"])' | tr -d '\r')

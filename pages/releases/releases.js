@@ -158,7 +158,8 @@
   }
 
   function start() {
-    fetch(INDEX, { credentials: "same-origin" })
+    // Always asked again (a 304 when unchanged): a cached list would hide new releases.
+    fetch(INDEX, { credentials: "same-origin", cache: "no-cache" })
       .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(show)
       .catch(fallback);
