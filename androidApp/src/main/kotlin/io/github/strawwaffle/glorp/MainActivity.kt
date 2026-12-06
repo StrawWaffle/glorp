@@ -168,8 +168,8 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEV_IMPORT && intent?.getStringExtra("crash-test") != null) {
             android.os.Handler(mainLooper).postDelayed({ error("Crash test from a dev build") }, 4_000)
         }
-        // Releases check for a newer one (through the Glorp API, which counts the version once a
-        // day, then GitHub); dev builds come over adb. `--es update-demo 1` makes a dev build
+        // Releases check for a newer one in strawwaffle.dev's releases.json (and count the version
+        // on the Glorp API once a day); dev builds come over adb. `--es update-demo 1` makes a dev build
         // think it is 0.0.1, to see an update offered and the note on counting (it counts
         // nothing; installing fails: a release is signed with another key).
         val apiUrl = BuildConfig.API_URL.ifBlank { null }

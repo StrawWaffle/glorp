@@ -44,8 +44,8 @@
   use it with care. Only `https://` origins are accepted.
 - The Glorp API service (`server/`, `compose.yaml`; `glorp.apiUrl` in
   `gradle.properties`) serves mentions, movie-night votes, settings sync,
-  the daily update check (`GET /latest`, GitHub's JSON or the userscript's
-  version, cached 15 minutes; with `count=1` it counts the version per UTC
+  the daily update check (`GET /latest`, GitHub's JSON (read only by app
+  versions before 0.1.75) or the userscript's version, cached 15 minutes; with `count=1` it counts the version per UTC
   day, public at `GET /stats`) and problem reports (`POST /report`, a
   `GLORP-XXXXXX` code back, kept 90 days, read on HomeServer with
   `docker compose exec glorp-api /glorp-api reports list|show|delete`).
@@ -165,14 +165,22 @@
   not in the repo and must never be. Losing it means a new package name.
 - Releasing: set `glorp.version` in `gradle.properties`, commit, then
   `scripts/release.sh notes.md`. It builds the release APK, checks it is
-  signed with the release key, writes its SHA-256, tags `v<version>`, pushes,
-  and publishes `glorp-<version>.apk` and its `.sha256` on GitHub. Release
-  builds look for a newer release once a day and offer it in the menu; the
-  download must match the checksum before Android's installer gets it.
+  signed with the release key, writes its SHA-256, tags `v<version>`, pushes
+  the tag to each of origin's push addresses, and publishes
+  `glorp-<version>.apk` and its mapping file at
+  https://strawwaffle.dev/dl/glorp/ with `releases.json` (docs/RELEASES.md;
+  only the newest 3 releases are kept, file names never reused). A GitHub
+  release is an optional extra copy, skipped with a message when GitHub
+  doesn't answer. Safe to run again after a failure. Release builds look for
+  a newer release once a day and offer it in the menu; the download must
+  match the checksum before Android's installer gets it. Releases are listed
+  at https://strawwaffle.dev/glorp/releases/ (`pages/releases/`).
 - The update check and problem reports (`update/Updates.kt`, `diag/Report.kt`;
-  the userscript's "Counting" block): the check asks the API's `/latest`
-  (GitHub's API, then github.com's redirect, uncounted, when it fails) and
-  adds `count=1` at most once per UTC day (the app keeps the day number in
+  the userscript's "Counting" block): the app reads
+  `https://strawwaffle.dev/dl/glorp/releases.json` (never GitHub), and counts
+  with a request of its own to the API's `/latest?…&count=1` (answer not
+  read); the userscript asks `/latest` for its version. Counting happens
+  at most once per UTC day (the app keeps the day number in
   prefs, the userscript the date in GM key `glorp-counted`), and only after
   the note on counting has shown (the app's menu card, the userscript's
   one-time chat line). "Check for updates" (app Settings → Updates,

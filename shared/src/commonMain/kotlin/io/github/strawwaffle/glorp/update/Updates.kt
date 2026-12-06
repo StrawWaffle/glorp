@@ -5,10 +5,10 @@ import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.chat.chatJson
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
-import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.CoroutineScope
@@ -19,11 +19,11 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
-/** A release on GitHub with an APK to install. */
+/** A release with an APK to install, from Glorp's list of releases (docs/RELEASES.md). */
 data class Release(
     val version: String,
     val apkUrl: String,
-    /** The APK's SHA-256 as hex, from GitHub's asset digest or the `.sha256` file beside it. */
+    /** The APK's SHA-256 as hex, from the list of releases. */
     val sha256: String?,
     val page: String,
 )
@@ -51,15 +51,16 @@ interface Installer {
 }
 
 /**
- * Glorp's own updates, from its GitHub releases: a check at most once a day
- * (or when asked), and an install through [installer]. Phones refuse an
- * APK that isn't signed with the same key, so a release can only come from
- * whoever holds it.
+ * Glorp's own updates, from the list of releases on strawwaffle.dev
+ * ([RELEASES_URL], docs/RELEASES.md): a check at most once a day (or when
+ * asked), and an install through [installer], which checks the download
+ * against the list's SHA-256. Phones refuse an APK that isn't signed with
+ * the same key, so a release can only come from whoever holds it.
  *
- * The check asks the Glorp API ([apiUrl]) first, which hands back GitHub's
- * own answer and, with `count=1`, adds one to today's count for this
- * version; this device sends that at most once per UTC day, and only when
- * [counts]. GitHub itself is asked when the API can't answer, uncounted.
+ * Counting is a request of its own to the Glorp API ([apiUrl]),
+ * `/latest?…&count=1`, which adds one to today's count for this version;
+ * this device sends it at most once per UTC day, and only when [counts].
+ * Its answer isn't read.
  */
 class Updates(
     private val client: HttpClient,
@@ -67,7 +68,7 @@ class Updates(
     val currentVersion: String,
     private val installer: Installer,
     private val scope: CoroutineScope,
-    /** The Glorp API's base address; null to ask GitHub only. */
+    /** The Glorp API's base address, for counting; null counts nothing. */
     private val apiUrl: String? = null,
     /** Whether the check counts this version (releases; not the dev demo, which pretends to be 0.0.1). */
     private val counts: Boolean = false,
@@ -137,13 +138,15 @@ class Updates(
         _state.value = UpdateState.Checking
         scope.launch {
             // Nothing is counted until the note saying so has been seen and answered.
-            val release = latest(count = counts && checking && !noteDue)
-            if (release == null) {
-                _state.value = if (force) UpdateState.Failed(null, "Couldn't reach GitHub. Try again later.") else UpdateState.Idle
+            val list = releaseList(count = counts && checking && !noteDue)
+            val read = list?.let { runCatching { newestRelease(it, RELEASES_URL, tests = testVersions) } }
+            if (read == null || read.isFailure) {
+                _state.value = if (force) UpdateState.Failed(null, "Couldn't reach strawwaffle.dev. Try again later.") else UpdateState.Idle
                 return@launch
             }
+            val release = read.getOrNull()
             prefs.put(CHECKED, now.toString())
-            if (isNewer(release.version, currentVersion)) {
+            if (release != null && isNewer(release.version, currentVersion)) {
                 prefs.put(FOUND, chatJson.encodeToString(Saved.serializer(), Saved(release.version, release.apkUrl, release.sha256, release.page)))
                 _state.value = UpdateState.Available(release)
             } else {
@@ -161,19 +164,32 @@ class Updates(
         }
     }
 
-    /** GitHub's JSON for the latest release (or the list, with test versions), from the API; null if it can't answer. */
-    private suspend fun fromApi(tests: Boolean, count: Boolean): String? {
-        val base = apiUrl?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return null
+    /**
+     * Counts this version on the API, once per UTC day. The API counts before
+     * it looks for the latest version, so a 502 (it couldn't) was counted too.
+     */
+    private suspend fun countVersion() {
+        val base = apiUrl?.trimEnd('/')?.takeIf { it.isNotEmpty() } ?: return
         val day = today()
-        val counting = count && shouldCount(prefs.get(COUNTED)?.toLongOrNull(), day)
-        return try {
-            val response = client.get(latestUrl(base, currentVersion, tests, counting)) {
+        if (!shouldCount(prefs.get(COUNTED)?.toLongOrNull(), day)) return
+        try {
+            val response = client.get(countUrl(base, currentVersion)) {
                 header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
             }
-            if (!response.status.isSuccess()) return null
-            val body = response.bodyAsText()
-            if (counting) prefs.put(COUNTED, day.toString())
-            body
+            if (response.status.isSuccess() || response.status == HttpStatusCode.BadGateway) prefs.put(COUNTED, day.toString())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Not counted today; the next check tries again.
+        }
+    }
+
+    /** releases.json as text, after counting when [count]; null if it can't be read. */
+    private suspend fun releaseList(count: Boolean): String? {
+        if (count) countVersion()
+        return try {
+            val response = client.get(RELEASES_URL) { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
+            if (response.status.isSuccess()) response.bodyAsText() else null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -181,66 +197,16 @@ class Updates(
         }
     }
 
-    private suspend fun latest(count: Boolean): Release? = try {
-        // GitHub's "latest" is never a pre-release; test versions need the list.
-        val tests = testVersions
-        val body = fromApi(tests, count) ?: run {
-            val response = client.get("https://api.github.com/repos/$REPO/releases" + if (tests) "?per_page=20" else "/latest") {
-                header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-                header(HttpHeaders.Accept, "application/vnd.github+json")
-            }
-            if (response.status.isSuccess()) response.bodyAsText() else null
-        }
-        val newest = when {
-            body == null -> null
-            tests -> newestRelease(body)
-            else -> readRelease(body)
-        }
-        newest?.let { found ->
-            if (found.sha256 != null) found
-            else found.copy(sha256 = checksumFile(found))
-        } ?: if (body == null) latestFromSite() else null
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        runCatching { latestFromSite() }.getOrNull()
-    }
-
-    /**
-     * The latest release without GitHub's API, which allows each address only
-     * 60 unsigned requests an hour (a shared connection can use them up):
-     * github.com's "latest release" address redirects to the release's own
-     * page, which names its tag. The APK and its `.sha256` file are at fixed
-     * addresses under it (scripts/release.sh). Never a test version.
-     */
-    private suspend fun latestFromSite(): Release? {
-        val response = client.head("https://github.com/$REPO/releases/latest") {
-            header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-        }
-        val tag = response.call.request.url.encodedPath.substringAfter("/releases/tag/", "").trim('/')
-        if (!tag.startsWith("v")) return null
-        val version = tag.removePrefix("v")
-        val release = Release(
-            version,
-            "https://github.com/$REPO/releases/download/$tag/glorp-$version.apk",
-            null,
-            "https://github.com/$REPO/releases/tag/$tag",
-        )
-        // Without a checksum there's nothing to check the download against: no update offered.
-        return release.copy(sha256 = checksumFile(release) ?: return null)
-    }
-
-    private suspend fun checksumFile(release: Release): String? = runCatching {
-        val response = client.get(release.apkUrl + ".sha256") { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
-        if (!response.status.isSuccess()) null else response.bodyAsText().trim().substringBefore(' ').lowercase()
-            .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
-    }.getOrNull()
-
     @Serializable
     private class Saved(val version: String, val apkUrl: String, val sha256: String?, val page: String)
 
     companion object {
-        const val REPO = "StrawWaffle/glorp"
+        /** The list of releases; the APKs are beside it (docs/RELEASES.md). */
+        const val RELEASES_URL = "https://strawwaffle.dev/dl/glorp/releases.json"
+
+        /** Where people read about Glorp and download it by hand. */
+        const val HOME_PAGE = "https://strawwaffle.dev/glorp/releases/"
+
         private const val CHECKED = "update-checked"
         private const val FOUND = "update-found"
         private const val TEST_VERSIONS = "update-test-versions"
@@ -259,37 +225,47 @@ internal fun utcDay(ms: Long): Long = ms.floorDiv(24 * 60 * 60 * 1000L)
 /** Whether a check on [today] counts the version: not if this device already counted on that UTC day. */
 internal fun shouldCount(lastCounted: Long?, today: Long): Boolean = lastCounted != today
 
-/** The API's update check: `/latest?app=android&version=…`, with `tests=1` and `count=1` when asked. */
-internal fun latestUrl(base: String, version: String, tests: Boolean, count: Boolean): String =
-    "$base/latest?app=android&version=" + version.encodeURLParameter() +
-        (if (tests) "&tests=1" else "") + (if (count) "&count=1" else "")
+/** The API's count of this version: `/latest?app=android&version=…&count=1`. */
+internal fun countUrl(base: String, version: String): String =
+    "$base/latest?app=android&version=" + version.encodeURLParameter() + "&count=1"
+
+/** releases.json (docs/RELEASES.md); only what the app reads. */
+@Serializable
+private class ReleaseIndex(val releases: List<IndexEntry> = emptyList(), val page: String? = null)
 
 @Serializable
-private class GitHubRelease(
-    val tag_name: String = "",
-    val html_url: String = "",
-    val draft: Boolean = false,
+private class IndexEntry(
+    val version: String = "",
     val prerelease: Boolean = false,
-    val assets: List<GitHubAsset> = emptyList(),
+    val page: String? = null,
+    val android: AndroidFiles? = null,
 )
 
 @Serializable
-private class GitHubAsset(val name: String = "", val browser_download_url: String = "", val digest: String? = null)
+private class AndroidFiles(val apk: String = "", val sha256: String = "")
 
-/** The release's version and its Glorp APK; null when it has none, or it's a pre-release. */
-internal fun readRelease(json: String): Release? = asRelease(chatJson.decodeFromString<GitHubRelease>(json), prereleases = false)
-
-/** The newest release in a list of them, test versions included. */
-internal fun newestRelease(json: String): Release? =
-    chatJson.decodeFromString<List<GitHubRelease>>(json)
-        .mapNotNull { asRelease(it, prereleases = true) }
+/**
+ * The newest release in releases.json ([json], read from [indexUrl]) that has
+ * an APK and its SHA-256; test versions (`"prerelease": true`) only when
+ * [tests]. An APK named without an address is next to releases.json.
+ */
+internal fun newestRelease(json: String, indexUrl: String, tests: Boolean): Release? {
+    val index = chatJson.decodeFromString<ReleaseIndex>(json)
+    val folder = indexUrl.substringBeforeLast('/') + "/"
+    return index.releases
+        .filter { it.version.isNotEmpty() && (tests || !it.prerelease) }
+        .mapNotNull { entry ->
+            val apk = entry.android ?: return@mapNotNull null
+            val sha = apk.sha256.lowercase().takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
+                ?: return@mapNotNull null
+            val url = when {
+                apk.apk.startsWith("https://") -> apk.apk
+                apk.apk.isNotEmpty() && '/' !in apk.apk && ':' !in apk.apk -> folder + apk.apk
+                else -> return@mapNotNull null
+            }
+            Release(entry.version, url, sha, entry.page ?: index.page ?: Updates.HOME_PAGE)
+        }
         .reduceOrNull { a, b -> if (isNewer(b.version, a.version)) b else a }
-
-private fun asRelease(release: GitHubRelease, prereleases: Boolean): Release? {
-    if (release.draft || (release.prerelease && !prereleases)) return null
-    val apk = release.assets.firstOrNull { it.name.startsWith("glorp") && it.name.endsWith(".apk") } ?: return null
-    val digest = apk.digest?.removePrefix("sha256:")?.lowercase()?.takeIf { it.length == 64 }
-    return Release(release.tag_name.removePrefix("v"), apk.browser_download_url, digest, release.html_url)
 }
 
 /**

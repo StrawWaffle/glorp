@@ -9,7 +9,7 @@ on screen, and only the rows you can see get drawn, so it's light on battery
 and memory.
 
 **[strawwaffle.dev/glorp](https://strawwaffle.dev/glorp/)** ·
-**[Download the latest release](https://github.com/StrawWaffle/glorp/releases/latest)**
+**[Download the latest release](https://strawwaffle.dev/glorp/releases/)**
 
 Glorp is a community project. Neither destiny.gg nor Destiny makes it or is
 affiliated with it.
@@ -144,10 +144,12 @@ What's still to come is in [docs/PLAN.md](docs/PLAN.md).
 
 ## Install
 
-Download the APK from the [latest release](https://github.com/StrawWaffle/glorp/releases/latest)
-and open it, or add this repository to [Obtainium](https://obtainium.imranr.dev/).
-The first time, Android asks you to let your browser install apps. After
-that, Glorp offers new releases at the top of its menu.
+Download the APK from the [releases page](https://strawwaffle.dev/glorp/releases/)
+and open it. The first time, Android asks you to let your browser install
+apps. After that, Glorp offers new releases at the top of its menu (from
+0.1.75 on; older versions looked on GitHub and need 0.1.75 installed by hand
+once). Releases are published on strawwaffle.dev ([docs/RELEASES.md](docs/RELEASES.md));
+the GitHub releases Obtainium reads are an extra copy that may lag behind.
 
 It needs Android 8 or newer.
 

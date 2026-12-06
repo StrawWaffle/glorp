@@ -79,7 +79,7 @@ fun MainMenu(
     emotes: Emotes? = null,
     unreadWhispers: Int = 0,
     onWhispers: () -> Unit = {},
-    /** This build's version, when it updates itself from GitHub; null otherwise. */
+    /** This build's version, when it updates itself from strawwaffle.dev; null otherwise. */
     version: String? = null,
     update: UpdateState? = null,
     onCheckUpdate: () -> Unit = {},
@@ -171,7 +171,7 @@ fun MainMenu(
 @Composable
 private fun UpdateItem(update: UpdateState, onInstall: (Release) -> Unit) {
     val (title, detail, release) = when (update) {
-        is UpdateState.Available -> Triple("Update to Glorp ${update.release.version}", "Downloads from GitHub and asks Android to install it", update.release)
+        is UpdateState.Available -> Triple("Update to Glorp ${update.release.version}", "Downloads from strawwaffle.dev and asks Android to install it", update.release)
         is UpdateState.Downloading -> Triple("Downloading Glorp ${update.release.version}… ${update.percent}%", null, null)
         is UpdateState.Installing -> Triple("Installing Glorp ${update.release.version}", "Confirm on Android's screen. Glorp closes to update; open it again after.", update.release)
         is UpdateState.NeedsPermission -> Triple(

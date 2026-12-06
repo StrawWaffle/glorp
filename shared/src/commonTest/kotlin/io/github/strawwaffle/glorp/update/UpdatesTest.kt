@@ -17,22 +17,33 @@ class UpdatesTest {
         assertFalse(isNewer("0.1.0", "0.1.0-dev"))
     }
 
+    private val index = "https://strawwaffle.dev/dl/glorp/releases.json"
+
     @Test
-    fun readsAReleaseAndItsDigest() {
-        val digest = "a".repeat(64)
-        val json = """{"tag_name":"v0.2.0","html_url":"https://github.com/StrawWaffle/glorp/releases/tag/v0.2.0","draft":false,"prerelease":false,
-            "assets":[{"name":"glorp-0.2.0.apk.sha256","browser_download_url":"x"},
-                      {"name":"glorp-0.2.0.apk","browser_download_url":"https://example/glorp-0.2.0.apk","digest":"sha256:$digest"}]}"""
-        val release = readRelease(json)!!
+    fun readsAReleaseAndItsChecksum() {
+        val digest = "A".repeat(64)
+        val json = """{"schema":1,"future":{"x":1},"releases":[{"version":"0.2.0","tag":"v0.2.0","date":"2026-12-06","notes":"n",
+            "android":{"apk":"glorp-0.2.0.apk","size":10,"sha256":"$digest","mapping":"mapping-glorp-0.2.0.txt"},
+            "ios":{"ipa":"Glorp-0.2.0.ipa"}}]}"""
+        val release = newestRelease(json, index, tests = false)!!
         assertEquals("0.2.0", release.version)
-        assertEquals("https://example/glorp-0.2.0.apk", release.apkUrl)
-        assertEquals(digest, release.sha256)
+        assertEquals("https://strawwaffle.dev/dl/glorp/glorp-0.2.0.apk", release.apkUrl)
+        assertEquals("a".repeat(64), release.sha256)
     }
 
     @Test
-    fun skipsPreReleasesAndReleasesWithoutAnApk() {
-        assertNull(readRelease("""{"tag_name":"v1","prerelease":true,"assets":[{"name":"glorp-1.apk","browser_download_url":"x"}]}"""))
-        assertNull(readRelease("""{"tag_name":"v1","assets":[]}"""))
+    fun skipsTestVersionsAndReleasesWithoutAnApkOrChecksum() {
+        val sha = "a".repeat(64)
+        assertNull(newestRelease("""{"releases":[{"version":"1","prerelease":true,"android":{"apk":"glorp-1.apk","sha256":"$sha"}}]}""", index, tests = false))
+        assertNull(newestRelease("""{"releases":[{"version":"1","ios":{"ipa":"x.ipa"}}]}""", index, tests = false))
+        assertNull(newestRelease("""{"releases":[{"version":"1","android":{"apk":"glorp-1.apk","sha256":"nope"}}]}""", index, tests = false))
+        assertNull(newestRelease("""{"releases":[{"version":"1","android":{"apk":"http://x/glorp-1.apk","sha256":"$sha"}}]}""", index, tests = false))
+        assertNull(newestRelease("""{"releases":[{"version":"1","android":{"apk":"../glorp-1.apk","sha256":"$sha"}}]}""", index, tests = false))
+        assertEquals(
+            "https://example.org/glorp-1.apk",
+            newestRelease("""{"releases":[{"version":"1","android":{"apk":"https://example.org/glorp-1.apk","sha256":"$sha"}}]}""", index, tests = false)?.apkUrl,
+        )
+        assertNull(newestRelease("""{"releases":[]}""", index, tests = false))
     }
 
     @Test
@@ -46,16 +57,17 @@ class UpdatesTest {
     }
 
     @Test
-    fun theNewestOfAListIncludesTestVersions() {
-        fun release(tag: String, pre: Boolean, draft: Boolean = false) =
-            """{"tag_name":"v$tag","prerelease":$pre,"draft":$draft,"assets":[{"name":"glorp-$tag.apk","browser_download_url":"https://example/$tag"}]}"""
-        val list = "[" + listOf(
-            release("0.1.24-test.1", pre = true, draft = true),
-            release("0.1.23-test.2", pre = true),
+    fun theNewestOfAListIncludesTestVersionsWhenAsked() {
+        fun release(v: String, pre: Boolean) =
+            """{"version":"$v","prerelease":$pre,"android":{"apk":"glorp-$v.apk","sha256":"${"c".repeat(64)}"}}"""
+        // Whatever order the list is in.
+        val list = """{"releases":[""" + listOf(
             release("0.1.22", pre = false),
+            release("0.1.23-test.2", pre = true),
+            release("0.1.21", pre = false),
             release("0.1.23-test.1", pre = true),
-        ).joinToString(",") + "]"
-        assertEquals("0.1.23-test.2", newestRelease(list)?.version)
-        assertNull(newestRelease("[]"))
+        ).joinToString(",") + "]}"
+        assertEquals("0.1.23-test.2", newestRelease(list, index, tests = true)?.version)
+        assertEquals("0.1.22", newestRelease(list, index, tests = false)?.version)
     }
 }

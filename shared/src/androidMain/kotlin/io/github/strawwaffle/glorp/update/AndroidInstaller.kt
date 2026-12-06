@@ -32,7 +32,7 @@ class AndroidInstaller(context: Context, private val client: HttpClient) : Insta
 
     override suspend fun install(release: Release, progress: (Int) -> Unit): UpdateState {
         val expected = release.sha256
-            ?: return UpdateState.Failed(release, "The release has no checksum, so it can't be checked. Get it from GitHub instead.")
+            ?: return UpdateState.Failed(release, "The release has no checksum, so it can't be checked. Get it from strawwaffle.dev/glorp/releases instead.")
         // Android asks once whether Glorp may install apps.
         if (!app.packageManager.canRequestPackageInstalls()) {
             val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
