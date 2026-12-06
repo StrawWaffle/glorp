@@ -342,8 +342,9 @@ fun SettingsScreen(
             SwitchRow(
                 "Links show their title",
                 "In place of the link, its title, for YouTube (with where it starts), Rumble, Kick videos, Reddit posts, X posts, " +
-                    "SoundCloud, Spotify, Vimeo and TikTok. Hold one to copy or open its address. Only for messages on screen; " +
-                    "each title is asked of its site (api.fxtwitter.com for X), which sees your IP address, as when you open it",
+                    "SoundCloud, Spotify, Vimeo and TikTok. Hold one to copy or open its address. Only for messages on screen. " +
+                    "Off unless you turn it on: turning it on asks those sites (api.fxtwitter.com for X) for the titles of links " +
+                    "other people post, so they see your IP address",
                 options.linkTitles,
                 options::showLinkTitles,
             )

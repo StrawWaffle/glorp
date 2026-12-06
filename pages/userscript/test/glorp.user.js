@@ -2378,7 +2378,7 @@
       loadScrollLog().then(function (log) {
         log.push({
           at: new Date().toISOString(), what: what, dist: dist(), height: lines.scrollHeight, view: lines.clientHeight,
-          overlay: state.local.overlay === true, pictures: get("pictures", false) === true, titles: get("linkTitles", true) !== false,
+          overlay: state.local.overlay === true, pictures: get("pictures", false) === true, titles: titlesOn(),
           hidden: document.hidden, following: follower ? follower.state.following() : null, before: recent.slice(),
         });
         while (log.length > 40) log.shift();
@@ -5453,7 +5453,8 @@
     a.classList.remove("glorp-lt");
     delete a.dataset.glorpText; delete a.dataset.glorpHref; delete a.dataset.glorpLt;
   }
-  function titlesOn() { return get("linkTitles", true) !== false; }
+  // Off unless turned on (before 4.3 it was on unless turned off; a stored true stays on).
+  function titlesOn() { return get("linkTitles", false) === true; }
   function titleLinks(msg) {
     var on = titlesOn();
     msg.querySelectorAll(".text a.externallink[href]").forEach(function (a) {
@@ -7328,7 +7329,7 @@
     // The app's link titles, synced as linkTitles.
     form.appendChild(checkRow("Links show their title", titlesOn(), function (v) { set("linkTitles", v); },
       { key: "linkTitles", title: "Links in chat read as their title: YouTube, Reddit posts, X posts, SoundCloud, Spotify, Vimeo, TikTok, Rumble and Kick VODs. " +
-        "Each title is asked of that site, which sees your IP address as when you open the link. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
+        "Off unless you turn it on: turning it on asks those sites (api.fxtwitter.com for X) for the titles of links other people post, so they see your IP address. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
       { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));

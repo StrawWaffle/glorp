@@ -57,9 +57,16 @@ class LocalOptions(private val prefs: ChatPrefs) {
         prefs.putList(HIDDEN_FLAIRS, names.sorted())
     }
 
-    /** Links show their title (see [io.github.strawwaffle.glorp.site.LinkTitles]); on unless turned off. Synced as `linkTitles`. */
-    var linkTitles by mutableStateOf(prefs.get(LINK_TITLES) != "false")
+    /**
+     * Links show their title (see [io.github.strawwaffle.glorp.site.LinkTitles]); off unless turned on,
+     * since each title is asked of the link's site. Synced as `linkTitles`. Before 0.1.75 it was on
+     * unless turned off, so a stored value other than "false" still means on.
+     */
+    var linkTitles by mutableStateOf(prefs.get(LINK_TITLES).let { it != null && it != "false" })
         private set
+
+    /** Whether [linkTitles] was ever set here, by hand or from sync (null in prefs means the default). */
+    val linkTitlesStored: Boolean get() = prefs.get(LINK_TITLES) != null
 
     fun showLinkTitles(on: Boolean) {
         linkTitles = on

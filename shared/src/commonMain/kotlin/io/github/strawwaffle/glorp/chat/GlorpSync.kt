@@ -71,6 +71,15 @@ class GlorpSync(
     var deviceOnly by mutableStateOf(prefs.getList(DEVICE_ONLY).toSet())
         private set
 
+    init {
+        // Link titles were on unless turned off before 0.1.75, and older versions synced that default
+        // as `linkTitles: true`. A device that synced it keeps what it synced, rather than sending the
+        // new default (off) as a change and turning titles off on the account's other devices.
+        if (!options.linkTitlesStored && LINK_TITLES_KEY !in deviceOnly) {
+            (snapshot()[LINK_TITLES_KEY]?.first as? JsonPrimitive)?.booleanOrNull?.let(options::showLinkTitles)
+        }
+    }
+
     /** Keeps [key] on this device only, or follows the account again (taking its value at once). */
     fun keepOnDevice(key: String, on: Boolean) {
         deviceOnly = if (on) deviceOnly + key else deviceOnly - key
@@ -185,7 +194,7 @@ class GlorpSync(
         put("nameIcons", JsonObject(options.nameIcons.mapValues { JsonPrimitive(it.value) }))
         put("otherStreams", JsonPrimitive(options.otherStreams.name))
         put("stickyMentions", JsonPrimitive(options.stickyMentions))
-        put("linkTitles", JsonPrimitive(options.linkTitles))
+        put(LINK_TITLES_KEY, JsonPrimitive(options.linkTitles))
         put("hiddenPhrases", JsonArray(options.hiddenPhrases.map(::JsonPrimitive)))
         put("hiddenFlairs", JsonArray(options.hiddenFlairs.sorted().map(::JsonPrimitive)))
         put("alertWords", JsonArray(options.alertWords.map(::JsonPrimitive)))
@@ -204,7 +213,7 @@ class GlorpSync(
                 "nameIcons" -> options.replaceIcons(value.jsonObject.mapValues { it.value.jsonPrimitive.content })
                 "otherStreams" -> OtherStreams.entries.firstOrNull { it.name == value.jsonPrimitive.content }?.let(options::treatOtherStreams)
                 "stickyMentions" -> value.jsonPrimitive.booleanOrNull?.let(options::keepMentions)
-                "linkTitles" -> value.jsonPrimitive.booleanOrNull?.let(options::showLinkTitles)
+                LINK_TITLES_KEY -> value.jsonPrimitive.booleanOrNull?.let(options::showLinkTitles)
                 "hiddenPhrases" -> options.hidePhrases((value as JsonArray).map { it.jsonPrimitive.content })
                 "hiddenFlairs" -> options.replaceHiddenFlairs((value as JsonArray).map { it.jsonPrimitive.content }.toSet())
                 "alertWords" -> options.alertOn((value as JsonArray).map { it.jsonPrimitive.content })
@@ -374,6 +383,7 @@ class GlorpSync(
         private const val PAUSED = "sync.paused"
         private const val SNAPSHOT = "sync.snapshot"
         private const val DEVICE_ONLY = "sync.deviceOnly"
+        private const val LINK_TITLES_KEY = "linkTitles"
         /** A sync at least this often while Glorp is open, for changes made elsewhere. */
         const val EVERY_MS = 5 * 60_000L
         /** After a failed sync, the next try. */

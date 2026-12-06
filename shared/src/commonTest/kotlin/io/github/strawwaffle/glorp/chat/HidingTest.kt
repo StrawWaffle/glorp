@@ -118,4 +118,17 @@ class HidingTest {
         LocalOptions(prefs).setIcon("IVORY", " ")
         assertEquals(mapOf("pal" to "👨‍👩‍👧‍👦"), LocalOptions(prefs).nameIcons)
     }
+
+    @Test
+    fun linkTitlesAreOffUntilTurnedOn() {
+        val prefs = MemoryChatPrefs()
+        assertFalse(LocalOptions(prefs).linkTitles)
+        assertFalse(LocalOptions(prefs).linkTitlesStored)
+        LocalOptions(prefs).showLinkTitles(true)
+        assertTrue(LocalOptions(prefs).linkTitles)
+        assertTrue(LocalOptions(prefs).linkTitlesStored)
+        LocalOptions(prefs).showLinkTitles(false)
+        assertFalse(LocalOptions(prefs).linkTitles)
+        assertTrue(LocalOptions(prefs).linkTitlesStored)
+    }
 }

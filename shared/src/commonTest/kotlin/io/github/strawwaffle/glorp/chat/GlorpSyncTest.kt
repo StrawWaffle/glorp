@@ -354,4 +354,30 @@ class GlorpSyncTest {
         assertTrue(options.stickyMentions)
         assertFalse(sync.due())
     }
+
+    @Test
+    fun linkTitlesAnOlderVersionSyncedStayOnEverywhere() = runTest {
+        // An older version, where titles were on unless turned off, synced that default without it being stored here.
+        val sync = newSync()
+        connect(sync)
+        options.showLinkTitles(true)
+        sync.sync()
+        assertEquals(JsonPrimitive(true), api.data["linkTitles"]!!.jsonObject["v"])
+        prefs.put("link.titles", null)
+        val puts = api.puts
+
+        // This version defaults to off, but keeps what this device last synced instead of sending off as a change.
+        val updated = LocalOptions(prefs)
+        assertFalse(updated.linkTitles)
+        val again = GlorpSync(
+            prefs, updated, theme = { theme }, setTheme = { theme = it },
+            client = HttpClient(MockEngine { with(api) { handle(it) } }),
+            server = "https://api.test", tokens = tokens, now = { clock },
+        )
+        assertTrue(updated.linkTitles)
+        clock += GlorpSync.EVERY_MS + 1
+        again.sync()
+        assertEquals(JsonPrimitive(true), api.data["linkTitles"]!!.jsonObject["v"])
+        assertEquals(puts, api.puts)
+    }
 }

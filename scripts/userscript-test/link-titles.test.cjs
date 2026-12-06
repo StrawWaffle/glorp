@@ -172,4 +172,14 @@ test("the blocks' names aren't declared twice in the userscript (a later one wou
   }
 });
 
+test("off until turned on; a stored true (an older version's default, synced) stays on", () => {
+  const line = src.split("\n").find((l) => l.trim().startsWith("function titlesOn()"));
+  assert(line, "titlesOn is in the userscript");
+  const titlesOn = (stored) => new Function("get", line + "\nreturn titlesOn();")(
+    (key, fallback) => (key === "linkTitles" && stored !== undefined ? stored : fallback));
+  assert.strictEqual(titlesOn(undefined), false);
+  assert.strictEqual(titlesOn(true), true);
+  assert.strictEqual(titlesOn(false), false);
+});
+
 console.log(tests + " tests passed");
