@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.1
+// @version      4.2-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -36,8 +36,8 @@
 // @connect      kick.com
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
-// @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @downloadURL  https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
@@ -1138,12 +1138,12 @@
       if (!msg.all) d.forEach(function (p) {
         if (!Array.isArray(p) || !p[1] || !/^[\w-]+$/.test(String(p[0]))) return;
         document.querySelectorAll('#chat-output-frame .msg-chat.msg-user[data-username="' + String(p[0]).toLowerCase() + '"]:is(:not([data-glorp-on]),[data-glorp-on=""])')
-          .forEach(function (l) { l.dataset.glorpOn = p[1]; });
+          .forEach(function (l) { l.dataset.glorpOn = p[1]; markRunsSoon(); });
       });
       // chat's list of everyone: lines shown before it (the history chat loads first) get their sender's stream now.
       if (msg.all) document.querySelectorAll('#chat-output-frame .msg-chat.msg-user:is(:not([data-glorp-on]),[data-glorp-on=""])').forEach(function (l) {
         var on = watchingOf.get(String(l.getAttribute("data-username")).toLowerCase());
-        if (on) l.dataset.glorpOn = on;
+        if (on) { l.dataset.glorpOn = on; markRunsSoon(); }
       });
     });
     // The page script: chat-gui reads every frame through MessageEvent's `data`, so that
@@ -1218,7 +1218,7 @@
     if (!nick || line.dataset.glorpOn != null) return;
     line.dataset.glorpOn = watchingOf.get(nick.toLowerCase()) || "";
     // The page script's word on this very frame comes a moment after chat drew the line: then again.
-    setTimeout(function () { var on = watchingOf.get(nick.toLowerCase()); if (on != null && on !== line.dataset.glorpOn) line.dataset.glorpOn = on; }, 0);
+    setTimeout(function () { var on = watchingOf.get(nick.toLowerCase()); if (on != null && on !== line.dataset.glorpOn) { line.dataset.glorpOn = on; markRunsSoon(); } }, 0);
   }
 
   // ---- Rules per stream: hide, highlight or only one stream's chatters
@@ -1508,6 +1508,8 @@
       // may have had people on the new one: shown, rather than hidden by a guess.
       document.querySelectorAll("#chat-output-frame .msg-chat.msg-emote").forEach(function (l) { l.classList.toggle("watching-same"); });
       setTimeout(function () {
+        // The eye's Hide step now hides other lines: runs again.
+        markRuns();
         var lines = document.querySelectorAll("#chat-output-frame .msg-chat:is(.msg-user,.msg-emote)");
         var same = 0, shown = 0;
         lines.forEach(function (l) { if (l.classList.contains("watching-same")) same++; if (l.offsetParent !== null) shown++; });
@@ -1710,31 +1712,134 @@
     var text = messageText(msg);
     return traps.some(function (t) { return t.catches(text); });
   }
+  // ---- Runs: what chat-gui does with runs of one person's lines, for Glorp's log
+  // Counts only, never names or text. The page script below hooks chat-gui's Chat
+  // (through its webpack modules) to say when it marks runs again over its whole list
+  // (applySettings, and UPDATEUSER for you, both run updateMessages) and how long that
+  // list is against the lines on screen: chat-gui trims the list by the lines on screen,
+  // so they drift apart when something adds lines it doesn't know. A summary every 15
+  // minutes when anything happened; drift as it's seen, at most every 10 minutes.
+  var runStats = { remarks: {}, namesBack: { hidden: 0, chat: 0 }, spared: 0, drift: null };
+  var runDriftSaid = 0;
+  function watchRuns() {
+    document.addEventListener("glorp-chat", function (e) {
+      var o; try { o = JSON.parse(String(e.detail)); } catch (x) { return; }
+      if (!o) return;
+      if (o.kind === "hooked") { diag("runs", o.ok ? "hooked chat's list" : "couldn't hook chat's list: " + String(o.why || "").slice(0, 80)); return; }
+      if (o.kind !== "remark") return;
+      runStats.remarks[o.cause] = (runStats.remarks[o.cause] || 0) + 1;
+      // On screen and in chat's list should differ only by Glorp's own lines and a pinned message.
+      var off = o.list - (o.screen - o.own) - o.pinned;
+      runStats.drift = o;
+      if (Math.abs(off) > 1 && Date.now() - runDriftSaid > 10 * 60 * 1000) {
+        runDriftSaid = Date.now();
+        diag("runs", "chat's list is out of step: " + o.list + " in its list, " + o.screen + " lines on screen (" + o.own + " Glorp's, " + o.pinned + " pinned), maxlines " + o.maxlines + ", after " + o.cause);
+      }
+    });
+    var code = "(" + function () {
+      if (window.__glorpRuns) return;
+      window.__glorpRuns = true;
+      function send(o) { document.dispatchEvent(new CustomEvent("glorp-chat", { detail: JSON.stringify(o) })); }
+      var chat = null;
+      function report(cause) {
+        var w = chat && chat.mainwindow;
+        if (!w || !w.lines) return;
+        var own = 0, pinned = 0, kids = w.lines.children;
+        for (var i = 0; i < kids.length; i++) if (/(^|\s)glorp-/.test(kids[i].className)) own++;
+        for (var j = 0; j < w.messages.length; j++) if (w.messages[j].type === "PINNED") pinned++;
+        send({ kind: "remark", cause: cause, list: w.messages.length, screen: kids.length, own: own, pinned: pinned, maxlines: w.maxlines });
+      }
+      function hook() {
+        var req = null;
+        try { self.webpackChunkdgg_website.push([[Symbol("glorp")], {}, function (r) { req = r; }]); } catch (e) { return false; }
+        if (!req || !req.m) return false;
+        var ids = Object.keys(req.m);
+        for (var i = 0; i < ids.length; i++) {
+          if (!/isContinued\(/.test(String(req.m[ids[i]]))) continue;
+          var ex; try { ex = req(ids[i]); } catch (e) { continue; }
+          var keys = Object.keys(ex || {});
+          for (var k = 0; k < keys.length; k++) {
+            var C = ex[keys[k]], P = C && C.prototype;
+            if (typeof C !== "function" || !P || !P.withGui || !P.addMessage || !P.applySettings || !P.onUPDATEUSER) continue;
+            var add = P.addMessage, apply = P.applySettings, upd = P.onUPDATEUSER;
+            P.addMessage = function () { chat = this; return add.apply(this, arguments); };
+            P.applySettings = function () { chat = this; var r = apply.apply(this, arguments); report("settings"); return r; };
+            P.onUPDATEUSER = function (d) {
+              chat = this;
+              var mine = !!(this.user && d && this.user.id === d.id);
+              var r = upd.apply(this, arguments);
+              if (mine) report("your UPDATEUSER");
+              return r;
+            };
+            return true;
+          }
+        }
+        return null;
+      }
+      var tries = 0;
+      (function again() {
+        var ok = hook();
+        if (ok) return send({ kind: "hooked", ok: true });
+        if (ok === null) return send({ kind: "hooked", ok: false, why: "chat's code has changed" });
+        if (++tries < 100) setTimeout(again, 100); else send({ kind: "hooked", ok: false, why: "chat's code never loaded" });
+      })();
+    } + ")();";
+    try {
+      var s = document.createElement("script");
+      s.textContent = code;
+      (document.head || document.documentElement).appendChild(s);
+      s.remove();
+    } catch (e) { diag("runs", "no page script: " + diagError(e)); }
+    setInterval(function () {
+      var r = runStats, kinds = Object.keys(r.remarks);
+      var back = r.namesBack.hidden + r.namesBack.chat;
+      if (!kinds.length && !back && !r.spared) return;
+      var d = r.drift;
+      diag("runs", "last 15 min: chat marked runs again " + (kinds.length ? kinds.map(function (k) { return r.remarks[k] + "× after " + k; }).join(", ") : "0×") +
+        "; names put back " + back + " (" + r.namesBack.chat + " chat's marking, " + r.namesBack.hidden + " after a hidden line); Glorp's lines taken out before chat's trim " + r.spared +
+        (d ? "; chat's list " + d.list + ", on screen " + d.screen + " (" + d.own + " Glorp's), maxlines " + d.maxlines : ""));
+      r.remarks = {}; r.namesBack = { hidden: 0, chat: 0 }; r.spared = 0;
+    }, 15 * 60 * 1000);
+  }
+
   /**
    * chat-gui leaves the name off the rest of a run of one person's lines. When
-   * the line it ran on from is hidden, this one shows the name again, as the app
-   * works out runs after leaving lines out.
+   * the line it ran on from isn't showing, this one shows the name again, as the
+   * app works out runs after leaving lines out. Whatever hid that line: a hidden
+   * phrase, a stream's Hide or Only, the eye's Hide step, or chat-gui itself.
+   * Only lines chat-gui ran on look at the lines before them, one computed style
+   * each, so a new line costs nothing unless it continues a run.
    */
   function markRunHead(msg) {
-    var head = false;
+    var head = false, skipped = false;
     if (msg.classList.contains("msg-continue")) {
       var p = msg.previousElementSibling;
-      while (p && p.classList.contains("glorp-hidden")) p = p.previousElementSibling;
-      head = p !== msg.previousElementSibling && (!p || !p.classList.contains("msg-user") || nickOf(p) !== nickOf(msg));
+      while (p && (p.classList.contains("glorp-hidden") || getComputedStyle(p).display === "none")) { p = p.previousElementSibling; skipped = true; }
+      head = !p || !p.classList.contains("msg-user") || nickOf(p) !== nickOf(msg);
     }
-    if (msg.classList.contains("glorp-run-head") !== head) msg.classList.toggle("glorp-run-head", head);
+    if (msg.classList.contains("glorp-run-head") !== head) {
+      msg.classList.toggle("glorp-run-head", head);
+      if (head) runStats.namesBack[skipped ? "hidden" : "chat"]++;
+    }
   }
   function hideLine(msg) {
     var hide = hidesLine(msg);
     if (msg.classList.contains("glorp-hidden") !== hide) msg.classList.toggle("glorp-hidden", hide);
     markRunHead(msg);
   }
-  /** Every line in chat again, after the hidden phrases changed. */
+  /** Runs worked out again, a moment after something may have hidden or shown lines (a line's stream became known). */
+  var runsLater = null;
+  function markRunsSoon() {
+    if (runsLater) return;
+    runsLater = setTimeout(function () { runsLater = null; markRuns(); }, 100);
+  }
+  function markRuns() { document.querySelectorAll("#chat-output-frame .chat-lines > .msg-chat").forEach(markRunHead); }
+  /** Every line in chat again, after the hidden phrases or the hiding CSS changed. */
   function hideAll() {
     var lines = document.querySelectorAll("#chat-output-frame .chat-lines > .msg-chat");
     if (!lines.length) return;
-    if (!trapsOf("hiddenPhrases").length && !document.querySelector("#chat-output-frame .glorp-hidden, #chat-output-frame .glorp-run-head")) return;
-    lines.forEach(function (m) { var h = hidesLine(m); if (m.classList.contains("glorp-hidden") !== h) m.classList.toggle("glorp-hidden", h); });
+    if (trapsOf("hiddenPhrases").length || document.querySelector("#chat-output-frame .glorp-hidden"))
+      lines.forEach(function (m) { var h = hidesLine(m); if (m.classList.contains("glorp-hidden") !== h) m.classList.toggle("glorp-hidden", h); });
     lines.forEach(markRunHead);
   }
   /** Hidden flairs: their icons beside names in chat's lines (chat-gui marks each with data-flair). */
@@ -1884,9 +1989,10 @@
     markEye();
     followChat();
     watchScrolling();
-    hideAll();
     inlineAll();
     applyExtras();
+    // After applyExtras: runs are worked out from what its CSS shows.
+    hideAll();
     decorateAll();
     applyMods();
     checkDraft();
@@ -2308,7 +2414,7 @@
   }
 
   // ---- Report a problem (About): sent only on "Send to Glorp"
-  var report = { what: "", log: null, nick: false, busy: false, code: null, error: null }; // the draft, kept across redraws
+  var report = { what: "", log: null, nick: false, settings: false, busy: false, code: null, error: null }; // the draft, kept across redraws
   function reportNick() { return myNick() || (syncInfo() && syncInfo().nick) || null; }
   /** Glorp's log in a report: the newest lines, cut to fit. */
   var REPORT_LOG_MAX = 60000;
@@ -2318,12 +2424,33 @@
       var parts = [];
       if (lines) parts.push("Glorp's log (" + lines.split("\n").length + " lines, newest last):\n" + lines);
       if (log) parts.push("Scroll log (" + log.length + "):\n" + JSON.stringify(log, null, 1));
+      if (report.settings) parts.push(settingsForReport());
       return {
         version: installed, device: navigator.userAgent, what: report.what,
         details: parts.join("\n\n"),
         nick: report.nick ? reportNick() : null,
       };
     });
+  }
+  /**
+   * Your settings for a report, only when "Add my settings" is ticked: Glorp's synced
+   * settings, this browser's own (without the sync and ControlC tokens) and destiny.gg's
+   * chat settings as chat-gui keeps them (chat.settings). These hold your lists (ignored
+   * and tagged names, hidden phrases), which is why it's a choice.
+   */
+  function settingsForReport() {
+    var synced = {};
+    Object.keys(state.settings).forEach(function (k) { synced[k] = state.settings[k] && state.settings[k].v; });
+    var local = {};
+    Object.keys(state.local).forEach(function (k) {
+      if (k === "sync") local.sync = state.local.sync ? { signedIn: !!state.local.sync.token, paused: !!state.local.sync.paused } : null;
+      else if (k === "controlc") local.controlc = { paired: !!ccToken() };
+      else local[k] = state.local[k];
+    });
+    var site = null;
+    try { site = Object.fromEntries(new Map(JSON.parse(localStorage.getItem("chat.settings")) || [])); } catch (e) { site = "unreadable"; }
+    return "Glorp's settings:\n" + JSON.stringify(synced) + "\n\nThis browser's Glorp settings:\n" + JSON.stringify(local) +
+      "\n\ndestiny.gg chat settings:\n" + JSON.stringify(site);
   }
   function reportText(f) {
     return "Glorp userscript " + f.version + " problem report\nDevice: " + f.device + (f.nick ? "\nNick: " + f.nick : "") +
@@ -2352,6 +2479,8 @@
     var nick = reportNick();
     box.appendChild(checkRow(nick ? "Add my nick (" + nick + ")" : "Add my nick", !!nick && report.nick, function (v) { report.nick = v; },
       { disabled: !nick, title: nick ? "So StrawWaffle knows who sent it" : "Sign in to chat to add it" }));
+    box.appendChild(checkRow("Add my settings", report.settings, function (v) { report.settings = v; },
+      { title: "Glorp's settings and destiny.gg's chat settings, so StrawWaffle can set chat up the same. They include your lists (ignored and tagged names, hidden phrases); never the sign-in tokens." }));
     box.appendChild(el("p", { "class": "glorp-note", text: REPORT_NOTE + " It also sends the script's version (" + installed + "), your browser (" + navigator.userAgent + ") and Glorp's log from Diagnostics below." }));
     var send = el("button", { "class": "btn btn-dark", type: "button", text: report.busy ? "Sending\u2026" : "Send to Glorp", onclick: function () {
       if (!report.what.trim()) { report.error = "Say what happened first."; renderReport(); return; }
@@ -7866,13 +7995,44 @@
     }
     var seen = new MutationObserver(function (records) {
       records.forEach(function (r) { r.addedNodes.forEach(fresh); });
+      var main = document.querySelector("#chat-win-main > .chat-lines");
+      if (main && records.some(function (r) { return r.target === main; })) spareChatsList(main);
       checkSticky();
     });
+    /**
+     * Glorp's own lines in main chat (the update notice, the radio's) go before chat-gui
+     * trims them. chat-gui trims its list of messages by the number of lines on screen
+     * (ChatWindow.cleanup), so each line of Glorp's it trimmed cost its list one message
+     * more: over hours of radio notes and a short maxlines its list ran down to the newest
+     * line, and every re-marking of runs (updateMessages, which compares the list's first
+     * message with the newest when there's none before it) took that line's name. Kept
+     * a few lines clear of the trim; one look at the oldest lines per batch of new ones.
+     */
+    function spareChatsList(lines) {
+      var max = Number(chatSetting("maxlines")) || 250, n = lines.children.length;
+      var reach = n - max + 10;
+      for (var i = 0; i < reach && i < n; i++) {
+        var l = lines.children[i];
+        if (l && /(^|\s)glorp-/.test(l.className)) { l.remove(); i--; n--; reach--; runStats.spared++; }
+      }
+    }
     function watchWindow(out) {
       var lines = out && out.nodeType === 1 && out.classList.contains("chat-output") && out.querySelector(":scope > .chat-lines");
       if (!lines || lines._glorpWatched) return;
       lines._glorpWatched = true;
       seen.observe(lines, { childList: true });
+      // chat-gui marks runs again over its whole list (on a settings change, UPDATEUSER),
+      // and its list holds lines that aren't in the window: a pinned message is added
+      // like a line, then moved to the pin bar, so its writer's next line runs on from
+      // it. A line whose run mark changed is worked out again. Class changes inside
+      // lines (emotes) come through too; each is one class check.
+      if (out.id === "chat-win-main") new MutationObserver(function (records) {
+        records.forEach(function (r) {
+          var l = r.target;
+          if (l.parentNode !== lines) return;
+          if (/(^|\s)msg-continue(\s|$)/.test(r.oldValue || "") !== l.classList.contains("msg-continue")) markRunHead(l);
+        });
+      }).observe(lines, { subtree: true, attributes: true, attributeFilter: ["class"], attributeOldValue: true });
       // A conversation's window may already hold lines when it's seen.
       if (out.classList.contains("chat-output-whisper")) Array.prototype.forEach.call(lines.children, fresh);
     }
@@ -7891,6 +8051,7 @@
       decorateAll();
       followChat();
       watchScrolling();
+      watchRuns();
     };
     watchLines();
     watchEye();
