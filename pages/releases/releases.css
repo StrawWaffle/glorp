@@ -1,0 +1,27 @@
+/* The releases page, on top of signin/style.css and home.css. */
+
+/* Room kept for what the list fills in, so nothing moves when it arrives. */
+.latest-line { min-height: 1.6em; }
+.releases-list { min-height: 520px; }
+
+.release { padding: 16px 0; border-top: 1px solid var(--panel-border); }
+.release:first-child { border-top: 0; padding-top: 4px; }
+.release:last-child { padding-bottom: 0; }
+.release h3 { margin: 0; }
+.release .when { margin: 2px 0 8px; }
+.mark {
+  margin-left: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--panel-border);
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  vertical-align: middle;
+}
+.notes p, .notes ul { margin: 0 0 8px; }
+.notes ul { padding-left: 20px; }
+.notes-heading { font-weight: 700; }
+.file { margin: 8px 0 4px; font-weight: 600; }
+.sum { margin: 0; font-size: 14px; color: var(--muted); }
+.sum code { overflow-wrap: anywhere; word-break: break-all; }

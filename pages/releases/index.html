@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'">
+<title>Glorp releases</title>
+<meta name="description" content="Download Glorp, the destiny.gg chat app for Android: the latest releases, their notes, sizes and SHA-256 checksums.">
+<link rel="icon" href="../glorp.png">
+<link rel="preload" href="../fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/gaegu-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/dl/glorp/releases.json" as="fetch" crossorigin="anonymous">
+<link rel="stylesheet" href="../signin/style.css?v=4">
+<link rel="stylesheet" href="../home.css?v=10">
+<link rel="stylesheet" href="releases.css?v=1">
+<script src="../theme.js"></script>
+<script src="releases.js?v=1" defer></script>
+</head>
+<body>
+<main class="wide">
+  <header class="intro">
+    <img src="../glorp.png" width="218" height="256" alt="Glorp, a green furry alien with antennae" class="mascot">
+    <div>
+      <h1>Releases</h1>
+      <p class="lede">Every version of <a href="../">Glorp</a> for Android that's still kept here, newest first. For Android 8 or newer, on a phone or a tablet.</p>
+      <div class="actions">
+        <a class="button primary" id="latest" href="/dl/glorp/releases.json">Download the latest APK</a>
+      </div>
+      <p class="quiet latest-line" id="latest-line">Loading the list…</p>
+      <p class="quiet">A community project, not affiliated with destiny.gg or Destiny.</p>
+    </div>
+  </header>
+
+  <div class="pair">
+    <section class="panel" id="install">
+      <h2>Installing</h2>
+      <ol class="steps">
+        <li><p>On your phone, download the APK and open it. Android asks once to let your browser install apps.</p></li>
+        <li><p>After that, Glorp offers new versions at the top of its menu, and checks each download against its SHA-256 before Android installs it.</p></li>
+        <li><p>To check a download yourself, compare its SHA-256 with the one listed: <code>sha256sum glorp-&lt;version&gt;.apk</code> on Linux or a Mac (<code>shasum -a 256</code>), <code>certutil -hashfile glorp-&lt;version&gt;.apk SHA256</code> on Windows.</p></li>
+      </ol>
+    </section>
+
+    <section class="panel" id="kept">
+      <h2>What's kept</h2>
+      <ul class="checks">
+        <li><b>The latest 3 releases.</b> Older ones are removed when a new one comes out.</li>
+        <li><b>Before 0.1.75, Glorp looked for updates on GitHub</b>, which stopped answering in December 2026. If your Glorp is older than 0.1.75, install the latest version from here by hand once; your settings and login stay. From then on it updates itself from this site.</li>
+        <li><b>Test versions</b> are marked. The app offers them only with Settings → Updates → Get test versions on.</li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="panel releases-list" id="releases" aria-live="polite">
+    <h2>All kept releases</h2>
+    <div id="list">
+      <p class="quiet" id="list-status">Loading the list…</p>
+      <noscript><p>This list needs JavaScript. The same list is at <a href="/dl/glorp/releases.json">releases.json</a>, with each APK's file name; files are at strawwaffle.dev/dl/glorp/&lt;file name&gt;.</p></noscript>
+    </div>
+  </section>
+
+  <footer>
+    <p><a href="../">Glorp</a> is free for non-commercial use (PolyForm Noncommercial 1.0.0).</p>
+  </footer>
+</main>
+</body>
+</html>
