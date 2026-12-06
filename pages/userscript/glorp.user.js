@@ -1719,7 +1719,7 @@
   // list is against the lines on screen: chat-gui trims the list by the lines on screen,
   // so they drift apart when something adds lines it doesn't know. A summary every 15
   // minutes when anything happened; drift as it's seen, at most every 10 minutes.
-  var runStats = { remarks: {}, namesBack: { hidden: 0, chat: 0 }, spared: 0, drift: null };
+  var runStats = { remarks: {}, changed: {}, namesBack: { hidden: 0, chat: 0 }, spared: 0, drift: null };
   var runDriftSaid = 0;
   function watchRuns() {
     document.addEventListener("glorp-chat", function (e) {
@@ -1728,6 +1728,8 @@
       if (o.kind === "hooked") { diag("runs", o.ok ? "hooked chat's list" : "couldn't hook chat's list: " + String(o.why || "").slice(0, 80)); return; }
       if (o.kind !== "remark") return;
       runStats.remarks[o.cause] = (runStats.remarks[o.cause] || 0) + 1;
+      // Your UPDATEUSER: which of its fields differ from your last one (names, never values).
+      if (o.changed) { var ch = o.changed.length ? o.changed.join("+") : "nothing"; runStats.changed[ch] = (runStats.changed[ch] || 0) + 1; }
       // On screen and in chat's list should differ only by Glorp's own lines and a pinned message.
       var off = o.list - (o.screen - o.own) - o.pinned;
       runStats.drift = o;
@@ -1740,14 +1742,22 @@
       if (window.__glorpRuns) return;
       window.__glorpRuns = true;
       function send(o) { document.dispatchEvent(new CustomEvent("glorp-chat", { detail: JSON.stringify(o) })); }
-      var chat = null;
-      function report(cause) {
+      var chat = null, lastMine = null;
+      /** The top-level fields of [d] that differ from [last] (compared as JSON; only their names leave here). */
+      function changedFields(last, d) {
+        if (!last) return ["(first)"];
+        var keys = {}, out = [];
+        Object.keys(last).concat(Object.keys(d)).forEach(function (k) { keys[k] = true; });
+        Object.keys(keys).forEach(function (k) { if (JSON.stringify(last[k]) !== JSON.stringify(d[k])) out.push(k); });
+        return out.sort();
+      }
+      function report(cause, changed) {
         var w = chat && chat.mainwindow;
         if (!w || !w.lines) return;
         var own = 0, pinned = 0, kids = w.lines.children;
         for (var i = 0; i < kids.length; i++) if (/(^|\s)glorp-/.test(kids[i].className)) own++;
         for (var j = 0; j < w.messages.length; j++) if (w.messages[j].type === "PINNED") pinned++;
-        send({ kind: "remark", cause: cause, list: w.messages.length, screen: kids.length, own: own, pinned: pinned, maxlines: w.maxlines });
+        send({ kind: "remark", cause: cause, changed: changed, list: w.messages.length, screen: kids.length, own: own, pinned: pinned, maxlines: w.maxlines });
       }
       function hook() {
         var req = null;
@@ -1768,7 +1778,11 @@
               chat = this;
               var mine = !!(this.user && d && this.user.id === d.id);
               var r = upd.apply(this, arguments);
-              if (mine) report("your UPDATEUSER");
+              if (mine) {
+                var changed = changedFields(lastMine, d);
+                try { lastMine = JSON.parse(JSON.stringify(d)); } catch (e) { lastMine = null; }
+                report("your UPDATEUSER", changed);
+              }
               return r;
             };
             return true;
@@ -1795,10 +1809,13 @@
       var back = r.namesBack.hidden + r.namesBack.chat;
       if (!kinds.length && !back && !r.spared) return;
       var d = r.drift;
-      diag("runs", "last 15 min: chat marked runs again " + (kinds.length ? kinds.map(function (k) { return r.remarks[k] + "× after " + k; }).join(", ") : "0×") +
-        "; names put back " + back + " (" + r.namesBack.chat + " chat's marking, " + r.namesBack.hidden + " after a hidden line); Glorp's lines taken out before chat's trim " + r.spared +
-        (d ? "; chat's list " + d.list + ", on screen " + d.screen + " (" + d.own + " Glorp's), maxlines " + d.maxlines : ""));
-      r.remarks = {}; r.namesBack = { hidden: 0, chat: 0 }; r.spared = 0;
+      var ch = Object.keys(r.changed).sort(function (x, y) { return r.changed[y] - r.changed[x]; }).slice(0, 4);
+      // Short enough for one line of the log (DIAG_LINE_MAX).
+      diag("runs", "15 min: re-marked " + (kinds.length ? kinds.map(function (k) { return k.replace("your ", "") + " " + r.remarks[k]; }).join(", ") : "0") +
+        (ch.length ? "; your updates changed " + ch.map(function (k) { return k + " " + r.changed[k]; }).join(", ") : "") +
+        "; names back " + back + " (chat " + r.namesBack.chat + ", hidden " + r.namesBack.hidden + "); spared " + r.spared +
+        (d ? "; list " + d.list + "/" + d.screen + " on screen (" + d.own + " Glorp's), max " + d.maxlines : ""));
+      r.remarks = {}; r.changed = {}; r.namesBack = { hidden: 0, chat: 0 }; r.spared = 0;
     }, 15 * 60 * 1000);
   }
 
