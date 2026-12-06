@@ -1717,8 +1717,9 @@
   // (through its webpack modules) to say when it marks runs again over its whole list
   // (applySettings, and UPDATEUSER for you, both run updateMessages) and how long that
   // list is against the lines on screen: chat-gui trims the list by the lines on screen,
-  // so they drift apart when something adds lines it doesn't know. A summary every 15
-  // minutes when anything happened; drift as it's seen, at most every 10 minutes.
+  // so they drift apart when something adds lines it doesn't know. Always: the hook, drift
+  // as it's seen (at most every 10 minutes), and a name chat-gui itself took that Glorp put
+  // back. A summary every 15 minutes only with "Log chat's runs" (Diagnostics, this browser).
   var runStats = { remarks: {}, changed: {}, namesBack: { hidden: 0, chat: 0 }, spared: 0, drift: null };
   var runDriftSaid = 0;
   function watchRuns() {
@@ -1807,6 +1808,14 @@
     setInterval(function () {
       var r = runStats, kinds = Object.keys(r.remarks);
       var back = r.namesBack.hidden + r.namesBack.chat;
+      if (state.local.runsLog !== true) {
+        // Names put back after lines a stream rule or the eye hides are Glorp working as meant;
+        // a name chat-gui's own marking took is worth a line.
+        if (r.namesBack.chat) diag("runs", "put back " + r.namesBack.chat + " name" + (r.namesBack.chat === 1 ? "" : "s") + " chat had taken in 15 min" +
+          (r.drift ? "; list " + r.drift.list + "/" + r.drift.screen + " on screen (" + r.drift.own + " Glorp's), max " + r.drift.maxlines : ""));
+        r.remarks = {}; r.changed = {}; r.namesBack = { hidden: 0, chat: 0 }; r.spared = 0;
+        return;
+      }
       if (!kinds.length && !back && !r.spared) return;
       var d = r.drift;
       var ch = Object.keys(r.changed).sort(function (x, y) { return r.changed[y] - r.changed[x]; }).slice(0, 4);
@@ -7203,7 +7212,7 @@
     upload: "paste drop catbox femboy litterbox controlc upload",
     site: "destiny.gg site chat settings cog ignore ignored timestamps",
     sync: "account app devices destiny.gg",
-    about: "update version report problem log diagnostics bug",
+    about: "update version report problem log diagnostics bug runs names",
   };
   function panelSection() {
     var id = state.local.settingsSection;
@@ -7637,6 +7646,8 @@
       box.appendChild(el("div", { id: "glorp-report" }));
     }, renderReport));
     form.appendChild(foldable("diagnostics", "Diagnostics", "h5", function (box) {
+      box.appendChild(checkRow("Log chat's runs every 15 minutes", state.local.runsLog === true, keepLocal("runsLog"),
+        { title: "In Glorp's log below: how often chat marked runs of one person's lines again and why, names Glorp put back, and chat's list against the lines on screen. Counts only." }));
       box.appendChild(checkRow("Log chat scrolling", state.local.scrollLog === true, keepLocal("scrollLog"),
         { title: "Notes each time chat stops following the newest line, and what happened just before. No message text." }));
       var copyBtn = el("button", { "class": "btn btn-dark", type: "button", text: "Copy scroll log", onclick: function () { copyScrollLog(copyBtn); } });
