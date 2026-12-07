@@ -211,7 +211,9 @@ fun ChatInput(
         }
         when {
             suggestions.isNotEmpty() -> SuggestionStrip(suggestions, emotes, ::take)
-            showSent && focused && draft.text.isEmpty() && state.history.recent.isNotEmpty() -> HistoryStrip(state.history.recent) {
+            // Only while typing: the box keeps its focus after the keyboard is put away, and the
+            // strip would then sit there taking a row (sideways, the bar beside the video grows with it).
+            showSent && focused && imeVisible && draft.text.isEmpty() && state.history.recent.isNotEmpty() -> HistoryStrip(state.history.recent) {
                 state.setDraft(it)
             }
         }
@@ -305,7 +307,7 @@ private const val UNDO_LINK_MS = 8_000L
 /** Whether Send has to be held (Settings → Chat), so a stray tap doesn't post a half-written message. */
 val LocalHoldToSend = compositionLocalOf { false }
 
-/** The "Sent:" strip of your last messages above an empty message box (Settings → Chat, on by default). */
+/** The "Sent:" strip of your last messages above an empty message box while typing (Settings → Chat, on by default). */
 val LocalShowSent = compositionLocalOf { true }
 
 /** How long Send is held to send, with Hold to send on. */

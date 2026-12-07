@@ -2,7 +2,12 @@ package io.github.strawwaffle.glorp.ui
 
 import android.graphics.Color
 import androidx.annotation.OptIn
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -38,7 +43,18 @@ internal actual val nativeFormats: Set<Playable.Format> = Playable.Format.entrie
 @Composable
 internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload: () -> Unit) {
     val context = LocalContext.current
-    val background by rememberUpdatedState(LocalBackgroundAudio.current)
+    // Sound only (the headphones button) keeps the sound going off screen, whatever the setting says.
+    val soundOnly = SoundOnly.wanted
+    val background by rememberUpdatedState(LocalBackgroundAudio.current || soundOnly)
+    DisposableEffect(soundOnly) {
+        Playback.setSoundOnlyOnScreen(soundOnly)
+        SoundOnly.playing = soundOnly
+        onDispose { SoundOnly.playing = false }
+    }
+    DisposableEffect(Unit) {
+        SoundOnly.offered = true
+        onDispose { SoundOnly.offered = false }
+    }
     // The catch-up setting applies to the playing stream at once.
     val catchUp = LocalCatchUp.current
     SideEffect { Playback.catchUpMax = catchUp }
@@ -98,7 +114,8 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
             .then(if (outer == null && !pip) Modifier.zoomArea(area) else Modifier),
     ) {
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
-        controller?.let { PlayerControls(it, Modifier.fillMaxSize(), retry = { it.restart(); reload() }) }
+        if (soundOnly) SoundOnlyCover(Modifier.fillMaxSize())
+        controller?.let { PlayerControls(it, Modifier.fillMaxSize(), retry = { it.restart(); reload() }, offerSoundOnly = true) }
         ZoomChip(zoom, Modifier.align(androidx.compose.ui.Alignment.TopCenter))
     }
 
@@ -179,9 +196,15 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
         val active = Playback.attach(context, playable, background)
         view.player = active.player
         view.keepScreenOn = active.player.isPlaying
+        SoundOnly.playerPlaying = active.player.playWhenReady
         val screenOn = object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 view.keepScreenOn = isPlaying
+            }
+
+            // Meant to play, not playing this moment: a stall doesn't flip the window's button.
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                SoundOnly.playerPlaying = playWhenReady
             }
         }
         active.player.addListener(screenOn)
@@ -197,5 +220,28 @@ internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload:
     // A different stream, or the player hidden: nothing to keep.
     DisposableEffect(playable.hlsUrl) {
         onDispose { Playback.release(context) }
+    }
+}
+
+/** In the picture's place while sound only: the last frame would otherwise stay up, frozen. */
+@Composable
+private fun SoundOnlyCover(modifier: Modifier) {
+    androidx.compose.foundation.layout.Column(
+        modifier.background(androidx.compose.ui.graphics.Color.Black),
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+    ) {
+        androidx.compose.material3.Icon(
+            GlorpIcons.Headphones,
+            contentDescription = null,
+            tint = Palette.TextDim,
+            modifier = Modifier.size(32.dp),
+        )
+        androidx.compose.material3.Text(
+            "Sound only",
+            color = Palette.TextDim,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(top = 6.dp),
+        )
     }
 }

@@ -152,8 +152,8 @@ object Playback {
     fun attach(context: Context, playable: Playable, background: Boolean): Active {
         active?.let {
             if (it.url == playable.hlsUrl) {
-                // Back on screen: pictures again, and the player stays.
-                soundOnly(it.player, false)
+                // Back on screen: pictures again (unless the headphones button is on), and the player stays.
+                soundOnly(it.player, soundOnlyOnScreen)
                 watchNetwork(context, false)
                 handler.removeCallbacks(idleRelease)
                 stoppedAt = null
@@ -317,6 +317,7 @@ object Playback {
         if (logLive) { ticker.removeCallbacks(logTick); ticker.postDelayed(logTick, 1_000) }
         return Active(playable.hlsUrl, playable.key, player, ExoController(player, edges, rewind), session, edges, sessionPlayer).also {
             active = it
+            if (soundOnlyOnScreen) soundOnly(player, true)
             start(context, background)
         }
     }
@@ -340,6 +341,22 @@ object Playback {
             return
         }
         release(context)
+    }
+
+    /** The headphones button (ui.SoundOnly): no picture on screen either. Streams opened later start without it. */
+    private var soundOnlyOnScreen = false
+
+    /** The floating window's play or pause button. */
+    fun playOrPause() {
+        val player = active?.player ?: return
+        if (player.playWhenReady) player.pause() else player.play()
+    }
+
+    fun setSoundOnlyOnScreen(on: Boolean) {
+        if (soundOnlyOnScreen == on) return
+        soundOnlyOnScreen = on
+        io.github.strawwaffle.glorp.diag.AppLog.note("player", if (on) "sound only" else "picture again")
+        active?.player?.let { soundOnly(it, on) }
     }
 
     // The track settings from before sound only, put back on return (a quality picked by hand included).

@@ -72,7 +72,13 @@ private val LiveRed = Color(0xFFE5322D)
  * 1× to 3×).
  */
 @Composable
-fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, retry: () -> Unit = controller::restart) {
+fun PlayerControls(
+    controller: VideoController,
+    modifier: Modifier = Modifier,
+    retry: () -> Unit = controller::restart,
+    /** Whether this player can drop the picture ([SoundOnly]): the headphones button. */
+    offerSoundOnly: Boolean = false,
+) {
     val state by controller.state.collectAsStateWithLifecycle()
     var shown by remember { mutableStateOf(true) }
     // Bumped by every tap on a control, so the hide timer starts over.
@@ -296,6 +302,17 @@ fun PlayerControls(controller: VideoController, modifier: Modifier = Modifier, r
             if (lock != null && LocalLockOffered.current) {
                 androidx.compose.material3.IconButton(onClick = { touched++; lock.lock() }) {
                     androidx.compose.material3.Icon(GlorpIcons.Lock, contentDescription = "Lock the player", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+            if (offerSoundOnly) {
+                val on = SoundOnly.wanted
+                androidx.compose.material3.IconButton(onClick = { touched++; SoundOnly.wanted = !on }) {
+                    androidx.compose.material3.Icon(
+                        GlorpIcons.Headphones,
+                        contentDescription = if (on) "Show the picture" else "Sound only",
+                        tint = if (on) Palette.Glorp else Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
                 }
             }
             val fullscreen = LocalFullscreen.current

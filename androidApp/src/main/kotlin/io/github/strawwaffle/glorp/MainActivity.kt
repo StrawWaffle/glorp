@@ -32,6 +32,9 @@ import io.github.strawwaffle.glorp.notify.NotifyControls
 import io.github.strawwaffle.glorp.notify.NotifyOptions
 import io.github.strawwaffle.glorp.notify.OpenRequests
 
+private const val ACTION_SOUND_ONLY = "io.github.strawwaffle.glorp.SOUND_ONLY"
+private const val ACTION_PLAY_PAUSE = "io.github.strawwaffle.glorp.PLAY_PAUSE"
+
 class MainActivity : ComponentActivity() {
     private var inPip by mutableStateOf(false)
     private var videoShowing = false
@@ -49,6 +52,8 @@ class MainActivity : ComponentActivity() {
         if (!it.isInPictureInPictureMode) window.decorView.postDelayed(pipClosed, 500)
     }
     private val pipClosed = Runnable {
+        // Left with sound only (the window's headphones button): the sound stays.
+        if (io.github.strawwaffle.glorp.ui.SoundOnly.wanted) return@Runnable
         if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
             AppLog.note("player", "picture in picture closed")
             io.github.strawwaffle.glorp.video.Playback.release(this)
@@ -180,6 +185,26 @@ class MainActivity : ComponentActivity() {
         else null
         addOnPictureInPictureModeChangedListener(pipListener)
         inPip = isInPictureInPictureMode
+        // Added before the screens' own, so theirs (a menu, a screen to go back from) come first.
+        onBackPressedDispatcher.addCallback(this, backToPip)
+        lifecycleScope.launch {
+            androidx.compose.runtime.snapshotFlow { io.github.strawwaffle.glorp.ui.SoundOnly.playing }.collect {
+                soundOnlyPlaying = it
+                backToPip.isEnabled = videoShowing || it
+            }
+        }
+        lifecycleScope.launch {
+            val state = io.github.strawwaffle.glorp.ui.SoundOnly
+            androidx.compose.runtime.snapshotFlow { state.offered to state.playerPlaying }.collect { (offered, playing) ->
+                soundOnlyOffered = offered
+                playerPlaying = playing
+                updatePipParams()
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, windowButtons, android.content.IntentFilter().apply { addAction(ACTION_SOUND_ONLY); addAction(ACTION_PLAY_PAUSE) },
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         takeOpenRequest(intent)
         // Where the background check asks for mentions (see Notifier).
         SharedChatPrefs(applicationContext).put(NotifyOptions.SERVER, BuildConfig.MENTIONS_API_URL.ifBlank { null })
@@ -240,6 +265,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         // Not for this activity to decide once it's gone (a new one may have the player).
         window.decorView.removeCallbacks(pipClosed)
+        window.decorView.removeCallbacks(leaveForSound)
+        runCatching { unregisterReceiver(windowButtons) }
         removeOnPictureInPictureModeChangedListener(pipListener)
         super.onDestroy()
     }
@@ -268,10 +295,68 @@ class MainActivity : ComponentActivity() {
             .setAspectRatio(Rational(16, 9))
             .apply { videoBounds?.let(::setSourceRectHint) }
             .apply { if (Build.VERSION.SDK_INT >= 31) setAutoEnterEnabled(videoShowing).setSeamlessResizeEnabled(true) }
+            // Glorp's own player: play or pause, and sound only. Android shows the media session's
+            // play and pause only while an app sets no buttons of its own, so it's made here too.
+            .setActions(if (soundOnlyOffered) listOf(playPauseAction(), soundOnlyAction) else emptyList())
             .build()
 
     private fun updatePipParams() {
         setPictureInPictureParams(pipParams())
+        backToPip.isEnabled = videoShowing || soundOnlyPlaying
+    }
+
+    private var soundOnlyPlaying = false
+    private var soundOnlyOffered = false
+
+    private var playerPlaying = false
+
+    private fun windowAction(action: String, request: Int, icon: Int, label: String): android.app.RemoteAction {
+        val tap = android.app.PendingIntent.getBroadcast(
+            this, request, Intent(action).setPackage(packageName),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return android.app.RemoteAction(android.graphics.drawable.Icon.createWithResource(this, icon), label, label, tap)
+    }
+
+    private val soundOnlyAction by lazy { windowAction(ACTION_SOUND_ONLY, 0, R.drawable.ic_sound_only, "Sound only") }
+    private val pauseAction by lazy { windowAction(ACTION_PLAY_PAUSE, 1, R.drawable.ic_pip_pause, "Pause") }
+    private val playAction by lazy { windowAction(ACTION_PLAY_PAUSE, 1, R.drawable.ic_pip_play, "Play") }
+    private fun playPauseAction() = if (playerPlaying) pauseAction else playAction
+
+    /**
+     * The floating window's buttons. Play or pause; and headphones: sound only, then the window
+     * goes and the sound plays on, as when leaving the app sound only. A
+     * moment first, so the player hears it while still on screen.
+     */
+    private val windowButtons = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context, intent: Intent) {
+            if (!isInPictureInPictureMode) return
+            if (intent.action == ACTION_PLAY_PAUSE) {
+                io.github.strawwaffle.glorp.video.Playback.playOrPause()
+                return
+            }
+            AppLog.note("player", "sound only, from the floating window")
+            io.github.strawwaffle.glorp.ui.SoundOnly.wanted = true
+            window.decorView.removeCallbacks(leaveForSound)
+            window.decorView.postDelayed(leaveForSound, 300)
+        }
+    }
+    private val leaveForSound = Runnable { if (isInPictureInPictureMode) moveTaskToBack(true) }
+
+    /**
+     * Back on chat itself while a video shows: the floating window, as Home
+     * gives, rather than Android's own back, which leaves the app with only
+     * the sound (or, before Android 12, closes it). Sound only, there's no
+     * video: the app goes to the back with the sound playing, as Home does.
+     */
+    private val backToPip = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (isInPictureInPictureMode) return
+            if (!videoShowing) { moveTaskToBack(true); return }
+            val entered = runCatching { enterPictureInPictureMode(pipParams()) }.getOrDefault(false)
+            // Picture in picture turned off for Glorp in Android's settings: leave as Home does.
+            if (!entered) moveTaskToBack(true)
+        }
     }
 
     // Before Android 12 the app has to ask when the user leaves it.

@@ -1,6 +1,9 @@
 package io.github.strawwaffle.glorp.ui
 
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Rect
 
 /**
@@ -17,6 +20,26 @@ class PictureInPicture(
 )
 
 val LocalPictureInPicture = compositionLocalOf { PictureInPicture() }
+
+/**
+ * The player bar's headphones button: Glorp's own player plays the sound
+ * without the picture (nothing decoded, the smallest stream), and leaving the
+ * app keeps the sound going instead of shrinking to a floating window. For
+ * the app's run, across streams; not saved.
+ */
+object SoundOnly {
+    /** Picked with the button. Only Glorp's own player can drop the picture; web players ignore it. */
+    var wanted by mutableStateOf(false)
+
+    /** Glorp's own player is on screen (set by it): the floating window offers the button too. */
+    var offered by mutableStateOf(false)
+
+    /** Whether Glorp's own player is playing (set by it), for the floating window's play or pause button. */
+    var playerPlaying by mutableStateOf(false)
+
+    /** Glorp's own player is on screen and sound only now (set by it), so there's no video to float. */
+    var playing by mutableStateOf(false)
+}
 
 /** Whether the native player keeps its sound going when the app is left or the screen goes off. */
 val LocalBackgroundAudio = compositionLocalOf { false }

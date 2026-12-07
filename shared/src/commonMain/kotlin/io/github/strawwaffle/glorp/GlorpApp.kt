@@ -270,8 +270,8 @@ fun GlorpApp(
         val switchTo = auto?.takeIf { autoPlay != AutoPlay.Play && picked != null && it != picked && it.key != autoAtPick }
         // Sideways cinema mode: video and chat without the bottom row.
         var cinema by rememberSaveable { mutableStateOf(false) }
-        // Leaving the app shrinks it to the video only while there is one.
-        val canShrink = playerShown && embed != null
+        // Leaving the app shrinks it to the video only while there is one (not sound only).
+        val canShrink = playerShown && embed != null && !io.github.strawwaffle.glorp.ui.SoundOnly.playing
         LaunchedEffect(canShrink) { pictureInPicture.setAvailable(canShrink) }
         // The site hears what plays here (signed in with cookies), as bigscreen tells it.
         LaunchedEffect(chat, embed, playerShown) { chat.reportWatching(if (playerShown) embed else null) }
