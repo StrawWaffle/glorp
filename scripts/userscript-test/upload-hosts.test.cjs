@@ -139,12 +139,32 @@ test("the host picked: unknown, gone and closed ones read as the file's userscri
 
 test("the hosts offered: the default first, then as the file has them", () => {
   const t = load();
-  assert.deepStrictEqual(t.uploadHosts().map((h) => h.id), ["imgfish", "puticu", "nuuls", "litterbox", "catbox", "controlc", "femboy"]);
-  for (const id of ["imgfish", "puticu", "nuuls", "litterbox", "catbox"]) assert.strictEqual(t.hostUsable(t.uploadHost(id)), true, id);
+  assert.deepStrictEqual(t.uploadHosts().map((h) => h.id), ["imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox", "controlc", "femboy"]);
+  for (const id of ["imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox"]) assert.strictEqual(t.hostUsable(t.uploadHost(id)), true, id);
   assert.strictEqual(t.hostDirect(t.uploadHost("puticu")), true);
   assert.strictEqual(t.hostDirect(t.uploadHost("controlc")), false);
   const dvrOnly = Object.assign({}, t.uploadHost("nuuls"), { for: ["dvr"] });
   assert.strictEqual(t.hostUsable(dvrOnly), false, "a host not for the userscript isn't offered");
+});
+
+test("kappalol.com: the file's extension added to its link, deleted by its key in a query", async () => {
+  const body = JSON.stringify({ id: "Ab12Cd", key: "AbCdEfGh12345678", link: "https://kappalol.com/Ab12Cd", delete: "https://kappalol.com/delete?AbCdEfGh12345678" });
+  const t = load({ server: (o) => (o.method === "POST" ? [200, body] : o.method === "GET" && /api\/delete/.test(o.url) ? [200, '{"success":true}'] : [200, "", "Content-Length: 4"]) });
+  const h = t.uploadHost("kappa");
+  assert.deepStrictEqual(t.readUploadAnswer(h, 200, body.replace("AbCdEfGh12345678\",\"link", "Ab&x=1\",\"link")), { link: "https://kappalol.com/Ab12Cd" }, "a key unfit for a query isn't kept");
+  const up = t.uploadPicture(PIC, h, {});
+  const got = await up.promise;
+  assert.deepStrictEqual(got, { link: "https://kappalol.com/Ab12Cd.jpg", deleteSecret: "AbCdEfGh12345678" });
+  assert.strictEqual(t.requests[0].o.url, "https://kappalol.com/api/upload");
+  assert.strictEqual(t.requests[1].o.url, "https://kappalol.com/Ab12Cd.jpg", "the copy is checked at the link handed out");
+  await t.deleteWithSecret(h, { link: got.link, del: got.deleteSecret });
+  const del = t.requests[t.requests.length - 1].o;
+  assert.strictEqual(del.method, "GET");
+  assert.strictEqual(del.url, "https://kappalol.com/api/delete?key=AbCdEfGh12345678");
+  assert.strictEqual(del.anonymous, true);
+  const n = t.requests.length;
+  for (const bad of ["", "a b", "a&key=b", null]) await assert.rejects(t.deleteWithSecret(h, { link: got.link, del: bad }), String(bad));
+  assert.strictEqual(t.requests.length, n, "nothing sent for those");
 });
 
 test("unknown keeping, can-delete tags and the host line for the new hosts", () => {
@@ -208,7 +228,8 @@ test("limits, tags, the host line and the next host", () => {
   assert.deepStrictEqual(t.hostTags(lb, null)[1], "deleted after 1 hour to 3 days");
   assert.strictEqual(t.nextHost("litterbox", "video", 1000).id, "catbox");
   assert.strictEqual(t.nextHost("catbox", "picture", 1000).id, "imgfish", "round to the first");
-  assert.strictEqual(t.nextHost("imgfish", "picture", 1000).id, "puticu", "a put host too");
+  assert.strictEqual(t.nextHost("imgfish", "picture", 1000).id, "kappa");
+  assert.strictEqual(t.nextHost("kappa", "picture", 1000).id, "puticu", "a put host too");
   assert.strictEqual(t.nextHost("controlc", "picture", 1000).id, "imgfish", "never the gone femboy.beauty");
   assert.strictEqual(t.nextHost("catbox", "picture", 60 * 1024 * 1024), null, "too big for any");
 });
@@ -536,7 +557,7 @@ test("the published file can only switch known hosts off", async () => {
   assert.strictEqual(lb.endpoint, hostFile.hosts[0].endpoint, "endpoints stay as built in");
   assert.strictEqual(t.uploadHost("evil"), null, "no host is added");
   assert.strictEqual(t.uploadHost("catbox").off, false);
-  assert.strictEqual(t.uploadHostId(), "puticu", "the default switched off: the next usable host, in the order shown");
+  assert.strictEqual(t.uploadHostId(), "kappa", "the default switched off: the next usable host, in the order shown");
   assert.deepStrictEqual(Object.keys(t.store[t.HOSTS_KEY].hosts), ["imgfish"]);
   // Read once a day: not again on this page, nor on the next within the day.
   assert.strictEqual(await t.checkHostsRemote(), false);

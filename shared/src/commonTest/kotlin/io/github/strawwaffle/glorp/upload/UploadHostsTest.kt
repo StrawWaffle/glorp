@@ -58,13 +58,13 @@ class UploadHostsTest {
     @Test
     fun theFileIsBuiltIn() {
         assertEquals("imgfish", DEFAULT_HOST)
-        assertEquals(listOf("imgfish", "puticu", "nuuls", "litterbox", "catbox", "controlc", "femboy"), BUILT_IN_HOSTS.map { it.id })
+        assertEquals(listOf("imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox", "controlc", "femboy"), BUILT_IN_HOSTS.map { it.id })
         val femboy = host("femboy")
         assertTrue(femboy.off)
         assertEquals("gone", femboy.flow)
         val hosts = UploadHosts(MemoryChatPrefs())
         assertFalse(hosts.usable(femboy))
-        assertEquals(listOf("imgfish", "puticu", "nuuls", "litterbox", "catbox"), hosts.choices().map { it.id })
+        assertEquals(listOf("imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox"), hosts.choices().map { it.id })
         assertEquals("imgfish", hosts.default.id)
         assertEquals("To img.fish · kept for an unknown time, can be deleted · not previewed in chat", hostLine(host("imgfish"), null))
         assertEquals("To i.nuuls.com · kept for an unknown time, can't be deleted · not previewed in chat", hostLine(host("nuuls"), null))
@@ -243,7 +243,7 @@ class UploadHostsTest {
         assertEquals("https://litterbox.catbox.moe/resources/internals/api.php", litterbox.endpoint)
         assertTrue(hosts.byId("femboy")!!.off, "a host off in the app stays off")
         assertNull(hosts.byId("newhost"))
-        assertEquals(listOf("imgfish", "puticu", "nuuls", "catbox"), hosts.choices().map { it.id })
+        assertEquals(listOf("imgfish", "kappa", "puticu", "nuuls", "catbox"), hosts.choices().map { it.id })
         assertEquals("catbox", UploadSettings(prefs, hosts).let { it.pickHost(host("catbox")); it.host.id })
         // Kept, and not asked again within a day.
         assertTrue(UploadHosts(prefs) { clock }.byId("litterbox")!!.off)

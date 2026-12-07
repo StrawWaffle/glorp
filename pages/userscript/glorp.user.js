@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.6
+// @version      4.7
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -28,6 +28,11 @@
 // @connect      img.fish
 // @connect      put.icu
 // @connect      i.nuuls.com
+// @connect      kappalol.com
+// @connect      kappa.gay
+// @connect      kappa.soy
+// @connect      failed.gay
+// @connect      agraelus.gay
 // @connect      gachi.gay
 // @connect      imgur.com
 // @connect      controlc.com
@@ -3674,7 +3679,7 @@
   // ---- Upload host file: pages/upload-hosts.json as it is (upload-hosts.test.cjs --write copies it)
   var UPLOAD_HOST_FILE = {
     "format": 1,
-    "about": "Where Glorp (app and userscript) and DGG DVR upload. The source of truth for all three: the app builds it in, the userscript and dgg-dvr carry copies checked against it. Published at https://strawwaffle.dev/glorp/upload-hosts.json, which clients read only to turn a built-in host off (off, offNote), never to add or change where uploads go. Plan: plans/upload-hosts/PLAN.md in the strawwaffle folder. `defaults` names each project's default host. Each host's `for` lists the projects that offer it (app, userscript, dvr). `flow`: `form` = multipart POST of `fields` plus the file in `fileField`; `put` = the file as the raw body of a PUT to `endpoint`, its expiry in the `expiryHeader` header; `controlc` and `gone` are special. `headers` are sent with the upload as they are. `answer`: `text` (the body is the link) or `json:<path>` (numbers index lists, files.0.url). `directPrefix` is put in front of the returned link's path. `delete`: how one upload is deleted later without an account: `from` reads a secret from the upload's answer (kept on the device with that upload, never synced); kind `url` = request that URL with `method`; kind `key` = request the upload's page link (read with `linkFrom`, else the link) with `method` and the secret in the `header` header; `urlHosts` limits where a kind `url` delete may go. `account` describes an optional key the person pastes in (kept on their device only) that ties uploads to their own account on the host. `keeps`: forever, expiry, account, or unknown (the host doesn't say).",
+    "about": "Where Glorp (app and userscript) and DGG DVR upload. The source of truth for all three: the app builds it in, the userscript and dgg-dvr carry copies checked against it. Published at https://strawwaffle.dev/glorp/upload-hosts.json, which clients read only to turn a built-in host off (off, offNote), never to add or change where uploads go. Plan: plans/upload-hosts/PLAN.md in the strawwaffle folder. `defaults` names each project's default host. Each host's `for` lists the projects that offer it (app, userscript, dvr). `flow`: `form` = multipart POST of `fields` plus the file in `fileField`; `put` = the file as the raw body of a PUT to `endpoint`, its expiry in the `expiryHeader` header; `controlc` and `gone` are special. `headers` are sent with the upload as they are. `answer`: `text` (the body is the link) or `json:<path>` (numbers index lists, files.0.url). `directPrefix` is put in front of the returned link's path. `delete`: how one upload is deleted later without an account: `from` reads a secret from the upload's answer (kept on the device with that upload, never synced); kind `url` = request that URL with `method`; kind `key` = request the upload's page link (read with `linkFrom`, else the link) with `method` and the secret in the `header` header; `urlHosts` limits where a kind `url` delete may go; kind `query` = request `url` with `method` and the secret in its `param` query parameter. `linkHasExtension`: false when the host's links have no file extension; the uploader then adds the file's own (the host serves the file at either). `account` describes an optional key the person pastes in (kept on their device only) that ties uploads to their own account on the host. `keeps`: forever, expiry, account, or unknown (the host doesn't say).",
     "hosts": [
       {
         "id": "imgfish",
@@ -3715,6 +3720,48 @@
         },
         "chatPreviews": false,
         "cors": false,
+        "off": false
+      },
+      {
+        "id": "kappa",
+        "label": "kappalol.com",
+        "longLabel": "kappalol.com",
+        "terms": "https://kappalol.com/terms",
+        "for": [
+          "app",
+          "userscript",
+          "dvr"
+        ],
+        "flow": "form",
+        "endpoint": "https://kappalol.com/api/upload",
+        "fields": {},
+        "fileField": "file",
+        "answer": "json:link",
+        "linkHosts": [
+          "kappalol.com",
+          "kappa.gay",
+          "kappa.soy",
+          "failed.gay",
+          "agraelus.gay"
+        ],
+        "linkHasExtension": false,
+        "maxBytes": 104857600,
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "unknown",
+        "keepsNote": "kappalol.com doesn't say how long it keeps uploads.",
+        "canDelete": "link",
+        "delete": {
+          "kind": "query",
+          "from": "json:key",
+          "method": "GET",
+          "url": "https://kappalol.com/api/delete",
+          "param": "key"
+        },
+        "chatPreviews": false,
+        "cors": true,
         "off": false
       },
       {
@@ -4110,6 +4157,13 @@
   }
   /** A delete key fit for a header: printable ASCII without spaces, at most 200 characters. */
   function deleteKeyOk(key) { return typeof key === "string" && /^[\x21-\x7e]{1,200}$/.test(key); }
+  /** A delete key fit for a kind "query" delete's parameter: letters, digits, - and _, at most 200. */
+  function deleteQueryOk(key) { return typeof key === "string" && /^[\w-]{1,200}$/.test(key); }
+  /** [link] with "." + [ext] at the end, unless its last part has an extension already. */
+  function withExtension(link, ext) {
+    if (!/^[a-z0-9]+$/i.test(ext || "") || /[?#]/.test(link)) return link;
+    return /\.\w+$/.test(link.slice(link.lastIndexOf("/") + 1)) ? link : link + "." + ext;
+  }
   /**
    * What [h] answered to an upload: { link } (plus deleteSecret, and deleteAt for a kind "key"
    * delete, when its `delete` reads one), or { error } of the host file's kinds: "http" (not
@@ -4136,6 +4190,7 @@
       var page = d.linkFrom ? readAnswerPath(d.linkFrom, body) : null;
       if (page && page !== link && ownLink(page, h.linkHosts)) out.deleteAt = page;
     }
+    if (secret && d.kind === "query" && deleteQueryOk(secret)) out.deleteSecret = secret;
     return out;
   }
   function uploadError(h, kind, status) {
@@ -4198,6 +4253,8 @@
           if (done) return;
           var a = readUploadAnswer(h, r.status, r.responseText);
           if (!a.link) { fail(a.error, r.status); return; }
+          // Links without an extension get the file's own, so chat and Glorp see what kind it is.
+          if (h.linkHasExtension === false) a.link = withExtension(a.link, EXT[pic.format]);
           // Hosts have handed back links to empty files: one look at what's there before the link is used.
           req = checkSaved(h, a.link, pic.bytes.length, function (bad) {
             if (done) return;
@@ -4314,7 +4371,8 @@
    * Deletes the upload in Recent uploads row [u] ({ link, del, delAt }) from [h] with the secret
    * kept with it (u.del): kind "url" requests that delete URL (only https on delete.urlHosts);
    * kind "key" requests the upload's page link (u.delAt, else its link; only on linkHosts) with
-   * the key in delete.header. Without cookies; resolves on a 2xx, rejects with a message
+   * the key in delete.header; kind "query" requests delete.url with the key in its delete.param.
+   * Without cookies; resolves on a 2xx, rejects with a message
    * otherwise. Nothing is logged but the host and how it ended.
    */
   function deleteWithSecret(h, u) {
@@ -4324,6 +4382,8 @@
       else if (d && d.kind === "key" && d.header && deleteKeyOk(u && u.del)) {
         var at = u.delAt && ownLink(u.delAt, h.linkHosts) ? u.delAt : u.link;
         if (ownLink(at, h.linkHosts)) { o = { url: at, headers: {} }; o.headers[d.header] = u.del; }
+      } else if (d && d.kind === "query" && deleteQueryOk(u && u.del) && deleteQueryOk(d.param) && /^https:\/\/[a-z0-9.-]+\/[\w.~\/-]*$/i.test(d.url || "")) {
+        o = { url: d.url + "?" + d.param + "=" + u.del };
       }
       if (!o) { reject(new Error("That upload can't be deleted from here.")); return; }
       var fail = function (why, text) { diag("upload", h.id + " delete failed: " + why); reject(new Error(text)); };

@@ -48,8 +48,8 @@ class HostFlowsTest {
         assertEquals("imgfish", UploadSettings(MemoryChatPrefs()).host.id)
         // The default switched off: the first host that's still usable.
         val prefs = MemoryChatPrefs().apply { put("upload-hosts-switches", """{"imgfish":{"off":true}}""") }
-        assertEquals("puticu", UploadHosts(prefs).default.id)
-        assertEquals("puticu", UploadSettings(prefs).host.id)
+        assertEquals("kappa", UploadHosts(prefs).default.id)
+        assertEquals("kappa", UploadSettings(prefs).host.id)
     }
 
     @Test
@@ -183,6 +183,44 @@ class HostFlowsTest {
             assertFailsWith<UploadFailed>("$page") { deleteWithSecret(deleter(seen), puticu, DeleteSecret("k3y", page)) }
         }
         assertFailsWith<UploadFailed> { deleteWithSecret(deleter(seen), puticu, DeleteSecret("k3y\n", "https://put.icu/f34h4iu.png")) }
+        assertEquals(before, seen.size, "nothing sent for those")
+    }
+
+    private val kappaAnswer =
+        """{"id":"Ab12Cd","ext":".png","key":"AbCdEfGh12345678","link":"https://kappalol.com/Ab12Cd","delete":"https://kappalol.com/delete?AbCdEfGh12345678"}"""
+
+    @Test
+    fun aLinkWithoutExtensionGetsTheFilesOwn() = runTest {
+        val seen = mutableListOf<Pair<HttpRequestData, ByteArray>>()
+        val picture = Stripped(ByteArray(50) { 3 }, PictureFormat.Png, 1, 1, 1, Removed())
+        val up = uploadToHost(fakeHost(kappaAnswer, 50, seen), host("kappa"), null, picture) {}
+        assertEquals("https://kappalol.com/Ab12Cd.png", up.link)
+        assertEquals("AbCdEfGh12345678", up.delete?.secret)
+        assertEquals("https://kappalol.com/api/upload", seen[0].first.url.toString())
+        // The copy is checked at the link that's handed out.
+        assertEquals("https://kappalol.com/Ab12Cd.png", seen[1].first.url.toString())
+        assertEquals("https://h/a.png", withExtension("https://h/a.png", "jpg"), "already has one")
+        assertEquals("https://h/a.jpg", withExtension("https://h/a", "jpg"))
+        assertEquals("https://h/a", withExtension("https://h/a", "../x"))
+    }
+
+    @Test
+    fun aQueryDeleteSendsTheKeyInItsParameter() = runTest {
+        val kappa = host("kappa")
+        assertNull(readDelete(kappa, kappaAnswer.replace("AbCdEfGh12345678\",\"link", "Ab&x=1\",\"link"), "https://kappalol.com/Ab12Cd"))
+        val seen = mutableListOf<HttpRequestData>()
+        deleteWithSecret(deleter(seen), kappa, DeleteSecret("AbCdEfGh12345678"))
+        val request = seen.single()
+        assertEquals(HttpMethod.Get, request.method)
+        assertEquals("https://kappalol.com/api/delete?key=AbCdEfGh12345678", request.url.toString())
+        assertNull(request.headers[HttpHeaders.Cookie])
+        val failed = assertFailsWith<UploadFailed> { deleteWithSecret(deleter(seen, HttpStatusCode.BadRequest), kappa, DeleteSecret("AbCdEfGh12345678")) }
+        assertFalse(failed.message!!.contains("AbCdEfGh"))
+        val before = seen.size
+        for (bad in listOf("", "a b", "a&key=b", "a/../b")) {
+            assertFailsWith<UploadFailed>(bad) { deleteWithSecret(deleter(seen), kappa, DeleteSecret(bad)) }
+        }
+        assertFailsWith<UploadFailed> { deleteWithSecret(deleter(seen), kappa.copy(delete = kappa.delete!!.copy(url = "http://kappalol.com/api/delete")), DeleteSecret("abc")) }
         assertEquals(before, seen.size, "nothing sent for those")
     }
 

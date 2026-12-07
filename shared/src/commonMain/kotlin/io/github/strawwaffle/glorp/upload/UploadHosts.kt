@@ -68,7 +68,9 @@ data class HostAccount(
  * the upload on this phone only. [kind] `url`: the secret is a link, requested
  * with [method], only when it's https on one of [urlHosts]. [kind] `key`: the
  * upload's page link (read with [linkFrom], else the link itself) is
- * requested with [method] and the secret in the [header] header.
+ * requested with [method] and the secret in the [header] header. [kind]
+ * `query`: [url] is requested with [method] and the secret in its [param]
+ * query parameter.
  */
 @Serializable
 data class HostDelete(
@@ -78,6 +80,8 @@ data class HostDelete(
     val header: String? = null,
     val linkFrom: String? = null,
     val urlHosts: List<String> = emptyList(),
+    val url: String? = null,
+    val param: String? = null,
 )
 
 /**
@@ -445,8 +449,19 @@ fun readDelete(host: UploadHost, body: String, link: String): DeleteSecret? {
             val page = d.linkFrom?.let { readPath(body, it) } ?: link
             DeleteSecret(secret, page).takeIf { isLinkOn(page, host.linkHosts) }
         }
+        "query" -> DeleteSecret(secret).takeIf { queryKeyOk(secret) }
         else -> null
     }
+}
+
+/** A secret fit for a kind `query` delete's parameter: letters, digits, `-` and `_`, at most 200. */
+internal fun queryKeyOk(secret: String): Boolean = secret.length in 1..200 && secret.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
+
+/** [link] with `.[ext]` at the end of its path, unless the path already ends in an extension. */
+internal fun withExtension(link: String, ext: String): String {
+    if (ext.isEmpty() || ext.any { !it.isLetterOrDigit() }) return link
+    val name = link.substringAfterLast('/')
+    return if (Regex("\\.\\w+$").containsMatchIn(name) || '?' in link || '#' in link) link else "$link.$ext"
 }
 
 /** [link] with [prefix] in front of its path, once: `https://h/1/a.png` → `https://h/dl/1/a.png`. */
@@ -542,14 +557,16 @@ suspend fun uploadToHost(
     } catch (e: Exception) {
         throw UploadFailed("${host.label} isn't answering. Check your connection and try again", kind = FailKind.Unreachable)
     }
-    val link = try {
+    val answered = try {
         readAnswer(host, response.status.value, body)
     } catch (e: UploadFailed) {
         // What the host said, for the log: never the key (it isn't in the answer, and redact() runs on notes) or a delete secret.
         AppLog.note("upload", "${host.id}: HTTP ${response.status.value} ${response.version}, ${picture.bytes.size} bytes sent, answer: ${answerForLog(host, body)}")
         throw e
     }
-    val delete = readDelete(host, body, link)
+    val delete = readDelete(host, body, answered)
+    // Links without an extension get the file's own, so chat and Glorp see what kind it is.
+    val link = if (host.linkHasExtension) answered else withExtension(answered, picture.format.ext)
     val note = if (host.delete != null && delete == null) ", no usable delete secret" else ""
     AppLog.note("upload", "${host.id}: HTTP ${response.status.value}, ${picture.bytes.size} bytes sent, link back$note")
     checkSaved(http, host, link, picture.bytes.size.toLong())
@@ -664,7 +681,9 @@ private val DELETE_METHODS = setOf("GET", "POST", "DELETE")
  * kept with the row). Kind `url`: [DeleteSecret.secret] is requested with the
  * host's method, only when it's https on [HostDelete.urlHosts]. Kind `key`:
  * the method goes to [DeleteSecret.page], only when it's https on the host's
- * [UploadHost.linkHosts], with the secret in [HostDelete.header]. A 2xx answer
+ * [UploadHost.linkHosts], with the secret in [HostDelete.header]. Kind
+ * `query`: the method goes to [HostDelete.url] (https only) with the secret
+ * in its [HostDelete.param] parameter. A 2xx answer
  * means done, and so does a 404 (already gone). Nothing goes out when a check fails, and the secret is never in
  * an error or the log.
  */
@@ -680,6 +699,12 @@ suspend fun deleteWithSecret(http: HttpClient, host: UploadHost, delete: DeleteS
             val page = delete.page?.takeIf { isLinkOn(it, host.linkHosts) } ?: throw cant
             if (delete.secret.isEmpty() || delete.secret.any { it.isISOControl() }) throw cant
             page to (name to delete.secret)
+        }
+        "query" -> {
+            val base = d.url?.takeIf { it.startsWith("https://") && it.none { c -> c.isWhitespace() || c == '?' || c == '#' } } ?: throw cant
+            val name = d.param?.takeIf { queryKeyOk(it) } ?: throw cant
+            if (!queryKeyOk(delete.secret)) throw cant
+            "$base?$name=${delete.secret}" to null
         }
         else -> throw cant
     }
