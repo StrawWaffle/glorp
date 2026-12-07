@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.4
+// @version      4.5
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1063,9 +1063,8 @@
       "\n.stream-panel__embed .offline-image{display:none !important}" +
       // One still layer, kept to itself (contain): drawn again only when the panel changes size.
       "\n#glorp-backdrop{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;contain:strict}" +
-      "\n#glorp-backdrop::before{position:absolute;top:calc(-2160px + 50%);left:calc(-3840px + 50%);width:7680px;height:4320px;content:attr(data-text);transform:rotate(30deg);opacity:.1;color:#fff;font-size:2rem;line-height:1.5}" +
-      "\n@media (min-width:48rem){#glorp-backdrop::before{font-size:3rem}}" +
-      "\n@media (min-width:72rem){#glorp-backdrop::before{font-size:4rem}}";
+      "\n#glorp-backdrop::before{position:absolute;top:calc(-2160px + 50%);left:calc(-3840px + 50%);width:7680px;height:4320px;content:attr(data-text);white-space:pre;transform:rotate(30deg);opacity:.1;color:#fff;font-size:1.25rem;line-height:1.8}" +
+      "\n@media (min-width:72rem){#glorp-backdrop::before{font-size:1.5rem}}";
     return css;
   }
 
@@ -1077,8 +1076,14 @@
     if (!text || !wrap) { if (el) el.remove(); return; }
     if (!el) { el = document.createElement("div"); el.id = "glorp-backdrop"; el.setAttribute("aria-hidden", "true"); }
     if (el.parentNode !== wrap) wrap.insertBefore(el, wrap.firstChild);
-    // As the site did: the line 250 times over, enough to cover a 4K panel at any size.
-    var full = new Array(250).fill(text).join(" • ");
+    // The line over and over, a row at a time, each row starting a little over a third further
+    // into it than the one above, so the rows never line up. 90 rows of 6 cover a 4K panel.
+    var unit = text + " • ", rows = [];
+    for (var i = 0; i < 90; i++) {
+      var k = Math.round(i * unit.length * 0.37) % unit.length;
+      rows.push(unit.repeat(7).slice(k, k + unit.length * 6));
+    }
+    var full = rows.join("\n");
     if (el.getAttribute("data-text") !== full) el.setAttribute("data-text", full);
   }
 
