@@ -20,11 +20,23 @@ fun fillUploadListDemo(context: android.content.Context, deleteLinks: io.github.
         return thumbnail(out.toByteArray())
     }
     fun host(id: String) = BUILT_IN_HOSTS.first { it.id == id }
+    // Oldest first, so the newest ends up on top: catbox (anonymous, can't be deleted), i.nuuls.com,
+    // put.icu (1 day, delete key) and img.fish (delete link). The secrets are made up and lead nowhere.
     list.add(host("catbox"), Uploaded("https://files.catbox.moe/demo01.png"), null, swatch(0xFF2E7D32.toInt(), 0xFFA5D6A7.toInt()))
-    at = now - 40 * 60_000L
-    list.add(host("femboy"), Uploaded("https://femboy.beauty/demo2"), null, swatch(0xFF6A1B9A.toInt(), 0xFFF48FB1.toInt()))
+    at = now - 50 * 60_000L
+    list.add(host("nuuls"), Uploaded("https://i.nuuls.com/demo2.png"), null, swatch(0xFF6A1B9A.toInt(), 0xFFF48FB1.toInt()))
     at = now - 25 * 60_000L
-    list.add(host("litterbox"), Uploaded("https://litter.catbox.moe/demo03.jpg"), 3_600_000L, swatch(0xFFE65100.toInt(), 0xFFFFE082.toInt()))
+    list.add(
+        host("puticu"),
+        Uploaded("https://put.icu/s/demo03.jpg", delete = DeleteSecret("demo-key", "https://put.icu/demo03.jpg")),
+        24 * 3_600_000L,
+        swatch(0xFFE65100.toInt(), 0xFFFFE082.toInt()),
+    )
     at = now - 10 * 60_000L
-    list.add(host("controlc"), Uploaded("https://controlc.com/demo04"), 3 * 3_600_000L, swatch(0xFF01579B.toInt(), 0xFF80DEEA.toInt()))
+    list.add(
+        host("imgfish"),
+        Uploaded("https://img.fish/demo04ab.png", delete = DeleteSecret("https://img.fish/destroy/" + "0".repeat(48))),
+        null,
+        swatch(0xFF01579B.toInt(), 0xFF80DEEA.toInt()),
+    )
 }
