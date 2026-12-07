@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.3
+// @version      4.4
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -391,7 +391,12 @@
     Glorp: { bg: "#0a0f08", surface: "#131b10", raised: "#1b2716", action: "#b7fa44", text: "#eef6e4", dim: "#9eb38c", green: "#8bd450", mention: "#1f2b0f", tagged: "#1b2716", faint: "#5d7249", mentionBar: "#b7fa44", page: "#0a0f08", card: "#131b10", bar: "#131b10", onBar: "#eef6e4", actionBg: "#263a10", actionFill: "#3d6b14" },
     GlorpLight: { light: true, bg: "#fbfef5", surface: "#eef6e2", raised: "#d3e5bb", action: "#3f7d12", text: "#1c2a12", dim: "#5d7249", green: "#4e8f1a", mention: "#eaf7d0", tagged: "#eef6e2", faint: "#9eb38c", mentionBar: "#78b52a", page: "#eef6e2", card: "#fbfef5", bar: "#4e8f1a", onBar: "#ffffff", actionBg: "#e3f5c4", actionFill: "#3f7d12" },
     // destiny.gg around 2022: near-black chat, the old header's blue-grey, cyan links, subscriber blue.
-    DestinyClassic: { bg: "#111111", surface: "#181818", raised: "#2b2b2b", action: "#12a0cb", text: "#dbdbdb", dim: "#8c8c8c", green: "#6ca528", mention: "#1c2733", tagged: "#181818", faint: "#555555", mentionBar: "#839cb3", field: "#181818", fieldBorder: "#2b2b2b", page: "#2c2c2c", card: "#3c4754", bar: "#607286", onBar: "#ffffff", actionBg: "#16323d", actionFill: "#12a0cb" },
+    // On bigscreen, as the site had it until 2024: the page #282828, the header's blue-grey gradient,
+    // the stream on near-black, and with nothing playing a sign-off written across it (barGradient,
+    // stream, backdropText: see bigscreenExtras).
+    DestinyClassic: { bg: "#111111", surface: "#181818", raised: "#2b2b2b", action: "#12a0cb", text: "#dbdbdb", dim: "#8c8c8c", green: "#6ca528", mention: "#1c2733", tagged: "#181818", faint: "#555555", mentionBar: "#839cb3", field: "#181818", fieldBorder: "#2b2b2b", page: "#282828", card: "#3c4754", bar: "#607286", onBar: "#ffffff", actionBg: "#16323d", actionFill: "#12a0cb",
+      barGradient: "linear-gradient(90deg,#849eb5,#30394a)", stream: "#030303",
+      backdropText: "Ripperino Cappuccino Poppuccino Hoppuccino Moppuccino Dappuccino Kappaccino Appuccino Al Pacino, My Duderinos" },
     // Aerith's: cream and brown or slate, a sky-blue bar, teal for mentions, buttons on round tiles.
     AerithLight: { light: true, bg: "#faf8e8", surface: "#efecd8", raised: "#dcd6b8", action: "#308fd6", text: "#5a4a38", dim: "#918168", green: "#55a637", mention: "#e4f6f0", tagged: "#efe9d2", faint: "#b3a68a", mentionBar: "#6de1c1", tile: "#efecd8", field: "#ffffff", fieldBorder: "#b3a68a", dash: "#dcd6b8", page: "#efe9d2", card: "#faf8e8", bar: "#6fb4ec", onBar: "#ffffff", actionBg: "#e2f0fb", actionFill: "#308fd6" },
     AerithDark: { bg: "#2b3444", surface: "#1f2a3c", raised: "#3b444e", action: "#7bc3e9", text: "#f1ecda", dim: "#b6ae98", green: "#85d28b", mention: "#27463f", tagged: "#243040", faint: "#717888", mentionBar: "#6de1c1", tile: "#243040", field: "#1a2332", fieldBorder: "#6fb4ec", dash: "#3b4658", page: "#1f2a3c", card: "#2b3444", bar: "#3f6f9e", onBar: "#f3eedc", actionBg: "#2c4a66", actionFill: "#3f6f9e" },
@@ -990,6 +995,7 @@
   function applyTheme() {
     applyLook();
     var t = pickedTheme();
+    placeBackdrop(t);
     if (!t) { themeStyle.textContent = ""; return; }
     readThemeRules().then(function (rules) {
       // The site's stylesheet couldn't be read: asked for again a little later, a few times.
@@ -1032,8 +1038,48 @@
       if (t.mentionBar) css += "\n.msg-chat.msg-highlight{box-shadow:inset .3em 0 0 " + t.mentionBar + "}";
       if (t.tile) css += aerithShapes(t);
       else css += "\n#chat-input-control,.glorp-menu input.form-control,.glorp-menu select{border:1px solid " + t.faint + " !important}";
+      css += bigscreenExtras(t);
       themeStyle.textContent = css;
     });
+  }
+
+  /**
+   * Bigscreen as destiny.gg had it before its 2024 redesign, for a theme that says how:
+   * the header on a gradient (2023's #header), the stream on its own colour (#stream-wrap,
+   * 2013-2023), and a line written across that area, rotated 30° at a tenth of its opacity
+   * (2023-24's #offline-text). It sits behind the player, so it shows round the video and
+   * fills the box when nothing plays (the site's sleeping picture is hidden for it).
+   */
+  function bigscreenExtras(t) {
+    var css = "";
+    if (t.barGradient) css += "\nheader.header{background:" + t.barGradient + " !important}.navbar{background:transparent !important}" +
+      // The page you're on: white, as the old header's was, on a darker patch of the gradient.
+      "\n.navbar__item--active,.navbar__item--active:hover{color:#fff !important;background-color:rgba(0,0,0,.25) !important}";
+    if (t.stream) css += "\n.stream-panel__wrap{background-color:" + t.stream + " !important}" +
+      // The stream's badges fade out at their ends into the site's own page colour: into this one instead.
+      "\n.control-badges::before{background:linear-gradient(to left,transparent," + t.stream + ") !important}" +
+      "\n.control-badges::after{background:linear-gradient(to right,transparent," + t.stream + ") !important}";
+    if (t.backdropText) css += "\n.stream-panel__wrap{position:relative}" +
+      "\n.stream-panel__embed .offline-image{display:none !important}" +
+      // One still layer, kept to itself (contain): drawn again only when the panel changes size.
+      "\n#glorp-backdrop{position:absolute;inset:0;z-index:1;overflow:hidden;pointer-events:none;contain:strict}" +
+      "\n#glorp-backdrop::before{position:absolute;top:calc(-2160px + 50%);left:calc(-3840px + 50%);width:7680px;height:4320px;content:attr(data-text);transform:rotate(30deg);opacity:.1;color:#fff;font-size:2rem;line-height:1.5}" +
+      "\n@media (min-width:48rem){#glorp-backdrop::before{font-size:3rem}}" +
+      "\n@media (min-width:72rem){#glorp-backdrop::before{font-size:4rem}}";
+    return css;
+  }
+
+  /** The element bigscreenExtras writes the theme's line on, in bigscreen's stream area; gone with another theme. */
+  function placeBackdrop(t) {
+    var wrap = document.querySelector(".stream-panel__wrap");
+    var el = document.getElementById("glorp-backdrop");
+    var text = t && t.backdropText;
+    if (!text || !wrap) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement("div"); el.id = "glorp-backdrop"; el.setAttribute("aria-hidden", "true"); }
+    if (el.parentNode !== wrap) wrap.insertBefore(el, wrap.firstChild);
+    // As the site did: the line 250 times over, enough to cover a 4K panel at any size.
+    var full = new Array(250).fill(text).join(" • ");
+    if (el.getAttribute("data-text") !== full) el.setAttribute("data-text", full);
   }
 
   /**
