@@ -19,6 +19,9 @@
 # file twice (never different bytes under one name), and releases.json is
 # rebuilt from the live one.
 set -euo pipefail
+# Python reads and writes UTF-8 everywhere here: on Windows it otherwise uses
+# cp1252 and fails on characters like "→" in the notes (0.1.77 stopped on it).
+export PYTHONUTF8=1
 cd "$(dirname "$0")/.."
 
 notes=${1:?usage: scripts/release.sh notes.md}
