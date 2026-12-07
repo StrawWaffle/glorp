@@ -28,6 +28,40 @@ val generateIosBuild by tasks.registering {
     }
 }
 
+// The upload hosts (pages/upload-hosts.json, shared with the userscript and DGG DVR) built into
+// the app as a Kotlin string, read the same way on every platform; its test cases go to the tests.
+fun generatedJson(name: String, source: String, constant: String, sourceSet: String) = tasks.registering {
+    val input = rootProject.layout.projectDirectory.file(source)
+    val out = layout.buildDirectory.dir("generated/$sourceSet/kotlin")
+    inputs.file(input)
+    outputs.dir(out)
+    doLast {
+        // The file as a Kotlin string literal.
+        val literal = buildString {
+            append('"')
+            for (c in input.asFile.readText()) when (c) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '$' -> append("\\$")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> append(c)
+            }
+            append('"')
+        }
+        val dir = out.get().asFile.resolve("io/github/strawwaffle/glorp/upload").apply { mkdirs() }
+        dir.resolve("$name.kt").writeText(
+            "// Generated from $source at build time. Do not edit.\n" +
+                "package io.github.strawwaffle.glorp.upload\n\n" +
+                "internal val $constant: String = $literal\n",
+        )
+    }
+}
+
+val generateUploadHosts by generatedJson("UploadHostsFile", "pages/upload-hosts.json", "UPLOAD_HOSTS_JSON", "uploadHosts")
+val generateUploadHostFixtures by generatedJson("UploadHostFixtures", "pages/upload-hosts.fixtures.json", "UPLOAD_HOST_FIXTURES_JSON", "uploadHostFixtures")
+
 kotlin {
     android {
         namespace = "io.github.strawwaffle.glorp.shared"
@@ -46,6 +80,12 @@ kotlin {
     }
 
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generateUploadHosts)
+        }
+        commonTest {
+            kotlin.srcDir(generateUploadHostFixtures)
+        }
         commonMain.dependencies {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)

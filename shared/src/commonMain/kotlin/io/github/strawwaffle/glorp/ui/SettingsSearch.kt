@@ -80,6 +80,7 @@ internal val SETTINGS_INDEX: List<Findable> = listOf(
     chat("Reddit posts", "A card with the subreddit, title and picture", "cards"),
     chat("Show the post's text", "The first lines of a Reddit post on its card", "reddit"),
     chat("Preview pictures from any site", "Tapping a picture's link shows it first, from any site", "images photos"),
+    chat("Picture sites you allowed", "Upload sites Glorp loads pictures from without asking first", "images photos always allow ip address img.fish litterbox privacy"),
     chat("Messages kept", "How far back you can scroll in chat. The site calls it maxlines", "maxlines history memory scrollback lines"),
     chat("Warn about nukes, mutelinks and banned phrases", "Before a message would get you muted or banned", "warnings mute ban vyneer"),
     chat("My alert words", "Words to be warned about before sending", "warnings"),
@@ -116,8 +117,8 @@ internal val SETTINGS_INDEX: List<Findable> = listOf(
     notifications("Volume", "How loud the mention chime is", "chime sound loud", under = "Sound when someone mentions you"),
 
     uploads("Upload pictures", "A button beside the message box uploads a picture from your phone and puts its link in your message", "images photos upload"),
-    uploads("Upload to", "Which site keeps your pictures", "host catbox litterbox femboy.beauty controlc", under = "Upload pictures"),
-    uploads("Litterbox keeps them for", null, "expiry delete hours days", under = "Upload pictures"),
+    uploads("Upload to", "Which site keeps your pictures", "host catbox litterbox controlc previewed delete size userhash account", under = "Upload pictures"),
+    uploads("Keep uploads for", "How long the site keeps them before deleting them", "expiry delete hours days litterbox", under = "Upload pictures"),
     uploads("ControlC keeps them for", null, "expiry delete", needs = Needs.ControlC, under = "Upload pictures"),
     uploads("Upload pictures shared to Glorp", "Puts Glorp in your phone's share menu for pictures", "share menu", under = "Upload pictures"),
     uploads("Show the picture button", "Beside the message box", "upload button images photos"),

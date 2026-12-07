@@ -94,7 +94,24 @@ class ChatInputState(
         if (next.length > MAX_MESSAGE) return false
         setDraft(next, caret)
         focusRequests++
+        addedLink = link
         return true
+    }
+
+    /** The uploaded link last put in the draft, offered to undo for a few seconds; null when none. */
+    var addedLink by mutableStateOf<String?>(null)
+        private set
+
+    /** Takes [addedLink] back out of the draft (that link only, with the space put after it), if it's still there. */
+    fun undoLink() {
+        val link = addedLink ?: return
+        addedLink = null
+        val (text, caret) = removeLink(draft.text, link, draft.selection.end) ?: return
+        setDraft(text, caret)
+    }
+
+    fun forgetLink() {
+        addedLink = null
     }
 
     /** Starts a whisper to [nick] in the input. */
@@ -115,4 +132,33 @@ class ChatInputState(
     fun setDraft(text: String, caret: Int = text.length) {
         draft = TextFieldValue(text, TextRange(caret.coerceIn(0, text.length)))
     }
+}
+
+/**
+ * [text] without the last [link] in it (as a whole word) and one space beside
+ * it, and where the caret goes; null when it isn't there.
+ */
+internal fun removeLink(text: String, link: String, caret: Int): Pair<String, Int>? {
+    var at = text.lastIndexOf(link)
+    while (at >= 0) {
+        val end = at + link.length
+        val wordStart = at == 0 || text[at - 1].isWhitespace()
+        val wordEnd = end == text.length || text[end].isWhitespace()
+        if (wordStart && wordEnd) {
+            val (from, to) = when {
+                end < text.length && text[end] == ' ' -> at to end + 1
+                at > 0 && text[at - 1] == ' ' -> at - 1 to end
+                else -> at to end
+            }
+            val removed = to - from
+            val newCaret = when {
+                caret >= to -> caret - removed
+                caret > from -> from
+                else -> caret
+            }
+            return (text.removeRange(from, to)) to newCaret
+        }
+        at = if (at == 0) -1 else text.lastIndexOf(link, at - 1)
+    }
+    return null
 }

@@ -1,5 +1,5 @@
-// The userscript's list of recent uploads against the app's cases (RecentUploadsTest in
-// shared/src/commonTest), with the script manager's storage and requests stood in for:
+// The userscript's list of recent uploads, with the script manager's storage and requests
+// stood in for, and the hosts as pages/upload-hosts.json has them:
 //   node scripts/userscript-test/uploads.test.cjs
 // Runs the "Recent uploads" block of pages/userscript/glorp.user.js on its own; nothing
 // reaches a real host.
@@ -14,54 +14,30 @@ const start = src.indexOf("  // ---- Recent uploads ---");
 const end = src.indexOf("  // ---- end of Recent uploads\n");
 assert(start > 0 && end > start, "the Recent uploads block is in the userscript");
 
-/** The block with fake GM storage and requests; [answer] is what femboy.beauty's delete says. */
-function load(answer) {
+/** The block with fake GM storage, and the host file's hosts as the script reads them. */
+function load() {
   const store = {};
   const requests = [];
   const GM = {
     getValue: async (k, d) => (k in store ? JSON.parse(JSON.stringify(store[k])) : d),
     setValue: async (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); },
-    xmlHttpRequest: (o) => {
-      requests.push(o.method + " " + o.url + (o.anonymous ? " anonymous" : ""));
-      setTimeout(() => (answer ? o.onload(answer) : o.onerror(new Error("offline"))), 0);
-    },
+    xmlHttpRequest: (o) => { requests.push(o.method + " " + o.url); },
   };
-  const UPLOAD_HOSTS = { femboy: { label: "femboy.beauty" }, catbox: { label: "catbox.moe" }, litterbox: { label: "Litterbox" }, controlc: { label: "ControlC" } };
+  const hosts = JSON.parse(fs.readFileSync(path.join(root, "pages/upload-hosts.json"), "utf8")).hosts;
+  const uploadHost = (id) => hosts.filter((h) => h.id === id)[0] || null;
+  const hostOffNote = (h) => h.offNote || h.label + " is switched off for now.";
   const MIME = { JPEG: "image/jpeg" };
   // No canvas in node: no thumbnail, as a browser that can't draw the picture.
   const createImageBitmap = () => Promise.reject(new Error("no canvas"));
-  const api = new Function("GM", "UPLOAD_HOSTS", "MIME", "createImageBitmap", "panel", "el",
-    src.slice(start, end) + "\nreturn { femboyDeleteUrl, readDeleteAnswer, keptFor, recentFresh, loadRecent, addRecent, deleteRecent, recentProblem: function () { return recentProblem; }, RECENT_KEY };",
-  )(GM, UPLOAD_HOSTS, MIME, createImageBitmap, null, null);
-  return Object.assign(api, { store, requests });
+  const api = new Function("GM", "uploadHost", "hostOffNote", "MIME", "createImageBitmap", "panel", "el",
+    src.slice(start, end) + "\nreturn { keptFor, recentFresh, recentFate, recentCanDelete, loadRecent, addRecent, markDeleted, RECENT_KEY };",
+  )(GM, uploadHost, hostOffNote, MIME, createImageBitmap, null, null);
+  return Object.assign(api, { store, requests, uploadHost });
 }
 
 let tests = 0;
 const queue = [];
 function test(name, fn) { queue.push([name, fn]); }
-const settle = () => new Promise((r) => setTimeout(r, 10));
-
-test("the delete link is femboy.beauty's own, read as its page reads it", () => {
-  const { femboyDeleteUrl } = load();
-  assert.strictEqual(femboyDeleteUrl("https://femboy.beauty/delete?k3yAbc"), "https://femboy.beauty/api/delete?key=k3yAbc");
-  assert.strictEqual(femboyDeleteUrl("https://i.femboy.beauty/delete/?k3y"), "https://i.femboy.beauty/api/delete?key=k3y");
-  assert.strictEqual(femboyDeleteUrl("https://evil.example/delete?k3y"), null);
-  assert.strictEqual(femboyDeleteUrl("http://femboy.beauty/delete?k3y"), null);
-  assert.strictEqual(femboyDeleteUrl("https://femboy.beauty/delete?"), null);
-  assert.strictEqual(femboyDeleteUrl("https://femboy.beauty/delete?k3y&x=<b>"), null);
-  assert.strictEqual(femboyDeleteUrl("https://femboy.beauty.evil.example/delete?k3y"), null);
-  assert.strictEqual(femboyDeleteUrl(null), null);
-});
-
-test("delete answers read as the app reads them", () => {
-  const { readDeleteAnswer } = load();
-  assert.strictEqual(readDeleteAnswer(200, '{"success":true}'), null);
-  assert.strictEqual(readDeleteAnswer(503, "<html>"), "femboy.beauty is down for maintenance. Try again later");
-  assert.strictEqual(readDeleteAnswer(200, '{"success":false}'), "femboy.beauty didn't say it was deleted");
-  assert.strictEqual(readDeleteAnswer(502, "<html>Bad Gateway</html>"), "femboy.beauty answered with an error (HTTP 502)");
-  assert.strictEqual(readDeleteAnswer(400, '{"error":400,"message":"Invalid\\nkey"}'), "femboy.beauty didn't delete it: Invalid key (HTTP 400)");
-  assert.strictEqual(readDeleteAnswer(404, '{"error":404,"message":"File not found"}'), "femboy.beauty didn't delete it: File not found (HTTP 404)");
-});
 
 test("how long a host keeps it", () => {
   const { keptFor } = load();
@@ -73,50 +49,98 @@ test("how long a host keeps it", () => {
 
 test("the last twenty, newest first; expired rows drop off", async () => {
   const t = load();
-  for (let i = 0; i < 25; i++) await t.addRecent("femboy", { link: "https://femboy.beauty/f" + i, del: "https://femboy.beauty/delete?key" + i }, null, {});
+  for (let i = 0; i < 25; i++) await t.addRecent("catbox", { link: "https://files.catbox.moe/f" + i + ".png" }, null, {});
   let list = await t.loadRecent();
   assert.strictEqual(list.length, 20);
-  assert.strictEqual(list[0].link, "https://femboy.beauty/f24");
-  assert.strictEqual(list[19].link, "https://femboy.beauty/f5");
-  assert.strictEqual(list[0].del, "https://femboy.beauty/delete?key24");
-  // Delete links are kept for femboy.beauty's only.
-  await t.addRecent("catbox", { link: "https://files.catbox.moe/a.png", del: "https://femboy.beauty/delete?x" }, null, {});
+  assert.strictEqual(list[0].link, "https://files.catbox.moe/f24.png");
+  assert.strictEqual(list[19].link, "https://files.catbox.moe/f5.png");
   await t.addRecent("litterbox", { link: "https://litter.catbox.moe/b.png" }, 3600000, {});
   list = await t.loadRecent();
-  assert.strictEqual(list[1].del, undefined);
   assert(list[0].expires > Date.now() + 3590000 && list[0].expires <= Date.now() + 3600000);
-  assert.strictEqual(t.requests.length, 0, "nothing goes out without a Delete");
+  assert.strictEqual(list[0].del, undefined, "no delete links are kept");
+  assert.strictEqual(t.requests.length, 0, "nothing goes on the network");
   const later = t.recentFresh(t.store[t.RECENT_KEY], Date.now() + 3600001);
   assert.strictEqual(later.some((u) => u.host === "litterbox"), false);
   assert.strictEqual(later.length, 19);
 });
 
-test("Delete asks as femboy.beauty's page does and marks the row", async () => {
-  const t = load({ status: 200, responseText: '{"success":true}' });
-  await t.addRecent("femboy", { link: "https://femboy.beauty/abc123", del: "https://femboy.beauty/delete?k3yAbc" }, null, {});
-  t.deleteRecent("https://femboy.beauty/abc123");
-  await settle(); await settle();
-  assert.deepStrictEqual(t.requests, ["GET https://femboy.beauty/api/delete?key=k3yAbc anonymous"]);
-  const row = (await t.loadRecent())[0];
-  assert.strictEqual(row.deleted, true);
-  assert.strictEqual(row.del, undefined, "the delete link goes once it's used");
-  assert.strictEqual(t.recentProblem()["https://femboy.beauty/abc123"], undefined);
+test("rows from a host that's off stay, and say its links are dead", async () => {
+  const t = load();
+  const now = Date.now();
+  // As femboy.beauty's were kept before it went offline, delete link and all.
+  t.store[t.RECENT_KEY] = [
+    { host: "femboy", link: "https://femboy.beauty/abc123", at: now - 1000, expires: null, del: "https://femboy.beauty/delete?k3y" },
+    { host: "imgur", link: "https://i.imgur.com/x.png", at: now - 2000, expires: null },
+    { host: "catbox", link: "https://files.catbox.moe/a.png", at: now - 3000, expires: null },
+  ];
+  const list = await t.loadRecent();
+  assert.deepStrictEqual(list.map((u) => u.host), ["femboy", "catbox"], "hosts the file doesn't know drop off");
+  assert(/offline/.test(t.recentFate(list[0], t.uploadHost("femboy"), now)));
+  assert.strictEqual(t.recentFate(list[1], t.uploadHost("catbox"), now), "Can't be deleted. " + t.uploadHost("catbox").keepsNote);
+  const lb = { host: "litterbox", link: "https://litter.catbox.moe/b.png", at: now, expires: now + 3600000 };
+  assert(/^Can't be deleted sooner: Litterbox deletes it after 1 hour, at /.test(t.recentFate(lb, t.uploadHost("litterbox"), now)));
+  const off = Object.assign({}, t.uploadHost("litterbox"), { off: true, offNote: "Litterbox is down." });
+  assert.strictEqual(t.recentFate(lb, off, now), "Litterbox is down.");
 });
 
-test("a failed delete says why and keeps the row", async () => {
-  const t = load({ status: 404, responseText: '{"error":404,"message":"File not found"}' });
-  await t.addRecent("femboy", { link: "https://femboy.beauty/f1", del: "https://femboy.beauty/delete?key1" }, null, {});
-  t.deleteRecent("https://femboy.beauty/f1");
-  await settle(); await settle();
-  assert.strictEqual(t.recentProblem()["https://femboy.beauty/f1"], "femboy.beauty didn't delete it: File not found (HTTP 404)");
-  const row = (await t.loadRecent())[0];
-  assert.strictEqual(row.deleted, undefined);
-  assert.strictEqual(row.del, "https://femboy.beauty/delete?key1", "it can be tried again");
-  const off = load(null);
-  await off.addRecent("femboy", { link: "https://femboy.beauty/f1", del: "https://femboy.beauty/delete?key1" }, null, {});
-  off.deleteRecent("https://femboy.beauty/f1");
-  await settle(); await settle();
-  assert.strictEqual(off.recentProblem()["https://femboy.beauty/f1"], "Couldn't reach femboy.beauty. Check your connection and try again");
+test("uploads made with the catbox.moe account: a flag on the row, never the key", async () => {
+  const t = load();
+  await t.addRecent("catbox", { link: "https://files.catbox.moe/acc.png", account: true }, null, {});
+  await t.addRecent("catbox", { link: "https://files.catbox.moe/anon.png" }, null, {});
+  await t.addRecent("litterbox", { link: "https://litter.catbox.moe/q.png" }, 3 * 24 * 3600000, {});
+  const raw = t.store[t.RECENT_KEY];
+  assert.deepStrictEqual(raw.map((u) => [u.host, u.account]), [["litterbox", undefined], ["catbox", undefined], ["catbox", true]]);
+  assert(raw.every((u) => !("userhash" in u) && !("key" in u)));
+  const cb = t.uploadHost("catbox"), now = Date.now();
+  assert.strictEqual(t.recentFate(raw[2], cb, now), "With your catbox.moe account: kept for good");
+  assert(/^Can't be deleted\. Anonymous uploads/.test(t.recentFate(raw[1], cb, now)));
+  assert(/^Can't be deleted sooner: Litterbox deletes it after 3 days, at /.test(t.recentFate(raw[0], t.uploadHost("litterbox"), now)));
+  await t.markDeleted("https://files.catbox.moe/acc.png");
+  const after = t.store[t.RECENT_KEY];
+  assert.strictEqual(after.length, 3);
+  assert.strictEqual(after[2].deleted, true);
+  assert.strictEqual(after[1].deleted, undefined);
+  assert.strictEqual(t.recentFate(after[2], cb, now), "Deleted from catbox.moe");
+  assert.strictEqual(t.requests.length, 0, "the list itself asks nothing of the host");
+});
+
+test("img.fish's delete link and put.icu's key: kept with the row, in GM storage only, forgotten once deleted", async () => {
+  const t = load();
+  const DESTROY = "https://img.fish/destroy/abc";
+  await t.addRecent("imgfish", { link: "https://img.fish/a.png", deleteSecret: DESTROY }, null, {});
+  await t.addRecent("puticu", { link: "https://put.icu/s/b.png", deleteSecret: "k3y", deleteAt: "https://put.icu/b.png" }, 3600000, {});
+  await t.addRecent("imgfish", { link: "https://img.fish/c.png" }, null, {});
+  await t.addRecent("nuuls", { link: "https://i.nuuls.com/d.png", deleteAt: "https://i.nuuls.com/x" }, null, {});
+  const raw = t.store[t.RECENT_KEY];
+  assert.deepStrictEqual(raw.map((u) => [u.host, u.del, u.delAt]), [["nuuls", undefined, undefined], ["imgfish", undefined, undefined],
+    ["puticu", "k3y", "https://put.icu/b.png"], ["imgfish", DESTROY, undefined]]);
+  assert.strictEqual(t.requests.length, 0, "nothing goes on the network");
+  const now = Date.now(), fish = t.uploadHost("imgfish"), put = t.uploadHost("puticu"), nu = t.uploadHost("nuuls");
+  assert.strictEqual(t.recentCanDelete(raw[3], fish), true);
+  assert.strictEqual(t.recentCanDelete(raw[2], put), true);
+  assert.strictEqual(t.recentCanDelete(raw[1], fish), false, "no delete link came back");
+  assert.strictEqual(t.recentCanDelete(raw[0], nu), false, "i.nuuls.com has no delete");
+  assert.strictEqual(t.recentCanDelete(raw[3], Object.assign({}, fish, { off: true })), false, "a host switched off: nothing to delete");
+  assert.strictEqual(t.recentFate(raw[3], fish, now), "Kept for an unknown time. " + fish.keepsNote);
+  assert(/^Deleted after 1 hour, at /.test(t.recentFate(raw[2], put, now)), "put.icu can be deleted sooner");
+  assert.strictEqual(t.recentFate(raw[1], fish, now), "Can't be deleted from here: no delete key was kept for it. " + fish.keepsNote);
+  assert.strictEqual(t.recentFate(raw[0], nu, now), "Can't be deleted. " + nu.keepsNote);
+  await t.markDeleted("https://put.icu/s/b.png");
+  const after = t.store[t.RECENT_KEY];
+  assert.strictEqual(after[2].deleted, true);
+  assert.strictEqual("del" in after[2] || "delAt" in after[2], false, "the key is forgotten");
+  assert.strictEqual(after[3].del, DESTROY, "the others keep theirs");
+  assert.strictEqual(t.recentFate(after[2], put, now), "Deleted from put.icu");
+  assert.strictEqual(t.recentCanDelete(after[2], put), false);
+});
+
+test("Delete is offered on account rows and rows with a kept secret, and asks first", () => {
+  const block = src.slice(start, end);
+  assert(/function deleteRecent\(u, h, say\)[\s\S]*?if \(!confirm\(/.test(block), "asks before deleting");
+  assert(/account \? deleteUpload\(h, u\.link, key\) : deleteWithSecret\(h, u\)/.test(block));
+  assert(/if \(recentCanDelete\(u, h\)\) \{\s*var said/.test(block), "only rows it can delete get Delete");
+  assert(!/diag\(/.test(block), "the list logs nothing");
+  assert(!/localStorage|sessionStorage/.test(block), "never the page's storage");
 });
 
 (async () => {

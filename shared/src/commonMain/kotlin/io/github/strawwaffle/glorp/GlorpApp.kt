@@ -126,8 +126,10 @@ fun GlorpApp(
     pictures: io.github.strawwaffle.glorp.upload.PicturePlatform? = null,
     /** Where the ControlC account's token is kept (encrypted on Android). */
     controlcTokens: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
-    /** Where femboy.beauty's delete links for the recent uploads are kept (encrypted on Android). */
+    /** Where femboy.beauty's delete links were kept (encrypted on Android); emptied, since it went offline. */
     uploadDeleteLinks: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
+    /** The keys pasted in for upload hosts' accounts (catbox's userhash), sealed as the login is; never in prefs or sync. */
+    uploadAccounts: io.github.strawwaffle.glorp.auth.SecretStore = io.github.strawwaffle.glorp.auth.MemorySecretStore(),
     /** This build's version, for the User-Agent ControlC sees. */
     appVersion: String = "?",
 ) {
@@ -420,11 +422,14 @@ fun GlorpApp(
         }
         // The last uploads on this phone, for deleting one later; not synced.
         val recentUploads = remember(prefs) {
-            io.github.strawwaffle.glorp.upload.RecentUploads(prefs, uploadDeleteLinks, io.github.strawwaffle.glorp.net.uploadHttpClient())
+            io.github.strawwaffle.glorp.upload.RecentUploads(prefs, uploadDeleteLinks)
         }
+        // Keys for hosts' accounts (catbox's userhash): on this phone only, sent only to that host.
+        val hostAccounts = remember(uploadAccounts) { io.github.strawwaffle.glorp.upload.UploadAccounts(uploadAccounts) }
         val uploader = remember(chat) {
             io.github.strawwaffle.glorp.upload.PictureUploader(
                 io.github.strawwaffle.glorp.net.uploadHttpClient(), uploadSettings, uploadScope, controlc, recent = recentUploads,
+                accounts = hostAccounts,
             )
         }
         val uploading = pictures != null && uploadSettings.enabled
@@ -450,9 +455,7 @@ fun GlorpApp(
         uploader.step?.let { step ->
             UploadPrompt(
                 step = step,
-                host = uploadSettings.host,
-                time = uploadSettings.litterboxTime,
-                controlcTime = uploadSettings.controlcTime,
+                uploader = uploader,
                 controlcConnected = controlc.connected,
                 onUpload = {
                     uploader.upload(
@@ -482,6 +485,8 @@ fun GlorpApp(
         )
         androidx.compose.runtime.SideEffect {
             inlinePictures.options = inlineOptions
+            inlinePictures.allowedHosts = chatOptions.allowedPictureHosts
+            inlinePictures.allowHost = chatOptions::allowPictureHost
             chat.linkTitles.on = chatOptions.linkTitles
         }
         inlinePictures.viewing?.let { viewing ->
@@ -490,6 +495,7 @@ fun GlorpApp(
         // A tapped link with a preview: its card, over whatever is open.
         var linkCard by remember { mutableStateOf<LinkCardRequest?>(null) }
         linkCard?.let { card ->
+            val picture = (card.kind as? PreviewKind.Picture)?.url
             LinkCard(
                 url = card.url,
                 kind = card.kind,
@@ -497,6 +503,14 @@ fun GlorpApp(
                 load = { loadLinkPreview(chat.http, chat.linkTitles, card.url, card.kind) },
                 onWatch = { chat.watch(it); playerShown = true; screen = "chat" },
                 onDismiss = { linkCard = null },
+                // Asked here too, unless it was loaded under its message already.
+                askHost = picture?.let { inlinePictures.askHost(it) },
+                onAllow = { always ->
+                    if (picture != null) {
+                        if (always) inlinePictures.askHost(picture)?.let(chatOptions::allowPictureHost)
+                        else inlinePictures.loadOnce(picture)
+                    }
+                },
             )
         }
         // After a crash, the next start offers to report it, once.
@@ -804,6 +818,7 @@ fun GlorpApp(
                             uploads = uploadSettings.takeIf { pictures != null },
                             controlc = controlc,
                             recentUploads = recentUploads,
+                            hostAccounts = hostAccounts,
                             openAt = settingsAt,
                             looks = looks,
                         )

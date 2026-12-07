@@ -62,16 +62,25 @@ fun LinkCard(
     load: suspend () -> LinkPreview?,
     onWatch: (Embed) -> Unit,
     onDismiss: () -> Unit,
+    /**
+     * A picture from one of Glorp's upload sites that chat-gui doesn't load
+     * from: that site, asked about before anything is loaded (see
+     * [io.github.strawwaffle.glorp.site.pictureAskHost]); null to load as before.
+     */
+    askHost: String? = null,
+    /** Load (this picture), or Always (every picture from [askHost]). */
+    onAllow: (always: Boolean) -> Unit = {},
 ) {
     val links = LocalUriHandler.current
     @Suppress("DEPRECATION") // The newer clipboard API is suspend-only and platform-typed.
     val clipboard = LocalClipboardManager.current
     // A video's or a stream's title is harmless; pictures and posts wait when the message is flagged.
     var revealed by remember(url) { mutableStateOf(flag == null || kind == PreviewKind.Video || kind is PreviewKind.Stream || kind == PreviewKind.Link) }
+    var asked by remember(url) { mutableStateOf(askHost == null) }
     var loading by remember(url) { mutableStateOf(true) }
     var preview by remember(url) { mutableStateOf<LinkPreview?>(null) }
     var copied by remember(url) { mutableStateOf(false) }
-    if (revealed) {
+    if (revealed && asked) {
         LaunchedEffect(url) {
             preview = load()
             loading = false
@@ -91,6 +100,7 @@ fun LinkCard(
         ) {
             when {
                 !revealed -> Hidden(flag!!) { revealed = true }
+                !asked && askHost != null -> AskFirst(askHost) { always -> onAllow(always); asked = true }
                 loading -> Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Palette.Glorp, strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
                 }
@@ -113,6 +123,7 @@ fun LinkCard(
                 val openLabel = when {
                     embed != null -> "Open in ${PlatformIcons.name(embed.platform)}"
                     kind is PreviewKind.Post -> "Open in X"
+                    !asked -> "Open in browser"
                     else -> "Open $host"
                 }
                 val open = { runCatching { links.openUri(url) }; onDismiss() }
@@ -127,7 +138,7 @@ fun LinkCard(
                 OutlinedButton(onClick = { clipboard.setText(AnnotatedString(url)); copied = true }) {
                     Text(if (copied) "Copied" else "Copy link", color = Palette.White)
                 }
-                OutlinedButton(onClick = onDismiss) { Text("Close", color = Palette.TextDim) }
+                OutlinedButton(onClick = onDismiss) { Text(if (asked) "Close" else "Cancel", color = Palette.TextDim) }
             }
         }
     }
@@ -141,6 +152,28 @@ private fun Hidden(flag: LinkFlag, onShow: () -> Unit) {
     ) {
         Text("The message is marked ${flag.label}, so the preview is hidden.", color = Palette.Orange, fontSize = 14.sp)
         OutlinedButton(onClick = onShow) { Text("Show the preview", color = Palette.White) }
+    }
+}
+
+/** Before a picture from [site] loads: what loading it shares, and Load or Always. */
+@Composable
+private fun AskFirst(site: String, onLoad: (always: Boolean) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Palette.Black, RoundedCornerShape(10.dp)).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("Picture from $site", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+        Text(
+            "Loading it shares your IP address with $site. destiny.gg chat doesn't load pictures from it, so nothing has been loaded yet.",
+            color = Palette.TextDim, fontSize = 14.sp,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = { onLoad(false) },
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.Blue, contentColor = Palette.OnAction),
+            ) { Text("Load") }
+            OutlinedButton(onClick = { onLoad(true) }) { Text("Always from $site", color = Palette.White) }
+        }
     }
 }
 

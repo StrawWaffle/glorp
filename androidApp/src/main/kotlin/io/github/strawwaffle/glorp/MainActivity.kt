@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
         val controlcTokens = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "controlc-token")
         // femboy.beauty's delete links for the recent uploads: each deletes a picture, so sealed the same way.
         val uploadDeleteLinks = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "upload-delete-links")
+        // Keys pasted in for upload hosts' accounts (catbox's userhash), sealed the same way.
+        val uploadAccounts = io.github.strawwaffle.glorp.auth.KeystoreSecretStore(applicationContext, "upload-accounts")
         io.github.strawwaffle.glorp.upload.WebViewNudityCheck.context = applicationContext
         if (BuildConfig.DEV_IMPORT) {
             importDevSession(sessions)
@@ -203,6 +205,7 @@ class MainActivity : ComponentActivity() {
                 pictures = pictures,
                 controlcTokens = controlcTokens,
                 uploadDeleteLinks = uploadDeleteLinks,
+                uploadAccounts = uploadAccounts,
                 appVersion = BuildConfig.VERSION_NAME,
             )
         }

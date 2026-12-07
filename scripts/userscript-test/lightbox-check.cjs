@@ -48,7 +48,10 @@ const GM_STUB = `var GM = { xmlHttpRequest: function (o) {
 } };`;
 const code = "(function () {\n\"use strict\";\nvar state = { local: {} };\nfunction guard(name, f) { return f; }\n" +
   "function inlineAllowed() { return true; }\nfunction get(k, d) { return d; }\nfunction diag() {}\nfunction scrollNote() {}\n" +
+  "function save() {}\nfunction apply() {}\n" +
   GM_STUB + "\n" +
+  cut("  var UPLOAD_HOST_FILE = ", "  // ---- end of Upload host file\n") +
+  cut("  // ---- Tooltips\n", "  // ---- The panel ---") +
   cut("  function el(tag, attrs, children) {", "  // Glorp's settings open over the whole page") +
   cut("  var IMGUR_HOSTS = ", "  function setLinkQuery(") +
   cut("  // ---- Previews, large ----", "  // ---- Link titles: matching") +

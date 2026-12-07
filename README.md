@@ -74,7 +74,7 @@ the way it does in a browser.
   outlined lines and a background from clear to dark. Cinema mode hides the
   bar and the message box. Pinch to zoom the stream.
 - Post a picture, if you turn it on: the picture button or Android's share
-  menu, to femboy.beauty, catbox.moe, Litterbox or your ControlC account.
+  menu, to Litterbox (the default), catbox.moe or your ControlC account.
   Location, camera details and other metadata are removed on the phone first
   (a picture with any left isn't uploaded), a prompt shows what goes where,
   and the link goes into your message for you to send. Glorp is an unofficial

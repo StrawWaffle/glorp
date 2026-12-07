@@ -192,6 +192,23 @@ fun ChatInput(
                 modifier = Modifier.fillMaxWidth().background(WarningTint).padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
+        // An uploaded link just put in the message: Undo takes that link out again, for a few seconds.
+        val added = state.addedLink
+        if (added != null) {
+            LaunchedEffect(added) {
+                kotlinx.coroutines.delay(UNDO_LINK_MS)
+                state.forgetLink()
+            }
+            if (added in draft.text) {
+                Row(
+                    Modifier.fillMaxWidth().background(Palette.NavyLight).padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Link added", color = Palette.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = state::undoLink) { Text("Undo", color = Palette.Blue) }
+                }
+            }
+        }
         when {
             suggestions.isNotEmpty() -> SuggestionStrip(suggestions, emotes, ::take)
             showSent && focused && draft.text.isEmpty() && state.history.recent.isNotEmpty() -> HistoryStrip(state.history.recent) {
@@ -281,6 +298,9 @@ fun ChatInput(
         if (picker) EmotePicker(emotes, account, state) { insert(it.prefix); completer.picked(it.prefix, Clock.System.now().toEpochMilliseconds()) }
     }
 }
+
+/** How long "Link added · Undo" stays after an upload's link goes into the message. */
+private const val UNDO_LINK_MS = 8_000L
 
 /** Whether Send has to be held (Settings → Chat), so a stray tap doesn't post a half-written message. */
 val LocalHoldToSend = compositionLocalOf { false }

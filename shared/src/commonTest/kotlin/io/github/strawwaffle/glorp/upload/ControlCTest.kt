@@ -342,8 +342,9 @@ class ControlCTest {
     fun expiryAndRetention() {
         assertEquals(listOf(300, 3600, 10800, 21600, 43200, 86400, 172800), ControlCTime.entries.map { it.seconds })
         assertEquals(ControlCTime.Hour, ControlCTime.default)
-        assertEquals("deleted after 1 hour", retention(PictureHost.ControlC, LitterboxTime.Day))
-        assertEquals("deleted after 2 days", retention(PictureHost.ControlC, LitterboxTime.Hour, ControlCTime.TwoDays))
-        assertEquals("https://controlc.com/terms", PictureHost.ControlC.terms)
+        val host = BUILT_IN_HOSTS.first { it.id == "controlc" }
+        assertEquals("deleted after 1 hour", retention(host, null))
+        assertEquals("deleted after 2 days", retention(host, null, ControlCTime.TwoDays))
+        assertEquals("https://controlc.com/terms", host.terms)
     }
 }

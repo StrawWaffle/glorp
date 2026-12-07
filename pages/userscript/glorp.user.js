@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.5
+// @version      4.6
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -23,6 +23,11 @@
 // @connect      femboy.beauty
 // @connect      catbox.moe
 // @connect      litterbox.catbox.moe
+// @connect      files.catbox.moe
+// @connect      litter.catbox.moe
+// @connect      img.fish
+// @connect      put.icu
+// @connect      i.nuuls.com
 // @connect      gachi.gay
 // @connect      imgur.com
 // @connect      controlc.com
@@ -1410,14 +1415,14 @@
     swatches.className = "glorp-embed-swatches";
     STREAM_COLOURS.forEach(function (c) {
       var sw = doc.createElement("button");
-      sw.type = "button"; sw.className = "glorp-embed-swatch"; sw.title = "Highlight in this colour"; sw.setAttribute("aria-label", "Highlight in " + c);
+      sw.type = "button"; sw.className = "glorp-embed-swatch"; sw.setAttribute("aria-label", "Highlight in " + c); setTip(sw, "Highlight in this colour");
       sw.style.background = c;
       if (lit && lit.toLowerCase() === c) sw.setAttribute("aria-pressed", "true");
       sw.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); setStreamRule(key, "highlight:" + c); closeStreamMenu(); });
       swatches.appendChild(sw);
     });
     var pick = doc.createElement("input");
-    pick.type = "color"; pick.className = "glorp-embed-pick"; pick.title = "Another colour"; pick.value = lit || streamColour(key);
+    pick.type = "color"; pick.className = "glorp-embed-pick"; setTip(pick, "Another colour"); pick.value = lit || streamColour(key);
     pick.addEventListener("change", function () { setStreamRule(key, "highlight:" + pick.value.toLowerCase()); closeStreamMenu(); });
     swatches.appendChild(pick);
     menu.appendChild(swatches);
@@ -1519,8 +1524,28 @@
     var step = eyeStep();
     eye.classList.toggle("glorp-hiding", step === "Hide");
     eye.setAttribute("aria-label", EYE_TIPS[step]);
-    if (eye._tippy) eye._tippy.setContent(EYE_TIPS[step]);
-    else eye.setAttribute("data-tippy-content", EYE_TIPS[step]);
+    setSiteTip(eye, EYE_TIPS[step]);
+  }
+  /**
+   * A new text for the tooltip chat-gui's tippy gave one of its own buttons ([node], set up as
+   * chat started): its data-tippy-content, which tippy doesn't read again, and the instance's
+   * setContent. That instance is the page's (node._tippy), out of the script manager's reach,
+   * so a line of page script (put in once) calls it on Glorp's "glorp-tippy" event.
+   */
+  function setSiteTip(node, text) {
+    node.setAttribute("data-tippy-content", text);
+    var html = document.documentElement;
+    if (!html.hasAttribute("data-glorp-tippy")) {
+      html.setAttribute("data-glorp-tippy", "");
+      try {
+        var s = document.createElement("script");
+        s.textContent = "document.addEventListener('glorp-tippy',function(e){var t=e.target;if(t&&t._tippy)t._tippy.setContent(String(t.getAttribute('data-tippy-content')||''));},true);";
+        (document.head || html).appendChild(s);
+        s.remove();
+      } catch (e) { /* no page script: the tooltip keeps chat's text, the button's name is right */ }
+    }
+    if (node._tippy) node._tippy.setContent(text); // a manager that runs Glorp in the page itself
+    else node.dispatchEvent(new CustomEvent("glorp-tippy", { bubbles: true }));
   }
   function watchEye() {
     // Before the site's own handler: dimmed goes on to hidden without the site
@@ -2216,7 +2241,7 @@
     if (!button) return;
     var pending = !!latest && newer(latest, installed);
     var dot = button.querySelector(".glorp-update-dot");
-    button.title = pending ? "Glorp: version " + latest + " is out" : "Glorp";
+    setTip(button, pending ? "Glorp: version " + latest + " is out" : "Glorp");
     if (!pending) { if (dot) dot.remove(); return; }
     if (dot) return;
     button.appendChild(el("span", { "class": "glorp-update-dot", "aria-hidden": "true" }));
@@ -2511,19 +2536,14 @@
   }
   /**
    * Your settings for a report, only when "Add my settings" is ticked: Glorp's synced
-   * settings, this browser's own (without the sync and ControlC tokens) and destiny.gg's
+   * settings, this browser's own (without the sync and ControlC tokens or a host's account key) and destiny.gg's
    * chat settings as chat-gui keeps them (chat.settings). These hold your lists (ignored
    * and tagged names, hidden phrases), which is why it's a choice.
    */
   function settingsForReport() {
     var synced = {};
     Object.keys(state.settings).forEach(function (k) { synced[k] = state.settings[k] && state.settings[k].v; });
-    var local = {};
-    Object.keys(state.local).forEach(function (k) {
-      if (k === "sync") local.sync = state.local.sync ? { signedIn: !!state.local.sync.token, paused: !!state.local.sync.paused } : null;
-      else if (k === "controlc") local.controlc = { paired: !!ccToken() };
-      else local[k] = state.local[k];
-    });
+    var local = localForReport(state.local);
     var site = null;
     try { site = Object.fromEntries(new Map(JSON.parse(localStorage.getItem("chat.settings")) || [])); } catch (e) { site = "unreadable"; }
     return "Glorp's settings:\n" + JSON.stringify(synced) + "\n\nThis browser's Glorp settings:\n" + JSON.stringify(local) +
@@ -3619,31 +3639,794 @@
   // Off until turned on. With it on, pasting a picture into chat's message box asks
   // first: the picture, what was removed from it, where it goes and for how long.
   // Uploaded, its link goes into the box at the cursor; nothing is sent until you
-  // press Enter. Hosts that take uploads without an account; chat previews links
-  // from femboy.beauty and catbox for everyone, Litterbox's only for whoever has
-  // "Preview images from any site" on.
-  // terms: the service's terms of service, linked under the host picker (Litterbox is catbox's).
-  var UPLOAD_HOSTS = {
-    femboy: { label: "femboy.beauty", note: "kept on femboy.beauty", terms: "https://femboy.beauty/terms" },
-    catbox: { label: "catbox.moe", note: "kept permanently; it can't be deleted", terms: "https://catbox.moe/legal.php" },
-    litterbox: { label: "Litterbox (catbox.moe, temporary)", note: null, terms: "https://catbox.moe/legal.php" },
-    // Through a ControlC account; see "ControlC" below.
-    controlc: { label: "ControlC (your account, temporary)", note: null, terms: "https://controlc.com/terms" },
-  };
-  var LITTER_TIMES = [["1h", "1 hour"], ["12h", "12 hours"], ["24h", "1 day"], ["72h", "3 days"]];
-  var UPLOAD_MAX = 50 * 1024 * 1024;
+  // press Enter. Hosts that take uploads without an account; chat previews catbox.moe's
+  // links for everyone, the others' only for whoever has "Preview images from any site" on.
+  // The most Glorp itself uploads, for memory (the file is held whole while it is cleaned); each
+  // host's own limit (maxBytes) applies under it.
+  var UPLOAD_MAX = 300 * 1024 * 1024;
   // ControlC answers the userscript with 403 "Use the ControlC website to access this
   // feature": it's shown but can't be picked until its owner lets Glorp in.
   var CONTROLC_OPEN = false;
   var CONTROLC_CLOSED = "ControlC doesn't allow Glorp yet.";
   function uploadsOn() { return get("uploads", false) === true; }
-  function uploadHostId() { var h = get("uploadHost", "femboy"); return UPLOAD_HOSTS[h] && (h !== "controlc" || CONTROLC_OPEN) ? h : "femboy"; }
-  function litterTime() { var t = get("uploadExpiry", "1h"); return LITTER_TIMES.some(function (x) { return x[0] === t; }) ? t : "1h"; }
-  function retention(host) {
-    if (host === "litterbox") { var t = litterTime(); return "deleted after " + LITTER_TIMES.filter(function (x) { return x[0] === t; })[0][1]; }
-    if (host === "controlc") return "deleted after " + ccTimeLabel();
-    return UPLOAD_HOSTS[host].note;
+  // ---- Upload hosts
+  // Where uploads go, from Glorp's host file (pages/upload-hosts.json, shared with the app
+  // and DGG DVR; the copy below is checked against it by upload-hosts.test.cjs). A host with
+  // flow "form" takes a plain form upload, all of it described by the file (endpoint,
+  // fields, fileField, expiryField, headers, answer, linkHosts); "put" takes the file as the
+  // raw body of a PUT to its endpoint (headers, expiryHeader); "controlc" is ControlC's own
+  // code below; "gone" can't be picked any more and stays only so Recent uploads can name it.
+  // Only hosts whose `for` lists "userscript" are offered here (uploadHosts); any others are
+  // read by uploadHost only so the shared fixtures run. The default is the file's
+  // defaults.userscript.
+  // A host with a `delete` hands back a secret with each upload (img.fish's delete link,
+  // put.icu's delete key): it's kept with that upload's row in Recent uploads (the script
+  // manager's storage, this browser only), never synced, logged or put in a problem report,
+  // and sent only to that host, by Delete there (deleteWithSecret).
+  // A host with an `account` (catbox.moe) takes an optional key the person pastes in
+  // (kept in state.local, this browser only, never synced or logged; the callers pass it in
+  // as [key]): uploads then belong to their account, and they can be deleted from here.
+  // When the upload dialog opens and the last look is over a day old, the published copy
+  // (HOSTS_URL) is read once, without cookies, for hosts switched off since (off, offNote).
+  // It can only switch off hosts listed here: never add one or change where uploads go.
+  // What it said is kept in the script manager's storage (HOSTS_KEY), this browser only;
+  // a failed read changes nothing.
+  // ---- Upload host file: pages/upload-hosts.json as it is (upload-hosts.test.cjs --write copies it)
+  var UPLOAD_HOST_FILE = {
+    "format": 1,
+    "about": "Where Glorp (app and userscript) and DGG DVR upload. The source of truth for all three: the app builds it in, the userscript and dgg-dvr carry copies checked against it. Published at https://strawwaffle.dev/glorp/upload-hosts.json, which clients read only to turn a built-in host off (off, offNote), never to add or change where uploads go. Plan: plans/upload-hosts/PLAN.md in the strawwaffle folder. `defaults` names each project's default host. Each host's `for` lists the projects that offer it (app, userscript, dvr). `flow`: `form` = multipart POST of `fields` plus the file in `fileField`; `put` = the file as the raw body of a PUT to `endpoint`, its expiry in the `expiryHeader` header; `controlc` and `gone` are special. `headers` are sent with the upload as they are. `answer`: `text` (the body is the link) or `json:<path>` (numbers index lists, files.0.url). `directPrefix` is put in front of the returned link's path. `delete`: how one upload is deleted later without an account: `from` reads a secret from the upload's answer (kept on the device with that upload, never synced); kind `url` = request that URL with `method`; kind `key` = request the upload's page link (read with `linkFrom`, else the link) with `method` and the secret in the `header` header; `urlHosts` limits where a kind `url` delete may go. `account` describes an optional key the person pastes in (kept on their device only) that ties uploads to their own account on the host. `keeps`: forever, expiry, account, or unknown (the host doesn't say).",
+    "hosts": [
+      {
+        "id": "imgfish",
+        "label": "img.fish",
+        "longLabel": "img.fish",
+        "terms": "https://img.fish/tos",
+        "for": [
+          "app",
+          "userscript"
+        ],
+        "flow": "form",
+        "endpoint": "https://img.fish/up",
+        "fields": {},
+        "fileField": "file",
+        "headers": {
+          "Accept": "application/json"
+        },
+        "answer": "json:link",
+        "linkHosts": [
+          "img.fish"
+        ],
+        "linkHasExtension": true,
+        "maxBytes": 99614720,
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "unknown",
+        "keepsNote": "img.fish doesn't say how long it keeps anonymous uploads.",
+        "canDelete": "link",
+        "delete": {
+          "kind": "url",
+          "from": "json:destroy",
+          "method": "GET",
+          "urlHosts": [
+            "img.fish"
+          ]
+        },
+        "chatPreviews": false,
+        "cors": false,
+        "off": false
+      },
+      {
+        "id": "puticu",
+        "label": "put.icu",
+        "longLabel": "put.icu (temporary)",
+        "terms": "https://put.icu/",
+        "for": [
+          "app",
+          "userscript"
+        ],
+        "flow": "put",
+        "endpoint": "https://put.icu/upload/",
+        "headers": {
+          "Accept": "application/json",
+          "Linx-Randomize": "yes"
+        },
+        "expiryHeader": "Linx-Expiry",
+        "expiries": [
+          {
+            "code": "3600",
+            "label": "1 hour",
+            "hours": 1
+          },
+          {
+            "code": "43200",
+            "label": "12 hours",
+            "hours": 12
+          },
+          {
+            "code": "86400",
+            "label": "1 day",
+            "hours": 24
+          }
+        ],
+        "defaultExpiry": "86400",
+        "answer": "json:direct_url",
+        "linkHosts": [
+          "put.icu"
+        ],
+        "linkHasExtension": true,
+        "maxBytes": 2147483648,
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "expiry",
+        "canDelete": "link",
+        "delete": {
+          "kind": "key",
+          "from": "json:delete_key",
+          "method": "DELETE",
+          "header": "Linx-Delete-Key",
+          "linkFrom": "json:url"
+        },
+        "chatPreviews": false,
+        "cors": false,
+        "off": false
+      },
+      {
+        "id": "nuuls",
+        "label": "i.nuuls.com",
+        "longLabel": "i.nuuls.com",
+        "terms": "https://i.nuuls.com/",
+        "for": [
+          "app",
+          "userscript",
+          "dvr"
+        ],
+        "flow": "form",
+        "endpoint": "https://i.nuuls.com/upload",
+        "fields": {},
+        "fileField": "attachment",
+        "answer": "text",
+        "linkHosts": [
+          "i.nuuls.com"
+        ],
+        "linkHasExtension": true,
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "unknown",
+        "keepsNote": "i.nuuls.com publishes no terms and doesn't say how long it keeps uploads.",
+        "canDelete": "none",
+        "chatPreviews": false,
+        "cors": true,
+        "off": false
+      },
+      {
+        "id": "litterbox",
+        "label": "Litterbox",
+        "longLabel": "Litterbox (catbox.moe, temporary)",
+        "terms": "https://catbox.moe/legal.php",
+        "flow": "form",
+        "endpoint": "https://litterbox.catbox.moe/resources/internals/api.php",
+        "fields": {
+          "reqtype": "fileupload"
+        },
+        "fileField": "fileToUpload",
+        "expiryField": "time",
+        "expiries": [
+          {
+            "code": "1h",
+            "label": "1 hour",
+            "hours": 1
+          },
+          {
+            "code": "12h",
+            "label": "12 hours",
+            "hours": 12
+          },
+          {
+            "code": "24h",
+            "label": "1 day",
+            "hours": 24
+          },
+          {
+            "code": "72h",
+            "label": "3 days",
+            "hours": 72
+          }
+        ],
+        "defaultExpiry": "24h",
+        "answer": "text",
+        "linkHosts": [
+          "litter.catbox.moe"
+        ],
+        "linkHasExtension": true,
+        "maxBytes": 1073741824,
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "expiry",
+        "canDelete": "none",
+        "chatPreviews": false,
+        "cors": true,
+        "off": false,
+        "for": [
+          "app",
+          "userscript",
+          "dvr"
+        ]
+      },
+      {
+        "id": "catbox",
+        "label": "catbox.moe",
+        "longLabel": "catbox.moe",
+        "terms": "https://catbox.moe/legal.php",
+        "flow": "form",
+        "endpoint": "https://catbox.moe/user/api.php",
+        "fields": {
+          "reqtype": "fileupload",
+          "userhash": ""
+        },
+        "fileField": "fileToUpload",
+        "answer": "text",
+        "linkHosts": [
+          "files.catbox.moe"
+        ],
+        "linkHasExtension": true,
+        "maxBytes": 209715200,
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "forever",
+        "canDelete": "none",
+        "chatPreviews": true,
+        "cors": false,
+        "off": false,
+        "for": [
+          "app",
+          "userscript"
+        ],
+        "keepsNote": "Anonymous uploads are removed after 2 years without views; uploads with your account are kept for good.",
+        "account": {
+          "keyField": "userhash",
+          "keyLabel": "catbox.moe userhash",
+          "keyPattern": "^[A-Za-z0-9]{10,64}$",
+          "page": "https://catbox.moe/user/manage.php",
+          "signup": "https://catbox.moe/user/register.php",
+          "deleteFields": {
+            "reqtype": "deletefiles"
+          },
+          "deleteFilesField": "files",
+          "deleteOk": "successfully"
+        }
+      },
+      {
+        "id": "controlc",
+        "label": "ControlC",
+        "longLabel": "ControlC",
+        "terms": "https://controlc.com/terms",
+        "flow": "controlc",
+        "kinds": [
+          "picture"
+        ],
+        "keeps": "expiry",
+        "canDelete": "account",
+        "chatPreviews": false,
+        "cors": false,
+        "off": false,
+        "for": [
+          "app",
+          "userscript"
+        ]
+      },
+      {
+        "id": "femboy",
+        "label": "femboy.beauty",
+        "longLabel": "femboy.beauty",
+        "terms": "https://femboy.beauty/terms",
+        "flow": "gone",
+        "linkHosts": [
+          "femboy.beauty"
+        ],
+        "kinds": [
+          "picture",
+          "video"
+        ],
+        "keeps": "forever",
+        "canDelete": "none",
+        "chatPreviews": true,
+        "cors": true,
+        "off": true,
+        "offNote": "femboy.beauty went offline on 6 Dec 2026, with its sister sites; its links no longer work.",
+        "for": [
+          "app",
+          "userscript",
+          "dvr"
+        ]
+      }
+    ],
+    "defaults": {
+      "app": "imgfish",
+      "userscript": "imgfish",
+      "dvr": "nuuls"
+    }
+  };
+  // ---- end of Upload host file
+  var HOSTS_URL = "https://strawwaffle.dev/glorp/upload-hosts.json";
+  var HOSTS_KEY = "glorp-upload-hosts";
+  var HOSTS_EVERY = 24 * 3600000;
+  var hostsRemote = {}; // id: { off, offNote }, from the last read of HOSTS_URL
+  var hostsAsked = false; // read on this page already (a failed read isn't tried again until the next page)
+  /** The host [id] as the file has it, with a switch-off read since; null for one the file doesn't list. */
+  function uploadHost(id) {
+    var h = null;
+    UPLOAD_HOST_FILE.hosts.forEach(function (x) { if (x.id === id) h = x; });
+    var r = h && hostsRemote[id];
+    if (!r || !r.off || h.off) return h;
+    return Object.assign({}, h, { off: true, offNote: r.offNote || h.offNote || null });
   }
+  /** Whether the host file offers [h] in the userscript (its `for`). */
+  function hostOffered(h) { return !!h && (h.for || []).indexOf("userscript") >= 0; }
+  /** Whether [h] is one the uploader below sends to by itself (flow form or put; not ControlC's, not a gone one). */
+  function hostDirect(h) { return !!h && (h.flow === "form" || h.flow === "put"); }
+  /** The file's default host for the userscript. */
+  function defaultHostId() { return (UPLOAD_HOST_FILE.defaults || {}).userscript; }
+  /** The longest time [h] keeps an upload, in hours; Infinity for one that keeps them for good, 0 for one that doesn't say. */
+  function hostMaxHours(h) {
+    if (h.keeps === "forever") return Infinity;
+    return (h.expiries || []).reduce(function (m, x) { return Math.max(m, x.hours); }, 0);
+  }
+  /**
+   * The hosts offered here, in the order they're shown: the default first, then the others
+   * that upload by themselves as the file has them (put.icu, i.nuuls.com, Litterbox,
+   * catbox.moe), then the rest (ControlC, the gone ones).
+   */
+  function uploadHosts() {
+    var list = UPLOAD_HOST_FILE.hosts.filter(hostOffered).map(function (h) { return uploadHost(h.id); });
+    var def = defaultHostId();
+    var direct = list.filter(hostDirect);
+    return direct.filter(function (h) { return h.id === def; }).concat(direct.filter(function (h) { return h.id !== def; }),
+      list.filter(function (h) { return !hostDirect(h); }));
+  }
+  /** Whether uploads can go to [h] now. */
+  function hostUsable(h) { return hostOffered(h) && !h.off && (hostDirect(h) || (h.flow === "controlc" && CONTROLC_OPEN)); }
+  function hostTakes(h, kind) { return !!h && (h.kinds || []).indexOf(kind) >= 0; }
+  function hostOffNote(h) { return h.offNote || h.label + " is switched off for now."; }
+  /** The synced pick, or the file's default when that's unknown, gone or switched off. */
+  function uploadHostId() {
+    var h = uploadHost(get("uploadHost", defaultHostId()));
+    if (hostUsable(h)) return h.id;
+    var d = uploadHost(defaultHostId());
+    if (hostUsable(d)) return d.id;
+    var any = uploadHosts().filter(function (x) { return hostUsable(x) && hostDirect(x); })[0];
+    return any ? any.id : d.id;
+  }
+  /** One of [h]'s times by its code (the file's default for any other); null for a host without. */
+  function hostExpiry(h, code) {
+    var list = h.expiries || [];
+    var pick = function (c) { return list.filter(function (x) { return x.code === c; })[0]; };
+    return pick(code) || pick(h.defaultExpiry) || list[0] || null;
+  }
+  /** The synced time (uploadExpiry), for [h]; one [h] doesn't have reads as its default. */
+  function uploadExpiry(h) { return hostExpiry(h, get("uploadExpiry", h.defaultExpiry)); }
+  /** How long [h] keeps an upload, in ms; null for good. */
+  function keptMs(h, expiry) {
+    if (h.flow === "controlc") return ccTime() * 1000;
+    return h.keeps === "expiry" && expiry ? expiry.hours * 3600000 : null;
+  }
+  /** The most [h] takes: its own limit, and never over Glorp's. */
+  function hostLimit(h) { return Math.min(h.maxBytes || UPLOAD_MAX, UPLOAD_MAX); }
+  /**
+   * The next host after [fromId] (in uploadHosts' order) that takes a [kind] of [bytes] now,
+   * for "Upload to … instead"; null if none. Form and put hosts only (ControlC needs its account).
+   */
+  function nextHost(fromId, kind, bytes) {
+    var list = uploadHosts(), at = 0;
+    list.forEach(function (h, i) { if (h.id === fromId) at = i; });
+    for (var k = 1; k <= list.length; k++) {
+      var h = list[(at + k) % list.length];
+      if (h.id !== fromId && hostDirect(h) && hostUsable(h) && hostTakes(h, kind) && (bytes || 0) <= hostLimit(h)) return h;
+    }
+    return null;
+  }
+  function keptTag(h, expiry) {
+    if (h.keeps === "forever") return "kept for good";
+    if (h.keeps === "unknown") return "kept for an unknown time";
+    if (h.flow === "controlc") return "deleted after " + ccTimeLabel();
+    if (expiry) return "deleted after " + expiry.label;
+    var list = h.expiries || [];
+    return list.length ? "deleted after " + list[0].label + " to " + list[list.length - 1].label : "deleted after a while";
+  }
+  function previewTag(h) { return h.chatPreviews ? "previewed in chat" : "not previewed in chat"; }
+  /** The site people's browsers load [h]'s uploads from: its first link domain (files.catbox.moe as catbox.moe), else its terms page's. */
+  function hostSite(h) {
+    var d = (h.linkHosts || [])[0];
+    if (d) return d.replace(/^files\./, "");
+    try { return new URL(h.terms).hostname.replace(/^www\./, ""); } catch (e) { return h.label; }
+  }
+  /** Who sees whose IP address once an upload to [h] is in chat, in one plain line. */
+  function hostPrivacy(h) {
+    var site = hostSite(h);
+    if (h.chatPreviews) return "Previewed in destiny.gg chat; everyone who sees it loads it from " + site + ", which sees their IP address.";
+    if (!(h.linkHosts || []).length) return "Not previewed in destiny.gg chat; people see a link, and " + site + " sees the IP address of those who open it.";
+    return "Not previewed in destiny.gg chat for most people; they see a link. Glorp users who load it share their IP address with " + site + ".";
+  }
+  /** [h]'s home page (its terms page's root) and its terms page, for a look before choosing; one link when they're the same page. */
+  function hostPages(h) {
+    var home = null;
+    try { home = new URL("/", h.terms).href; } catch (e) { return []; }
+    var name = new URL(home).hostname.replace(/^www\./, "");
+    var out = [{ href: home, text: name, tip: "Open " + name + " in a new tab" }];
+    if (h.terms !== home) out.push({ href: h.terms, text: "Terms", tip: name + "'s terms, in a new tab" });
+    return out;
+  }
+  /** Whether [key] is one [h]'s account takes (its keyPattern). */
+  function accountKeyOk(h, key) {
+    return !!(h && h.account && typeof key === "string" && new RegExp(h.account.keyPattern).test(key));
+  }
+  /**
+   * What sets [h] apart, short: previewed, kept, can delete, size limit. [expiry]: the time
+   * picked, if any; [key]: the account key set for [h], if any.
+   */
+  function hostTags(h, expiry, key) {
+    return [previewTag(h), keptTag(h, expiry),
+      accountKeyOk(h, key) ? "can delete (with your account)"
+        : h.canDelete === "none" ? "can't be deleted" : h.canDelete === "account" ? "can delete on its site" : "can delete",
+      "up to " + sizeText(hostLimit(h))];
+  }
+  /** "To Litterbox · deleted after 1 day · not previewed in chat" */
+  function hostLine(h, expiry) { return "To " + h.label + " · " + keptTag(h, expiry) + " · " + previewTag(h); }
+  /**
+   * The string at [spec] in an answer [body]: "text" is the whole body, "json:<path>" a value in
+   * it (numbers pick list items, files.0.url; only its own keys); null for anything else.
+   */
+  function readAnswerPath(spec, body) {
+    if (spec === "text") return body.trim() || null;
+    if (!/^json:/.test(spec || "")) return null;
+    var v = null;
+    try {
+      v = spec.slice(5).split(".").reduce(function (o, k) {
+        if (Array.isArray(o)) return /^\d+$/.test(k) ? o[Number(k)] : undefined;
+        return o && typeof o === "object" && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
+      }, JSON.parse(body));
+    } catch (e) { v = null; }
+    return typeof v === "string" && v.trim() ? v.trim() : null;
+  }
+  /** [link] split as https://<host>/<path> when it's one https link on one of [hosts], with a path and no spaces; else null. */
+  function ownLink(link, hosts) {
+    var m = /^https:\/\/([a-z0-9.-]+)\/([\w.~-]+(?:\/[\w.~-]+)*)$/i.exec(link || "");
+    return m && (hosts || []).indexOf(m[1].toLowerCase()) >= 0 && /[\w~-]/.test(m[2]) ? { host: m[1].toLowerCase(), path: m[2] } : null;
+  }
+  /** A delete URL [h]'s delete may request: https, on its urlHosts, nothing but a plain path and query. */
+  function deleteUrlOk(h, url) {
+    var d = h && h["delete"];
+    return !!(d && d.kind === "url" && typeof url === "string" && url.length <= 500 &&
+      /^https:\/\/[a-z0-9.-]+\/[\w.~\/?=&%-]*$/i.test(url) && (d.urlHosts || []).indexOf(url.slice(8).split(/[\/?]/)[0].toLowerCase()) >= 0);
+  }
+  /** A delete key fit for a header: printable ASCII without spaces, at most 200 characters. */
+  function deleteKeyOk(key) { return typeof key === "string" && /^[\x21-\x7e]{1,200}$/.test(key); }
+  /**
+   * What [h] answered to an upload: { link } (plus deleteSecret, and deleteAt for a kind "key"
+   * delete, when its `delete` reads one), or { error } of the host file's kinds: "http" (not
+   * 2xx), "nolink" (no answer to read), "notours" (anything but one https link on one of its
+   * linkHosts, on one line, with a path and no spaces). A host's directPrefix goes in front of
+   * the link's path, which makes it the file itself. A secret that isn't one its delete can use
+   * (a delete URL off its urlHosts, a key unfit for a header) is left out; so is a page link
+   * (linkFrom) off its linkHosts, and the delete then goes to the link.
+   */
+  function readUploadAnswer(h, status, text) {
+    if (!(status >= 200 && status < 300)) return { error: "http" };
+    var body = String(text == null ? "" : text);
+    var link = readAnswerPath(h.answer, body);
+    if (!link) return { error: "nolink" };
+    var m = ownLink(link, h.linkHosts);
+    if (!m) return { error: "notours" };
+    var pre = (h.directPrefix || "").replace(/^\/+|\/+$/g, "");
+    if (pre && m.path.indexOf(pre + "/") !== 0) link = "https://" + m.host + "/" + pre + "/" + m.path;
+    var out = { link: link }, d = h["delete"];
+    var secret = d && d.from ? readAnswerPath(d.from, body) : null;
+    if (secret && d.kind === "url" && deleteUrlOk(h, secret)) out.deleteSecret = secret;
+    if (secret && d.kind === "key" && deleteKeyOk(secret)) {
+      out.deleteSecret = secret;
+      var page = d.linkFrom ? readAnswerPath(d.linkFrom, body) : null;
+      if (page && page !== link && ownLink(page, h.linkHosts)) out.deleteAt = page;
+    }
+    return out;
+  }
+  function uploadError(h, kind, status) {
+    var text = {
+      network: h.label + " isn't answering. Check your connection and try again.",
+      timeout: h.label + " took too long to answer.",
+      http: h.label + " didn't take it (HTTP " + status + ").",
+      nolink: h.label + " didn't send back a link.",
+      notours: h.label + " didn't send back a link.",
+      empty: h.label + " saved an empty copy. Try again, or another host.",
+      broken: h.label + " saved a broken copy (" + status + " bytes). Try again, or another host.",
+      canceled: "Upload canceled.",
+      off: h.off ? hostOffNote(h) : h.label + " can't be uploaded to from here.",
+    }[kind] || "The upload failed.";
+    return Object.assign(new Error(text), { kind: kind, status: status || kind, canceled: kind === "canceled", final: kind === "off" });
+  }
+  /** The name an upload goes up as: picture.<ext> or video.<ext>, from what it is now (never the file's own name). */
+  function uploadName(pic) { return (pic.video ? "video." : "picture.") + EXT[pic.format]; }
+  /**
+   * The form [h] takes for [pic]: its fixed fields, the time picked, the file, and the account
+   * [key] in its keyField when one is set (the field isn't sent at all without it).
+   */
+  function uploadForm(h, pic, expiry, key) {
+    var form = new FormData();
+    var keyField = h.account && h.account.keyField;
+    Object.keys(h.fields || {}).forEach(function (k) { if (k !== keyField) form.append(k, h.fields[k]); });
+    if (keyField && accountKeyOk(h, key)) form.append(keyField, key);
+    if (h.expiryField && expiry) form.append(h.expiryField, expiry.code);
+    form.append(h.fileField, new Blob([pic.bytes], { type: MIME[pic.format] }), uploadName(pic));
+    return form;
+  }
+  /** The headers an upload to [h] goes with: its own `headers`, and for a put host the time picked in its expiryHeader; undefined for none. */
+  function uploadHeaders(h, expiry) {
+    var out = {}, any = false;
+    Object.keys(h.headers || {}).forEach(function (k) { out[k] = String(h.headers[k]); any = true; });
+    if (h.flow === "put" && h.expiryHeader && expiry) { out[h.expiryHeader] = expiry.code; any = true; }
+    return any ? out : undefined;
+  }
+  /**
+   * Uploads [pic] to the form or put host [h], without cookies: a form host gets uploadForm as
+   * a POST, a put host the file itself as the body of a PUT; both with [h]'s headers.
+   * o: expiry, progress(sent, total), key (the account key for [h], if one is set).
+   * { promise (of { link }, plus deleteSecret and deleteAt when [h] hands one back), abort() };
+   * abort rejects it as canceled.
+   */
+  function uploadPicture(pic, h, o) {
+    o = o || {};
+    var req = null, done = false, fail = null;
+    var promise = new Promise(function (resolve, reject) {
+      fail = function (kind, status) { if (done) return; done = true; reject(uploadError(h, kind, status)); };
+      if (!hostUsable(h) || !hostDirect(h)) { fail("off"); return; }
+      var put = h.flow === "put";
+      req = GM.xmlHttpRequest({
+        method: put ? "PUT" : "POST", url: h.endpoint, anonymous: true, // no cookies: an upload isn't tied to an account on the host
+        data: put ? new Blob([pic.bytes], { type: MIME[pic.format] }) : uploadForm(h, pic, o.expiry, o.key),
+        headers: uploadHeaders(h, o.expiry),
+        timeout: 120000 + Math.round(pic.bytes.length / 100), // two minutes, and as long again as 100 KB/s takes
+        upload: { onprogress: function (e) { if (!done && o.progress && e && e.lengthComputable && e.total > 0) o.progress(e.loaded, e.total); } },
+        onload: function (r) {
+          if (done) return;
+          var a = readUploadAnswer(h, r.status, r.responseText);
+          if (!a.link) { fail(a.error, r.status); return; }
+          // Hosts have handed back links to empty files: one look at what's there before the link is used.
+          req = checkSaved(h, a.link, pic.bytes.length, function (bad) {
+            if (done) return;
+            if (bad) { fail(bad.kind, bad.status); return; }
+            done = true; resolve(a);
+          });
+        },
+        onerror: function () { fail("network"); },
+        ontimeout: function () { fail("timeout"); },
+        onabort: function () { fail("canceled"); },
+      });
+      // Some managers hand back a promise of the answer too; its failure is handled above.
+      if (req && typeof req.catch === "function") req.catch(function () {});
+    });
+    return {
+      promise: promise,
+      abort: function () {
+        if (done) return;
+        try { if (req && typeof req.abort === "function") req.abort(); } catch (e) { /* gone already */ }
+        fail("canceled");
+      },
+    };
+  }
+  /** How long checkSaved waits for the host before taking the link as it is. */
+  var CHECK_MS = 10000;
+  /** Content-Length out of a manager's responseHeaders text; null without one, or when the body is encoded (gzip). */
+  function headerLength(text) {
+    var head = {};
+    String(text || "").split(/\r?\n/).forEach(function (line) {
+      var i = line.indexOf(":");
+      if (i > 0) head[line.slice(0, i).trim().toLowerCase()] = line.slice(i + 1).trim();
+    });
+    var enc = (head["content-encoding"] || "identity").toLowerCase();
+    if (enc !== "identity" || !/^\d+$/.test(head["content-length"] || "")) return null;
+    return Number(head["content-length"]);
+  }
+  /**
+   * One GET request, stopped once its headers are in (no cookies, no headers of Glorp's, as the
+   * upload; not HEAD, which files.catbox.moe answers with Content-Length 0 even for a whole
+   * file), for what [h] holds at
+   * [link]: a 2xx with a Content-Length of 0, or other than the [sent] bytes, calls
+   * done({ kind: "empty" | "broken", status: "<length> of <sent>" }). Without such an answer
+   * (no connection, timeout, not 2xx, no length) the link is taken: done(null), and the log says
+   * why it wasn't checked. Returns the request, for abort().
+   */
+  function checkSaved(h, link, sent, done) {
+    var over = false;
+    var end = function (bad, why) {
+      if (over) return;
+      over = true;
+      if (why) diag("upload", h.id + " copy not checked: " + why);
+      else if (bad) diag("upload", h.id + " saved " + bad.length + " of " + sent + " bytes");
+      done(bad ? { kind: bad.length === 0 ? "empty" : "broken", status: bad.length + " of " + sent } : null);
+    };
+    var req;
+    var judge = function (r) {
+      if (!(r.status >= 200 && r.status < 300)) { end(null, "HTTP " + r.status); return; }
+      var n = headerLength(r.responseHeaders);
+      if (n == null) end(null, "no Content-Length");
+      else if (n !== sent) end({ length: n });
+      else end(null);
+    };
+    req = GM.xmlHttpRequest({
+      method: "GET", url: link, anonymous: true, timeout: CHECK_MS,
+      // The headers are all it needs: once they're in, the download is stopped.
+      onreadystatechange: function (r) {
+        if (over || !r || r.readyState < 2 || !r.status) return;
+        judge(r);
+        try { if (req && typeof req.abort === "function") req.abort(); } catch (e) { /* already done */ }
+      },
+      onload: function (r) { judge(r); },
+      onerror: function () { end(null, "no connection"); },
+      ontimeout: function () { end(null, "no answer in " + CHECK_MS / 1000 + " s"); },
+      onabort: function () { end(null, "stopped"); },
+    });
+    if (req && typeof req.catch === "function") req.catch(function () {});
+    return req;
+  }
+  /** Whether [h] answered a delete with success: a 2xx whose text has its account's deleteOk, any case. */
+  function readDeleteAnswer(h, status, text) {
+    var ok = h.account && h.account.deleteOk;
+    return !!ok && status >= 200 && status < 300 && String(text == null ? "" : text).toLowerCase().indexOf(ok.toLowerCase()) >= 0;
+  }
+  /**
+   * Deletes the upload at [link] from [h] with the account [key]: one POST, without cookies, of
+   * its account's deleteFields, the key, and the link's file name in deleteFilesField.
+   * Resolves when the host says it's gone; rejects with a message otherwise. Nothing is logged
+   * but the host and how it ended.
+   */
+  function deleteUpload(h, link, key) {
+    return new Promise(function (resolve, reject) {
+      var a = h && h.account;
+      var name = String(link || "").split(/[?#]/)[0].split("/").pop();
+      if (!a || !accountKeyOk(h, key)) { reject(new Error("Add your " + (h ? h.label : "") + " account in Glorp's settings first.")); return; }
+      if (!/^[\w.~-]+$/.test(name)) { reject(new Error("That link can't be deleted from here.")); return; }
+      var form = new FormData();
+      Object.keys(a.deleteFields || {}).forEach(function (k) { form.append(k, a.deleteFields[k]); });
+      form.append(a.keyField, key);
+      form.append(a.deleteFilesField, name);
+      var fail = function (why, text) { diag("upload", h.id + " delete failed: " + why); reject(new Error(text)); };
+      var req = GM.xmlHttpRequest({
+        method: "POST", url: h.endpoint, data: form, anonymous: true, timeout: 30000,
+        onload: function (r) {
+          if (readDeleteAnswer(h, r.status, r.responseText)) { diag("upload", h.id + " delete: ok"); resolve(); return; }
+          fail("HTTP " + r.status, r.status >= 200 && r.status < 300 ? h.label + " didn't delete it. Is it on this account?" : h.label + " didn't delete it (HTTP " + r.status + ").");
+        },
+        onerror: function () { fail("no connection", h.label + " isn't answering. Try again later."); },
+        ontimeout: function () { fail("timeout", h.label + " took too long to answer."); },
+      });
+      if (req && typeof req.catch === "function") req.catch(function () {});
+    });
+  }
+  /**
+   * Deletes the upload in Recent uploads row [u] ({ link, del, delAt }) from [h] with the secret
+   * kept with it (u.del): kind "url" requests that delete URL (only https on delete.urlHosts);
+   * kind "key" requests the upload's page link (u.delAt, else its link; only on linkHosts) with
+   * the key in delete.header. Without cookies; resolves on a 2xx, rejects with a message
+   * otherwise. Nothing is logged but the host and how it ended.
+   */
+  function deleteWithSecret(h, u) {
+    return new Promise(function (resolve, reject) {
+      var d = h && h["delete"], o = null;
+      if (d && d.kind === "url" && deleteUrlOk(h, u && u.del)) o = { url: u.del };
+      else if (d && d.kind === "key" && d.header && deleteKeyOk(u && u.del)) {
+        var at = u.delAt && ownLink(u.delAt, h.linkHosts) ? u.delAt : u.link;
+        if (ownLink(at, h.linkHosts)) { o = { url: at, headers: {} }; o.headers[d.header] = u.del; }
+      }
+      if (!o) { reject(new Error("That upload can't be deleted from here.")); return; }
+      var fail = function (why, text) { diag("upload", h.id + " delete failed: " + why); reject(new Error(text)); };
+      var req = GM.xmlHttpRequest({
+        method: d.method || "GET", url: o.url, headers: o.headers, anonymous: true, timeout: 30000,
+        onload: function (r) {
+          if (r.status >= 200 && r.status < 300) { diag("upload", h.id + " delete: ok"); resolve(); return; }
+          fail("HTTP " + r.status, h.label + " didn't delete it (HTTP " + r.status + ").");
+        },
+        onerror: function () { fail("no connection", h.label + " isn't answering. Try again later."); },
+        ontimeout: function () { fail("timeout", h.label + " took too long to answer."); },
+      });
+      if (req && typeof req.catch === "function") req.catch(function () {});
+    });
+  }
+  /** What a published host file may change here: off and offNote, for hosts this file lists. null for anything unreadable. */
+  function hostsSwitches(file) {
+    if (!file || typeof file !== "object" || !Array.isArray(file.hosts)) return null;
+    var out = {};
+    file.hosts.forEach(function (x) {
+      if (!x || typeof x !== "object" || typeof x.id !== "string" || typeof x.off !== "boolean") return;
+      if (!UPLOAD_HOST_FILE.hosts.some(function (h) { return h.id === x.id; })) return;
+      var note = typeof x.offNote === "string" ? x.offNote.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 300) : "";
+      out[x.id] = { off: x.off, offNote: note || null };
+    });
+    return out;
+  }
+  function loadHostsRemote() {
+    return GM.getValue(HOSTS_KEY, null).then(function (v) {
+      hostsRemote = (v && hostsSwitches({ hosts: Object.keys(v.hosts || {}).map(function (id) { return Object.assign({ id: id }, v.hosts[id]); }) })) || {};
+      return v;
+    }).catch(function () { return null; });
+  }
+  /** Reads HOSTS_URL when the last read is over a day old; true when it changed what's switched off. */
+  function checkHostsRemote() {
+    return loadHostsRemote().then(function (v) {
+      var at = v && typeof v.at === "number" ? v.at : 0, now = Date.now();
+      if (hostsAsked || (at <= now && now - at < HOSTS_EVERY)) return false;
+      hostsAsked = true;
+      return new Promise(function (resolve) {
+        GM.xmlHttpRequest({
+          method: "GET", url: HOSTS_URL, anonymous: true, timeout: 15000,
+          onload: function (r) {
+            var sw = null;
+            try { sw = r.status === 200 ? hostsSwitches(JSON.parse(r.responseText)) : null; } catch (e) { sw = null; }
+            if (!sw) { diag("upload", "host list: not read (" + r.status + ")"); resolve(false); return; }
+            var before = JSON.stringify(hostsRemote);
+            hostsRemote = sw;
+            var off = Object.keys(sw).filter(function (id) { return sw[id].off; });
+            diag("upload", "host list: read" + (off.length ? ", off: " + off.join(" ") : ""));
+            Promise.resolve(GM.setValue(HOSTS_KEY, { at: Date.now(), hosts: sw })).catch(function () {}).then(function () { resolve(JSON.stringify(sw) !== before); });
+          },
+          onerror: function () { diag("upload", "host list: not read (network)"); resolve(false); },
+          ontimeout: function () { diag("upload", "host list: not read (timeout)"); resolve(false); },
+        });
+      });
+    }).catch(function () { return false; });
+  }
+  /**
+   * [value] without the link that went in as [piece] at [at] (insertIntoInput's answer), for
+   * Undo: that exact piece if it's still there, else the copy of [link] nearest to [at] and
+   * one space beside it. null when the link isn't there any more.
+   */
+  function takeOutLink(value, link, piece, at) {
+    if (piece && value.substr(at, piece.length) === piece) return { value: value.slice(0, at) + value.slice(at + piece.length), at: at };
+    var best = -1;
+    for (var i = value.indexOf(link); i >= 0; i = value.indexOf(link, i + 1)) if (best < 0 || Math.abs(i - at) < Math.abs(best - at)) best = i;
+    if (best < 0) return null;
+    var before = value.slice(0, best), after = value.slice(best + link.length);
+    if (/^ /.test(after) && (!before || / $/.test(before))) after = after.slice(1);
+    else if (/ $/.test(before) && !after) before = before.slice(0, -1);
+    return { value: before + after, at: before.length };
+  }
+  // ---- end of Upload hosts
+  // ---- Host accounts
+  // The account key a host takes (catbox.moe's userhash), pasted in Glorp's settings. Kept in
+  // state.local.hostKeys (the script manager's storage, this browser only): never synced, never
+  // in the log or a problem report, never in the page's storage. It goes only to that host.
+  function hostKey(h) {
+    var k = h && state.local.hostKeys && state.local.hostKeys[h.id];
+    return accountKeyOk(h, k) ? k : null;
+  }
+  /** Keeps [key] for [h] (null removes it); false, and nothing kept, for a key its account doesn't take. */
+  function setHostKey(h, key) {
+    if (key != null && !accountKeyOk(h, key)) return false;
+    var keys = Object.assign({}, state.local.hostKeys);
+    if (key != null) keys[h.id] = key; else delete keys[h.id];
+    state.local.hostKeys = keys;
+    save();
+    return true;
+  }
+  /** This browser's settings for a problem report: the tokens and keys only as whether they're set. */
+  function localForReport(local) {
+    var out = {};
+    Object.keys(local).forEach(function (k) {
+      if (k === "sync") out.sync = local.sync ? { signedIn: !!local.sync.token, paused: !!local.sync.paused } : null;
+      else if (k === "controlc") out.controlc = { paired: !!(local.controlc && local.controlc.token) };
+      else if (k === "hostKeys") out.hostKeys = Object.keys(local.hostKeys || {});
+      else out[k] = local[k];
+    });
+    return out;
+  }
+  // ---- end of Host accounts
   /** The size of an upload for the log, roughly. */
   function sizeBucket(n) { return n < 102400 ? "under 100 KB" : n < 1048576 ? "100 KB-1 MB" : n < 5242880 ? "1-5 MB" : n < 20971520 ? "5-20 MB" : "over 20 MB"; }
   function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
@@ -3673,7 +4456,7 @@
   }
   /** The picture ready to upload: { bytes, format, removed }, stripped and checked. */
   function preparePicture(file) {
-    if (file.size > UPLOAD_MAX) return Promise.reject(new StripError("That picture is over 50 MB."));
+    if (file.size > UPLOAD_MAX) return Promise.reject(new StripError("That picture is over " + sizeText(UPLOAD_MAX) + "."));
     return file.arrayBuffer().then(function (buf) {
       return stripMetadata(new Uint8Array(buf));
     }).then(function (r) {
@@ -3699,77 +4482,31 @@
       return file.arrayBuffer().then(function (all) { return cleanVideo(new Uint8Array(all)); });
     });
   }
-  function uploadPicture(pic, host) {
-    var blob = new Blob([pic.bytes], { type: MIME[pic.format] });
-    var name = (pic.video ? "video." : "picture.") + EXT[pic.format];
-    var form = new FormData(), url, read, del = null;
-    if (host === "femboy") {
-      url = "https://femboy.beauty/api/upload";
-      form.append("file", blob, name);
-      read = function (text) { var j = JSON.parse(text); if (j && typeof j["delete"] === "string") del = j["delete"]; return j && j.link; };
-    } else {
-      url = host === "catbox" ? "https://catbox.moe/user/api.php" : "https://litterbox.catbox.moe/resources/internals/api.php";
-      form.append("reqtype", "fileupload");
-      if (host === "catbox") form.append("userhash", "");
-      else form.append("time", litterTime());
-      form.append("fileToUpload", blob, name);
-      read = function (text) { return text.trim(); };
-    }
-    var own = { femboy: /^https:\/\/femboy\.beauty\/[\w.-]+$/, catbox: /^https:\/\/files\.catbox\.moe\/[\w.-]+$/, litterbox: /^https:\/\/litter\.catbox\.moe\/[\w.-]+$/ }[host];
-    return new Promise(function (resolve, reject) {
-      GM.xmlHttpRequest({
-        method: "POST", url: url, data: form, timeout: 120000, anonymous: true, // no cookies: an upload isn't tied to an account on the host
-        onload: function (r) {
-          var link = null;
-          try { link = r.status >= 200 && r.status < 300 ? read(r.responseText) : null; } catch (e) { link = null; }
-          if (link && own.test(link)) resolve({ link: link, del: host === "femboy" && femboyDeleteUrl(del) ? del : null });
-          else reject(Object.assign(new Error(UPLOAD_HOSTS[host].label + " didn't take it (" + r.status + ")."), { status: r.status }));
-        },
-        onerror: function () { reject(Object.assign(new Error("Couldn't reach " + UPLOAD_HOSTS[host].label + "."), { status: "network" })); },
-        ontimeout: function () { reject(Object.assign(new Error(UPLOAD_HOSTS[host].label + " took too long."), { status: "timeout" })); },
-      });
-    });
-  }
   // ---- Recent uploads ------------------------------------------------------------------
-  // The last 20 uploads from this browser, newest first, for taking one down later where the
-  // host allows it. Kept in the script manager's storage (RECENT_KEY), never the page's, and
-  // not synced. femboy.beauty's answer to an upload has a delete link (/delete?<key>); on
-  // Delete, asked first, Glorp does what that link's page does: GET /api/delete?key=<key>,
-  // answered {"success":true} or {"error":<code>,"message":"…"}. catbox.moe's uploads can't be
-  // deleted; Litterbox and ControlC delete theirs, and their rows drop off after that time.
-  // The thumbnail is drawn from the bytes that went up; nothing is fetched back. Nothing goes
-  // on the network here but the delete asked for.
+  // The last 20 uploads from this browser, newest first, with their links and how long the
+  // host keeps them. Kept in the script manager's storage (RECENT_KEY), never the page's, and
+  // not synced. put.icu, Litterbox and ControlC delete theirs after the time picked (the rows
+  // drop off then), and ControlC's can be deleted on its site. Uploads made with a host
+  // account (catbox.moe's userhash) are marked (account: true, never the key) and can be
+  // deleted from here, after asking; other catbox.moe uploads can't. A host that hands back a
+  // delete secret (img.fish's delete link, put.icu's key) has it kept with the row (del, and
+  // delAt for the page link put.icu's key goes to), as femboy.beauty's delete links were:
+  // this browser only, never synced, logged or reported; Delete sends it to that host only,
+  // after asking (deleteWithSecret). A row from a host that's
+  // switched off (off in the host file, femboy.beauty for one) says why instead of offering
+  // its link. The thumbnail is drawn from the bytes that went up; nothing goes on the network
+  // here but a delete.
   var RECENT_KEY = "glorp-uploads";
   var RECENT_MAX = 20;
   var CONTROLC_MEDIA = "https://controlc.com/dashboard/media";
   var recentTimer = null;
-  var recentAsk = null; // the link whose Delete is being confirmed
-  var recentBusy = {}; // link: true while its delete runs
-  var recentProblem = {}; // link: why its last delete failed
   function recentFresh(list, now) {
     return (Array.isArray(list) ? list : []).filter(function (u) {
-      return u && typeof u.link === "string" && UPLOAD_HOSTS[u.host] && (!u.expires || u.expires > now);
+      return u && typeof u.link === "string" && uploadHost(u.host) && (!u.expires || u.expires > now);
     }).slice(0, RECENT_MAX);
   }
   function loadRecent() { return GM.getValue(RECENT_KEY, []).then(function (v) { return recentFresh(v, Date.now()); }); }
   function saveRecent(list) { return GM.setValue(RECENT_KEY, list); }
-  /** The call a femboy.beauty delete link stands for (as its own page makes it), or null for anything else. */
-  function femboyDeleteUrl(link) {
-    var m = /^https:\/\/((?:[a-z0-9-]+\.)*femboy\.beauty)\/delete\/?\?([A-Za-z0-9._~-]+)$/.exec(String(link || ""));
-    return m ? "https://" + m[1] + "/api/delete?key=" + m[2] : null;
-  }
-  /** femboy.beauty's answer to a delete: null when it's gone, otherwise why not (as the app says it). */
-  function readDeleteAnswer(status, text) {
-    var j = null;
-    try { j = JSON.parse(String(text || "").trim()); } catch (e) { j = null; }
-    if (j && typeof j !== "object") j = null;
-    if (status >= 200 && status < 300 && j && j.success === true) return null;
-    var message = j && typeof j.message === "string" ? j.message.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim().slice(0, 200) : "";
-    if (status === 503) return "femboy.beauty is down for maintenance. Try again later";
-    if (message) return "femboy.beauty didn't delete it: " + message + (status >= 200 && status < 300 ? "" : " (HTTP " + status + ")");
-    if (status >= 200 && status < 300) return "femboy.beauty didn't say it was deleted";
-    return "femboy.beauty answered with an error (HTTP " + status + ")";
-  }
   /** "1 hour", "12 hours", "3 days": how long a host keeps an upload. */
   function keptFor(ms) {
     var minutes = Math.round(ms / 60000);
@@ -3800,49 +4537,63 @@
       return c.toDataURL("image/jpeg", 0.7);
     }).catch(function () { return null; });
   }
-  /** Lists an upload; [keptMs] is how long the host keeps it (null: for good). */
+  /**
+   * Lists an upload; [keptMs] is how long the host keeps it (null: for good); up.account: made
+   * with the host account; up.deleteSecret (and up.deleteAt): what deletes it, kept with the row.
+   */
   function addRecent(host, up, keptMs, pic) {
     return makeThumb(pic).then(function (thumb) {
       return loadRecent().then(function (list) {
         var at = Date.now();
         var row = { host: host, link: up.link, at: at, expires: keptMs ? at + keptMs : null, thumb: thumb };
-        if (host === "femboy" && femboyDeleteUrl(up.del)) row.del = up.del;
+        if (up.account) row.account = true;
+        if (typeof up.deleteSecret === "string" && up.deleteSecret) row.del = up.deleteSecret;
+        if (row.del && typeof up.deleteAt === "string" && up.deleteAt) row.delAt = up.deleteAt;
         return saveRecent([row].concat(list.filter(function (u) { return u.link !== up.link; })).slice(0, RECENT_MAX));
       });
     }).then(renderRecent, function () { /* the upload itself went fine */ });
   }
-  function deleteRecent(link) {
-    recentBusy[link] = true;
-    delete recentProblem[link];
-    renderRecent();
-    loadRecent().then(function (list) {
-      var row = list.filter(function (u) { return u.link === link; })[0];
-      var api = row && row.host === "femboy" && femboyDeleteUrl(row.del);
-      if (!api) throw new Error("Glorp has no delete link for this picture");
-      return new Promise(function (resolve) {
-        GM.xmlHttpRequest({
-          method: "GET", url: api, anonymous: true, timeout: 30000,
-          onload: function (r) { resolve(readDeleteAnswer(r.status, r.responseText)); },
-          onerror: function () { resolve("Couldn't reach femboy.beauty. Check your connection and try again"); },
-          ontimeout: function () { resolve("femboy.beauty took too long to answer. Try again"); },
-        });
-      }).then(function (why) {
-        if (why) { recentProblem[link] = why; return; }
-        return loadRecent().then(function (again) {
-          again.forEach(function (u) { if (u.link === link) { u.deleted = true; delete u.del; } });
-          return saveRecent(again);
-        });
+  /** Whether row [u] can be deleted from here: with the host account, or with the secret kept with it. */
+  function recentCanDelete(u, h) { return !h.off && !u.deleted && (!!(u.account && h.account) || (!!h["delete"] && typeof u.del === "string" && !!u.del)); }
+  /** What becomes of an upload, for its row: why its link is dead, or how long it stays. */
+  function recentFate(u, h, now) {
+    if (h.off) return hostOffNote(h);
+    if (u.deleted) return "Deleted from " + h.label;
+    if (h["delete"] && !recentCanDelete(u, h)) {
+      var gone = u.expires ? h.label + " deletes it after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now) : h.keepsNote || "";
+      return "Can't be deleted from here: no delete key was kept for it." + (gone ? " " + gone : "");
+    }
+    if (u.expires && h.canDelete === "none") return "Can't be deleted sooner: " + h.label + " deletes it after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
+    if (u.expires) return "Deleted after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
+    if (u.account && h.account) return "With your " + h.label + " account: kept for good";
+    if (h.canDelete === "none") return h.keepsNote ? "Can't be deleted. " + h.keepsNote : "Can't be deleted: " + h.label + " keeps it for good";
+    if (h.keeps === "unknown") return "Kept for an unknown time." + (h.keepsNote ? " " + h.keepsNote : "");
+    return null;
+  }
+  /** Marks the row for [link] deleted (its delete secret forgotten), kept until it drops off with the others. */
+  function markDeleted(link) {
+    return GM.getValue(RECENT_KEY, []).then(function (raw) {
+      var list = recentFresh(raw, Date.now()).map(function (u) {
+        if (u.link !== link) return u;
+        var out = Object.assign({}, u, { deleted: true });
+        delete out.del; delete out.delAt;
+        return out;
       });
-    }).catch(function (e) { recentProblem[link] = (e && e.message) || "The delete failed"; }).then(function () {
-      delete recentBusy[link];
-      renderRecent();
+      return saveRecent(list);
     });
   }
-  function recentButton(text, onclick, o) {
-    o = o || {};
-    var b = el("button", { type: "button", "class": "btn btn-dark btn-xs" + (o.warn ? " glorp-recent-warn" : ""), text: text, onclick: onclick });
-    if (o.disabled) b.disabled = true;
-    return b;
+  /** Asks, then deletes the upload [u] from [h], with the host account or the secret kept with it; [say] shows how it went. */
+  function deleteRecent(u, h, say) {
+    var account = !!(u.account && h.account), key = account ? hostKey(h) : null;
+    if (account && !key) { say("Add your " + h.label + " account in the settings above to delete it."); return Promise.resolve(false); }
+    if (!confirm("Delete this upload from " + h.label + "?\n\n" + u.link + "\n\nThe link stops working for everyone. This can't be undone.")) return Promise.resolve(false);
+    say("Deleting…");
+    return (account ? deleteUpload(h, u.link, key) : deleteWithSecret(h, u)).then(function () {
+      return markDeleted(u.link).then(renderRecent).then(function () { return true; });
+    }, function (e) { say((e && e.message) || "It wasn't deleted."); return false; });
+  }
+  function recentButton(text, onclick) {
+    return el("button", { type: "button", "class": "btn btn-dark btn-xs", text: text, onclick: onclick });
   }
   function renderRecent() {
     var box = panel && panel.querySelector("#glorp-recent");
@@ -3855,46 +4606,41 @@
       if (!list.length) {
         box.appendChild(el("p", { "class": "glorp-note", text: "Nothing uploaded from this browser yet. The last " + RECENT_MAX + " uploads show here, kept in this browser only." }));
       } else {
-        box.appendChild(el("p", { "class": "glorp-note", text: "The last " + RECENT_MAX + " uploads, kept in this browser only. Only femboy.beauty's can be deleted from here; ControlC's on its site." }));
+        box.appendChild(el("p", { "class": "glorp-note", text: "The last " + RECENT_MAX + " uploads, kept in this browser only, with the keys that delete them. Glorp can delete those on " +
+          uploadHosts().filter(function (x) { return x["delete"] && !x.off; }).map(function (x) { return x.label; }).concat(["catbox.moe with your account"]).join(", ") +
+          "; ControlC's can be deleted on its site." }));
       }
       list.forEach(function (u) {
-        var label = u.host === "litterbox" ? "Litterbox" : u.host === "controlc" ? "ControlC" : UPLOAD_HOSTS[u.host].label;
-        var fate = null;
-        if (u.host === "femboy" && u.deleted) fate = "Deleted from femboy.beauty";
-        else if (u.host === "femboy" && !femboyDeleteUrl(u.del)) fate = "No delete link was kept for it";
-        else if (u.host === "catbox") fate = "Can't be deleted: catbox.moe deletes only uploads made with an account";
-        else if (u.host === "litterbox" && u.expires) fate = "Can't be deleted sooner: Litterbox deletes it after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
-        else if (u.expires) fate = "Deleted after " + keptFor(u.expires - u.at) + ", at " + recentTime(u.expires, now);
+        var h = uploadHost(u.host);
+        var dead = !!(h.off || u.deleted);
+        var fate = recentFate(u, h, now);
         var actions = el("div", { "class": "glorp-recent-actions" });
-        if (!u.deleted) {
+        if (!dead) {
           actions.appendChild(recentButton("Copy link", function (e) {
             var b = e.currentTarget;
             navigator.clipboard.writeText(u.link).then(function () { b.textContent = "Copied"; }, function () { b.textContent = "Couldn't copy"; });
           }));
-        }
-        var canDelete = u.host === "femboy" && !u.deleted && femboyDeleteUrl(u.del);
-        if (canDelete && recentAsk === u.link && !recentBusy[u.link]) {
-          actions.appendChild(el("span", { "class": "glorp-recent-ask", text: "Delete it? femboy.beauty deletes it for everyone and the link stops working, also in messages already sent. This can't be undone." }));
-          actions.appendChild(recentButton("Delete", function () { recentAsk = null; deleteRecent(u.link); }, { warn: true }));
-          actions.appendChild(recentButton("Cancel", function () { recentAsk = null; renderRecent(); }));
-        } else if (canDelete) {
-          actions.appendChild(recentButton(recentBusy[u.link] ? "Deleting…" : "Delete", function () { recentAsk = u.link; renderRecent(); },
-            { warn: true, disabled: !!recentBusy[u.link] }));
-        }
-        if (u.host === "controlc") {
-          actions.appendChild(el("a", { href: CONTROLC_MEDIA, target: "_blank", rel: "noopener noreferrer", text: "Manage on ControlC" }));
+          if (h.flow === "controlc") actions.appendChild(el("a", { href: CONTROLC_MEDIA, target: "_blank", rel: "noopener noreferrer", text: "Manage on ControlC" }));
+          if (recentCanDelete(u, h)) {
+            var said = el("span", { "class": "glorp-note", role: "status" });
+            actions.appendChild(recentButton("Delete", function (e) {
+              var b = e.currentTarget;
+              b.disabled = true;
+              deleteRecent(u, h, function (t) { said.textContent = t; }).then(function (gone) { if (!gone) b.disabled = false; });
+            }));
+            actions.appendChild(said);
+          }
         }
         var thumb = typeof u.thumb === "string" && u.thumb.indexOf("data:image/jpeg;base64,") === 0
           ? el("img", { "class": "glorp-recent-thumb", src: u.thumb, alt: "" }) : el("span", { "class": "glorp-recent-thumb" });
-        box.appendChild(el("div", { "class": "glorp-recent-row" + (u.deleted ? " glorp-recent-deleted" : ""), "data-link": u.link }, [
+        box.appendChild(el("div", { "class": "glorp-recent-row" + (dead ? " glorp-recent-deleted" : ""), "data-link": u.link }, [
           thumb,
           el("div", { "class": "glorp-recent-main" }, [
-            u.deleted ? el("span", { "class": "glorp-recent-link", text: u.link })
+            dead ? el("span", { "class": "glorp-recent-link", text: u.link })
               : el("a", { "class": "glorp-recent-link", href: u.link, target: "_blank", rel: "noopener noreferrer", text: u.link }),
-            el("div", { "class": "glorp-note", text: label + " · " + recentTime(u.at, now) }),
-            fate ? el("div", { "class": "glorp-note", text: fate }) : null,
-            recentProblem[u.link] ? el("div", { "class": "glorp-recent-problem", role: "alert", text: recentProblem[u.link] }) : null,
-            actions,
+            el("div", { "class": "glorp-note", text: h.label + " · " + recentTime(u.at, now) }),
+            fate ? el("div", { "class": "glorp-note" + (h.off ? " glorp-recent-problem" : ""), text: fate }) : null,
+            actions.childNodes.length ? actions : null,
           ]),
         ]));
       });
@@ -4337,7 +5083,7 @@
     }, function (e) { if (e.turnedAway) throw e; });
   }
   // ---- end of ControlC
-  /** Puts [text] into chat's message box at the cursor, with spaces around it as needed. */
+  /** Puts [text] into chat's message box at the cursor, with spaces around it as needed; { piece, at }: what went in where. */
   function insertIntoInput(input, text) {
     var v = input.value, start = input.selectionStart != null ? input.selectionStart : v.length, end = input.selectionEnd != null ? input.selectionEnd : start;
     var before = v.slice(0, start), after = v.slice(end);
@@ -4347,13 +5093,14 @@
     input.setSelectionRange(at, at);
     input.dispatchEvent(new Event("input", { bubbles: true }));
     input.focus();
+    return { piece: piece, at: before.length };
   }
   /**
    * The video part of the upload dialog: where to cut it, and whether to keep
-   * its sound. [onChange] runs whenever what Upload would do changes.
+   * its sound. [onChange] runs whenever what Upload would do changes; [limit]() is the most the chosen host takes.
    * { node, ready(): false while it can't upload as set, changed(), make(say): a promise of the edited, cleaned video, end() }.
    */
-  function videoTrimmer(pic, shown, onChange) {
+  function videoTrimmer(pic, shown, onChange, limit) {
     var dur = 0, keys = null, tools = null, probing = null, problem = "";
     var start = 0, end = 0, mute = pic.sound && state.local.uploadMute === true;
     // Whether a start between key frames moves back (keeping a little more) or forward; as last time, back at first.
@@ -4444,7 +5191,7 @@
         || (apart && !exactly ? "Without converting, a video can only start at a key frame. The end is exact." : "")
         || (exactly ? "Converting takes a while for a long or large video. About " + sizeText(estimate()) + " once cut, roughly." : "")
         || (trimmed() && !keys ? "Finding where it can be cut…" : "")
-        || (estimate() > UPLOAD_MAX ? (changed() ? "About " + sizeText(estimate()) + ": still over 50 MB. Choose a shorter part." : "Over 50 MB. Choose a shorter part to upload it.") : "")
+        || (estimate() > limit() ? (changed() ? "About " + sizeText(estimate()) + ": still over " + sizeText(limit()) + ". Choose a shorter part." : "Over " + sizeText(limit()) + ". Choose a shorter part to upload it.") : "")
         || (trimmed() ? "About " + sizeText(estimate()) + " once cut." : "");
       onChange();
     }
@@ -4485,9 +5232,9 @@
       node: node,
       changed: changed,
       ready: function () {
-        if (!dur) return pic.bytes.length <= UPLOAD_MAX;
+        if (!dur) return pic.bytes.length <= limit();
         if (trimmed() && keys && from() === null) return false;
-        return estimate() <= UPLOAD_MAX * 1.1 && (!changed() || !problem);
+        return estimate() <= limit() * 1.1 && (!changed() || !problem);
       },
       make: function (say) {
         var converting = exact();
@@ -4503,7 +5250,7 @@
         }).then(function (r) {
           return cleanVideo(new Uint8Array(r.bytes));
         }).then(function (out) {
-          if (out.bytes.length > UPLOAD_MAX) throw new StripError("It's " + sizeText(out.bytes.length) + " once cut, still over 50 MB. Choose a shorter part.");
+          if (out.bytes.length > limit()) throw new StripError("It's " + sizeText(out.bytes.length) + " once cut, still over " + sizeText(limit()) + ". Choose a shorter part.");
           out.thumb = pic.thumb;
           out.removed = pic.removed;
           return out;
@@ -4515,6 +5262,7 @@
   var uploadDialog = null;
   function closeUploadDialog() {
     if (!uploadDialog) return;
+    if (uploadDialog._abort) uploadDialog._abort();
     if (uploadDialog._url) URL.revokeObjectURL(uploadDialog._url);
     if (uploadDialog._close) uploadDialog._close();
     uploadDialog.remove(); uploadDialog = null;
@@ -4532,21 +5280,70 @@
     }
     doc.body.appendChild(dialog);
   }
+  /** [h]'s privacy line (hostPrivacy) and links to its site and terms (hostPages), as a note. */
+  function hostAbout(h, tag) {
+    var links = hostPages(h).map(function (l) { return el("a", { href: l.href, target: "_blank", rel: "noopener noreferrer", text: l.text, tip: l.tip }); });
+    var parts = [hostPrivacy(h)];
+    links.forEach(function (a, i) { parts.push(i ? " · " : " "); parts.push(a); });
+    return el(tag || "p", { "class": "glorp-note glorp-host-about" }, parts);
+  }
+  /** [h]'s tags (hostTags) as small labels. */
+  function tagsNode(h, expiry) {
+    return el("span", { "class": "glorp-tags" }, hostTags(h, expiry, hostKey(h)).map(function (t) { return el("span", { "class": "glorp-tag", text: t }); }));
+  }
+  function mbText(n) { return (n / 1048576).toFixed(1); }
+  // After an upload's link goes into the message: "Link added · Undo" just above chat's
+  // message box for 10 s. Undo takes that link out again (takeOutLink); the upload stays up.
+  var undoNote = null, undoTimer = 0;
+  function offerUndo(input, link, put) {
+    if (undoNote) undoNote.remove();
+    clearTimeout(undoTimer);
+    var note = null;
+    var gone = function () { clearTimeout(undoTimer); if (note && note.isConnected) note.remove(); if (undoNote === note) undoNote = null; };
+    note = el("div", { id: "glorp-undo", role: "status" }, [
+      el("span", { text: "Link added" }), el("span", { "aria-hidden": "true", text: " · " }),
+      el("button", { type: "button", text: "Undo", onclick: function () {
+        var out = takeOutLink(input.value, link, put && put.piece, put ? put.at : input.value.length);
+        gone();
+        if (!out) return;
+        input.value = out.value;
+        input.setSelectionRange(out.at, out.at);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.focus();
+        diag("upload", "Undo: taken out of the message");
+      } }),
+    ]);
+    var r = input.getBoundingClientRect();
+    note.style.left = Math.max(4, Math.round(r.left)) + "px";
+    // Above the box, as chat has it at the bottom; below it where there's no room above.
+    if (r.top > 40) note.style.bottom = Math.round(window.innerHeight - r.top + 6) + "px";
+    else note.style.top = Math.round(r.bottom + 6) + "px";
+    undoNote = note;
+    document.body.appendChild(note);
+    undoTimer = setTimeout(gone, 10000);
+  }
   function askToUpload(file, input) {
     closeUploadDialog();
-    var host = uploadHostId();
+    // Where this one goes: the usual host and time, changeable in the dialog for this upload only.
+    var choice = { id: uploadHostId() };
+    choice.code = (uploadExpiry(uploadHost(choice.id)) || {}).code;
+    var host = function () { return uploadHost(choice.id); };
+    var expiry = function () { var h = host(); return h.expiries && h.expiries.length ? hostExpiry(h, choice.code) : null; };
+    var hostsRead = checkHostsRemote();
     var body = el("div", { "class": "glorp-up-body" }, [el("p", { "class": "glorp-note", text: "Removing hidden details…" })]);
     var buttons = el("div", { "class": "glorp-up-buttons" });
     var title = el("h4", { text: "Upload this?" });
     uploadDialog = el("div", { id: "glorp-upload", role: "dialog", "aria-label": "Upload this?" }, [
       el("div", { "class": "glorp-up-card" }, [title, body, buttons]),
     ]);
+    var dialog = uploadDialog;
     uploadDialog.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); closeUploadDialog(); input.focus(); } });
     showUploadDialog(uploadDialog);
+    // Closing the dialog also stops an upload under way (closeUploadDialog).
     var cancel = el("button", { type: "button", "class": "btn btn-dark", text: "Cancel", onclick: function () { closeUploadDialog(); input.focus(); } });
     buttons.appendChild(cancel);
     prepareUpload(file).then(function (pic) {
-      if (!uploadDialog) return;
+      if (dialog !== uploadDialog) return;
       var what = pic.video ? "video" : "picture";
       title.textContent = "Upload this " + what + "?";
       uploadDialog.setAttribute("aria-label", title.textContent);
@@ -4568,54 +5365,152 @@
       body.appendChild(el("p", {}, [dims, el("span", { text: pic.format + ", " + sizeText(pic.bytes.length) })]));
       body.appendChild(el("p", { text: removedText(pic.removed) }));
       var go = el("button", { type: "button", "class": "btn btn-dark glorp-up-go", text: "Upload" });
-      if (pic.video && host !== "controlc") {
-        trim = videoTrimmer(pic, shown, function () { if (go.textContent === "Upload" || go.textContent === "Retry") go.disabled = !trim.ready(); });
+      var hostBox = el("div", { "class": "glorp-up-host" });
+      var offerBox = el("div", { "class": "glorp-up-offer" }); // too big for the host, or the host is off: another that takes it
+      var status = el("p", { "class": "glorp-note", role: "status" });
+      var bar = el("progress", { max: "1" }), barText = el("span");
+      var progress = el("div", { "class": "glorp-up-progress", hidden: "" }, [bar, barText]);
+      var altBox = el("div", { "class": "glorp-up-offer" }); // after a failure: "Upload to … instead"
+      var busy = false, picker = false, said = "", made = null;
+      // A host that doesn't take this kind (ControlC and videos): the next one that does, for this upload.
+      if (!hostTakes(host(), what)) {
+        var other = nextHost(choice.id, what, 0);
+        if (other) {
+          said = host().label + " doesn't take " + what + "s, so this one goes to " + other.label + ".";
+          choice.id = other.id; choice.code = (uploadExpiry(other) || {}).code;
+        }
+      }
+      var otherButton = function (h, now) {
+        return el("button", { type: "button", "class": "btn btn-dark glorp-up-other", text: "Upload to " + h.label + " instead", onclick: function () {
+          pickHost(h);
+          if (now) start(); else go.focus();
+        } });
+      };
+      function pickHost(h) {
+        choice.id = h.id; choice.code = (uploadExpiry(h) || {}).code;
+        said = ""; status.textContent = ""; altBox.textContent = "";
+        renderHost();
+      }
+      function update() {
+        var h = host(), size = pic.bytes.length;
+        var over = size > hostLimit(h) && !(trim && trim.changed());
+        offerBox.textContent = "";
+        if (!busy && (over || !hostUsable(h))) {
+          if (over && !trim) offerBox.appendChild(el("p", { "class": "glorp-up-warn", text: "It's " + sizeText(size) + "; " + h.label + " takes up to " + sizeText(hostLimit(h)) + "." }));
+          var alt = nextHost(h.id, what, size);
+          if (alt && !altBox.childNodes.length) offerBox.appendChild(otherButton(alt, false));
+        }
+        go.disabled = busy || !hostUsable(h) || !hostTakes(h, what) || (trim ? !trim.ready() : over);
+      }
+      function renderHost() {
+        var h = host(), exp = expiry();
+        var focused = hostBox.contains(hostBox.ownerDocument.activeElement) ? hostBox.ownerDocument.activeElement.getAttribute("data-k") : null;
+        hostBox.textContent = "";
+        var line = el("button", { type: "button", "class": "glorp-up-line", "data-k": "line", "aria-expanded": String(picker), tip: "Upload this one somewhere else",
+          onclick: function () { picker = !picker; renderHost(); } }, [hostLine(h, exp) + " ", el("span", { "aria-hidden": "true", text: "▾" })]);
+        line.disabled = busy;
+        hostBox.appendChild(el("p", {}, [line]));
+        hostBox.appendChild(hostAbout(h));
+        if (said) hostBox.appendChild(el("p", { "class": "glorp-note", text: said }));
+        if (picker && !busy) {
+          var hostSel = el("select", { "aria-label": "Upload to", "data-k": "host", onchange: function () { pickHost(uploadHost(hostSel.value)); } });
+          uploadHosts().filter(function (x) { return x.flow !== "gone"; }).forEach(function (x) {
+            var ok = hostUsable(x) && hostTakes(x, what);
+            var o = el("option", { value: x.id, text: x.label + (ok ? "" : x.off ? " (switched off)" : !hostTakes(x, what) ? " (no " + what + "s)" : " (not available)") });
+            o.disabled = !ok && x.id !== h.id;
+            if (x.id === h.id) o.selected = true;
+            hostSel.appendChild(o);
+          });
+          var row = el("div", { "class": "glorp-up-pick" }, [hostSel]);
+          if (exp) {
+            var timeSel = el("select", { "aria-label": "Delete after", "data-k": "time", onchange: function () { choice.code = timeSel.value; renderHost(); } });
+            h.expiries.forEach(function (t) { var o = el("option", { value: t.code, text: "deleted after " + t.label }); if (t.code === exp.code) o.selected = true; timeSel.appendChild(o); });
+            row.appendChild(timeSel);
+          }
+          hostBox.appendChild(row);
+          hostBox.appendChild(el("p", {}, [tagsNode(h, exp)]));
+          if (h.keepsNote && !hostKey(h)) hostBox.appendChild(el("p", { "class": "glorp-note", text: h.keepsNote }));
+          hostBox.appendChild(el("p", { "class": "glorp-note", text: "For this upload only. Where uploads usually go is in Glorp's settings." }));
+        }
+        if (h.off) hostBox.appendChild(el("p", { "class": "glorp-up-warn", text: hostOffNote(h) }));
+        if (h.flow === "controlc") {
+          hostBox.appendChild(el("p", { "class": "glorp-note", text: "Glorp runs ControlC's own nudity check on it first, in this browser; ControlC doesn't take pictures it flags." }));
+          if (!ccToken()) hostBox.appendChild(el("p", { "class": "glorp-note" }, ["Connect your ControlC account first, in Glorp's settings under ",
+            el("a", { href: "#", text: "Uploads", onclick: function (e) { e.preventDefault(); closeUploadDialog(); openSettings("upload"); } }), "."]));
+        }
+        if (focused) { var back = hostBox.querySelector("[data-k=" + focused + "]"); if (back) back.focus(); }
+        update();
+      }
+      function start() {
+        var h = host(), exp = expiry();
+        if (busy || !hostUsable(h)) return;
+        busy = true; picker = false;
+        go.textContent = "Uploading…"; status.textContent = ""; altBox.textContent = "";
+        renderHost();
+        var say = function (text) { status.textContent = text; };
+        var size = sizeBucket((pic.bytes && pic.bytes.byteLength) || 0);
+        var edited = !!(trim && trim.changed());
+        diag("upload", h.id + ", " + what + (edited ? " (cut)" : "") + ", " + size + ": started");
+        (!edited ? Promise.resolve(pic) : made ? Promise.resolve(made) : trim.make(say).then(function (out) { made = out; return out; })).then(function (final) {
+          if (dialog !== uploadDialog) throw uploadError(h, "canceled");
+          if (h.flow === "controlc") return controlcUpload(final, say).then(function (link) { return { link: link, pic: final }; });
+          say("");
+          progress.hidden = false;
+          bar.removeAttribute("value");
+          barText.textContent = "Uploading " + sizeText(final.bytes.length) + "…";
+          var key = hostKey(h);
+          var job = uploadPicture(final, h, { expiry: exp, key: key, progress: function (sent, total) {
+            bar.value = sent / total;
+            barText.textContent = mbText(sent) + " / " + mbText(total) + " MB";
+          } });
+          dialog._abort = job.abort;
+          return job.promise.then(function (up) { up.pic = final; up.account = !!key; return up; });
+        }).then(function (up) {
+          dialog._abort = null;
+          diag("upload", h.id + ", " + size + ": ok");
+          // Closed meanwhile (ControlC's can't be stopped): it's up, but nothing goes into the message.
+          if (dialog === uploadDialog) {
+            closeUploadDialog();
+            offerUndo(input, up.link, insertIntoInput(input, up.link));
+          }
+          addRecent(h.id, up, keptMs(h, exp), up.pic);
+        }).catch(function (e) {
+          dialog._abort = null;
+          if (e && e.canceled) { diag("upload", h.id + ", " + size + ": canceled"); return; }
+          diag("upload", h.id + ", " + size + ": failed" + (e && e.status ? " (" + e.status + ")" : e && e.final ? " (refused by the host's check)" : ""));
+          if (dialog !== uploadDialog) return;
+          busy = false;
+          progress.hidden = true;
+          status.textContent = (e && e.message) || "The upload failed.";
+          // Flagged, or removed by ControlC: trying again won't change that, nor will another host.
+          if (e && e.final && e.kind !== "off") go.remove();
+          else {
+            go.textContent = "Retry";
+            var alt = nextHost(h.id, what, (made || pic).bytes.length);
+            if (alt) altBox.appendChild(otherButton(alt, true));
+          }
+          renderHost();
+        });
+      }
+      if (pic.video) {
+        trim = videoTrimmer(pic, shown, function () { made = null; update(); }, function () { return hostLimit(host()); });
         uploadDialog._close = trim.end;
         body.insertBefore(trim.node, body.children[1]);
       }
-      body.appendChild(el("p", { text: "To " + UPLOAD_HOSTS[host].label + ": " + retention(host) + ". Anyone with the link can see it." }));
-      if (host === "litterbox") body.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
-      if (host === "controlc" && pic.video) {
-        body.appendChild(el("p", { "class": "glorp-note" }, ["ControlC takes pictures only. Pick another host in Glorp's settings under ",
-          el("a", { href: "#", text: "Uploads", onclick: function (e) { e.preventDefault(); closeUploadDialog(); openSettings("upload"); } }), "."]));
-        cancel.focus();
-        return;
-      }
-      if (host === "controlc") {
-        body.appendChild(el("p", { "class": "glorp-note", text: "Glorp runs ControlC's own nudity check on it first, in this browser; ControlC doesn't take pictures it flags. Chat doesn't preview ControlC links for others." }));
-        if (!ccToken()) body.appendChild(el("p", { "class": "glorp-note" }, ["Connect your ControlC account first, in Glorp's settings under ",
-          el("a", { href: "#", text: "Uploads", onclick: function (e) { e.preventDefault(); closeUploadDialog(); openSettings("upload"); } }), "."]));
-      }
-      body.appendChild(el("p", { "class": "glorp-note", text: "The link goes into your message. Nothing is sent until you send it." }));
-      var status = el("p", { "class": "glorp-note" });
+      body.appendChild(hostBox);
+      body.appendChild(offerBox);
+      body.appendChild(el("p", { "class": "glorp-note", text: "Anyone with the link can see it. The link goes into your message; nothing is sent until you send it." }));
+      body.appendChild(progress);
       body.appendChild(status);
-      go.addEventListener("click", function () {
-        go.disabled = true; go.textContent = "Uploading…"; status.textContent = "";
-        var say = function (text) { status.textContent = text; };
-        var kept = host === "litterbox" ? Number(litterTime().slice(0, -1)) * 3600000 : host === "controlc" ? ccTime() * 1000 : null;
-        var size = sizeBucket((pic.bytes && pic.bytes.byteLength) || 0);
-        var edited = !!(trim && trim.changed());
-        diag("upload", host + ", " + what + (edited ? " (cut)" : "") + ", " + size + ": started");
-        (edited ? trim.make(say) : Promise.resolve(pic)).then(function (final) {
-          if (edited) say("Uploading…");
-          if (host === "controlc") return controlcUpload(final, say).then(function (link) { return { link: link, pic: final }; });
-          return uploadPicture(final, host).then(function (up) { up.pic = final; return up; });
-        }).then(function (up) {
-          diag("upload", host + ", " + size + ": ok");
-          closeUploadDialog();
-          insertIntoInput(input, up.link);
-          addRecent(host, up, kept, up.pic);
-        }).catch(function (e) {
-          diag("upload", host + ", " + size + ": failed" + (e && e.status ? " (" + e.status + ")" : e && e.final ? " (refused by the host's check)" : ""));
-          status.textContent = e.message || "The upload failed.";
-          // Flagged, or removed by ControlC: trying again won't change that.
-          if (e.final) go.remove();
-          else { go.disabled = false; go.textContent = "Retry"; }
-        });
-      });
+      body.appendChild(altBox);
+      go.addEventListener("click", function () { start(); });
       buttons.insertBefore(go, cancel);
+      renderHost();
+      // A host switched off since the last look (read as the dialog opened).
+      hostsRead.then(function (changed) { if (changed && dialog === uploadDialog && !busy) renderHost(); });
       if (!go.disabled) go.focus(); else cancel.focus();
     }).catch(function (e) {
+      if (dialog !== uploadDialog) return;
       body.textContent = "";
       body.appendChild(el("p", { text: (e && e.message) || "This can't be uploaded." }));
     });
@@ -4676,7 +5571,7 @@
       picker.value = "";
       if (file) askToUpload(file, input);
     } });
-    var clip = el("a", { id: "chat-glorp-upload-btn", "class": "chat-tool-btn", role: "button", tabindex: "0", title: "Upload a picture or video", "aria-label": "Upload a picture or video" }, [el("i", { "class": "btn-icon" })]);
+    var clip = el("a", { id: "chat-glorp-upload-btn", "class": "chat-tool-btn", role: "button", tabindex: "0", tip: "Upload a picture or video", "aria-label": "Upload a picture or video" }, [el("i", { "class": "btn-icon" })]);
     function go(e) {
       e.preventDefault(); e.stopPropagation();
       if (!uploadsOn()) { if (!state.local.uploadExplained) state.local.uploadShowNote = true; openSettings("upload"); return; }
@@ -4751,6 +5646,16 @@
     "#glorp-upload .glorp-up-from{margin:.3em 0}#glorp-upload .glorp-up-from label{display:flex;align-items:center;gap:.4em;margin:.15em 0;font-weight:normal;cursor:pointer}" +
     "#glorp-upload .glorp-up-from[hidden]{display:none}" +
     "#glorp-upload .glorp-up-mute{display:flex;align-items:center;gap:.4em;margin:.3em 0;font-weight:normal;cursor:pointer}" +
+    "#glorp-upload .glorp-up-line{padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}#glorp-upload .glorp-up-line:hover:not(:disabled){text-decoration:underline}#glorp-upload .glorp-up-line:disabled{cursor:default}" +
+    "#glorp-upload .glorp-up-pick{display:flex;flex-wrap:wrap;gap:.5em;margin:.3em 0}#glorp-upload .glorp-up-pick select{padding:.2em .4em;border:1px solid #444;border-radius:4px;background:#111;color:#eee;font:inherit}" +
+    "#glorp-upload .glorp-tag{display:inline-block;margin:2px 4px 0 0;padding:0 6px;border:1px solid #3a3a3a;border-radius:3px;color:#aaa;font-size:12px;white-space:nowrap}" +
+    "#glorp-upload .glorp-up-warn{color:#f0a35e}" +
+    "#glorp-upload .glorp-host-about{color:#aaa}#glorp-upload .glorp-host-about a{color:#8fc9ff;text-decoration:underline}" +
+    "#glorp-upload .glorp-up-other{margin:.3em 0;color:#eee;background:#2b2b2b;border:1px solid #444;border-radius:4px;padding:.3em .9em}#glorp-upload .glorp-up-other:hover,#glorp-upload .glorp-up-other:focus{background:#3a3a3a}" +
+    "#glorp-upload .glorp-up-progress{display:flex;align-items:center;gap:.6em;margin:.4em 0}#glorp-upload .glorp-up-progress[hidden]{display:none}" +
+    "#glorp-upload .glorp-up-progress progress{flex:1;height:8px;accent-color:#2a74c6}#glorp-upload .glorp-up-progress span{font-variant-numeric:tabular-nums;white-space:nowrap}" +
+    "#glorp-undo{position:fixed;z-index:10001;display:flex;align-items:center;gap:.2em;padding:3px 8px;border:1px solid #444;border-radius:4px;background:#1b1b1b;color:#ddd;font-size:13px;box-shadow:0 1px 4px rgba(0,0,0,.4)}" +
+    "#glorp-undo button{padding:0 2px;border:0;background:none;color:#8fc9ff;font:inherit;text-decoration:underline;cursor:pointer}" +
     "#glorp-drop{position:fixed;inset:0;z-index:10000;pointer-events:none;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.55)}" +
     "#glorp-drop div{padding:1.2em 2em;border:2px dashed #888;border-radius:8px;background:#1b1b1b;color:#eee;font-size:1.1em}";
 
@@ -4762,7 +5667,13 @@
   // asks it. destiny.gg keeps no preview of its own; links are looked up here.
   var IMGUR_HOSTS = ["imgur.com", "www.imgur.com", "m.imgur.com"];
   var SHORT_LINK_HOSTS = ["catbox.moe", "files.catbox.moe", "gachi.gay", "femboy.beauty"];
-  var KNOWN_IMAGE_HOSTS = IMGUR_HOSTS.concat(["i.imgur.com"], SHORT_LINK_HOSTS, ["pbs.twimg.com"]);
+  // Chat's own list (chat-gui loads pictures only from these: loading one shares the viewer's
+  // IP address with a host the poster picked), plus the domains of Glorp's own upload hosts
+  // (UPLOAD_HOST_FILE), so pictures uploaded with Glorp can show too (dead hosts left out).
+  // Those added ones never load by themselves: see "Picture sites" below.
+  var CHAT_IMAGE_HOSTS = IMGUR_HOSTS.concat(["i.imgur.com"], SHORT_LINK_HOSTS, ["pbs.twimg.com"]);
+  var KNOWN_IMAGE_HOSTS = CHAT_IMAGE_HOSTS.concat(
+    UPLOAD_HOST_FILE.hosts.filter(function (h) { return h.flow !== "gone"; }).reduce(function (all, h) { return all.concat(h.linkHosts || []); }, []));
   function chatSetting(key) {
     try { var m = new Map(JSON.parse(localStorage.getItem("chat.settings")) || []); return m.get(key); } catch (e) { return undefined; }
   }
@@ -4776,6 +5687,73 @@
     if (chatSetting("previewallimages") !== true && KNOWN_IMAGE_HOSTS.indexOf(url.hostname) < 0) return null;
     return /\.(?:png|jpe?g|gif|webp|avif)$/i.test(url.pathname) ? url.href : null;
   }
+  // ---- Picture sites
+  // A picture from a site that isn't on chat's own list (CHAT_IMAGE_HOSTS: the upload sites
+  // added above, or any site in the Links panel's fallback) loads only once asked: in its place
+  // a small "Picture from img.fish" with Load (this one) and "Always from img.fish". The
+  // sites allowed that way are this browser's only (state.local.pictureSites, not synced),
+  // listed in Pictures settings, where each can be taken off again. With chat's own "Preview
+  // images from any site" on, nothing is asked: that already says yes to every site.
+  // Video tiles download only on a click anyway; from such a site their text says the same.
+  /** The sites allowed in this browser, lower case. */
+  function pictureSites() {
+    var l = state.local.pictureSites;
+    return Array.isArray(l) ? l.filter(function (x) { return typeof x === "string" && x; }) : [];
+  }
+  /** Whether a picture from [host] waits to be asked for. */
+  function pictureAsks(host) {
+    host = String(host || "").toLowerCase();
+    return chatSetting("previewallimages") !== true && CHAT_IMAGE_HOSTS.indexOf(host) < 0 && pictureSites().indexOf(host) < 0;
+  }
+  /** Allows [host] in this browser for good ([on]), or asks again for it. */
+  function setPictureSite(host, on) {
+    host = String(host || "").toLowerCase();
+    var l = pictureSites().filter(function (x) { return x !== host; });
+    if (on && host) l.push(host);
+    state.local.pictureSites = l;
+    save();
+    apply();
+  }
+  /** What a link's picture preview is: { src, ask } (ask: the site to ask about, else null), or null for none. */
+  function picturePlan(href) {
+    var src = imageUrl(href);
+    if (!src) return null;
+    var host = new URL(src).hostname.toLowerCase();
+    return { src: src, ask: pictureAsks(host) ? host : null };
+  }
+  /** "Loading it shares your IP address with img.fish" */
+  function ipNote(host, what) { return (what || "Loading it") + " shares your IP address with " + host; }
+  /**
+   * In place of a picture from [host]: what it is, and Load / "Always from …". [make] gives the
+   * picture once said yes; it takes the placeholder's place (and its link, for the settings
+   * that hide it), here and wherever else that picture waits when it's "Always".
+   */
+  function askPicture(host, make) {
+    var box = el("span", { "class": "glorp-inline glorp-inline-ask", "data-glorp-site": host }, [
+      el("span", { "class": "glorp-ask-text" }, [el("b", { text: "Picture from " + host }), el("small", { text: ipNote(host) })]),
+      el("span", { "class": "glorp-ask-buttons" }, [
+        el("button", { type: "button", "class": "glorp-ask-btn", text: "Load", tip: "Load this picture from " + host, onclick: function (e) { e.preventDefault(); e.stopPropagation(); load(); } }),
+        el("button", { type: "button", "class": "glorp-ask-btn", text: "Always from " + host, tip: "Load pictures from " + host + " without asking, in this browser. Glorp's Pictures settings can take it off again.",
+          onclick: function (e) { e.preventDefault(); e.stopPropagation(); setPictureSite(host, true); } }),
+      ]),
+    ]);
+    function load() {
+      if (!box.isConnected) return;
+      var made = make();
+      made._glorpLink = box._glorpLink;
+      box.replaceWith(made);
+      scrollNote("picture loaded");
+    }
+    box._glorpLoad = load;
+    return box;
+  }
+  /** Loads the pictures still waiting whose site is allowed now (after "Always", here or on another page). */
+  function loadAllowedPictures(doc) {
+    (doc || document).querySelectorAll(".glorp-inline-ask[data-glorp-site]").forEach(function (box) {
+      if (box._glorpLoad && !pictureAsks(box.getAttribute("data-glorp-site"))) box._glorpLoad();
+    });
+  }
+  // ---- end of Picture sites
   /** An X post from api.fxtwitter.com, shared with its title in chat (askTitle below), or null. */
   function xPost(id) {
     return askTitle(linkMedia("https://x.com/i/status/" + id)).then(function (b) { return (b && b.tweet) || null; });
@@ -4840,9 +5818,13 @@
   }
   /** A video under its message: a thumbnail with a play mark, or a plain tile. Opens in the large view. */
   function videoTile(v, href, size) {
+    // From a site off chat's list (Picture sites): it says, before the click, who sees the viewer's address.
+    var ask = v.unlisted && pictureAsks(v.host) ? v.host : null;
     var a = el("a", { "class": "glorp-inline glorp-inline-video", href: href, target: "_blank", rel: "nofollow noopener",
-      title: v.unlisted ? "Play here. Your script manager may ask to let Glorp reach " + v.host + " first." : "Play" });
+      tip: ask ? "Play here. It downloads from " + ask + ", which sees your IP address; your script manager may ask to let Glorp reach it first."
+        : v.unlisted ? "Play here. Your script manager may ask to let Glorp reach " + v.host + " first." : "Play" });
     a.dataset.glorpVideo = v.url;
+    if (ask) a.dataset.glorpAsk = ask;
     if (v.thumb) {
       var img = el("img", { "class": "glorp-inline-img", src: v.thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
       img.addEventListener("error", function () { img.replaceWith(plain()); });
@@ -4851,7 +5833,7 @@
       a.appendChild(el("span", { "class": "glorp-video-badge", text: v.host + " · video" }));
     } else a.appendChild(plain());
     function plain() {
-      var small = el("small", { text: size ? sizeText(size) + " · click to play" : v.unlisted ? "click to play here" : "click to play" });
+      var small = el("small", { text: size ? sizeText(size) + " · click to play" : ask ? "Click to play. " + ipNote(ask, "Playing it") + "." : v.unlisted ? "click to play here" : "click to play" });
       // A host Glorp doesn't list isn't asked anything before the click.
       if (!size && !v.unlisted) probeLink(v.url).then(function (r) { if (r.size) { a.dataset.glorpSize = String(r.size); small.textContent = sizeText(r.size) + " · click to play"; } });
       else a.dataset.glorpSize = String(size);
@@ -4899,8 +5881,9 @@
       });
       return card;
     }
-    var src = imageUrl(href);
-    return src ? previewImage(src, href) : null;
+    var pic = picturePlan(href);
+    if (!pic) return null;
+    return pic.ask ? askPicture(pic.ask, function () { return previewImage(pic.src, href); }) : previewImage(pic.src, href);
   }
 
   // ---- Previews, large ----------------------------------------------------------------
@@ -4965,6 +5948,7 @@
     "#glorp-lightbox .glorp-lb-stage{position:absolute;inset:0;overflow:hidden}" +
     "#glorp-lightbox .glorp-lb-note{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(320px,80vw);text-align:center;line-height:1.6}" +
     "#glorp-lightbox .glorp-lb-note small{color:#aaa}" +
+    "#glorp-lightbox .glorp-lb-ask{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:.8em}" +
     "#glorp-lightbox .glorp-lb-bar-track{height:4px;margin:.6em 0 .3em;border-radius:2px;background:#333;overflow:hidden}" +
     "#glorp-lightbox .glorp-lb-bar-track i{display:block;height:100%;width:0;background:#b7fa44;transition:width .2s}" +
     "#glorp-lightbox iframe.glorp-lb-media{border:0}" +
@@ -5001,9 +5985,9 @@
     var stage = el("div", { "class": "glorp-lb-stage" });
     var count = el("span", { "class": "glorp-lb-count" });
     var original = el("a", { "class": "glorp-lb-original", target: "_blank", rel: "noopener noreferrer", text: "Open original" });
-    var closeBtn = el("button", { type: "button", "class": "glorp-lb-btn", title: "Close (Esc)", "aria-label": "Close", text: "✕", onclick: function () { close(true); } });
-    var prev = el("button", { type: "button", "class": "glorp-lb-btn glorp-lb-step glorp-lb-prev", title: "Previous (←)", "aria-label": "Previous", text: "‹", onclick: function () { step(-1); } });
-    var next = el("button", { type: "button", "class": "glorp-lb-btn glorp-lb-step glorp-lb-next", title: "Next (→)", "aria-label": "Next", text: "›", onclick: function () { step(1); } });
+    var closeBtn = el("button", { type: "button", "class": "glorp-lb-btn", tip: "Close (Esc)", "aria-label": "Close", text: "✕", onclick: function () { close(true); } });
+    var prev = el("button", { type: "button", "class": "glorp-lb-btn glorp-lb-step glorp-lb-prev", tip: "Previous (←)", "aria-label": "Previous", text: "‹", onclick: function () { step(-1); } });
+    var next = el("button", { type: "button", "class": "glorp-lb-btn glorp-lb-step glorp-lb-next", tip: "Next (→)", "aria-label": "Next", text: "›", onclick: function () { step(1); } });
     var root = el("div", { id: "glorp-lightbox", role: "dialog", "aria-modal": "true", "aria-label": "Preview", tabindex: "-1" },
       [stage, el("div", { "class": "glorp-lb-bar" }, [count, el("span", { "class": "glorp-lb-gap" }), original, closeBtn]), prev, next]);
     root._glorpClose = close;
@@ -5115,7 +6099,17 @@
       var items = lightboxItems(scope);
       at = Math.max(0, items.indexOf(item));
       var card = item.closest(".glorp-inline");
-      if (item.dataset.glorpVideo) {
+      if (item.dataset.glorpVideo && item.dataset.glorpAsk && !item._glorpAllowed && pictureAsks(item.dataset.glorpAsk)) {
+        // Reached with the arrows, not clicked: nothing is downloaded before a yes.
+        original.href = item.href;
+        var site = item.dataset.glorpAsk, go = function () { item._glorpAllowed = true; if (current === item) show(item); };
+        note([el("div", { text: "Video from " + site }), el("small", { text: ipNote(site, "Playing it") + "." }),
+          el("div", { "class": "glorp-lb-ask" }, [
+            el("button", { type: "button", "class": "glorp-lb-btn", text: "Play", onclick: go }),
+            el("button", { type: "button", "class": "glorp-lb-btn", text: "Always from " + site, tip: "Load pictures and videos from " + site + " without asking, in this browser",
+              onclick: function () { setPictureSite(site, true); go(); } }),
+          ])]);
+      } else if (item.dataset.glorpVideo) {
         original.href = item.href;
         showVideo(item.dataset.glorpVideo, Number(item.dataset.glorpSize || 0));
       } else if (item.dataset.glorpYt) {
@@ -5207,7 +6201,7 @@
       else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); step(e.key === "ArrowLeft" ? -1 : 1); }
       else if (e.key === "Tab") {
         // Focus stays in here while it's open.
-        var f = [original, closeBtn, prev, next].filter(function (b) { return !b.hidden && !b.disabled; });
+        var f = [original, closeBtn, prev, next].concat(Array.prototype.slice.call(stage.querySelectorAll("button"))).filter(function (b) { return !b.hidden && !b.disabled; });
         var i = f.indexOf(doc.activeElement);
         e.preventDefault();
         f[(i < 0 ? 0 : i + (e.shiftKey ? f.length - 1 : 1)) % f.length].focus();
@@ -5265,6 +6259,8 @@
       if (!item || lightboxItems(lightboxScope(item)).indexOf(item) < 0) return;
       e.preventDefault();
       e.stopPropagation();
+      // A click on a video tile is the yes its text asks for (Picture sites).
+      if (item.dataset && item.dataset.glorpVideo) item._glorpAllowed = true;
       openLightbox(item);
     }, true);
   }
@@ -5655,7 +6651,10 @@
     });
     if (made.length) msg.appendChild(el("div", { "class": "glorp-inline-row", "data-glorp-key": key }, made));
   }
-  function inlineAll() { document.querySelectorAll("#chat-output-frame .msg-chat.msg-user").forEach(function (m) { inline(m); titleLinks(m); }); }
+  function inlineAll() {
+    document.querySelectorAll("#chat-output-frame .msg-chat.msg-user").forEach(function (m) { inline(m); titleLinks(m); });
+    loadAllowedPictures(document);
+  }
 
   // ---- The site's user menu ------------------------------------------------------
   // Two parts added to the menu a name opens (click or right-click), as Aerith's
@@ -5704,7 +6703,7 @@
     var now = icons()[key];
     var row = el("div", { "class": "glorp-choices" });
     ICON_CHOICES.concat(now && ICON_CHOICES.indexOf(now) < 0 ? [now] : []).forEach(function (icon) {
-      row.appendChild(el("button", { type: "button", "class": "glorp-choice" + (icon === now ? " picked" : ""), title: icon === now ? "Remove" : "Use this", text: icon, onclick: function () {
+      row.appendChild(el("button", { type: "button", "class": "glorp-choice" + (icon === now ? " picked" : ""), tip: icon === now ? "Remove" : "Use this", text: icon, onclick: function () {
         var next = Object.assign({}, icons());
         if (next[key] === icon) delete next[key]; else next[key] = icon;
         set("nameIcons", next);
@@ -5719,7 +6718,7 @@
     var swatches = el("div", { "class": "glorp-choices" });
     var note = el("input", { "class": "form-control", placeholder: "Why? (a note)", value: tag ? tag.note : "" });
     TAG_COLOURS.forEach(function (c) {
-      var b = el("button", { type: "button", "class": "glorp-choice glorp-swatch" + (c[0] === picked ? " picked" : ""), title: c[0], style: "background:" + c[1] + ";color:" + c[1] });
+      var b = el("button", { type: "button", "class": "glorp-choice glorp-swatch" + (c[0] === picked ? " picked" : ""), tip: c[0], style: "background:" + c[1] + ";color:" + c[1] });
       b.addEventListener("click", function () {
         picked = c[0];
         swatches.querySelectorAll(".glorp-swatch").forEach(function (x) { x.classList.toggle("picked", x === b); });
@@ -5740,13 +6739,13 @@
       } }) : null,
     ]));
     box.appendChild(el("div", { "class": "glorp-tagrow glorp-logrow" }, [
-      el("button", { type: "button", "class": "btn btn-dark", text: "Log search", title: "Their messages, from rustlesearch.dev", onclick: function () {
+      el("button", { type: "button", "class": "btn btn-dark", text: "Log search", tip: "Their messages, from rustlesearch.dev", onclick: function () {
         var fields = searchPanel.querySelectorAll("input");
         fields[0].value = nick; fields[1].value = "";
         runSearch(nick, "");
         openFinder("search");
       } }),
-      el("button", { type: "button", "class": "btn btn-dark", text: "Mentions", title: "Messages naming them, from polecat.me", onclick: function () {
+      el("button", { type: "button", "class": "btn btn-dark", text: "Mentions", tip: "Messages naming them, from polecat.me", onclick: function () {
         mentionsPanel._name.value = nick;
         showMentionsOf(nick);
         openFinder("mentions");
@@ -5863,7 +6862,7 @@
       // A name in the message offers the same as the sender's: their messages, or mentions of them.
       var who = opts.names ? nameIn(word) : null;
       if (who) {
-        var span = el("span", { "class": "glorp-name" + (hit && hit.test(word) ? " glorp-hit" : ""), title: "Their messages, or mentions of them", text: word });
+        var span = el("span", { "class": "glorp-name" + (hit && hit.test(word) ? " glorp-hit" : ""), tip: "Their messages, or mentions of them", text: word });
         span.addEventListener("click", function (e) { openNickMenu(e, who); });
         text.appendChild(span);
       } else if (hit && hit.test(word)) text.appendChild(el("span", { "class": "glorp-hit", text: word }));
@@ -5879,7 +6878,7 @@
       name, el("span", { "class": "ctrl", text: ": " }), text,
     ]);
     if (opts.names) {
-      name.title = "Their messages, or mentions of them";
+      setTip(name, "Their messages, or mentions of them");
       name.addEventListener("click", function (e) { openNickMenu(e, l.nick); });
     }
     if (around) line.addEventListener("click", function (e) {
@@ -6136,9 +7135,9 @@
     f.mutual.disabled = convo.users.length < 2;
   }
   function buildConvo() {
-    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", title: "Up to " + CONVO_USERS + " names, between commas" });
-    var from = el("input", { "class": "form-control", type: "datetime-local", title: "From" });
-    var to = el("input", { "class": "form-control", type: "datetime-local", title: "To (empty for now)" });
+    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", tip: "Up to " + CONVO_USERS + " names, between commas" });
+    var from = el("input", { "class": "form-control", type: "datetime-local", tip: "From" });
+    var to = el("input", { "class": "form-control", type: "datetime-local", tip: "To (empty for now)" });
     var mutual = el("input", { type: "checkbox", onchange: function () { convo.mutual = mutual.checked; renderConvo(); } });
     convoPanel = el("div", { id: "glorp-convo", "class": "chat-menu left glorp-menu glorp-logs" }, [
       el("div", { "class": "chat-menu-inner" }, [
@@ -6151,7 +7150,7 @@
           if (b != null && b <= a) b = null;
           showConvo({ users: list, from: a, to: b, mutual: mutual.checked });
         } }, [users, el("div", { "class": "glorp-convo-times" }, [from, to]),
-          el("div", { "class": "glorp-convo-row" }, [el("label", { title: "Only lines where one of these names mentions another" }, [mutual, " Only to each other"]),
+          el("div", { "class": "glorp-convo-row" }, [el("label", { tip: "Only lines where one of these names mentions another" }, [mutual, " Only to each other"]),
             el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })])]),
         el("div", { "class": "glorp-convo-summary", hidden: "" }),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-convo-list", "class": "chat-lines" })]),
@@ -6401,8 +7400,8 @@
   /**
    * An image post as linkers.ooo saved it when it was logged, through its own
    * proxy, so it still shows once the original is deleted or its link expires
-   * (Discord's do within a day). If linkers.ooo can't serve it, the original;
-   * if that fails too, nothing.
+   * (Discord's do within a day). If linkers.ooo can't serve it, the original (asked
+   * first when its site isn't on chat's list: Picture sites); if that fails too, nothing.
    */
   function savedPicture(l) {
     var shown = /^https:\/\//.test(l.previewUrl || "") ? l.previewUrl : l.url;
@@ -6412,6 +7411,8 @@
     img.addEventListener("error", function retry(e) {
       img.removeEventListener("error", retry, true);
       e.stopImmediatePropagation();
+      var host = new URL(shown).hostname.toLowerCase();
+      if (pictureAsks(host)) { a.replaceWith(askPicture(host, function () { return previewImage(shown, l.url); })); return; }
       img.src = shown; delete img.dataset.glorpFull;
     }, true);
     return a;
@@ -6430,7 +7431,7 @@
     // A name shows only that person's posts.
     var nick = line.querySelector(".user");
     if (nick) {
-      nick.title = "Only " + l.user + "'s links";
+      setTip(nick, "Only " + l.user + "'s links");
       nick.style.cursor = "pointer";
       nick.addEventListener("click", function (e) { e.stopPropagation(); setLinkQuery({ user: l.user }); });
     }
@@ -6448,7 +7449,7 @@
     if (reactions.length) {
       var list = el("div", { "class": "glorp-reactions" }, reactions.map(function (r) {
         var face = r[0] === "@" ? el("span", { text: "replies" }) : emoteNames && emoteNames.has(r[0]) ? el("div", { "class": "emote " + r[0], title: r[0], text: r[0] }) : el("span", { text: r[0] });
-        return el("button", { type: "button", "class": "glorp-reaction", title: "The messages that reacted" }, [face, el("span", { text: String(r[1]) })]);
+        return el("button", { type: "button", "class": "glorp-reaction", tip: "The messages that reacted" }, [face, el("span", { text: String(r[1]) })]);
       }));
       var replies = el("div", { "class": "glorp-replies" });
       list.addEventListener("click", function (e) {
@@ -6479,7 +7480,7 @@
     }).catch(function () { box.textContent = ""; box.appendChild(el("p", { "class": "glorp-note", text: "Couldn't reach linkers.ooo." })); });
   }
   function chip(label, on, onclick, title) {
-    return el("button", { type: "button", "class": "glorp-chip" + (on ? " on" : ""), title: title || "", onclick: onclick }, [label]);
+    return el("button", { type: "button", "class": "glorp-chip" + (on ? " on" : ""), tip: title || "", onclick: onclick }, [label]);
   }
   function renderLinkFilters() {
     var box = linksPanel && linksPanel.querySelector(".glorp-link-filters");
@@ -6524,7 +7525,7 @@
       el("div", { "class": "chat-menu-inner" }, [
         el("div", { "class": "toolbar" }, [el("h5", {}, [
           el("span", { text: "Links" }),
-          el("a", { "class": "glorp-links-refresh", href: "#", title: "Newest again", text: "↻", onclick: function (e) { e.preventDefault(); reloadLinks(); } }),
+          el("a", { "class": "glorp-links-refresh", href: "#", tip: "Newest again", text: "↻", onclick: function (e) { e.preventDefault(); reloadLinks(); } }),
           el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } }),
         ])]),
         el("div", { "class": "glorp-link-filters" }),
@@ -7014,9 +8015,11 @@
     var b = radio && radio.ui && radio.chatButton;
     if (!b) return;
     var asking = radio.min && !!radio.ui.stillHere();
-    b.title = asking ? "DGG Radio: it's almost your turn. Show the card to keep your spot"
+    var tip = asking ? "DGG Radio: it's almost your turn. Show the card to keep your spot"
       : (radio.min ? "Show " : "Hide ") + "the DGG Radio card";
-    b.setAttribute("aria-label", b.title);
+    // In bigscreen's bar a title=, as the site's own buttons there; in chat's tools, chat's tooltip.
+    if (b.closest("#chat-controls")) b.title = tip; else setTip(b, tip);
+    b.setAttribute("aria-label", tip);
     b.setAttribute("aria-pressed", String(!radio.min));
     b.classList.toggle("is-open", !radio.min);
     b.classList.toggle("is-asking", asking);
@@ -7069,7 +8072,7 @@
     [["radioNoteNow", "Now playing"], ["radioNoteSkip", "A track was skipped"], ["radioNoteMine", "Your own request is playing"]].forEach(function (n) {
       form.appendChild(checkRow(n[1], state.local[n[0]] !== false, keepLocal(n[0]), { sub: true, disabled: !on }));
     });
-    var reset = el("button", { "class": "btn btn-dark", type: "button", text: "Reset the card's position", title: "Back to chat's bottom right, above the message box, and shown",
+    var reset = el("button", { "class": "btn btn-dark", type: "button", text: "Reset the card's position", tip: "Back to chat's bottom right, above the message box, and shown",
       onclick: function () { delete state.local.radioPos; state.local.radioMin = false; save(); if (radio) radioShowCard(); reset.textContent = "Position reset"; } });
     reset.disabled = !on;
     form.appendChild(el("div", { "class": "form-group" }, [reset]));
@@ -7077,16 +8080,152 @@
   }
 
 
+  // ---- Tooltips
+  // chat's own: chat-gui gives its buttons (the tools under the message box, the user menu's
+  // actions) tippy.js tooltips from their data-tippy-content, set up once as chat starts:
+  // theme "dgg", the round arrow, above the button (below when there's no room), shown at
+  // once without a fade, at most 250 px wide, staying on a click. tippy lives inside chat's
+  // own code, out of the script manager's reach, and takes no buttons added later, so
+  // Glorp draws the same markup itself (data-tippy-root > .tippy-box[data-theme=dgg] >
+  // .tippy-content + .tippy-svg-arrow) for anything with data-glorp-tip (el's `tip`, setTip),
+  // and chat's stylesheet styles it. bigscreen's page has no tippy styles: there TIP_CSS, the
+  // same values, goes in first. Its bar above chat (#chat-controls) and its list of embeds give
+  // the site's own buttons plain title= tooltips, and so Glorp's buttons there keep title=;
+  // so do Glorp's marks inside chat's lines, as chat's flairs and emotes have them.
+  // A tip that's the only text of its element (an icon button) is also its aria-label; any
+  // other is its description while shown (aria-describedby, as tippy does).
+  // One listener set per page: on mouseover, focus (from the keyboard), and nothing else.
+  function tipArrowSvg() {
+    return '<svg width="16" height="6" xmlns="http://www.w3.org/2000/svg"><path d="M0 6s1.796-.013 4.67-3.615C5.851.9 6.93.006 8 0c1.07-.006 2.148.887 3.343 2.385C14.233 6.005 16 6 16 6H0z"></path></svg>';
+  }
+  /** tippy's own rules and chat's "dgg" theme, for a page without chat's stylesheet (bigscreen's). */
+  function tipCss() {
+    return "#glorp-tip .tippy-box{position:relative;background-color:#333;color:#dedede;border-radius:4px;font-size:14px;line-height:1.4;white-space:normal;outline:0;text-align:center}" +
+      "#glorp-tip .tippy-content{position:relative;padding:5px 9px;z-index:1}" +
+      "#glorp-tip .tippy-svg-arrow{position:absolute;width:16px;height:16px;fill:#333;text-align:initial}#glorp-tip .tippy-svg-arrow>svg{position:absolute}" +
+      "#glorp-tip .tippy-box[data-placement^=top]>.tippy-svg-arrow{bottom:0}#glorp-tip .tippy-box[data-placement^=top]>.tippy-svg-arrow>svg{top:16px;transform:rotate(180deg)}" +
+      "#glorp-tip .tippy-box[data-placement^=bottom]>.tippy-svg-arrow{top:0}#glorp-tip .tippy-box[data-placement^=bottom]>.tippy-svg-arrow>svg{bottom:16px}";
+  }
+  /**
+   * Gives [node] the tooltip [text] (empty or null takes it away), and, when it has no text of its
+   * own nor a name otherwise (aria-label, or a field with an id, which its label names), the
+   * same accessible name.
+   */
+  function setTip(node, text) {
+    text = text == null ? "" : String(text);
+    var named = node.hasAttribute("data-glorp-tip-name");
+    var labelled = /^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName) && !!node.id;
+    if (!text) {
+      node.removeAttribute("data-glorp-tip");
+      if (named) { node.removeAttribute("aria-label"); node.removeAttribute("data-glorp-tip-name"); }
+      return node;
+    }
+    node.setAttribute("data-glorp-tip", text);
+    if (named || (!labelled && !node.hasAttribute("aria-label") && !node.hasAttribute("aria-labelledby") && !node.textContent.trim())) {
+      node.setAttribute("aria-label", text);
+      node.setAttribute("data-glorp-tip-name", "");
+    }
+    return node;
+  }
+  /** Shows the tooltips of elements with data-glorp-tip on [doc], once per page whichever Glorp (chat's frame, bigscreen's page) comes first. */
+  function watchTips(doc) {
+    var html = doc && doc.documentElement;
+    if (!html || html.hasAttribute("data-glorp-tips")) return;
+    html.setAttribute("data-glorp-tips", "");
+    var win = doc.defaultView, root = null, box = null, content = null, arrow = null;
+    var shown = null, reader = null, readerHad = null, watch = null, timer = 0;
+    var target = function (n) { return n && n.closest ? n.closest("[data-glorp-tip]") : null; };
+    function hide() {
+      clearInterval(timer); timer = 0;
+      if (watch) { watch.disconnect(); watch = null; }
+      if (root) root.remove();
+      if (reader) { if (readerHad) reader.setAttribute("aria-describedby", readerHad); else reader.removeAttribute("aria-describedby"); }
+      shown = reader = readerHad = null;
+    }
+    function place() {
+      var text = shown && shown.isConnected && shown.getAttribute("data-glorp-tip");
+      if (!text) { hide(); return; }
+      if (content.textContent !== text) content.textContent = text;
+      var r = shown.getBoundingClientRect();
+      if (!r.width && !r.height) { hide(); return; }
+      var vw = html.clientWidth || win.innerWidth, vh = html.clientHeight || win.innerHeight;
+      var w = box.offsetWidth, h = box.offsetHeight, gap = 10;
+      var top = r.top - gap - h >= 2 || r.bottom + gap + h > vh - 2;
+      var x = Math.max(5, Math.min(r.left + r.width / 2 - w / 2, vw - w - 5));
+      box.setAttribute("data-placement", top ? "top" : "bottom");
+      root.style.left = Math.round(x) + "px";
+      root.style.top = Math.round(top ? r.top - gap - h : r.bottom + gap) + "px";
+      arrow.style.left = Math.round(Math.max(3, Math.min(r.left + r.width / 2 - x - 8, w - 19))) + "px";
+      root.style.visibility = "visible";
+    }
+    function show(t, by) {
+      if (shown !== t) hide();
+      if (!root) {
+        root = doc.createElement("div");
+        root.id = "glorp-tip"; root.setAttribute("data-tippy-root", "");
+        box = doc.createElement("div");
+        box.className = "tippy-box";
+        ["data-state=visible", "data-animation=fade", "role=tooltip", "data-theme=dgg"].forEach(function (a) { var i = a.indexOf("="); box.setAttribute(a.slice(0, i), a.slice(i + 1)); });
+        box.style.maxWidth = "250px"; box.style.transitionDuration = "0ms";
+        content = doc.createElement("div");
+        content.className = "tippy-content"; content.setAttribute("data-state", "visible"); content.id = "glorp-tip-text";
+        arrow = doc.createElement("div");
+        arrow.className = "tippy-svg-arrow"; arrow.innerHTML = tipArrowSvg();
+        box.appendChild(content); box.appendChild(arrow); root.appendChild(box);
+      }
+      root.style.cssText = "position:fixed;left:0;top:0;z-index:2147483640;pointer-events:none;visibility:hidden;margin:0";
+      (doc.body || html).appendChild(root);
+      // Chat's stylesheet styles it; on a page without (bigscreen's), Glorp's copy goes in once.
+      if (win.getComputedStyle(box).position !== "relative" && !doc.getElementById("glorp-tip-style")) {
+        var st = doc.createElement("style");
+        st.id = "glorp-tip-style"; st.textContent = tipCss();
+        (doc.head || html).appendChild(st);
+      }
+      shown = t;
+      place();
+      if (!shown) return;
+      if (by && by !== reader) {
+        reader = by; readerHad = by.getAttribute("aria-describedby");
+        by.setAttribute("aria-describedby", (readerHad ? readerHad + " " : "") + "glorp-tip-text");
+      }
+      // Its text changed (the overlay button's, the radio's) or the element moved or went: followed while shown.
+      if (!watch && typeof MutationObserver !== "undefined") {
+        watch = new MutationObserver(function () { if (shown) place(); });
+        watch.observe(t, { attributes: true, attributeFilter: ["data-glorp-tip"] });
+      }
+      if (!timer) timer = setInterval(function () { if (shown) place(); else hide(); }, 250);
+    }
+    doc.addEventListener("mouseover", function (e) {
+      var t = target(e.target);
+      if (t === shown) return;
+      if (t) show(t, null); else if (shown && !reader) hide();
+    }, true);
+    doc.addEventListener("mouseout", function (e) { if (shown && !e.relatedTarget && !reader) hide(); }, true);
+    doc.addEventListener("focusin", function (e) {
+      var t = target(e.target);
+      var keyboard = false;
+      try { keyboard = e.target.matches(":focus-visible"); } catch (x) { keyboard = true; }
+      if (t && keyboard) show(t, e.target);
+    }, true);
+    doc.addEventListener("focusout", function () { if (reader) hide(); }, true);
+    doc.addEventListener("keydown", function (e) { if (e.key === "Escape" && shown) hide(); }, true);
+    doc.addEventListener("scroll", function () { if (shown) hide(); }, true);
+    win.addEventListener("blur", hide);
+  }
+
   // ---- The panel ----------------------------------------------------------------------
   var panel = null;
+  /** An element: attrs are its attributes, but text (its text), on<event> (a listener) and tip (its tooltip, setTip). */
   function el(tag, attrs, children) {
-    var e = document.createElement(tag);
+    var e = document.createElement(tag), tip = null;
     Object.keys(attrs || {}).forEach(function (k) {
       if (k === "text") e.textContent = attrs[k];
+      else if (k === "tip") tip = attrs[k];
       else if (k.indexOf("on") === 0) e.addEventListener(k.slice(2), guard(tag + " " + k, attrs[k]));
       else e.setAttribute(k, attrs[k]);
     });
     (children || []).forEach(function (c) { if (c) e.appendChild(typeof c === "string" ? document.createTextNode(c) : c); });
+    if (tip) setTip(e, tip);
     return e;
   }
 
@@ -7128,6 +8267,8 @@
     "#glorp-settings input[type=checkbox]{-webkit-appearance:checkbox;appearance:auto;position:static;display:inline-block;opacity:1;visibility:visible;clip:auto;clip-path:none;transform:none;" +
       "margin:0;accent-color:#8fd13a;width:15px;height:15px;min-width:0;flex:none;border:0;background:none}" +
     "#glorp-settings input[type=checkbox]::before,#glorp-settings input[type=checkbox]::after,#glorp-settings .checkbox label::before,#glorp-settings .checkbox label::after{content:none;display:none}" +
+    "#glorp-settings input[type=radio]{-webkit-appearance:radio;appearance:auto;position:static;display:inline-block;opacity:1;visibility:visible;margin:0;accent-color:#8fd13a;width:14px;height:14px}" +
+    "#glorp-settings input[type=radio]::before,#glorp-settings input[type=radio]::after{content:none;display:none}" +
     "#glorp-settings input[type=range]{-webkit-appearance:auto;appearance:auto;position:static;opacity:1;visibility:visible}" +
     "#glorp-settings input[type=color]{-webkit-appearance:auto;appearance:auto;position:static;opacity:1;visibility:visible}" +
     "#glorp-settings .glorp-sub{margin-left:23px}#glorp-settings .glorp-disabled label{opacity:.45;cursor:default}" +
@@ -7185,7 +8326,18 @@
     "#glorp-recent .glorp-recent-link{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;user-select:all}" +
     "#glorp-recent .glorp-recent-deleted .glorp-recent-link{opacity:.6;text-decoration:line-through}" +
     "#glorp-recent .glorp-recent-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:4px}" +
-    "#glorp-recent .glorp-recent-warn,#glorp-recent .glorp-recent-problem{color:#f0a35e}#glorp-recent .glorp-recent-ask{flex-basis:100%;font-size:.9em}" +
+    "#glorp-recent .glorp-recent-problem{color:#f0a35e}" +
+    "#glorp-settings .glorp-hosts{margin:6px 0 4px}#glorp-settings .glorp-host{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:0 0 8px;cursor:pointer}" +
+    "#glorp-settings .glorp-host input{margin:0;flex:none}#glorp-settings .glorp-host-off{cursor:default}#glorp-settings .glorp-host-off .glorp-host-name{opacity:.55}" +
+    "#glorp-settings .glorp-host .glorp-tags{flex-basis:100%;margin-left:23px}#glorp-settings .glorp-host .glorp-note{flex-basis:100%;margin:0 0 0 23px}" +
+    "#glorp-settings .glorp-tag{display:inline-block;margin:2px 4px 0 0;padding:0 6px;border:1px solid #3a3a3a;border-radius:3px;color:#aaa;font-size:12px;white-space:nowrap}" +
+    "#glorp-settings .glorp-up-choose{display:flex;flex-wrap:wrap;gap:4px}#glorp-settings .glorp-up-choice .glorp-note{margin:2px 0 8px}" +
+    "#glorp-settings .gs-sites{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}" +
+    "#glorp-settings .gs-site{display:inline-flex;align-items:center;gap:2px;padding:1px 2px 1px 8px;border:1px solid #3a3a3a;border-radius:4px;background:#232323}" +
+    "#glorp-settings .gs-site-x{width:22px;height:22px;padding:0;border:0;border-radius:3px;background:none;color:#999;font:16px/1 inherit;cursor:pointer}" +
+    "#glorp-settings .gs-site-x:hover,#glorp-settings .gs-site-x:focus-visible{background:#333;color:#eee}" +
+    "#glorp-settings .glorp-host-about{color:#9a9a9a}" +
+    "#glorp-settings .glorp-account-row{display:flex;flex-wrap:wrap;gap:4px}#glorp-settings .glorp-account-row .form-control{flex:1 1 12em;min-width:0;width:auto}" +
     "#glorp-recent .btn{padding:2px 8px;font-size:.9em}" +
     // A narrow window (chat's popout, a phone): the sections as a list, one opened in its place.
     "@media (max-width:640px){" +
@@ -7220,7 +8372,7 @@
         el("div", { "class": "gs-top" }, [
           el("div", { "class": "gs-title" }, [el("span", { "class": "gs-logo", "aria-hidden": "true" }), "Glorp"]),
           panelSearch,
-          el("button", { type: "button", "class": "gs-close", title: "Close (Esc)", "aria-label": "Close", text: "\u2715", onclick: function () { showSettings(false); } }),
+          el("button", { type: "button", "class": "gs-close", tip: "Close (Esc)", "aria-label": "Close", text: "\u2715", onclick: function () { showSettings(false); } }),
         ]),
         el("div", { "class": "gs-body" }, [el("nav", { "class": "gs-nav", "aria-label": "Sections" }), el("div", { "class": "gs-content", id: "glorp-settings-form" })]),
       ]),
@@ -7261,7 +8413,7 @@
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
     overlay: "cinema bigscreen overlay shade glow blur",
     radio: "music dgg radio song",
-    upload: "paste drop catbox femboy litterbox controlc upload",
+    upload: "paste drop img.fish imgfish put.icu nuuls catbox litterbox controlc upload host where time expire expiry delete deleted undo progress size limit",
     site: "destiny.gg site chat settings cog ignore ignored timestamps",
     sync: "account app devices destiny.gg",
     about: "update version report problem log diagnostics bug runs names",
@@ -7297,7 +8449,7 @@
   }
   /** The mark on a setting that syncs (see the Sync section and its keys). */
   function syncedMark() {
-    return el("span", { "class": "glorp-synced", text: "synced", title: "Kept the same in the Glorp app and your other browsers, once Sync is on" });
+    return el("span", { "class": "glorp-synced", text: "synced", tip: "Kept the same in the Glorp app and your other browsers, once Sync is on" });
   }
   /**
    * The mark on a setting that follows the account, with its menu: "Only on this device"
@@ -7306,13 +8458,13 @@
   function syncMark(key, current) {
     var here = deviceOnly(key);
     var mark = el("span", { "class": here ? "glorp-synced glorp-device" : "glorp-synced", text: here ? "this device" : "synced",
-      title: here ? "Only on this device: your other devices and the app keep the account's choice" : "Kept the same in the Glorp app and your other browsers, once Sync is on" });
+      tip: here ? "Only on this device: your other devices and the app keep the account's choice" : "Kept the same in the Glorp app and your other browsers, once Sync is on" });
     var menu = el("div", { "class": "gs-menu", role: "menu", hidden: "" }, [
       el("button", { type: "button", "class": "gs-menu-item", role: "menuitemcheckbox", "aria-checked": String(here), text: "Only on this device",
         onclick: function (e) { e.preventDefault(); e.stopPropagation(); keepOnDevice(key, !here, current); } }),
       el("div", { "class": "gs-menu-note", text: here ? "Turn it off to use your account's setting here again." : "Your other devices and the app keep their own." }),
     ]);
-    var dots = el("button", { type: "button", "class": "gs-dots", title: "More", "aria-label": "More", "aria-haspopup": "menu", text: "⋯", onclick: function (e) {
+    var dots = el("button", { type: "button", "class": "gs-dots", tip: "More", "aria-label": "More", "aria-haspopup": "menu", text: "⋯", onclick: function (e) {
       e.preventDefault(); e.stopPropagation();
       var show = menu.hidden;
       closeMarkMenus();
@@ -7328,7 +8480,7 @@
     box.checked = on;
     box.disabled = !!o.disabled;
     return el("div", { "class": "form-group checkbox" + (o.sub ? " glorp-sub" : "") + (o.disabled ? " glorp-disabled" : "") }, [
-      el("label", o.title ? { title: o.title } : {}, [box, " " + label]), o.key ? syncMark(o.key, on) : null,
+      el("label", o.title ? { tip: o.title } : {}, [box, " " + label]), o.key ? syncMark(o.key, on) : null,
     ]);
   }
   function keepLocal(key) { return function (v) { state.local[key] = v; save(); apply(); }; }
@@ -7362,11 +8514,11 @@
     [["mentionColor", "Mentions of you", "The background of lines that mention you or your highlight words", "#2c4a63"],
       ["greentextColor", "Greentext", "Lines that start with >", "#6ca528"]].forEach(function (c) {
       var now = lookGet(c[0], "");
-      var input = el("input", { type: "color", "class": "gs-color", id: "glorp-" + c[0], value: HEX.test(now) ? now : c[3], title: c[2],
+      var input = el("input", { type: "color", "class": "gs-color", id: "glorp-" + c[0], value: HEX.test(now) ? now : c[3], tip: c[2],
         onchange: function () { lookSet(c[0], input.value.toLowerCase()); } });
       var reset = el("button", { type: "button", "class": "btn glorp-secondary", text: "Theme's own", onclick: function () { lookSet(c[0], ""); } });
       reset.disabled = !HEX.test(now);
-      form.appendChild(el("div", { "class": "form-group gs-color-row" }, [el("label", { "for": "glorp-" + c[0], title: c[2], text: c[1] }), input,
+      form.appendChild(el("div", { "class": "form-group gs-color-row" }, [el("label", { "for": "glorp-" + c[0], tip: c[2], text: c[1] }), input,
         el("span", { "class": "glorp-note", text: HEX.test(now) ? now : "the theme's own" }), reset]));
     });
     form.appendChild(el("p", { "class": "glorp-note", text: "Profiles follow your account once you sync, so a profile changed here changes on every device using it. \"Leave the site as it is\" keeps destiny.gg's own look." }));
@@ -7482,7 +8634,7 @@
   }
   function siteMark() {
     return el("span", { "class": "glorp-synced glorp-site", text: "destiny.gg",
-      title: "destiny.gg's own setting, as in its settings menu: saved by the site, to your destiny.gg account when you're signed in" });
+      tip: "destiny.gg's own setting, as in its settings menu: saved by the site, to your destiny.gg account when you're signed in" });
   }
   function siteWords(name) { return SITE_WORDS[name] ? el("span", { "class": "gs-words", hidden: "", text: SITE_WORDS[name] }) : null; }
   function fillSite(form) {
@@ -7512,13 +8664,13 @@
           if (String(siteValue(name)) === o.value) opt.selected = true;
           pick.appendChild(opt);
         });
-        row = el("div", { "class": "form-group" }, [el("label", title ? { "for": pick.id, title: title } : { "for": pick.id }, [text]), pick]);
+        row = el("div", { "class": "form-group" }, [el("label", title ? { "for": pick.id, tip: title } : { "for": pick.id }, [text]), pick]);
       } else {
         var words = el("input", { type: "text", "class": "form-control", id: "glorp-site-" + name, placeholder: "None. Between commas", autocomplete: "off", spellcheck: "false",
           onchange: function () { siteSet(name, splitWords(words.value)); } });
         var now = siteValue(name);
         words.value = Array.isArray(now) ? now.join(", ") : "";
-        row = el("div", { "class": "form-group" }, [el("label", title ? { "for": words.id, title: title } : { "for": words.id }, [text]), words]);
+        row = el("div", { "class": "form-group" }, [el("label", title ? { "for": words.id, tip: title } : { "for": words.id }, [text]), words]);
       }
       row.appendChild(siteMark());
       var extra = siteWords(name);
@@ -7574,7 +8726,7 @@
       form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
         el("span", { "class": "gs-stream-key", text: k }),
         el("span", { "class": "glorp-note", style: r.indexOf("highlight:") === 0 ? "color:" + r.slice(10) : "", text: what }),
-        r.indexOf("highlight:") === 0 ? el("input", { type: "color", "class": "gs-color", value: r.slice(10), title: "The highlight's colour",
+        r.indexOf("highlight:") === 0 ? el("input", { type: "color", "class": "gs-color", value: r.slice(10), tip: "The highlight's colour",
           onchange: function (e) { setStreamRule(k, "highlight:" + e.target.value.toLowerCase()); } }) : null,
         el("button", { type: "button", "class": "btn glorp-secondary", text: "Undo", onclick: function () { setStreamRule(k, ""); } }),
       ]));
@@ -7601,7 +8753,7 @@
         var box2 = el("input", { type: "checkbox", onchange: function () { setFlairHidden(f.name, box2.checked); } });
         box2.checked = hidden.indexOf(f.name) >= 0;
         box.appendChild(el("div", { "class": "form-group checkbox glorp-flair-row" }, [
-          el("label", { title: f.name }, [box2, el("i", { "class": "flair " + f.name, "data-glorp-flair": f.name, "aria-hidden": "true",
+          el("label", { tip: f.name }, [box2, el("i", { "class": "flair " + f.name, "data-glorp-flair": f.name, "aria-hidden": "true",
             style: f.img ? "background-image:url(\"" + f.img + "\")" : "" }), " " + f.label]),
         ]));
       });
@@ -7612,6 +8764,18 @@
     var inlineOn = get("pictures", false) === true;
     form.appendChild(checkRow("Show pictures, videos and posts in chat", inlineOn, function (v) { set("pictures", v); },
       { key: "pictures", title: "What's linked in chat, under its message: pictures, X posts, and the kinds below" }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Pictures load from the site that holds them, and that site sees your IP address. From the sites chat's own previews trust (Imgur, catbox and the like) they load by themselves, only for messages on screen. From other sites Glorp's uploads go to (img.fish, put.icu, i.nuuls.com, Litterbox) a picture waits until you click Load or \"Always from\" that site, unless chat's own \"Preview images from any site\" is on." }));
+    var sites = pictureSites();
+    if (sites.length) {
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Picture sites you allowed" }),
+        el("span", { "class": "gs-words", hidden: "", text: "allowed sites always load ip address img.fish" }),
+        el("div", { "class": "gs-sites" }, sites.map(function (site) {
+          return el("span", { "class": "gs-site" }, [el("span", { text: site }),
+            el("button", { type: "button", "class": "gs-site-x", text: "×", "aria-label": "Take " + site + " off", tip: "Ask again before loading pictures from " + site,
+              onclick: function () { setPictureSite(site, false); } })]);
+        })),
+        el("p", { "class": "glorp-note glorp-under", text: "Pictures from these load without asking. This browser only; not synced." })]));
+    }
     [["picturesNsfw", "Show NSFW", "Pictures in messages marked NSFW too"], ["picturesNsfl", "Show NSFL", "Pictures in messages marked NSFL too"]].forEach(function (o) {
       form.appendChild(checkRow(o[1], get(o[0], false) === true, function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, key: o[0], title: o[2] }));
     });
@@ -7624,7 +8788,7 @@
       { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post under its title (its picture shows either way)" }));
     form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), function (v) { set("previewsLarge", v); },
       { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
-    form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, or from any site with chat's own \"Preview images from any site\"." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, from Glorp's upload sites once you say so, or from any site with chat's own \"Preview images from any site\"." }));
   }
   function fillOverlay(form) {
     form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream." }));
@@ -7654,39 +8818,120 @@
       set("uploads", v);
     }, { key: "uploads", title: "Paste a picture into chat's message box, or drop a picture or video on chat, to be offered an upload" }));
     if (uploadsOn() && state.local.uploadShowNote) {
+      // The first time: how long uploads stay up picks the host (and its time).
+      var done = function () { state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); apply(); };
+      // One choice per host, in the order they're shown (the default first): a host that says
+      // nothing of how long it keeps them (img.fish, i.nuuls.com) by name; one that deletes
+      // after a time picked (put.icu, Litterbox) by each time no host before it has; one that
+      // keeps them for good (catbox.moe) as "For good".
+      var choices = el("div", { "class": "glorp-up-choices" });
+      var longest = 0;
+      uploadHosts().filter(function (h) { return hostUsable(h) && hostDirect(h); }).forEach(function (h) {
+        var buttons = [], note = "";
+        var del = h.canDelete === "link" ? "you can delete them from Recent uploads" : null;
+        if (h.keeps === "expiry") {
+          (h.expiries || []).forEach(function (x) {
+            if (x.hours <= longest) return;
+            buttons.push(el("button", { type: "button", "class": "btn btn-dark", text: x.label, "aria-label": x.label + ", on " + h.label, onclick: function () {
+              set("uploadHost", h.id); set("uploadExpiry", x.code); done();
+            } }));
+          });
+          longest = Math.max(longest, hostMaxHours(h));
+          note = "On " + h.label + ", deleted after that" + (del ? "; " + del + " sooner" : "") + ".";
+        } else {
+          buttons.push(el("button", { type: "button", "class": "btn btn-dark",
+            text: h.keeps === "forever" ? "For good" + (h.chatPreviews ? ", previewed in chat" : "") : h.label + (h.id === defaultHostId() ? " (the default)" : ""),
+            onclick: function () { set("uploadHost", h.id); done(); } }));
+          note = h.keeps === "forever" ? "On " + h.label + "." + (h.keepsNote ? " " + h.keepsNote : "")
+            : "Kept for an unknown time" + (del ? "; " + del : "") + "." + (h.keepsNote ? " " + h.keepsNote : "");
+        }
+        if (!buttons.length) return;
+        choices.appendChild(el("div", { "class": "glorp-up-choice" }, [
+          el("div", { "class": "glorp-up-choose" }, buttons), el("p", { "class": "glorp-note", text: note }), hostAbout(h),
+        ]));
+      });
       form.appendChild(el("div", { "class": "form-group glorp-up-explain" }, [
-        el("p", { text: "When you paste a picture or video into chat's message box, or drop one on chat, Glorp asks before doing anything. If you say yes, it removes its hidden details (location, camera, dates and the like), uploads it to the host below, and puts its link in your message. You send it yourself." }),
-        el("p", { text: "Once uploaded, anyone with the link can see it. Uploads to femboy.beauty and catbox.moe stay up; Litterbox and ControlC delete them after the time you pick." }),
-        el("button", { type: "button", "class": "btn btn-dark", text: "Got it", onclick: function () { state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); apply(); } }),
+        el("p", { text: "When you paste a picture or video into chat's message box, or drop one on chat, Glorp asks before doing anything. If you say yes, it removes its hidden details (location, camera, dates and the like), uploads it, and puts its link in your message. You send it yourself." }),
+        el("p", { text: "Once uploaded, anyone with the link can see it." }),
+        el("p", { text: "How long should uploads stay up?" }),
+        choices,
+        el("p", { "class": "glorp-note", text: "You can change this below at any time." }),
       ]));
     }
-    var hostSel = el("select", { "class": "form-control", id: "glorp-upload-host", onchange: function () { set("uploadHost", hostSel.value); } });
-    Object.keys(UPLOAD_HOSTS).forEach(function (h) {
-      var closed = h === "controlc" && !CONTROLC_OPEN;
-      var o = el("option", { value: h, text: UPLOAD_HOSTS[h].label + (closed ? " (not available)" : "") });
-      if (closed) o.disabled = true;
-      if (h === uploadHostId()) o.selected = true;
-      hostSel.appendChild(o);
+    var cur = uploadHost(uploadHostId());
+    var hosts = el("div", { "class": "glorp-hosts", role: "radiogroup", "aria-labelledby": "glorp-upload-host-label" });
+    uploadHosts().filter(function (h) { return h.flow !== "gone"; }).forEach(function (h) {
+      var usable = hostUsable(h);
+      var pick = el("input", { type: "radio", name: "glorp-upload-host", value: h.id, onchange: function () { if (pick.checked) set("uploadHost", h.id); } });
+      pick.checked = h.id === cur.id;
+      pick.disabled = !usable;
+      var why = usable ? null : h.off ? hostOffNote(h) : h.flow === "controlc" && !CONTROLC_OPEN ? CONTROLC_CLOSED : null;
+      hosts.appendChild(el("label", { "class": "glorp-host" + (usable ? "" : " glorp-host-off") }, [
+        pick, el("span", { "class": "glorp-host-name", text: h.longLabel || h.label }),
+        tagsNode(h, h.id === cur.id ? uploadExpiry(h) : null),
+        why ? el("span", { "class": "glorp-note", text: why }) : null,
+        !why && h.keepsNote && !hostKey(h) ? el("span", { "class": "glorp-note", text: h.keepsNote }) : null,
+        hostAbout(h, "span"),
+      ]));
     });
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-host", text: "Upload to" }), syncMark("uploadHost", uploadHostId()), hostSel]));
-    if (!CONTROLC_OPEN) form.appendChild(el("p", { "class": "glorp-note", text: CONTROLC_CLOSED }));
-    form.appendChild(el("p", { "class": "glorp-note" }, [el("a", { href: UPLOAD_HOSTS[uploadHostId()].terms, target: "_blank", rel: "noopener noreferrer", text: "Terms of service", title: UPLOAD_HOSTS[uploadHostId()].label + "'s terms of service" })]));
-    if (uploadHostId() === "litterbox") {
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { id: "glorp-upload-host-label", text: "Upload to" }), syncMark("uploadHost", cur.id), hosts]));
+    uploadHosts().filter(function (h) { return h.account && h.flow === "form"; }).forEach(function (h) { form.appendChild(hostAccountBox(h)); });
+    if (cur.expiries && cur.expiries.length) {
+      var time = uploadExpiry(cur);
       var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { set("uploadExpiry", timeSel.value); } });
-      LITTER_TIMES.forEach(function (t) { var o = el("option", { value: t[0], text: t[1] }); if (t[0] === litterTime()) o.selected = true; timeSel.appendChild(o); });
-      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), syncMark("uploadExpiry", litterTime()), timeSel]));
-      form.appendChild(el("p", { "class": "glorp-note", text: "Chat doesn't preview Litterbox links for others." }));
+      cur.expiries.forEach(function (t) { var o = el("option", { value: t.code, text: t.label }); if (t.code === time.code) o.selected = true; timeSel.appendChild(o); });
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), syncMark("uploadExpiry", time.code), timeSel]));
     }
-    if (uploadHostId() === "controlc") {
+    if (cur.flow === "controlc") {
       var ccSel = el("select", { "class": "form-control", id: "glorp-controlc-time", onchange: function () { state.local.controlcExpires = Number(ccSel.value); save(); apply(); } });
       CONTROLC_TIMES.forEach(function (t) { var o = el("option", { value: String(t[0]), text: t[1] }); if (t[0] === ccTime()) o.selected = true; ccSel.appendChild(o); });
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-controlc-time", text: "Delete after" }), ccSel]));
       form.appendChild(el("div", { id: "glorp-controlc", "class": "form-group" }));
     }
-    form.appendChild(el("p", { "class": "glorp-note", text: "Pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4; not ControlC), up to 50 MB; a longer video can be cut to a part that fits, and its sound taken out, in the upload dialog. Hidden details are always removed first, and nothing is uploaded if any are left. If pasting a file copied in your file manager doesn't work (Firefox on Linux pastes only where it is), drag it onto chat instead. Cutting and muting use Mediabunny (MPL-2.0), downloaded unchanged from jsDelivr (about 760 KB) the first time you cut a video on a page." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4; not ControlC), up to each host's limit (shown with it); a longer video can be cut to a part that fits, and its sound taken out, in the upload dialog. The upload dialog can also send one upload somewhere else. Hidden details are always removed first, and nothing is uploaded if any are left. If pasting a file copied in your file manager doesn't work (Firefox on Linux pastes only where it is), drag it onto chat instead. Cutting and muting use Mediabunny (MPL-2.0), downloaded unchanged from jsDelivr (about 760 KB) the first time you cut a video on a page." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Once a day, when the upload dialog opens, Glorp reads strawwaffle.dev/glorp/upload-hosts.json to learn of a host that has stopped working. It sends nothing else." }));
     form.appendChild(foldable("recent-uploads", "Recent uploads", "h5", function (box) {
       box.appendChild(el("div", { id: "glorp-recent" }));
     }, renderRecent));
+  }
+  /**
+   * "catbox.moe account (optional)": the account key, pasted in, shown masked (Show reveals
+   * it), checked against the host's keyPattern, kept by setHostKey; Remove forgets it.
+   */
+  function hostAccountBox(h) {
+    var a = h.account, key = hostKey(h), id = "glorp-account-" + h.id;
+    var name = h.label.replace(/\.[a-z]+$/i, "");
+    var problem = el("p", { "class": "glorp-note", role: "status" });
+    var field = el("input", { "class": "form-control", type: "password", id: id, autocomplete: "off", spellcheck: "false", placeholder: a.keyField });
+    field.value = key || "";
+    var show = el("button", { type: "button", "class": "btn btn-dark", text: "Show", "aria-pressed": "false", onclick: function () {
+      var on = field.type === "password";
+      field.type = on ? "text" : "password";
+      show.textContent = on ? "Hide" : "Show";
+      show.setAttribute("aria-pressed", String(on));
+    } });
+    var keep = el("button", { type: "button", "class": "btn btn-dark", text: "Save", onclick: function () {
+      var v = field.value.trim();
+      if (!v) { problem.textContent = "Paste your " + a.keyField + " first."; return; }
+      if (!setHostKey(h, v)) { problem.textContent = "That doesn't look like a " + a.keyLabel + "."; return; }
+      diag("upload", h.id + " account: set");
+      apply();
+    } });
+    var remove = key ? el("button", { type: "button", "class": "btn btn-dark", text: "Remove", onclick: function () {
+      setHostKey(h, null);
+      diag("upload", h.id + " account: removed");
+      apply();
+    } }) : null;
+    var link = function (href, text) { return el("a", { href: href, target: "_blank", rel: "noopener noreferrer", text: text }); };
+    return el("div", { "class": "form-group" }, [
+      el("label", { "for": id, text: h.label + " account (optional)" }),
+      el("div", { "class": "glorp-account-row" }, [field, show, keep, remove]),
+      problem,
+      el("p", { "class": "glorp-note" }, ["Your " + a.keyField + " is on " + name + "'s ", link(a.page, "Manage page"), " once you're signed in. No account? ",
+        link(a.signup, "Make one"), "."]),
+      el("p", { "class": "glorp-note", text: "With it, your " + name + " uploads belong to your account: kept for good, and you can delete them here. " +
+        "It stays in this browser's script manager and goes only to " + h.label + "." }),
+    ]);
   }
   function fillSync(form) { form.appendChild(el("div", { id: "glorp-sync" })); }
   function fillAbout(form) {
@@ -7793,7 +9038,7 @@
       if (!rows.length && (x[1] + " " + (SECTION_WORDS[x[0]] || "")).toLowerCase().indexOf(q) >= 0) rows = all;
       if (!rows.length) return;
       any = true;
-      content.appendChild(el("h3", { "class": "gs-found-head" }, [el("button", { type: "button", text: x[1], title: "Open " + x[1], onclick: function () {
+      content.appendChild(el("h3", { "class": "gs-found-head" }, [el("button", { type: "button", text: x[1], tip: "Open " + x[1], onclick: function () {
         state.local.settingsSection = x[0]; save(); panelSearch.value = ""; panelQuery = ""; panel.classList.add("gs-in-section"); renderSettings();
       } })]));
       var keep = el("div", { "class": "gs-section", "data-section": x[0] });
@@ -7987,6 +9232,12 @@
       ".glorp-video-badge{position:absolute;left:.4em;bottom:.4em;font-size:.75em;padding:0 .35em;border-radius:3px;background:rgba(0,0,0,.75);color:#eee}" +
       ".glorp-video-plain{display:flex;align-items:center;gap:.6em;padding:.5em .75em;border-radius:6px;background:rgba(127,127,127,.15);min-width:13em}" +
       ".glorp-video-plain b{display:block;font-weight:600}.glorp-video-plain small{opacity:.7}" +
+      // A picture from a site off chat's list, waiting to be asked for (Picture sites).
+      ".glorp-inline-ask{display:flex;flex-wrap:wrap;align-items:center;gap:.4em .8em;padding:.45em .7em;border-radius:6px;background:rgba(127,127,127,.15);max-width:26em;box-sizing:border-box}" +
+      ".glorp-ask-text{flex:1 1 12em;min-width:0}.glorp-ask-text b{display:block;font-weight:600}.glorp-ask-text small{display:block;opacity:.7;font-size:.85em}" +
+      ".glorp-ask-buttons{display:flex;flex-wrap:wrap;gap:.35em}" +
+      ".glorp-ask-btn{font:inherit;font-size:.85em;line-height:1.3;padding:.2em .65em;border-radius:4px;border:1px solid rgba(127,127,127,.45);background:transparent;color:inherit;cursor:pointer;white-space:nowrap}" +
+      ".glorp-ask-btn:hover,.glorp-ask-btn:focus-visible{background:rgba(127,127,127,.25);border-color:rgba(127,127,127,.7)}" +
       ".glorp-video-icon{width:1.5em;height:1.5em;flex:none;background:currentColor;opacity:.75;-webkit-mask:" + VIDEO_ICON + " center/contain no-repeat;mask:" + VIDEO_ICON + " center/contain no-repeat}" +
       ".glorp-yt-card{cursor:pointer}" +
       "#glorp-search .glorp-mentions-name{display:flex;gap:.4em;margin:.6em}#glorp-search .glorp-mentions-name input{flex:1;min-width:0;border-radius:.25em;padding:.3em}" +
@@ -8024,10 +9275,10 @@
       "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}#glorp-stuck.glorp-stuck-pin{padding-right:2.2em}";
     document.head.appendChild(style);
 
-    var button = el("a", { id: "chat-glorp-btn", "class": "chat-tool-btn", title: "Glorp", "aria-label": "Glorp" }, [el("i", { "class": "btn-icon" })]);
+    var button = el("a", { id: "chat-glorp-btn", "class": "chat-tool-btn", tip: "Glorp", "aria-label": "Glorp" }, [el("i", { "class": "btn-icon" })]);
     groups[1].insertBefore(button, groups[1].firstChild);
     buildPanel();
-    mentionsButton = el("a", { id: "chat-glorp-mentions-btn", "class": "chat-tool-btn", title: "Mentions, log search and conversations", "aria-label": "Mentions, log search and conversations" }, [el("i", { "class": "btn-icon" })]);
+    mentionsButton = el("a", { id: "chat-glorp-mentions-btn", "class": "chat-tool-btn", tip: "Mentions, log search and conversations", "aria-label": "Mentions, log search and conversations" }, [el("i", { "class": "btn-icon" })]);
     var whisper = document.getElementById("chat-whisper-btn");
     if (whisper && whisper.parentNode === groups[0]) groups[0].insertBefore(mentionsButton, whisper.nextSibling);
     else groups[0].appendChild(mentionsButton);
@@ -8035,7 +9286,7 @@
     buildSearch();
     buildConvo();
     mentionsButton.addEventListener("click", function (e) { e.stopPropagation(); toggleFinder(); });
-    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", title: "Links (linkers.ooo)", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
+    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", tip: "Links (linkers.ooo)", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
     groups[0].insertBefore(linksButton, mentionsButton.nextSibling);
     buildLinks();
     linksButton.addEventListener("click", function (e) { e.stopPropagation(); toggleLinks(); });
@@ -8057,7 +9308,7 @@
     // The sticky mention bar, over the top of chat.
     stuck = el("div", { id: "glorp-stuck", hidden: "" }, [
       el("div", { "class": "glorp-stuck-line" }),
-      el("span", { "class": "glorp-stuck-close", title: "Close", text: "✕", onclick: function () { closedMention = latestMention; stuck.hidden = true; } }),
+      el("span", { "class": "glorp-stuck-close", tip: "Close", text: "✕", onclick: function () { closedMention = latestMention; stuck.hidden = true; } }),
     ]);
     if (output) { output.style.position = output.style.position || "relative"; output.appendChild(stuck); }
     var pinnedFrame = document.getElementById("chat-pinned-message");
@@ -8156,6 +9407,10 @@
   function begin() {
   load().then(guard("start", function () {
     diag("start", "Glorp " + installed + " on " + location.pathname + (window.top === window ? "" : " (in a frame)"));
+    loadHostsRemote();
+    // Tooltips on this page, and on bigscreen's around chat's frame if its own Glorp hasn't yet.
+    watchTips(document);
+    try { if (window.top !== window && window.top.location.hostname === location.hostname) watchTips(window.top.document); } catch (e) { /* another site's page */ }
     // The theme on every page of the site (bigscreen's header and chat column too), not only in chat.
     (document.head || document.documentElement).appendChild(themeStyle);
     (document.head || document.documentElement).appendChild(lookStyle);

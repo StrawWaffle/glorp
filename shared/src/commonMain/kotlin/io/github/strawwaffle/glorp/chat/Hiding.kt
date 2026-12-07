@@ -101,6 +101,24 @@ class LocalOptions(private val prefs: ChatPrefs) {
         prefs.put(INLINE_NSFL, on.toString())
     }
 
+    /**
+     * Sites the person said to always load pictures from ("Always from img.fish"): Glorp's
+     * upload sites that chat-gui doesn't load from (see [io.github.strawwaffle.glorp.site.pictureAskHost]).
+     * Kept on this device only, never synced.
+     */
+    var allowedPictureHosts by mutableStateOf(prefs.getList(ALLOWED_PICTURE_HOSTS).toSet())
+        private set
+
+    fun allowPictureHost(host: String) {
+        allowedPictureHosts = allowedPictureHosts + host.lowercase()
+        prefs.putList(ALLOWED_PICTURE_HOSTS, allowedPictureHosts.sorted())
+    }
+
+    fun forgetPictureHost(host: String) {
+        allowedPictureHosts = allowedPictureHosts - host.lowercase()
+        prefs.putList(ALLOWED_PICTURE_HOSTS, allowedPictureHosts.sorted())
+    }
+
     /** Under messages, with pictures on: video links as tiles, YouTube and Reddit as cards (on unless turned off); a Reddit post's text (off). */
     var videos by mutableStateOf(prefs.get(VIDEOS) != "false")
         private set
@@ -231,6 +249,7 @@ class LocalOptions(private val prefs: ChatPrefs) {
         private const val INLINE_PICTURES = "inline.pictures"
         private const val INLINE_NSFW = "inline.nsfw"
         private const val INLINE_NSFL = "inline.nsfl"
+        private const val ALLOWED_PICTURE_HOSTS = "inline.allowed.hosts"
         private const val VIDEOS = "inline.videos"
         private const val YOUTUBE_CARDS = "inline.youtube"
         private const val REDDIT_CARDS = "inline.reddit"

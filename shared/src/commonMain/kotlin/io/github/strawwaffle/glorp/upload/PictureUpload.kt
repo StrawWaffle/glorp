@@ -56,18 +56,36 @@ const val THUMB_SIZE = 96
 expect fun convertPicture(bytes: ByteArray): ByteArray?
 
 /** The upload settings, kept on this phone. Off until turned on. */
-class UploadSettings(private val prefs: ChatPrefs) {
+class UploadSettings(private val prefs: ChatPrefs, val hosts: UploadHosts = UploadHosts(prefs)) {
     var enabled by mutableStateOf(prefs.get(ENABLED) == "true")
         private set
     /** The explanation shown on turning uploads on, once. */
     var explained by mutableStateOf(prefs.get(EXPLAINED) == "true")
         private set
-    var host by mutableStateOf(
-        PictureHost.entries.firstOrNull { it.name == prefs.get(HOST) && (it != PictureHost.ControlC || ControlC.OPEN) } ?: PictureHost.FemboyBeauty,
+    /** The picked host's id as stored (older versions stored the enum's names: moved to the ids). */
+    private var hostId by mutableStateOf(
+        hostIdOf(prefs.get(HOST)).also { id -> if (id != null && id != prefs.get(HOST)) prefs.put(HOST, id) },
     )
-        private set
-    var litterboxTime by mutableStateOf(LitterboxTime.entries.firstOrNull { it.name == prefs.get(LITTERBOX) } ?: LitterboxTime.Hour)
-        private set
+
+    /** Where uploads go: the picked host, or the file's default when it's unknown or switched off. */
+    val host: UploadHost
+        get() = hosts.byId(hostId)?.takeIf { hosts.usable(it) } ?: hosts.default
+
+    /** The picked keeping time's code (older versions stored the enum's names). */
+    private var expiryCode by mutableStateOf(
+        legacyExpiry(prefs.get(LITTERBOX)).also { code -> if (code != null && code != prefs.get(LITTERBOX)) prefs.put(LITTERBOX, code) },
+    )
+
+    /** How long [host] keeps uploads, for hosts with a choice: the picked time, else the file's default. */
+    fun expiryFor(h: UploadHost): HostExpiry? = h.expiry(expiryCode)
+
+    /**
+     * The time picked, synced as its code: the picked host's when it has a
+     * choice of times, else Litterbox's. Codes differ between hosts,
+     * so a version that doesn't know one ignores it.
+     */
+    val expiry: HostExpiry? get() = expiryFor(host.takeIf { it.expiries.isNotEmpty() } ?: hosts.byId("litterbox") ?: host)
+
     var controlcTime by mutableStateOf(ControlCTime.entries.firstOrNull { it.name == prefs.get(CONTROLC_TIME) } ?: ControlCTime.default)
         private set
     /**
@@ -95,15 +113,29 @@ class UploadSettings(private val prefs: ChatPrefs) {
         }
     }
 
-    fun pickHost(h: PictureHost) {
-        if (h == PictureHost.ControlC && !ControlC.OPEN) return
-        host = h
-        prefs.put(HOST, h.name)
+    /** Picks [h], when uploads can go there. */
+    fun pickHost(h: UploadHost) {
+        if (!hosts.usable(h)) return
+        hostId = h.id
+        prefs.put(HOST, h.id)
     }
 
-    fun pickTime(t: LitterboxTime) {
-        litterboxTime = t
-        prefs.put(LITTERBOX, t.name)
+    /**
+     * The host from another device ([id], the userscript's names): one switched
+     * off here means the default; one this version doesn't know is ignored.
+     */
+    fun takeSyncedHost(id: String) {
+        val h = hosts.byId(id) ?: return
+        when {
+            hosts.usable(h) -> pickHost(h)
+            h.off -> pickHost(hosts.default)
+        }
+    }
+
+    fun pickTime(code: String) {
+        if (BUILT_IN_HOSTS.none { h -> h.inApp && h.expiries.any { it.code == code } }) return
+        expiryCode = code
+        prefs.put(LITTERBOX, code)
     }
 
     fun pickControlCTime(t: ControlCTime) {
@@ -124,6 +156,15 @@ class UploadSettings(private val prefs: ChatPrefs) {
         const val CONTROLC_TIME = "upload-controlc-time"
         const val SHARE = "upload-share"
         const val BUTTON_HIDDEN = "upload-button-hidden"
+
+        /** Older versions kept Litterbox's time as the enum's name. */
+        fun legacyExpiry(stored: String?): String? = when (stored) {
+            "Hour" -> "1h"
+            "HalfDay" -> "12h"
+            "Day" -> "24h"
+            "ThreeDays" -> "72h"
+            else -> stored
+        }
     }
 }
 
@@ -183,8 +224,8 @@ sealed interface UploadStep {
     class Ready(val prepared: Prepared) : UploadStep
     /** [progress] null while there's nothing to count; [what] says which step when it isn't plain uploading. */
     class Uploading(val prepared: Prepared, val progress: Float?, val what: String? = null) : UploadStep
-    /** [prepared] is there to try again; null when there's nothing to retry. */
-    class Failed(val prepared: Prepared?, val reason: String) : UploadStep
+    /** [prepared] is there to try again; null when there's nothing to retry. [kind] says what went wrong. */
+    class Failed(val prepared: Prepared?, val reason: String, val kind: FailKind = FailKind.Other) : UploadStep
 }
 
 /**
@@ -201,13 +242,50 @@ class PictureUploader(
     /** Where each upload is listed afterwards; null keeps no list. */
     val recent: RecentUploads? = null,
     private val shrink: (ByteArray) -> ByteArray? = ::thumbnail,
+    /** The keys people pasted in for hosts with accounts (catbox's userhash); null: none. */
+    val accounts: UploadAccounts? = null,
 ) {
     var step by mutableStateOf<UploadStep?>(null)
         private set
     private var job: Job? = null
 
+    /** A host picked in the prompt for this upload only; null: the one in settings. */
+    private var hostOverride by mutableStateOf<UploadHost?>(null)
+    private var expiryOverride by mutableStateOf<HostExpiry?>(null)
+
+    /** Where this upload goes. */
+    val host: UploadHost get() = hostOverride?.takeIf { usable(it) } ?: settings.host
+
+    /** How long [host] keeps it, where it has a choice. */
+    val expiry: HostExpiry? get() = host.expiry(expiryOverride?.code ?: settings.expiryFor(host)?.code)
+
+    /** Whether uploads can go to [h] now (ControlC: only with an account connected). */
+    fun usable(h: UploadHost): Boolean = settings.hosts.usable(h, controlc?.connected == true)
+
+    /** The hosts the prompt offers. */
+    val choices: List<UploadHost> get() = settings.hosts.choices(controlc?.connected == true)
+
+    /** Sends this upload to [h] (for [time], where it has a choice) instead; settings stay as they are. */
+    fun useHost(h: UploadHost, time: HostExpiry? = null) {
+        if (!usable(h) || step is UploadStep.Uploading) return
+        hostOverride = h
+        expiryOverride = time
+    }
+
+    /** The next host after [host] that takes a picture of [bytes] (null when there's none). */
+    fun alternative(bytes: Long): UploadHost? {
+        val list = choices
+        val from = list.indexOfFirst { it.id == host.id }
+        return (list.drop(from + 1) + list.take(from.coerceAtLeast(0)))
+            .firstOrNull { it.id != host.id && it.takes("picture") && bytes <= it.limit }
+    }
+
     fun open(picked: PickedPicture) {
         job?.cancel()
+        hostOverride = null
+        expiryOverride = null
+        // Whether a host has been switched off, at most once a day.
+        scope.launch { runCatching { settings.hosts.refresh(http) } }
         val bytes = picked.bytes
         if (bytes == null) {
             step = UploadStep.Failed(null, picked.problem ?: "The picture couldn't be read")
@@ -248,14 +326,19 @@ class PictureUploader(
             step = UploadStep.Failed(prepared, it)
             return
         }
-        val host = settings.host
-        val time = settings.litterboxTime
+        val host = host
+        val time = expiry
         val controlcTime = settings.controlcTime
+        val size = prepared.picture.bytes.size.toLong()
+        if (size > host.limit) {
+            step = UploadStep.Failed(prepared, tooBig(size, host), FailKind.Other)
+            return
+        }
         step = UploadStep.Uploading(prepared, 0f)
         job?.cancel()
         job = scope.launch {
             try {
-                val uploaded = if (host == PictureHost.ControlC) {
+                val uploaded = if (host.flow == "controlc") {
                     val account = controlc ?: throw UploadFailed("ControlC isn't available here")
                     Uploaded(
                         account.upload(prepared.picture, controlcTime, check()) { what, p ->
@@ -263,16 +346,16 @@ class PictureUploader(
                         },
                     )
                 } else {
-                    uploadPicture(http, host, time, prepared.picture) { p ->
+                    uploadToHost(http, host, time, prepared.picture, accounts?.key(host.id)) { p ->
                         if (step is UploadStep.Uploading) step = UploadStep.Uploading(prepared, p)
                     }
                 }
                 step = null
                 onLink(uploaded.link)
                 recent?.let { list ->
-                    val kept = when (host) {
-                        PictureHost.Litterbox -> time.hours * 3_600_000L
-                        PictureHost.ControlC -> controlcTime.seconds * 1000L
+                    val kept = when {
+                        host.flow == "controlc" -> controlcTime.seconds * 1000L
+                        host.keeps == "expiry" && time != null -> time.hours * 3_600_000L
                         else -> null
                     }
                     // A thumbnail from the bytes that went up; nothing is fetched back.
@@ -280,14 +363,24 @@ class PictureUploader(
                     list.add(host, uploaded, kept, thumb)
                 }
             } catch (e: UploadFailed) {
-                step = UploadStep.Failed(prepared.takeUnless { e.final }, e.message ?: "The upload failed")
+                step = UploadStep.Failed(prepared.takeUnless { e.final }, e.message ?: "The upload failed", e.kind)
             }
         }
+    }
+
+    /** Stops an upload under way (the request with it) and goes back to the picture. */
+    fun stopUpload() {
+        val s = step as? UploadStep.Uploading ?: return
+        job?.cancel()
+        job = null
+        step = UploadStep.Ready(s.prepared)
     }
 
     fun cancel() {
         job?.cancel()
         job = null
         step = null
+        hostOverride = null
+        expiryOverride = null
     }
 }

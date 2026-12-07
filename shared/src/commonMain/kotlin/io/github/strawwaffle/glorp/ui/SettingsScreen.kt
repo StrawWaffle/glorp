@@ -136,6 +136,8 @@ fun SettingsScreen(
     controlc: io.github.strawwaffle.glorp.upload.ControlC? = null,
     /** The last uploads on this phone. */
     recentUploads: io.github.strawwaffle.glorp.upload.RecentUploads? = null,
+    /** Keys pasted in for upload hosts' accounts (catbox's userhash). */
+    hostAccounts: io.github.strawwaffle.glorp.upload.UploadAccounts? = null,
     /** A page to open on: "uploads", from the picture button. */
     openAt: String? = null,
     /** Look profiles (theme and colours by profile); null keeps the theme as one setting. */
@@ -352,8 +354,9 @@ fun SettingsScreen(
         item {
             SwitchRow(
                 "Show pictures and X posts in chat",
-                "A small picture under a message that links one, and X posts as cards. Pictures come from imgur, catbox and the like, " +
-                    "or any site with \"Preview pictures from any site\" below. Only for messages on screen; the picture's site, " +
+                "A small picture under a message that links one, and X posts as cards. Pictures come from imgur, catbox and the other sites " +
+                    "destiny.gg chat previews, or any site with \"Preview pictures from any site\" below. Pictures from Glorp's other upload " +
+                    "sites (img.fish and the like) wait for you to tap Load. Only for messages on screen; the picture's site, " +
                     "or api.fxtwitter.com for a post, sees your IP address. Kept on this phone. Spoilers stay hidden",
                 options.inlinePictures,
                 options::showInlinePictures,
@@ -384,11 +387,12 @@ fun SettingsScreen(
         item {
             SwitchRow(
                 "Preview pictures from any site",
-                "Tapping a picture's link shows it first, from any site rather than only imgur, catbox and the like. " +
-                    "The picture's site sees your IP address, as when you open it",
+                "Tapping a picture's link shows it first, from any site rather than only imgur, catbox and the like, " +
+                    "and pictures from Glorp's upload sites load without asking. The picture's site sees your IP address, as when you open it",
                 settings.previewAllImages,
             ) { settings.setBool("previewallimages", it) }
         }
+        item { AllowedPictureSites(options.allowedPictureHosts, options::forgetPictureHost) }
         item {
             Choices(
                 "Messages kept",
@@ -530,7 +534,7 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Uploads && uploads != null) {
-            item { UploadSettingsPage(uploads, controlc, recentUploads) }
+            item { UploadSettingsPage(uploads, controlc, recentUploads, hostAccounts) }
         }
 
         if (section == SettingsSection.Player) {
@@ -745,6 +749,39 @@ internal fun <T> Choices(title: String, detail: String?, values: List<T>, curren
                         .selectable(selected = picked, role = androidx.compose.ui.semantics.Role.RadioButton) { onPick(value) }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The upload sites the person said to always load pictures from ("Always from img.fish"
+ * under a picture), each with a × to take it back. Kept on this phone.
+ */
+@Composable
+private fun AllowedPictureSites(sites: Set<String>, onForget: (String) -> Unit) {
+    Column(Modifier.found("Picture sites you allowed").fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp)) {
+        Text("Picture sites you allowed", color = Palette.White, fontSize = 15.sp)
+        Text(
+            "destiny.gg chat doesn't load pictures from Glorp's other upload sites, since loading one shares your IP address with that site. " +
+                "Glorp asks first, unless you tapped Always for the site. Kept on this phone",
+            color = Palette.TextDim, fontSize = 12.sp,
+        )
+        if (sites.isEmpty()) {
+            Text("None yet", color = Palette.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        } else {
+            FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (site in sites.sorted()) {
+                    Text(
+                        "$site  ×",
+                        color = Palette.White,
+                        fontSize = 14.sp,
+                        modifier = Modifier.heightIn(min = 40.dp)
+                            .background(Palette.NavyLight, RoundedCornerShape(8.dp))
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Stop always loading pictures from $site") { onForget(site) }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    )
+                }
             }
         }
     }
@@ -1172,18 +1209,102 @@ private fun ControlCAccount(controlc: io.github.strawwaffle.glorp.upload.Control
     }
 }
 
+/**
+ * A host's optional account key (catbox's userhash): pasted in, checked
+ * against the host's pattern, kept sealed on this phone ([UploadAccounts]) and
+ * sent only to that host. Never shown again once kept, only removed.
+ */
+@Composable
+private fun HostAccountKey(host: io.github.strawwaffle.glorp.upload.UploadHost, accounts: io.github.strawwaffle.glorp.upload.UploadAccounts) {
+    val account = host.account ?: return
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    val kept = accounts.has(host.id)
+    var typed by remember(host.id) { mutableStateOf("") }
+    var wrong by remember(host.id) { mutableStateOf(false) }
+    SettingsHeading("${host.label} account (optional)")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Text(
+            "With it, your ${host.label.substringBefore('.')} uploads belong to your account: kept for good, and you can delete them here. " +
+                "It stays on this phone and goes only to ${host.label}.",
+            color = Palette.TextDim, fontSize = 12.sp,
+        )
+        if (kept) {
+            Text("Your ${account.keyLabel} is kept on this phone.", color = Palette.White, fontSize = 15.sp, modifier = Modifier.padding(top = 8.dp))
+            TextButton(onClick = { accounts.remove(host.id) }) { Text("Remove", color = Palette.Orange) }
+        } else {
+            androidx.compose.material3.OutlinedTextField(
+                typed,
+                onValueChange = { typed = it.trim().take(128); wrong = false },
+                singleLine = true,
+                label = { Text("Paste your ${account.keyLabel}") },
+                isError = wrong,
+                // A key, not words: no suggestions or learning by the keyboard.
+                keyboardOptions = KeyboardOptions(
+                    autoCorrectEnabled = false,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    imeAction = ImeAction.Done,
+                ),
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                textStyle = TextStyle(color = Palette.White, fontSize = 15.sp),
+                shape = RoundedCornerShape(8.dp),
+                colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Palette.White,
+                    unfocusedTextColor = Palette.White,
+                    focusedBorderColor = Palette.Blue,
+                    unfocusedBorderColor = Palette.NavyLight,
+                    focusedLabelColor = Palette.Blue,
+                    unfocusedLabelColor = Palette.TextDim,
+                    cursorColor = Palette.White,
+                    focusedContainerColor = Palette.Navy,
+                    unfocusedContainerColor = Palette.Navy,
+                ),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            if (wrong) Text("That doesn't look like a ${account.keyLabel}.", color = Palette.Orange, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            TextButton(
+                onClick = { if (accounts.set(host, typed)) typed = "" else wrong = true },
+                enabled = typed.isNotEmpty(),
+            ) { Text("Save", color = Palette.Blue) }
+        }
+        Text(
+            "Your userhash is on ${host.label.substringBefore('.')}'s Manage page once you're signed in",
+            color = Palette.Blue, fontSize = 14.sp,
+            modifier = Modifier
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open ${host.label}'s Manage page") { runCatching { uri.openUri(account.page) } }
+                .padding(vertical = 8.dp),
+        )
+        account.signup?.let { signup ->
+            Text(
+                "No account yet? Sign up on ${host.label}",
+                color = Palette.Blue, fontSize = 14.sp,
+                modifier = Modifier
+                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open ${host.label}'s sign-up page") { runCatching { uri.openUri(signup) } }
+                    .padding(vertical = 8.dp),
+            )
+        }
+    }
+}
+
 /** Uploading pictures: off until turned on, explained the first time. */
 @Composable
 private fun UploadSettingsPage(
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings,
     controlc: io.github.strawwaffle.glorp.upload.ControlC?,
     recent: io.github.strawwaffle.glorp.upload.RecentUploads?,
+    accounts: io.github.strawwaffle.glorp.upload.UploadAccounts?,
 ) {
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
         UploadExplanation(
+            uploads.hosts,
             uploads.host,
-            onTurnOn = { explaining = false; uploads.enable(true) },
+            uploads.expiryFor(uploads.host),
+            onTurnOn = { h, time ->
+                explaining = false
+                uploads.pickHost(h)
+                time?.let { uploads.pickTime(it.code) }
+                uploads.enable(true)
+            },
             onDismiss = { explaining = false },
         )
     }
@@ -1195,15 +1316,12 @@ private fun UploadSettingsPage(
             uploads.enabled,
         ) { on -> if (on && !uploads.explained) explaining = true else uploads.enable(on) }
         if (uploads.enabled) {
+            val hosts = uploads.hosts.choices(controlc != null)
             Choices(
                 "Upload to",
-                when (uploads.host) {
-                    io.github.strawwaffle.glorp.upload.PictureHost.FemboyBeauty -> "femboy.beauty keeps pictures; chat shows them"
-                    io.github.strawwaffle.glorp.upload.PictureHost.Catbox -> "catbox.moe keeps pictures for good: an upload can't be deleted. Chat shows them"
-                    io.github.strawwaffle.glorp.upload.PictureHost.Litterbox -> "Litterbox deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
-                    io.github.strawwaffle.glorp.upload.PictureHost.ControlC -> "Your ControlC account; ControlC deletes pictures after a while. Chat doesn't show its pictures to others, only the link"
-                },
-                io.github.strawwaffle.glorp.upload.PictureHost.entries.filter { it != io.github.strawwaffle.glorp.upload.PictureHost.ControlC || (controlc != null && io.github.strawwaffle.glorp.upload.ControlC.OPEN) },
+                // What each host is like, from the host file.
+                hosts.joinToString("\n") { "${it.label}: ${io.github.strawwaffle.glorp.upload.hostTags(it, accounts?.has(it.id) == true).joinToString(" · ")}" },
+                hosts,
                 uploads.host,
                 label = { it.label },
                 onPick = uploads::pickHost,
@@ -1211,30 +1329,25 @@ private fun UploadSettingsPage(
             if (!io.github.strawwaffle.glorp.upload.ControlC.OPEN) {
                 Text(io.github.strawwaffle.glorp.upload.ControlC.CLOSED_NOTE, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp))
             }
-            // The picked host's terms, in the browser as other links out.
-            val uri = androidx.compose.ui.platform.LocalUriHandler.current
-            val terms = uploads.host.terms
-            Text(
-                "Terms of service",
-                color = Palette.Blue,
-                fontSize = 14.sp,
-                modifier = Modifier.padding(horizontal = 4.dp)
-                    .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Open ${uploads.host.label}'s terms of service") {
-                        runCatching { uri.openUri(terms) }
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-            if (uploads.host == io.github.strawwaffle.glorp.upload.PictureHost.Litterbox) {
+            // Hosts switched off, said once so nobody looks for them.
+            for (off in uploads.hosts.all.filter { it.off }) {
+                off.offNote?.let { Text(it, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) }
+            }
+            // The picked host: what it means for who sees the picture, its site and terms in the browser.
+            HostAbout(uploads.host, Modifier.padding(horizontal = 16.dp))
+            val picked = uploads.host
+            val time = uploads.expiryFor(picked)
+            if (picked.expiries.isNotEmpty() && time != null) {
                 Choices(
-                    "Litterbox keeps them for",
-                    null,
-                    io.github.strawwaffle.glorp.upload.LitterboxTime.entries,
-                    uploads.litterboxTime,
+                    "Keep uploads for",
+                    "How long ${picked.label} keeps them before deleting them",
+                    picked.expiries,
+                    time,
                     label = { it.label },
-                    onPick = uploads::pickTime,
+                    onPick = { uploads.pickTime(it.code) },
                 )
             }
-            if (uploads.host == io.github.strawwaffle.glorp.upload.PictureHost.ControlC && controlc != null) {
+            if (uploads.host.flow == "controlc" && controlc != null) {
                 Choices(
                     "ControlC keeps them for",
                     null,
@@ -1245,6 +1358,8 @@ private fun UploadSettingsPage(
                 )
                 ControlCAccount(controlc)
             }
+            // Hosts with an optional account (catbox): its key, kept on this phone only.
+            if (accounts != null) for (h in hosts.filter { it.account != null }) HostAccountKey(h, accounts)
             SwitchRow(
                 "Upload pictures shared to Glorp",
                 "Puts Glorp in your phone's share menu for pictures. A shared picture opens the same prompt",
@@ -1258,6 +1373,6 @@ private fun UploadSettingsPage(
             else "Beside the message box; while uploading is off, it brings you here",
             !uploads.buttonHidden,
         ) { on -> uploads.hideButton(!on) }
-        if (recent != null) RecentUploadsList(recent)
+        if (recent != null) RecentUploadsList(recent, uploads.hosts, accounts)
     }
 }

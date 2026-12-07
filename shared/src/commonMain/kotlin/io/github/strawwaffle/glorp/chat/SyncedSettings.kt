@@ -1,7 +1,5 @@
 package io.github.strawwaffle.glorp.chat
 
-import io.github.strawwaffle.glorp.upload.LitterboxTime
-import io.github.strawwaffle.glorp.upload.PictureHost
 import io.github.strawwaffle.glorp.upload.UploadSettings
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -32,19 +30,12 @@ fun syncedSettings(options: LocalOptions, uploads: UploadSettings, warnings: () 
         flag("mentionSound", { options.mentionSound }, options::soundOnMention),
         SyncedSetting("mentionSoundVolume", { JsonPrimitive(options.mentionSoundVolume) },
             { v -> v.jsonPrimitive.intOrNull?.let(options::soundVolumeAt) }),
-        SyncedSetting("uploadHost", { JsonPrimitive(HOSTS.getValue(uploads.host)) },
-            { v -> HOSTS.entries.firstOrNull { it.value == v.jsonPrimitive.contentOrNull }?.key?.let(uploads::pickHost) }),
-        SyncedSetting("uploadExpiry", { JsonPrimitive(uploads.litterboxTime.code) },
-            { v -> LitterboxTime.entries.firstOrNull { it.code == v.jsonPrimitive.contentOrNull }?.let(uploads::pickTime) }),
+        // The host file's ids are the userscript's names; one switched off here becomes the default.
+        SyncedSetting("uploadHost", { JsonPrimitive(uploads.host.id) },
+            { v -> v.jsonPrimitive.contentOrNull?.let(uploads::takeSyncedHost) }),
+        SyncedSetting("uploadExpiry", { uploads.expiry?.let { JsonPrimitive(it.code) } },
+            { v -> v.jsonPrimitive.contentOrNull?.let(uploads::pickTime) }),
         SyncedSetting("streamRules", { JsonObject(options.streamRules.mapValues { JsonPrimitive(it.value) }) },
             { v -> (v as? JsonObject)?.let { o -> options.replaceStreamRules(o.mapNotNull { (k, e) -> (e as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap()) } }),
     )
 }
-
-/** The userscript's names for the upload hosts. */
-private val HOSTS = mapOf(
-    PictureHost.FemboyBeauty to "femboy",
-    PictureHost.Catbox to "catbox",
-    PictureHost.Litterbox to "litterbox",
-    PictureHost.ControlC to "controlc",
-)

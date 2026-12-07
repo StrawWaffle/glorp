@@ -50,6 +50,7 @@ fun MainViewController(): UIViewController {
             radioTokens = KeychainSecretStore("radio-token"),
             controlcTokens = KeychainSecretStore("controlc-token"),
             uploadDeleteLinks = KeychainSecretStore("upload-delete-links"),
+            uploadAccounts = KeychainSecretStore("upload-accounts"),
             appVersion = IosDiagnostics.version,
         )
     }

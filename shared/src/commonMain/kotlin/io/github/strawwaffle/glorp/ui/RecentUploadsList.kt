@@ -30,12 +30,17 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.strawwaffle.glorp.community.localOffsetMillis
 import io.github.strawwaffle.glorp.community.localTime
-import io.github.strawwaffle.glorp.upload.PictureHost
+import io.github.strawwaffle.glorp.upload.UploadHost
+import io.github.strawwaffle.glorp.upload.UploadHosts
 import io.github.strawwaffle.glorp.upload.RecentUpload
 import io.github.strawwaffle.glorp.upload.RecentUploads
+import io.github.strawwaffle.glorp.upload.UploadAccounts
+import io.github.strawwaffle.glorp.upload.UploadFailed
+import io.github.strawwaffle.glorp.upload.deleteWithAccount
+import io.github.strawwaffle.glorp.upload.deleteWithSecret
 import io.github.strawwaffle.glorp.upload.keptFor
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlin.time.Clock
 
 /** Where ControlC uploads are managed: Glorp doesn't delete them. */
@@ -66,55 +71,95 @@ internal fun uploadTime(at: Long, now: Long): String {
     return "$d ${MONTHS[m - 1]}" + (if (y != civil(today).first) " $y" else "") + " $time"
 }
 
-/** What becomes of [item] at its host, in a line. */
-internal fun uploadFate(item: RecentUpload, now: Long): String? {
+/**
+ * Whether [item] can be deleted here: uploaded with the person's account at a
+ * host that deletes that way and [keySet], or kept with the delete secret its
+ * host gave back.
+ */
+internal fun canDeleteHere(item: RecentUpload, host: UploadHost?, keySet: Boolean): Boolean =
+    host != null && !host.off && !item.deleted && (
+        (host.account != null && item.account && keySet) || (host.delete != null && item.hasSecret)
+        )
+
+/** What becomes of [item] at [host], in a line. [keySet]: the person's key for the host is kept on this phone. */
+internal fun uploadFate(item: RecentUpload, host: UploadHost?, now: Long, keySet: Boolean = false): String? {
     val expires = item.expires
-    return when (item.pictureHost) {
-        PictureHost.FemboyBeauty -> if (item.deleted) "Deleted from femboy.beauty" else null
-        // Catbox deletes only uploads made with an account, and Glorp uploads without one.
-        PictureHost.Catbox -> "Can't be deleted: catbox.moe deletes only uploads made with an account"
-        // Litterbox has no delete at all; it takes every upload down at its time.
-        PictureHost.Litterbox ->
-            expires?.let { "Can't be deleted sooner: Litterbox deletes it after ${keptFor(it - item.at)}, at ${uploadTime(it, now)}" }
-        PictureHost.ControlC ->
-            expires?.let { "Deleted after ${keptFor(it - item.at)}, at ${uploadTime(it, now)}" }
-        null -> null
+    return when {
+        host == null -> null
+        item.deleted -> "Deleted from ${host.label}"
+        // Switched off: its links are gone, and the note says so.
+        host.off -> host.offNote ?: "${host.label} is switched off; its links may not work."
+        host.account != null && item.account ->
+            if (keySet) "Kept for good with your ${host.label} account; you can delete it here"
+            else "Kept for good with your ${host.label} account. To delete it here, add your ${host.account.keyLabel} above"
+        // Hosts that give a delete secret with each upload: rows kept without one (older versions, an answer without it) can't be.
+        host.delete != null && !item.hasSecret ->
+            if (expires != null) "Can't be deleted here (no delete key was kept); ${host.label} deletes it after ${keptFor(expires - item.at)}, at ${uploadTime(expires, now)}"
+            else "Can't be deleted here: no delete key was kept for it"
+        host.delete != null && expires != null -> "Deleted after ${keptFor(expires - item.at)}, at ${uploadTime(expires, now)}; you can delete it sooner here"
+        host.delete != null && host.keeps == "unknown" -> "Kept for an unknown time; you can delete it here"
+        host.delete != null -> "You can delete it here"
+        host.keepsNote != null && host.canDelete == "none" -> "Can't be deleted. ${host.keepsNote}"
+        host.keeps == "forever" && host.canDelete == "none" -> "Can't be deleted: ${host.label} keeps it for good"
+        expires == null -> null
+        host.canDelete == "none" -> "Can't be deleted sooner: ${host.label} deletes it after ${keptFor(expires - item.at)}, at ${uploadTime(expires, now)}"
+        else -> "Deleted after ${keptFor(expires - item.at)}, at ${uploadTime(expires, now)}"
     }
 }
 
 /**
  * The last uploads on this phone: a thumbnail, the link to copy, the time,
- * and Delete for femboy.beauty's (asked first). Rows whose host deletes them
- * drop off at their time while this is on screen, and at the next launch.
+ * and what becomes of it. Rows whose host deletes them drop off at their
+ * time while this is on screen, and at the next launch; rows from a host
+ * that's switched off say its links no longer work.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-internal fun RecentUploadsList(recent: RecentUploads) {
+internal fun RecentUploadsList(recent: RecentUploads, hosts: UploadHosts, accounts: UploadAccounts? = null) {
     val list = recent.list
+    val scope = rememberCoroutineScope()
+    val http = remember { io.github.strawwaffle.glorp.net.uploadHttpClient() }
+    // The row asked about, the one being deleted, and what the host said when it didn't work.
+    var asking by remember { mutableStateOf<RecentUpload?>(null) }
+    var deleting by remember { mutableStateOf<String?>(null) }
+    var problem by remember { mutableStateOf<Pair<String, String>?>(null) }
+    asking?.let { item ->
+        val host = hosts.byId(item.hostId)
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            containerColor = Palette.Navy,
+            title = { Text("Delete this upload?", color = Palette.White) },
+            text = { Text("${host?.label ?: item.host} deletes ${item.link} for good. Links to it in chat stop working.", color = Palette.TextDim) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = null
+                    val key = accounts?.key(item.hostId)
+                    val secret = recent.deleteSecret(item.link)
+                    if (host == null || (secret == null && key == null)) return@TextButton
+                    deleting = item.link
+                    problem = null
+                    scope.launch {
+                        try {
+                            // The row's own secret where its host gave one, else the person's account key.
+                            if (secret != null && host.delete != null) deleteWithSecret(http, host, secret)
+                            else deleteWithAccount(http, host, key ?: return@launch, item.link)
+                            recent.markDeleted(item.link)
+                        } catch (e: UploadFailed) {
+                            problem = item.link to (e.message ?: "${host.label} didn't delete it")
+                        } finally {
+                            deleting = null
+                        }
+                    }
+                }) { Text("Delete", color = Palette.Orange) }
+            },
+            dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel", color = Palette.TextDim) } },
+        )
+    }
     // Wakes once, at the next expiry, and only while this is shown.
     LaunchedEffect(list) {
         val next = recent.nextExpiry() ?: return@LaunchedEffect
         delay((next - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0) + 500)
         recent.prune()
-    }
-    var asking by remember { mutableStateOf<RecentUpload?>(null) }
-    val scope = rememberCoroutineScope()
-    asking?.let { item ->
-        AlertDialog(
-            onDismissRequest = { asking = null },
-            containerColor = Palette.Navy,
-            title = { Text("Delete this picture?", color = Palette.White) },
-            text = {
-                Text(
-                    "femboy.beauty deletes it for everyone and the link stops working, also in messages already sent. This can't be undone.",
-                    color = Palette.White, fontSize = 14.sp,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { asking = null; scope.launch { recent.delete(item) } }) { Text("Delete", color = Palette.Orange) }
-            },
-            dismissButton = { TextButton(onClick = { asking = null }) { Text("Cancel", color = Palette.TextDim) } },
-        )
     }
     SettingsHeading("Recent uploads")
     if (list.isEmpty()) {
@@ -124,14 +169,19 @@ internal fun RecentUploadsList(recent: RecentUploads) {
         )
         return
     }
+    val deleters = hosts.all.filter { it.delete != null && !it.off && it.inApp }.joinToString(" and ") { it.label }
     Text(
-        "The last ${RecentUploads.MAX} uploads, kept on this phone only. Only femboy.beauty's can be deleted from here; ControlC's on its site.",
+        "The last ${RecentUploads.MAX} uploads, kept on this phone only. Glorp can delete " +
+            (if (deleters.isNotEmpty()) "$deleters uploads, and " else "") +
+            "catbox.moe ones made with your account; ControlC's can be deleted on its site.",
         color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
     val now = Clock.System.now().toEpochMilliseconds()
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     for (item in list) {
+        val host = hosts.byId(item.hostId)
+        val dead = item.deleted || host?.off == true
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.Top) {
             val thumb = remember(item.thumb) { item.thumbBytes }
             Box(Modifier.size(48.dp).clip(RoundedCornerShape(4.dp)).background(Palette.Navy)) {
@@ -143,35 +193,32 @@ internal fun RecentUploadsList(recent: RecentUploads) {
                 SelectionContainer {
                     Text(
                         item.link,
-                        color = if (item.deleted) Palette.TextDim else Palette.White,
+                        color = if (dead) Palette.TextDim else Palette.White,
                         fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Text(
-                    "${item.pictureHost?.label ?: item.host} · ${uploadTime(item.at, now)}",
+                    "${host?.label ?: item.host} · ${uploadTime(item.at, now)}",
                     color = Palette.TextDim, fontSize = 12.sp,
                 )
-                uploadFate(item, now)?.let { Text(it, color = Palette.TextDim, fontSize = 12.sp) }
-                if (item.pictureHost == PictureHost.FemboyBeauty && !item.deleted && !recent.canDelete(item)) {
-                    Text("No delete link was kept for it", color = Palette.TextDim, fontSize = 12.sp)
-                }
-                recent.problems[item.link]?.let { Text(it, color = Palette.Orange, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp)) }
+                val keySet = accounts?.has(item.hostId) == true
+                uploadFate(item, host, now, keySet)?.let { Text(it, color = if (host?.off == true) Palette.Orange else Palette.TextDim, fontSize = 12.sp) }
                 FlowRow {
-                    if (!item.deleted) {
+                    if (!dead) {
                         TextButton(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(item.link)) }) {
                             Text("Copy link", color = Palette.Blue)
                         }
                     }
-                    if (recent.canDelete(item)) {
-                        val busy = item.link in recent.deleting
-                        TextButton(onClick = { asking = item }, enabled = !busy) {
-                            Text(if (busy) "Deleting …" else "Delete", color = if (busy) Palette.TextDim else Palette.Orange)
-                        }
-                    }
-                    if (item.pictureHost == PictureHost.ControlC) {
+                    if (host?.flow == "controlc" && !dead) {
                         TextButton(onClick = { runCatching { uri.openUri(CONTROLC_MEDIA) } }) { Text("Manage on ControlC", color = Palette.Blue) }
                     }
+                    if (canDeleteHere(item, host, keySet)) {
+                        TextButton(onClick = { asking = item }, enabled = deleting == null) {
+                            Text(if (deleting == item.link) "Deleting …" else "Delete", color = Palette.Orange)
+                        }
+                    }
                 }
+                problem?.takeIf { it.first == item.link }?.let { Text(it.second, color = Palette.Orange, fontSize = 12.sp) }
             }
         }
     }

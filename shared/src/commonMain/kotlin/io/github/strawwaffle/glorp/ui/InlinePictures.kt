@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,6 +99,30 @@ import okio.FileSystem
 class InlinePictures(private val http: HttpClient, private val context: PlatformContext) {
     /** What the settings allow now; nothing shows while [InlineOptions.on] is off. */
     var options by mutableStateOf(InlineOptions())
+
+    /** Sites the person said to always load pictures from (kept in [io.github.strawwaffle.glorp.chat.LocalOptions]). */
+    var allowedHosts by mutableStateOf(emptySet<String>())
+
+    /** Remembers a site for good ("Always from img.fish"). */
+    var allowHost: (String) -> Unit = {}
+
+    // Pictures loaded with "Load" during this run of the app, so they don't ask again
+    // when scrolled back to or tapped; only the newest few, since each took a tap.
+    private val loadedOnce = androidx.compose.runtime.mutableStateListOf<String>()
+
+    /**
+     * The site to ask about before loading the picture at [url], or null to
+     * load it (see [io.github.strawwaffle.glorp.site.pictureAskHost]).
+     */
+    fun askHost(url: String): String? =
+        io.github.strawwaffle.glorp.site.pictureAskHost(url, options.anyHost, allowedHosts)?.takeIf { url !in loadedOnce }
+
+    /** "Load": this picture only. */
+    fun loadOnce(url: String) {
+        if (url in loadedOnce) return
+        loadedOnce += url
+        while (loadedOnce.size > POSTS) loadedOnce.removeAt(0)
+    }
 
     /** The picture open large, if any. */
     var viewing by mutableStateOf<Viewing?>(null)
@@ -282,7 +307,7 @@ private fun InlineVideo(preview: InlinePreview.Video, inline: InlinePictures, on
             PlayMark(28.dp)
             Column {
                 Text("Video \u00b7 ${preview.host}", color = Palette.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("Tap to play it here", color = Palette.TextDim, fontSize = 12.sp)
+                Text("Tap to play it here. That shares your IP address with ${preview.host}", color = Palette.TextDim, fontSize = 12.sp)
             }
         }
     }
@@ -352,6 +377,10 @@ private fun InlineReddit(preview: InlinePreview.Reddit, inline: InlinePictures) 
  */
 @Composable
 private fun InlinePicture(url: String, full: String, link: String, inline: InlinePictures) {
+    inline.askHost(url)?.let { site ->
+        AskPicture(site, onLoad = { inline.loadOnce(url) }, onAlways = { inline.allowHost(site) })
+        return
+    }
     val (onScreen, watch) = rememberOnScreen()
     var attempt by remember(url) { mutableIntStateOf(0) }
     BoxWithConstraints(watch.fillMaxWidth()) {
@@ -379,6 +408,39 @@ private fun InlinePicture(url: String, full: String, link: String, inline: Inlin
             Loaded.Failed -> Failed("Couldn't load the picture. Tap to try again") { attempt++ }
         }
     }
+}
+
+/**
+ * In place of a picture from one of Glorp's upload sites that chat-gui doesn't
+ * load from: nothing is asked of [site] until Load (this one) or Always
+ * (every picture from it, remembered on this device).
+ */
+@Composable
+private fun AskPicture(site: String, onLoad: () -> Unit, onAlways: () -> Unit) {
+    Column(
+        Modifier.widthIn(max = 320.dp).clip(RoundedCornerShape(6.dp)).background(Palette.Navy)
+            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 2.dp),
+    ) {
+        Text("Picture from $site", color = Palette.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        Text("Loading it shares your IP address with $site", color = Palette.TextDim, fontSize = 12.sp)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            AskButton("Load", "Load this picture", onLoad)
+            AskButton("Always from $site", "Always load pictures from $site", onAlways)
+        }
+    }
+}
+
+@Composable
+private fun AskButton(text: String, label: String, onClick: () -> Unit) {
+    Text(
+        text,
+        color = Palette.Blue,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(6.dp))
+            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 11.dp),
+    )
 }
 
 /** A line in place of a preview that couldn't be had: tapping it tries again. */

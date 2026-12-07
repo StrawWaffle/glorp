@@ -23,7 +23,8 @@ import kotlinx.serialization.json.jsonObject
  * shown here when a link is tapped: YouTube's thumbnail, title and channel,
  * an X post's author, text and first picture (from api.fxtwitter.com), and
  * pictures from the hosts chat-gui trusts (or any host, with the site's
- * "preview images" setting). Rumble gets one too, from its oEmbed, and
+ * "preview images" setting), and from Glorp's own upload hosts once asked
+ * for ([pictureAskHost]). Rumble gets one too, from its oEmbed, and
  * channels on Linkers Streaming and Picarto, from their own lookups.
  *
  * Nothing is asked of anyone until the link is tapped.
@@ -69,7 +70,31 @@ private val imgurId = Regex("""^/(\w{5,8})(?:\.(?:gifv|mp4))?$""")
 // Upload hosts that serve the file itself at a short link.
 private val shortLinkHosts = setOf("catbox.moe", "files.catbox.moe", "kappa.lol", "gachi.gay", "femboy.beauty", "segs.lol")
 private val shortLinkPath = Regex("""^/\w+$""")
-private val knownImageHosts = imgurHosts + "i.imgur.com" + shortLinkHosts + "pbs.twimg.com"
+// Chat's own list: chat-gui loads pictures only from these, since loading one shares the
+// viewer's IP address with the site the poster picked.
+private val chatImageHosts = imgurHosts + "i.imgur.com" + shortLinkHosts + "pbs.twimg.com"
+// The domains of Glorp's own upload hosts (pages/upload-hosts.json) that chat-gui doesn't
+// load from (dead hosts left out): pictures from them show in Glorp only once asked for,
+// see [pictureAskHost].
+private val uploadImageHosts by lazy {
+    io.github.strawwaffle.glorp.upload.BUILT_IN_HOSTS.filter { it.flow != "gone" }
+        .flatMap { it.linkHosts }.map { it.lowercase() }.toSet() - chatImageHosts
+}
+private val knownImageHosts by lazy { chatImageHosts + uploadImageHosts }
+
+/**
+ * The site a picture at [url] comes from, when Glorp must ask before loading
+ * it: one of Glorp's upload sites that chat-gui doesn't load pictures from,
+ * not in [allowed] (the sites the person said to always load from). Null
+ * when it loads as before: a site on chat-gui's own list, or anything at all
+ * with the site's "preview pictures from any site" ([anyHost]) on, since
+ * that person chose to load from any site.
+ */
+fun pictureAskHost(url: String, anyHost: Boolean, allowed: Set<String>): String? {
+    if (anyHost) return null
+    val host = runCatching { Url(url).host.lowercase() }.getOrNull() ?: return null
+    return host.takeIf { it in uploadImageHosts && it !in allowed }
+}
 private val xHosts = setOf("x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com")
 private val xPost = Regex("""^/\w{1,15}/status/(\d{2,19})""")
 
