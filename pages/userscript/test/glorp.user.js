@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.7
+// @version      4.8
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @require      https://cdn.jsdelivr.net/gh/StrawWaffle/dgg-radio@e7bdfe26c0e987b81d9bffedb93a2eeb3b83da7c/public/card/radio-card.js#sha256=308568c1013eb4338c6e7389814fd7e2054b8aacdd4657b8cfb2fe55ccb2024d
+// @require      https://strawwaffle.dev/dgg-radio/card/v/d73fad0bc450e07c74ebe5f4cb6cfc721e961a6a.js#sha256=b7b25e57fc3fa064f4714080a8866b6d74437a2d782ba361e7bbb4eadebfe7f2
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev

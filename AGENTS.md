@@ -85,12 +85,14 @@
   against controlc.com without the owner.
 - The userscript's DGG Radio card is DGG Radio's own: `public/card/radio-card.js`
   in the dgg-radio repo (`DggRadioCard`, its `docs/player-card.md`), loaded with
-  `@require` from jsDelivr at one commit and pinned by its SHA-256. Changes to the
+  `@require` from `https://strawwaffle.dev/dgg-radio/card/v/<commit>.js` (a copy
+  of the card at that commit that never changes; jsDelivr stopped serving new
+  commits when GitHub hid the account) and pinned by its SHA-256. Changes to the
   card itself (its look, the Queue panel, controlling the station tab, its
   requests) go there and are tested there; Glorp then moves the pin to the new
-  commit and hash (`radio.test.cjs` compares the hash with `../dgg-radio` at that
-  commit). Push dgg-radio before a userscript that pins a new commit is
-  published. The card controls the station's tab by postMessage, never through a
+  commit and hash (`radio.test.cjs` compares the hash and the copy with
+  `../dgg-radio` at that commit). Push dgg-radio, with the copy, and check the
+  address serves it before a userscript that pins a new commit is published. The card controls the station's tab by postMessage, never through a
   server (DGG Radio's `docs/listen-embed.md`, "Window mode"); it's started on the
   top page on bigscreen, so a reload of bigscreen keeps the tab's opener.
   Glorp's part (the "DGG Radio" block of the userscript): the card's requests

@@ -27,11 +27,14 @@ const queue = [];
 function test(name, fn) { queue.push([name, fn]); }
 
 // ---- How the card gets here
-const REQUIRE = /\n\/\/ @require +https:\/\/cdn\.jsdelivr\.net\/gh\/StrawWaffle\/dgg-radio@([0-9a-f]{40})\/public\/card\/radio-card\.js#sha256=([0-9a-f]{64})\n/;
+// A copy of the card at one commit, served by DGG Radio's site and never changed
+// (its public/card/v/), not a CDN: jsDelivr stopped serving new commits when
+// GitHub hid the account.
+const REQUIRE = /\n\/\/ @require +https:\/\/strawwaffle\.dev\/dgg-radio\/card\/v\/([0-9a-f]{40})\.js#sha256=([0-9a-f]{64})\n/;
 
 test("the card is DGG Radio's, from one commit, pinned by its SHA-256", () => {
   const m = REQUIRE.exec(src);
-  assert(m, "@require of radio-card.js at a full commit, with #sha256=");
+  assert(m, "@require of the card copy at a full commit on strawwaffle.dev, with #sha256=");
   assert(/\n\/\/ @connect +radio-api\.strawwaffle\.dev\n/.test(src), "@connect radio-api.strawwaffle.dev, for the card's requests");
   // With DGG Radio checked out beside Glorp, the pinned file is the one at that commit.
   const radioRepo = path.join(root, "..", "dgg-radio");
@@ -40,6 +43,9 @@ test("the card is DGG Radio's, from one commit, pinned by its SHA-256", () => {
   try { file = execFileSync("git", ["-C", radioRepo, "show", m[1] + ":public/card/radio-card.js"]); }
   catch (e) { assert.fail("../dgg-radio has no commit " + m[1] + " with public/card/radio-card.js (fetch it?)"); }
   assert.strictEqual(crypto.createHash("sha256").update(file).digest("hex"), m[2], "the hash is the file's at that commit");
+  const copy = path.join(radioRepo, "public", "card", "v", m[1] + ".js");
+  assert(fs.existsSync(copy), "../dgg-radio has the pinned copy public/card/v/" + m[1] + ".js (pushed?)");
+  assert(fs.readFileSync(copy).equals(file), "the copy is the card at that commit, byte for byte");
 });
 
 test("the card's requests go through the manager, with the DGG Radio cookie", () => {
