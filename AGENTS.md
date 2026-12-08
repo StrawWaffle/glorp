@@ -125,6 +125,15 @@
   Per-stream rules (`streamRules`, synced: `hide`, `only`, `highlight:#hex`)
   are CSS on that attribute, set from the "…" Glorp adds to each stream in
   bigscreen's embed list (top page, `a.embed-link[data-platform][data-id]`).
+  The same page script also reads bigscreen's live socket (`wss://live.<host>`):
+  `dggApi:streamInfo` (the platforms Destiny is live on) and `dggApi:hosting`
+  only, as a `glorp-live` event. "Bigscreen's stream" uses it, on the top page
+  only: "Destiny on Kick" (`state.local.preferKick`) writes `kick` into the
+  site's localStorage `savedPlatform` (its default is YouTube), and streams that
+  open by themselves (`state.local.autoOpen`: `platform/id`, or `youtube~name`
+  matched by the list's shown name) are opened by setting the hash and closed
+  with the site's `#close-embed-btn`, while Destiny isn't live and no embed was
+  picked. Both are this browser's only, not synced.
 - Userscript settings (`buildPanel`): drawn over the whole page, on
   bigscreen's top page like the lightbox, with a stylesheet of its own whose
   rules are all `!important` (Glorp themes and bigscreen's own checkbox styles

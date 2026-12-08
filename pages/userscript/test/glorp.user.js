@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.8
+// @version      4.9
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1231,12 +1231,26 @@
         mark("frames");
         document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES" }) }));
       }
+      // Bigscreen's live socket (wss://live.<host>): where Destiny is live and what's hosted,
+      // for Glorp's streams that open by themselves. Only those two kinds, reduced to that.
+      function live(d) {
+        if (d.indexOf('"dggApi:streamInfo"') < 0 && d.indexOf('"dggApi:hosting"') < 0) return;
+        var o; try { o = JSON.parse(d); } catch (x) { return; }
+        var out = { type: o && o.type };
+        if (out.type === "dggApi:streamInfo") {
+          var s = (o.data && o.data.streams) || {};
+          out.live = Object.keys(s).filter(function (k) { return s[k] && s[k].live; });
+        } else if (out.type === "dggApi:hosting") out.hosting = o.data && o.data.id ? o.data.platform + "/" + o.data.id : "";
+        else return;
+        document.dispatchEvent(new CustomEvent("glorp-live", { detail: JSON.stringify(out) }));
+      }
       Object.defineProperty(proto, "data", { configurable: true, enumerable: desc.enumerable, get: function () {
         var d = desc.get.call(this);
         try {
           if (typeof d === "string" && !seen.has(this)) {
             var t = this.target;
             if (W && t instanceof W && /^wss?:\/\/chat\./.test(t.url)) { seen.add(this); handle(d); }
+            else if (W && t instanceof W && /^wss?:\/\/live\./.test(t.url)) { seen.add(this); live(d); }
           }
         } catch (x) { /* chat reads its frame as before */ }
         return d;
@@ -1377,7 +1391,7 @@
       var more = a.querySelector(".glorp-embed-more");
       if (!more) {
         more = doc.createElement("button");
-        more.type = "button"; more.className = "glorp-embed-more"; more.textContent = "\u22ef"; more.title = "Glorp: this stream's chat";
+        more.type = "button"; more.className = "glorp-embed-more"; more.textContent = "\u22ef"; more.title = "Glorp: this stream";
         more.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); var b = more.getBoundingClientRect(); openStreamMenu(a, b.left, b.bottom + 2); });
         a.appendChild(more);
       }
@@ -1433,6 +1447,15 @@
     menu.appendChild(swatches);
     item("Only their chat", "only", rule === "only");
     var note = doc.createElement("div"); note.className = "glorp-embed-note"; note.textContent = "Kept until you undo it. Your own lines and mentions of you always show."; menu.appendChild(note);
+    menu.appendChild(doc.createElement("hr"));
+    var openKey = autoOpenKey(a), opens = autoOpenList().indexOf(openKey) >= 0;
+    var auto = doc.createElement("button");
+    auto.type = "button"; auto.setAttribute("role", "menuitemcheckbox"); auto.setAttribute("aria-checked", String(opens)); auto.textContent = "Open by itself when it's here";
+    auto.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); setAutoOpen(openKey, !opens); closeStreamMenu(); });
+    menu.appendChild(auto);
+    var autoNote = doc.createElement("div"); autoNote.className = "glorp-embed-note";
+    autoNote.textContent = a.getAttribute("data-platform") === "youtube" ? "While Destiny is offline. YouTube streams are matched by the channel name shown." : "While Destiny is offline, ahead of what the site hosts.";
+    menu.appendChild(autoNote);
     doc.body.appendChild(menu);
     var w = doc.defaultView, r = menu.getBoundingClientRect();
     menu.style.left = Math.max(4, Math.min(x, w.innerWidth - r.width - 4)) + "px";
@@ -1452,6 +1475,132 @@
       if (document !== doc) { document.removeEventListener("mousedown", inChat, true); document.removeEventListener("keydown", key2, true); }
     };
   }
+
+  // ---- Bigscreen's stream: Destiny on Kick, streams that open by themselves
+  // Destiny on Kick (state.local.preferKick, this browser only): bigscreen plays Destiny on the
+  // platform in the page's localStorage "savedPlatform" when he's live there, "youtube" when
+  // none is saved, and saves one only when the switch button is pressed. So Kick opens first
+  // and YouTube takes over when it goes live. With this on, "kick" is written there on every
+  // page (one origin, one storage), and bigscreen reads it again on each live update.
+  function applyPreferKick() {
+    try {
+      if (state.local.preferKick === true) { if (localStorage.getItem("savedPlatform") !== "kick") localStorage.setItem("savedPlatform", "kick"); }
+    } catch (e) { /* no storage: bigscreen picks as it would */ }
+  }
+  function setPreferKick(on) {
+    state.local.preferKick = on;
+    save();
+    // Off: the site's own default again (YouTube), until the switch button saves another.
+    try { if (on) applyPreferKick(); else if (localStorage.getItem("savedPlatform") === "kick") localStorage.removeItem("savedPlatform"); } catch (e) { /* as above */ }
+    diag("autoopen", "Destiny on Kick " + (on ? "on" : "off"));
+    apply();
+  }
+
+  // Streams that open by themselves (state.local.autoOpen, this browser only): a list of
+  // "platform/id" (Kick, Twitch and the like, whose id is the channel) and "youtube~name"
+  // (YouTube's ids are videos, so a channel is matched by the name the list shows). On
+  // bigscreen's top page, while Destiny isn't live and you aren't watching an embed of your
+  // own, the first of them in the list of what chat is watching opens as if clicked, ahead
+  // of what the site hosts. It closes again when Destiny goes live or it leaves the list;
+  // closed by hand, it stays closed until it leaves the list and comes back.
+  function autoOpenList() {
+    var l = state.local.autoOpen;
+    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^(?:[a-z-]+\/[\w.:-]{1,80}|youtube~.{1,100})$/i.test(k); }) : [];
+  }
+  /** The key a stream in bigscreen's list is kept under: YouTube's by the name shown. */
+  function autoOpenKey(a) {
+    var platform = a.getAttribute("data-platform"), id = a.getAttribute("data-id");
+    if (platform !== "youtube") return platform + "/" + id;
+    var name = (a.querySelector(".embed-link__text") || a).textContent.trim();
+    return name && name !== id ? "youtube~" + name.toLowerCase() : "youtube/" + id;
+  }
+  function autoOpenLabel(k) { return k.indexOf("youtube~") === 0 ? "YouTube: " + k.slice(8) : k; }
+  function setAutoOpen(key, on) {
+    var l = autoOpenList().filter(function (k) { return k !== key; });
+    if (on) l.push(key);
+    state.local.autoOpen = l;
+    save();
+    diag("autoopen", (on ? "added " : "removed ") + key + " (" + l.length + " in all)");
+    apply();
+  }
+  var autoOpen = { opened: null, closedByHand: {}, destinyLive: null, ready: false, busy: false };
+  /** The hash of a stream in the list ("#kick/xqc"). */
+  function embedHash(a) { return "#" + a.getAttribute("data-platform") + "/" + a.getAttribute("data-id"); }
+  function checkAutoOpen() {
+    if (!autoOpen.ready || autoOpen.busy) return;
+    var list = document.getElementById("chat-panel-embeds"), controls = document.getElementById("stream-controls");
+    if (!list) return;
+    var hash = location.hash, manual = /^#[a-z-]+\/./i.test(hash);
+    var wanted = autoOpenList();
+    // What's in chat's list now, by key.
+    var shown = {};
+    list.querySelectorAll("a.embed-link[data-platform][data-id]").forEach(function (a) { var k = autoOpenKey(a); if (!shown[k]) shown[k] = a; });
+    // Closed by hand: forgotten once the stream leaves the list.
+    Object.keys(autoOpen.closedByHand).forEach(function (k) { if (!shown[k]) delete autoOpen.closedByHand[k]; });
+    if (autoOpen.opened) {
+      if (hash !== autoOpen.opened.hash) {
+        // You closed it (no embed now) or picked another: Glorp leaves it to you.
+        if (!manual) autoOpen.closedByHand[autoOpen.opened.key] = true;
+        diag("autoopen", (manual ? "another embed picked over " : "closed by hand: ") + autoOpen.opened.key);
+        autoOpen.opened = null;
+        return;
+      }
+      var gone = !shown[autoOpen.opened.key] || wanted.indexOf(autoOpen.opened.key) < 0;
+      if (autoOpen.destinyLive === true || gone) {
+        diag("autoopen", "closing " + autoOpen.opened.key + (gone ? ", gone from the list" : ", Destiny is live"));
+        autoOpen.opened = null;
+        closeEmbed();
+      }
+      return;
+    }
+    if (manual || !wanted.length) return;
+    // Not live: as the socket said, else as bigscreen shows it (only right while no embed is open).
+    var live = autoOpen.destinyLive != null ? autoOpen.destinyLive : !!(controls && controls.dataset.embedType === "live");
+    if (live) return;
+    for (var i = 0; i < wanted.length; i++) {
+      var a = shown[wanted[i]];
+      if (!a || autoOpen.closedByHand[wanted[i]]) continue;
+      autoOpen.opened = { key: wanted[i], hash: embedHash(a) };
+      diag("autoopen", "opening " + wanted[i]);
+      // As a click on it in the list: the site follows the hash.
+      autoOpen.busy = true;
+      location.hash = autoOpen.opened.hash.slice(1);
+      autoOpen.busy = false;
+      return;
+    }
+  }
+  /** Back to what bigscreen plays by itself, as its own close button does. */
+  function closeEmbed() {
+    autoOpen.busy = true;
+    var btn = document.getElementById("close-embed-btn");
+    if (btn) btn.click();
+    else { history.pushState(null, "", "/bigscreen"); window.dispatchEvent(new PopStateEvent("popstate")); }
+    autoOpen.busy = false;
+  }
+  /** On bigscreen's top page only: watches the list, the live socket and the hash. */
+  function watchAutoOpen(tries) {
+    if (window.top !== window || !/^\/bigscreen\/?$/.test(location.pathname)) return;
+    var list = document.getElementById("chat-panel-embeds");
+    if (!list) { if ((tries || 0) < 60) setTimeout(function () { watchAutoOpen((tries || 0) + 1); }, 500); return; }
+    var soon = null;
+    var later = function () { if (soon) return; soon = setTimeout(function () { soon = null; guard("auto-open", checkAutoOpen)(); }, 300); };
+    new MutationObserver(later).observe(list, { childList: true });
+    var controls = document.getElementById("stream-controls");
+    if (controls) new MutationObserver(later).observe(controls, { attributes: true, attributeFilter: ["data-embed-type"] });
+    window.addEventListener("hashchange", later);
+    window.addEventListener("popstate", later);
+    // A moment for the site's first state, so a stream doesn't open just as Destiny's comes in.
+    setTimeout(function () { autoOpen.ready = true; later(); }, 2500);
+  }
+  document.addEventListener("glorp-live", function (e) {
+    var msg; try { msg = JSON.parse(String(e.detail)); } catch (x) { return; }
+    if (!msg || msg.type !== "dggApi:streamInfo" || !Array.isArray(msg.live)) return;
+    var live = msg.live.length > 0;
+    if (live === autoOpen.destinyLive) return;
+    autoOpen.destinyLive = live;
+    diag("autoopen", "Destiny " + (live ? "live on " + msg.live.join(", ") : "not live"));
+    if (autoOpen.ready) setTimeout(guard("auto-open", checkAutoOpen), 300);
+  });
 
   // ---- Mention sound
   // A short chime when a line that mentions you (or one of chat's own highlight words)
@@ -2107,6 +2256,8 @@
     renderSettingsSoon();
     renderNames();
     applyRadio();
+    applyPreferKick();
+    checkAutoOpen();
   }
 
   // ---- Updates ----------------------------------------------------------------------
@@ -8463,7 +8614,7 @@
 
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
-  var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["overlay", "Chat over the stream"],
+  var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["stream", "Bigscreen's stream"], ["overlay", "Chat over the stream"],
     ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"]];
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
@@ -8471,6 +8622,7 @@
     chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons",
     hiding: "hide hidden phrases words flairs filter",
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
+    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open",
     overlay: "cinema bigscreen overlay shade glow blur",
     radio: "music dgg radio song",
     upload: "paste drop img.fish imgfish put.icu nuuls catbox litterbox controlc upload host where time expire expiry delete deleted undo progress size limit",
@@ -8850,6 +9002,24 @@
       { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, from Glorp's upload sites once you say so, or from any site with chat's own \"Preview images from any site\"." }));
   }
+  function fillStream(form) {
+    form.appendChild(checkRow("Destiny on Kick when he's live there", state.local.preferKick === true, setPreferKick,
+      { title: "Bigscreen picks YouTube when Destiny is live on both, unless you press its switch button. Kick runs ahead of YouTube's delay." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "Bigscreen otherwise switches to YouTube once it goes live, even after Kick has started. Its switch button still changes it until the page is loaded again. This browser only." }));
+    var keys = autoOpenList();
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams that open by themselves" }),
+      el("p", { "class": "glorp-note glorp-under", text: keys.length ?
+        "On bigscreen, while Destiny isn't live and you aren't watching another embed, the first of these that chat is watching opens, ahead of what the site hosts. It closes when Destiny goes live or it leaves the list. This browser only." :
+        "None yet. On bigscreen, the ⋯ beside a stream in the list of what chat is watching (or a right-click on it) has \"Open by itself when it's here\"." })]));
+    keys.forEach(function (k, i) {
+      form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
+        el("span", { "class": "gs-stream-key", text: autoOpenLabel(k) }),
+        i > 0 ? el("button", { type: "button", "class": "btn glorp-secondary", text: "↑", "aria-label": "Before the one above", tip: "Tried before the one above",
+          onclick: function () { var l = autoOpenList(); l.splice(i, 1); l.splice(i - 1, 0, k); state.local.autoOpen = l; save(); apply(); } }) : null,
+        el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setAutoOpen(k, false); } }),
+      ]));
+    });
+  }
   function fillOverlay(form) {
     form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream." }));
     var shadeNow = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
@@ -9029,7 +9199,7 @@
       show();
     }));
   }
-  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite };
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite };
 
   // Drawn again after a change (apply), but never while a mouse button is down in the
   // panel: replacing the element under a press loses the click (a text box saved on
@@ -9468,6 +9638,8 @@
   load().then(guard("start", function () {
     diag("start", "Glorp " + installed + " on " + location.pathname + (window.top === window ? "" : " (in a frame)"));
     loadHostsRemote();
+    applyPreferKick();
+    watchAutoOpen();
     // Tooltips on this page, and on bigscreen's around chat's frame if its own Glorp hasn't yet.
     watchTips(document);
     try { if (window.top !== window && window.top.location.hostname === location.hostname) watchTips(window.top.document); } catch (e) { /* another site's page */ }
