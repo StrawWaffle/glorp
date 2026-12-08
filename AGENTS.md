@@ -125,6 +125,12 @@
   Per-stream rules (`streamRules`, synced: `hide`, `only`, `highlight:#hex`)
   are CSS on that attribute, set from the "…" Glorp adds to each stream in
   bigscreen's embed list (top page, `a.embed-link[data-platform][data-id]`).
+  Chat names YouTube watchers by video id, so a YouTube rule stays
+  `youtube/<video>` (the app reads that shape) and keeps the channel's name as
+  the list shows it (`.embed-link__text`, the site's `metadata.displayName`,
+  YouTube's channel name) in `state.local.ytRuleNames`; once the channel's new
+  video is listed and the old one isn't, the rule moves to it
+  (`carryYoutubeRules`, `youtube-rules.test.cjs`).
   The same page script also reads bigscreen's live socket (`wss://live.<host>`):
   `dggApi:streamInfo` (the platforms Destiny is live on) and `dggApi:hosting`
   only, as a `glorp-live` event. "Bigscreen's stream" uses it, on the top page

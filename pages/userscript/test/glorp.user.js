@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.9
+// @version      4.10
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1383,8 +1383,45 @@
     });
     return true;
   }
+  // YouTube's ids are videos, and a channel's next stream comes as a new one, so a rule on
+  // a YouTube stream would end with the stream. Each one keeps the channel's name as the
+  // list shows it (state.local.ytRuleNames, this browser only), and moves to the channel's
+  // new video once that is in the list and the old one isn't. The synced rule stays
+  // "youtube/<video>", the shape the app reads.
+  function embedName(a) { return (a.querySelector(".embed-link__text") || a).textContent.trim(); }
+  function ytRuleNames() { var n = state.local.ytRuleNames; return n && typeof n === "object" && !Array.isArray(n) ? Object.assign({}, n) : {}; }
+  function carryYoutubeRules() {
+    var r = streamRules(), names = ytRuleNames(), listed = {}, byName = {}, changed = false, moved = [];
+    embedList.querySelectorAll('a.embed-link[data-platform="youtube"][data-id]').forEach(function (a) {
+      var id = a.getAttribute("data-id"), key = "youtube/" + id, name = embedName(a);
+      // Before its name has come, the list shows the video's id: no name to go by yet.
+      if (!name || name === id) return;
+      name = name.toLowerCase();
+      listed[key.toLowerCase()] = name;
+      if (!byName[name]) byName[name] = key;
+    });
+    Object.keys(r).forEach(function (k) {
+      if (k.toLowerCase().indexOf("youtube/") !== 0) return;
+      var now = listed[k.toLowerCase()];
+      if (now) { if (names[k] !== now) { names[k] = now; changed = true; } return; }
+      var to = names[k] && byName[names[k]];
+      if (!to || r[to] || Object.keys(r).some(function (o) { return o.toLowerCase() === to.toLowerCase(); })) return;
+      r[to] = r[k]; delete r[k];
+      names[to] = names[k]; delete names[k];
+      changed = true; moved.push(k + " → " + to);
+    });
+    // Names of rules undone (here or on another device) are forgotten.
+    Object.keys(names).forEach(function (k) { if (!r[k]) { delete names[k]; changed = true; } });
+    if (!changed) return;
+    state.local.ytRuleNames = names;
+    if (!moved.length) { save(); return; }
+    diag("streams", "YouTube rule moved to the channel's new stream: " + moved.join(", "));
+    // set() applies everything again, which marks this list again: not from inside it.
+    setTimeout(guard("youtube rules", function () { set("streamRules", r); }), 0);
+  }
   function markEmbeds() {
     if (!embedList) return;
+    carryYoutubeRules();
     var r = streamRules(), doc = embedList.ownerDocument;
     embedList.querySelectorAll("a.embed-link[data-platform][data-id]").forEach(function (a) {
       var key = a.getAttribute("data-platform") + "/" + a.getAttribute("data-id");
@@ -1446,7 +1483,7 @@
     swatches.appendChild(pick);
     menu.appendChild(swatches);
     item("Only their chat", "only", rule === "only");
-    var note = doc.createElement("div"); note.className = "glorp-embed-note"; note.textContent = "Kept until you undo it. Your own lines and mentions of you always show."; menu.appendChild(note);
+    var note = doc.createElement("div"); note.className = "glorp-embed-note"; note.textContent = (a.getAttribute("data-platform") === "youtube" ? "Kept until you undo it, and moves to the channel's next stream." : "Kept until you undo it.") + " Your own lines and mentions of you always show."; menu.appendChild(note);
     menu.appendChild(doc.createElement("hr"));
     var openKey = autoOpenKey(a), opens = autoOpenList().indexOf(openKey) >= 0;
     var auto = doc.createElement("button");
@@ -8933,10 +8970,11 @@
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams" }), syncMark("streamRules", rules),
       el("p", { "class": "glorp-note glorp-under", text: keys.length ? "Chat from people watching these streams, as set from the \u22ef beside each stream in bigscreen's list (or right-click it)." :
         "None yet. On bigscreen, the \u22ef beside a stream in the list of what chat is watching (or a right-click on it) hides, highlights or shows only the chat of people watching it." })]));
+    var ytNames = ytRuleNames();
     keys.forEach(function (k) {
       var r = rules[k], what = r === "hide" ? "Hidden" : r === "only" ? "Only theirs" : "Highlighted";
       form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
-        el("span", { "class": "gs-stream-key", text: k }),
+        el("span", { "class": "gs-stream-key", text: ytNames[k] ? "YouTube: " + ytNames[k] : k, tip: ytNames[k] ? k + ". Moves to the channel's next stream once that's in bigscreen's list." : null }),
         el("span", { "class": "glorp-note", style: r.indexOf("highlight:") === 0 ? "color:" + r.slice(10) : "", text: what }),
         r.indexOf("highlight:") === 0 ? el("input", { type: "color", "class": "gs-color", value: r.slice(10), tip: "The highlight's colour",
           onchange: function (e) { setStreamRule(k, "highlight:" + e.target.value.toLowerCase()); } }) : null,
