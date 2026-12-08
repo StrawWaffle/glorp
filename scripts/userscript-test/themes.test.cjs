@@ -72,4 +72,16 @@ test("chat-gui's own rules name roles every theme has, for colour properties", (
   }
 });
 
+test("chat over the stream keeps a name inside greentext green, ahead of the name rule", () => {
+  const overlayThemeCss = new Function("OUTLINE", "hexRgb", ["seeThrough", "overlayThemeCss"].map(grab).join("\n") + "\nreturn overlayThemeCss;")("", () => [0, 0, 0]);
+  for (const n of Object.keys(THEMES)) {
+    const css = overlayThemeCss(THEMES[n]);
+    const green = THEMES[n].light ? "#a8e070" : THEMES[n].green;
+    const L = "#chat #chat-win-main";
+    assert(css.includes(L + " .msg-chat .greentext .chat-user{color:" + green + " !important}"), n);
+    // Two ids and three classes beat the name rule's two ids and two classes, both !important.
+    assert(css.includes(L + " .msg-chat :is(.text,.ctrl,.chat-user,"), n);
+  }
+});
+
 console.log(tests + " tests passed");

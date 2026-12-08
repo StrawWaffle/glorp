@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.10
+// @version      4.11
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -907,7 +907,8 @@
     var link = "#8ecbff", green = t.light ? "#a8e070" : t.green;
     var css = L + " .msg-chat," + L + " .msg-chat :is(.text,.ctrl,.chat-user,.user[class=\"user\"])," + L + " .chat-combo :is(.hit,.combo,.count,.x){color:" + text + " !important}" +
       L + " .msg-chat .time{color:" + dim + " !important}" +
-      L + " .msg-chat .greentext{color:" + green + " !important}" +
+      // A name inside greentext keeps the green, as it does in plain chat.
+      L + " .msg-chat .greentext," + L + " .msg-chat .greentext .chat-user{color:" + green + " !important}" +
       L + " .msg-chat a.externallink{color:" + link + " !important}" +
       L + " .chat-combo :is(.hit,.combo,.count,.x){text-shadow:" + OUTLINE + " !important}" +
       L + " .msg-chat:is(.msg-highlight,.msg-own,.msg-historical,.msg-tagged){background-color:transparent !important}" +
