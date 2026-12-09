@@ -13,7 +13,13 @@
 // 6. The speaker on one: it becomes the main stream, the old main takes its place.
 // 7. Sound from every stream: the players are made again, unmuted.
 // 8. A narrow window: the players are taken out, and come back.
-// 9. Floating chat: moved by its bar, not by its buttons; sized from a corner; kept.
+// 9. The main stream on the list too (picked from it): it isn't counted among the 3 beside it.
+// 10. The speaker with no stream in the hash (the site's own pick): what its player plays takes
+//     the speaker's place, the third stays.
+// 11. The bar above chat: the layout button goes round the three, the floating chat button
+//     turns it on and off; each shows only where it means something.
+// 12. Alt held: the players' bars step aside, floating ones let clicks through to the main one.
+// 13. Floating chat: moved by its bar, not by its buttons; sized from a corner; kept.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -34,16 +40,18 @@ const code = "(function () {\n\"use strict\";\n" +
   "var state = { settings: {}, local: JSON.parse(localStorage.getItem('test-local') || '{}') };\n" +
   "function save() { localStorage.setItem('test-local', JSON.stringify(state.local)); }\n" +
   "function guard(n, f) { return f; }\nfunction diag() {}\nfunction setTip(n, t) { n.title = t; return n; }\n" +
-  "function headerBottom() { return 0; }\nfunction placeGlow() {}\nfunction applyOverlay() {}\n" +
+  "function headerBottom() { return 0; }\nfunction placeGlow() {}\nfunction applyOverlay() { markOverlayButton(); }\n" +
   "var SIDE_BY_SIDE_QUERY = '(orientation: landscape) and (min-width: 40.0625rem)';\n" +
-  "function apply() { applyMulti(); placeFloatChat(); }\n" +
+  "function apply() { applyOverlay(); applyMulti(); placeFloatChat(); }\n" +
+  cut("  // Lucide's picture-in-picture-2", "  var cinemaFollow") +
+  cut("  // Chat over the stream, Alt held", "  // The event bar's tiles") +
   cut("  function el(tag, attrs, children) {", "  // Glorp's settings open over the whole page") +
   cut("  function radioFraction(", "  // ---- end of DGG Radio: place") +
   cut("  // ---- Floating chat", "  /** #rrggbb as rgba()") +
   cut("  // ---- Several streams at once", "  // ---- Bigscreen's stream: Destiny on Kick") +
   "window.glorpTest = { setMulti: setMulti, applyMulti: applyMulti, state: function () { return state; } };\n" +
   "if (state.local.overlayFloat) { mountFloatChat(document.getElementById('bigscreen-layout')); placeFloatChat(); }\n" +
-  "applyMulti();\n})();\n";
+  "mountOverlayButton();\napplyMulti();\n})();\n";
 const floatCss = strings(cut('          // Floating: where it was put', '          "#bigscreen-layout>#chat-panel{position:absolute;top:"'));
 const movingCss = strings(cut('      // Something being moved or sized', '      "#chat-controls{container-type'));
 
@@ -58,12 +66,13 @@ html,body{margin:0;height:100%}body{display:flex;flex-direction:column}
 .stream-panel--theater .stream-panel__wrap{position:absolute;z-index:2;width:100%;height:100%;padding:0}
 .stream-panel--theater .stream-panel__embed{position:absolute;margin:auto;inset:0;aspect-ratio:16/9;width:unset;max-width:100%;height:unset;max-height:100%}
 #chat-panel{display:flex;flex-direction:column;width:300px;position:relative}
-#chat-controls{height:32px;display:flex;gap:4px;background:#111}#chat-wrap{flex:1;display:flex}#chat-wrap iframe{flex:1;border:0}
+#chat-controls{height:32px;display:flex;gap:4px;background:#111}#chat-controls button{width:32px}
+:is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn)[hidden]{display:none}#chat-wrap{flex:1;display:flex}#chat-wrap iframe{flex:1;border:0}
 ${floatCss}${movingCss}</style>
 <div class="streams-metadata" data-twitch-parents='["www.destiny.gg","stage.destiny.gg"]'></div>
 <div id="bigscreen-layout" class="bigscreen-layout"><div id="stream-panel" class="stream-panel stream-panel--theater">
 <div id="stream-wrap" class="stream-panel__wrap"><div id="embed" class="stream-panel__embed"><iframe class="embed-frame" src="https://player.kick.com/destiny?autoplay=true"></iframe></div></div></div>
-<div id="chat-panel"><div id="chat-controls"><button id="popout">P</button></div>
+<div id="chat-panel"><div id="chat-controls"><button id="popout">P</button><span style="flex:1"></span></div>
 <div id="chat-panel-embeds">
 <a class="embed-link" data-platform="twitch" data-id="somebody"><span class="embed-link__text">Somebody</span></a>
 <a class="embed-link" data-platform="kick" data-id="another"><span class="embed-link__text">Another</span></a>
@@ -156,8 +165,59 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     await page.evaluate(() => document.querySelector('.glorp-tile[data-key="twitch/somebody"] .glorp-tile-swap').click());
     await page.waitForTimeout(100);
     assert.strictEqual(await page.evaluate(() => location.hash), "#twitch/somebody");
-    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["kick/another", "youtube/AAAAAAAAAAA"]);
+    // They change places on the list; the new main one stays on it, to come back beside.
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["kick/another", "twitch/somebody", "youtube/AAAAAAAAAAA"]);
     assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["kick/another", "youtube/AAAAAAAAAAA"]);
+  });
+  await check("the main stream on the list isn't counted among the 3 beside it", async () => {
+    await page.evaluate(() => glorpTest.setMulti("kick/third", true));
+    assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["kick/another", "kick/third", "youtube/AAAAAAAAAAA"]);
+    await page.evaluate(() => glorpTest.setMulti("kick/fourth", true));
+    assert.strictEqual((await tiles()).length, 3, "no fourth beside it");
+    await page.evaluate(() => glorpTest.setMulti("kick/third", false));
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["kick/another", "twitch/somebody", "youtube/AAAAAAAAAAA"]);
+  });
+  await check("the speaker with the site's own pick: its stream takes the speaker's place, the third stays", async () => {
+    await page.evaluate(() => { glorpTest.setMulti("twitch/somebody", false); history.replaceState(null, "", location.pathname); glorpTest.applyMulti(); });
+    assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["kick/another", "youtube/AAAAAAAAAAA"]);
+    await page.evaluate(() => document.querySelector('.glorp-tile[data-key="kick/another"] .glorp-tile-swap').click());
+    await page.waitForTimeout(100);
+    assert.strictEqual(await page.evaluate(() => location.hash), "#kick/another");
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["kick/destiny", "youtube/AAAAAAAAAAA", "kick/another"]);
+    assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["kick/destiny", "youtube/AAAAAAAAAAA"]);
+  });
+  await check("the bar above chat: layout goes round, floating chat on and off", async () => {
+    const shown = (id) => page.evaluate((id) => !document.getElementById(id).hidden, id);
+    assert.strictEqual(await shown("glorp-multi-layout-btn"), true, "layout: shown with streams beside the main one");
+    assert.strictEqual(await shown("glorp-chat-float"), false, "floating chat: hidden while chat isn't over the stream");
+    const layouts = [];
+    for (let i = 0; i < 3; i++) {
+      await page.click("#glorp-multi-layout-btn");
+      layouts.push(await page.evaluate(() => glorpTest.state().local.multiLayout + " " + ["strip", "grid", "float"].filter((c) => document.getElementById("stream-wrap").classList.contains("glorp-multi-" + c)).join()));
+    }
+    assert.deepStrictEqual(layouts, ["strip strip", "grid grid", "float float"]);
+    await page.evaluate(() => { glorpTest.state().local.overlay = true; glorpTest.applyMulti(); });
+    assert.strictEqual(await shown("glorp-chat-float"), true);
+    await page.click("#glorp-chat-float");
+    assert.strictEqual(await page.evaluate(() => glorpTest.state().local.overlayFloat), true);
+    await page.click("#glorp-chat-float");
+    assert.strictEqual(await page.evaluate(() => glorpTest.state().local.overlayFloat), false);
+    await page.evaluate(() => { glorpTest.state().local.overlay = false; glorpTest.state().local.multiEmbeds = []; glorpTest.applyMulti(); });
+    assert.strictEqual(await shown("glorp-multi-layout-btn"), false, "layout: hidden with none beside the main one");
+    await page.evaluate(() => { glorpTest.setMulti("twitch/somebody", true); glorpTest.setMulti("youtube/AAAAAAAAAAA", true); });
+  });
+  await check("Alt held: bars step aside, floating players let clicks through to the main one", async () => {
+    const t = (await tiles())[0];
+    const under = () => page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e.closest(".glorp-tile") ? "tile" : e.closest("#embed") ? "main" : e.tagName; }, [t.x + t.w / 2, t.y + t.h / 2]);
+    assert.strictEqual(await under(), "tile");
+    await page.mouse.move(t.x + t.w / 2, t.y + 8);
+    await page.keyboard.down("Alt");
+    await page.mouse.move(t.x + t.w / 2 + 2, t.y + 9);
+    assert.strictEqual(await page.evaluate(() => document.documentElement.hasAttribute("data-glorp-pass")), true);
+    assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector(".glorp-tile-bar")).display), "none");
+    assert.strictEqual(await under(), "main");
+    await page.keyboard.up("Alt");
+    assert.strictEqual(await under(), "tile");
   });
   await check("sound from every stream: players made again, unmuted", async () => {
     await local({ multiSound: "all" });
