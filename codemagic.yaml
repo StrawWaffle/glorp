@@ -1,0 +1,123 @@
+# Builds the iPhone app on Codemagic's Macs (docs/IOS.md): an unsigned .ipa for
+# SideStore or AltStore to re-sign, the shared tests and a run on a simulator
+# (screenshot, crash test), then publishes the .ipa and the SideStore/AltStore
+# source to https://strawwaffle.dev/dl/glorp-ios/ (scripts/ios-publish.sh).
+#
+# Started by hand only (no triggers: the free plan has 500 Mac minutes a
+# month): scripts/ios-build.sh, or Start new build in Codemagic.
+# `--no-publish` there (PUBLISH=no) builds and tests without publishing.
+#
+# The same steps as .github/workflows/ios.yml, which waits for GitHub; one Mac
+# here does both of its jobs. Its sideways tap test (idb) is left out to keep
+# builds short.
+workflows:
+  ios:
+    name: iOS
+    instance_type: mac_mini_m2
+    max_build_duration: 90
+    environment:
+      xcode: 26.6
+      java: 21
+      groups:
+        - glorp_ios_upload # GLORP_IOS_DEPLOY_KEY_B64, GLORP_IOS_KNOWN_HOSTS
+      vars:
+        PUBLISH: "yes"
+    cache:
+      cache_paths:
+        - ~/.gradle/caches
+        - ~/.gradle/wrapper
+        - ~/.konan
+    scripts:
+      - name: Version
+        script: |
+          set -e
+          xcodebuild -version
+          java -version
+          VERSION=$(sed -n 's/^glorp\.version=//p' gradle.properties | tr -d '\r')
+          # Codemagic counts from 1; GitHub's builds went past 40, and SideStore
+          # only offers a build as an update when it's newer.
+          BUILD=$((100 + BUILD_NUMBER))
+          echo "VERSION=$VERSION" >> "$CM_ENV"
+          echo "BUILD=$BUILD" >> "$CM_ENV"
+          echo "OUT=$CM_BUILD_DIR/out" >> "$CM_ENV"
+          mkdir -p out
+          echo "Glorp $VERSION build $BUILD, commit $CM_COMMIT"
+
+      - name: Unsigned .ipa
+        script: |
+          set -e
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build > "$OUT/xcodebuild-device.log" 2>&1 \
+            || { grep -E 'error|failed|FAILED' "$OUT/xcodebuild-device.log" | head -80; tail -60 "$OUT/xcodebuild-device.log"; exit 1; }
+          app=build/device/Build/Products/Release-iphoneos/Glorp.app
+          test -d "$app"
+          rm -rf ipa && mkdir -p ipa/Payload
+          cp -R "$app" ipa/Payload/
+          (cd ipa && zip -qry "../Glorp-$VERSION-b$BUILD.ipa" Payload)
+          ls -l "Glorp-$VERSION-b$BUILD.ipa"
+
+      - name: Shared framework for the simulator
+        script: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain
+
+      - name: Shared tests on the simulator
+        script: ./gradlew :shared:iosSimulatorArm64Test --console=plain
+
+      - name: App for the simulator
+        script: |
+          set -e
+          xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim ARCHS=arm64 \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGNING_ALLOWED=NO build > "$OUT/xcodebuild-simulator.log" 2>&1 \
+            || { grep -E 'error|failed|FAILED' "$OUT/xcodebuild-simulator.log" | head -80; tail -60 "$OUT/xcodebuild-simulator.log"; exit 1; }
+          test -d build/sim/Build/Products/Debug-iphonesimulator/Glorp.app
+
+      - name: Run on a simulator, and the crash test
+        script: |
+          set -e
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in devices if "iOS" in k), reverse=True)
+          print(next(d["udid"] for k in ios for d in devices[k] if d["name"].startswith("iPhone")))')
+          xcrun simctl list devices | grep "$udid"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          app=build/sim/Build/Products/Debug-iphonesimulator/Glorp.app
+          xcrun simctl install booted "$app"
+          id=io.github.strawwaffle.glorp
+          # First run: chat, signed out.
+          xcrun simctl launch --stdout="$OUT/app-run1.log" --stderr="$OUT/app-run1.log" booted $id
+          sleep 45
+          xcrun simctl io booted screenshot "$OUT/screenshot-chat.png"
+          # Second run: a Kotlin crash a few seconds in (GLORP_CRASH_TEST) ...
+          xcrun simctl terminate booted $id || true
+          SIMCTL_CHILD_GLORP_CRASH_TEST=1 xcrun simctl launch --stdout="$OUT/app-run2-crash.log" --stderr="$OUT/app-run2-crash.log" booted $id
+          sleep 15
+          # ... then the next start offers to report it.
+          xcrun simctl terminate booted $id || true
+          xcrun simctl launch --stdout="$OUT/app-run3.log" --stderr="$OUT/app-run3.log" booted $id
+          sleep 20
+          xcrun simctl io booted screenshot "$OUT/screenshot-after-crash.png"
+          xcrun simctl spawn booted log show --last 10m --style compact --predicate 'process == "Glorp"' > "$OUT/system-log.txt" || true
+          data=$(xcrun simctl get_app_container booted $id data)
+          cp "$data/Library/Application Support/last-crash.txt" "$OUT/last-crash.txt" 2>/dev/null || echo "no saved crash" > "$OUT/last-crash.txt"
+          cp ~/Library/Logs/DiagnosticReports/Glorp* "$OUT/" 2>/dev/null || true
+          xcrun simctl shutdown all || true
+          grep -q "Glorp app: started" "$OUT/app-run1.log"
+          grep -q "Crash test" "$OUT/last-crash.txt"
+
+      - name: Publish to strawwaffle.dev/dl/glorp-ios/
+        script: |
+          set -e
+          if [ "$PUBLISH" != yes ]; then echo "PUBLISH=$PUBLISH: not publishing"; exit 0; fi
+          scripts/ios-publish.sh "Glorp-$VERSION-b$BUILD.ipa" "$VERSION" "$BUILD" "$CM_COMMIT"
+
+    artifacts:
+      - Glorp-*.ipa
+      - out/**
+      - shared/build/reports/tests/**
