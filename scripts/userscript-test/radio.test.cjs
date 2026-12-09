@@ -70,6 +70,24 @@ test("started on the page around chat, with Glorp's log, guard, minimise, grip a
   assert(/#dgr-card\{position:fixed;/.test(src));
 });
 
+test("the next line's setting: the card is drawn again when it changes, here or from another frame, and only then", () => {
+  assert(/nextLine: "radioNextLine", foldNext: "radioFoldNext", foldYours: "radioFoldYours"/.test(src), "kept in this browser");
+  const body = between("  function applyRadio() {", "  function radioStart(slug, keep) {");
+  const run = new Function("state", "radio", "chatMounted", "radioSlug", "radioStop", "radioStart", body + "\n applyRadio();");
+  let redraws = 0;
+  const r = { slug: "main", nextLine: true, ui: { redraw: () => { redraws++; } } };
+  const state = { local: { radio: true } };
+  const go = () => run(state, r, true, () => "main", () => assert.fail("stopped"), () => assert.fail("started again"));
+  go();
+  assert.strictEqual(redraws, 0, "nothing changed");
+  state.local.radioNextLine = false; go();
+  assert.deepStrictEqual([redraws, r.nextLine], [1, false]);
+  go();
+  assert.strictEqual(redraws, 1, "once per change");
+  delete state.local.radioNextLine; go();
+  assert.deepStrictEqual([redraws, r.nextLine], [2, true], "on unless turned off");
+});
+
 // ---- Where it sits
 test("the card's place: a fraction of the window's room, kept on screen", () => {
   // A 340×120 card at (630, 380) in a 1000×600 window: the room is 660×480.

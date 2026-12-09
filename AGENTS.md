@@ -102,7 +102,11 @@
   bar above chat, `#chat-controls`, after Glorp's overlay button, else in chat's
   tools; its 16×16 and 10×10 pixel towers shown at 16 and 20 px), the station
   kept in this browser (`state.local.radioStation`; a switch starts the card
-  again with `handOver()`, keeping the tab), Glorp's log, and chat. Who's
+  again with `handOver()`, keeping the tab), the card's own prefs in this
+  browser (`RADIO_PREFS`: the count split, the room's next track under the
+  display, `radioNextLine`, on unless false and redrawn with
+  `radio.ui.redraw()` when it changes, and the Queue's folded parts), Glorp's
+  log, and chat. Who's
   listening comes from the card (`radio.ui.listeners()`, DGG Radio's `GET
   /api/stations/:slug/listeners`): its `nicks` listen on the site, its
   `watching` watch the stream the station follows in chat; both are marked
