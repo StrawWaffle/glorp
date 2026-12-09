@@ -909,7 +909,7 @@
     var button = inFrame ? "" : ":is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn){display:none}" +
       SIDE_BY_SIDE + "{:is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn):not([hidden]){display:flex}}" +
       "#glorp-shade-quick{display:none;flex:none;width:72px;margin:0 6px;cursor:pointer}" + SIDE_BY_SIDE + "{#glorp-shade-quick:not([hidden]){display:block}}" +
-      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}.glorp-chat-grip{display:none}" +
+      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}:where(.glorp-chat-grip){display:none}" +
       // Something being moved or sized: the pointer isn't lost over a player or chat.
       "html.glorp-moving iframe{pointer-events:none !important}html.glorp-moving{cursor:grabbing}" +
       "#chat-controls{container-type:inline-size}#chat-controls #theater-mode{white-space:nowrap;min-width:0;overflow:hidden}" +

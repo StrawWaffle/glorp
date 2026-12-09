@@ -60,6 +60,9 @@ const code = "(function () {\n\"use strict\";\n" +
   "mountOverlayButton();\napplyMulti();\n})();\n";
 const floatCss = strings(cut('          // Floating: where it was put', '          "#bigscreen-layout>#chat-panel{position:absolute;top:"'));
 const movingCss = strings(cut('      // Something being moved or sized', '      "#chat-controls{container-type'));
+// The rules always on bigscreen's page, after the overlay's (the grips hidden unless chat floats).
+const baseCss = (/"(#glorp-overlay\.glorp-overlay-off[^"]*)"/.exec(src) || [])[1];
+assert(baseCss, "the overlay button's rules are in the userscript");
 
 // Bigscreen in cinema mode, as its stylesheet lays it out (the rules that place the player).
 const TOP = `<!doctype html><meta charset="utf-8"><style>
@@ -74,7 +77,7 @@ html,body{margin:0;height:100%}body{display:flex;flex-direction:column}
 #chat-panel{display:flex;flex-direction:column;width:300px;position:relative}
 #chat-controls{height:32px;display:flex;gap:4px;background:#111}#chat-controls button{width:32px}
 :is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn)[hidden]{display:none}#chat-wrap{flex:1;display:flex}#chat-wrap iframe{flex:1;border:0}
-${floatCss}${movingCss}</style>
+${floatCss}${baseCss}${movingCss}</style>
 <div class="streams-metadata" data-twitch-parents='["www.destiny.gg","stage.destiny.gg"]'></div>
 <div id="bigscreen-layout" class="bigscreen-layout"><div id="stream-panel" class="stream-panel stream-panel--theater">
 <div id="stream-wrap" class="stream-panel__wrap"><div id="embed" class="stream-panel__embed"><iframe class="embed-frame" src="https://player.kick.com/destiny?autoplay=true"></iframe></div></div></div>
