@@ -21,7 +21,8 @@
 // 12. Alt held: the players' bars step aside, floating ones let clicks through to the main one.
 // 13. A stream picked in bigscreen's list: the main one goes beside it; with no room, it closes.
 // 14. The speaker with the main stream on a player that can't start muted (Linkers): it keeps
-//     its place beside, without a player. Linkers' player read back from its address.
+//     its place beside, without a player, until "Load it anyway" (kept over a reload).
+//     Linkers' player read back from its address.
 // 15. Floating chat: moved by its bar, not by its buttons; sized from every edge and corner;
 //     kept; no Swap button.
 "use strict";
@@ -255,7 +256,13 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert.strictEqual(await page.evaluate(() => document.querySelector('.glorp-tile[data-key="linkers/nuddel"]').style.order), "1", "in the speaker's place");
     const wait = await page.evaluate(() => { const t = document.querySelector('.glorp-tile[data-key="linkers/nuddel"]'); return [!!t.querySelector("iframe"), t.textContent]; });
     assert.strictEqual(wait[0], false, "no player");
-    assert(/Linkers players can.t start muted, so this one waits here/.test(wait[1]), wait[1]);
+    assert(/Glorp can.t tell Linkers.s player to start muted, so it waits here/.test(wait[1]), wait[1]);
+    await page.mouse.move(10, 10);
+    await page.click('.glorp-tile[data-key="linkers/nuddel"] .glorp-tile-wait button');
+    const played = () => tiles().then((t) => t.find((x) => x.key === "linkers/nuddel").src);
+    assert.strictEqual(await played(), "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1");
+    await page.reload();
+    assert.strictEqual(await played(), "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1", "kept over a reload");
     await page.evaluate(() => { history.replaceState(null, "", location.pathname); document.querySelector("#embed iframe").src = "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1"; });
     assert.strictEqual(await page.evaluate(() => glorpTest.multiMain()), "linkers/nuddel");
     await page.evaluate(() => { document.querySelector("#embed iframe").src = "https://player.kick.com/destiny?autoplay=true"; location.hash = "twitch/somebody"; });

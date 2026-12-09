@@ -1792,6 +1792,8 @@
   }
   /** Those beside the main stream, not counting it. */
   function multiBeside() { var main = multiMain(); return multiList().filter(function (k) { return k !== main; }).slice(0, MULTI_MAX); }
+  /** Streams beside the main one loaded though only the main one should have sound: Glorp can't tell their players to start muted, and you said to load them anyway. */
+  function multiLoud() { var l = state.local.multiLoud; return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string"; }) : []; }
   function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
   function multiOneSound() { return state.local.multiSound !== "all"; }
   function multiSplit(key) { var i = key.indexOf("/"); return { platform: key.slice(0, i), id: key.slice(i + 1) }; }
@@ -1871,7 +1873,7 @@
       // The main stream kept on the list as well: it gives way to the newest.
       if (l.length > MULTI_MAX) l = l.filter(function (k) { return k !== main; });
       l.push(key);
-    }
+    } else if (multiLoud().indexOf(key) >= 0) state.local.multiLoud = multiLoud().filter(function (k) { return k !== key; });
     state.local.multiEmbeds = l;
     save();
     diag("multi", (on ? "added " : "removed ") + key + " (" + l.length + " beside the main one)");
@@ -1933,7 +1935,9 @@
     ".glorp-tile{position:relative;z-index:3;min-width:0;min-height:0;background:#000}" +
     ".glorp-tile>iframe{position:absolute;inset:0;width:100%;height:100%;border:0}" +
     ".glorp-tile-wait{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:28px 12px 12px;text-align:center;color:#aaa;" +
-      "font:13px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:#111}" +
+      "font:13px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:#111;flex-direction:column;gap:8px}" +
+    ".glorp-tile-wait p{margin:0}.glorp-tile-wait button{padding:4px 10px;border:1px solid #555;border-radius:4px;background:#252525;color:#ddd;font:inherit;cursor:pointer}" +
+    ".glorp-tile-wait button:hover{background:#333;color:#fff}" +
     ".glorp-tile:has(>.glorp-tile-wait)>.glorp-tile-bar{opacity:1}" +
     ".stream-panel:not(.stream-panel--theater) #stream-wrap.glorp-multi-float{position:relative}" +
     "#stream-wrap.glorp-multi-float>.glorp-tile{position:absolute;left:var(--glorp-tx);top:var(--glorp-ty);width:var(--glorp-tw);aspect-ratio:16/9;z-index:4;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
@@ -1968,7 +1972,8 @@
     // kept without a player ("" here), until its speaker makes it the main one.
     keys.forEach(function (k) {
       var p = multiSplit(k), u = multiUrl(p.platform, p.id, one, parents);
-      if (u) want[k] = u; else if (one && multiUrl(p.platform, p.id, false, parents)) want[k] = "";
+      var loud = one && !u ? multiUrl(p.platform, p.id, false, parents) : null;
+      if (u) want[k] = u; else if (loud) want[k] = multiLoud().indexOf(k) >= 0 ? loud : "";
     });
     keys = keys.filter(function (k) { return want[k] != null; });
     wrap.querySelectorAll(":scope>.glorp-tile").forEach(function (t) {
@@ -2007,7 +2012,15 @@
       frame.setAttribute("allowfullscreen", "");
       frame.src = src;
     } else {
-      frame = el("div", { "class": "glorp-tile-wait", text: MULTI_PLATFORMS[multiSplit(key).platform] + " players can't start muted, so this one waits here. Its speaker makes it the main stream." });
+      frame = el("div", { "class": "glorp-tile-wait" }, [
+        el("p", { text: "Glorp can't tell " + MULTI_PLATFORMS[multiSplit(key).platform] + "'s player to start muted, so it waits here. It may play with sound if loaded; its speaker makes it the main stream." }),
+        el("button", { type: "button", text: "Load it anyway", onclick: function (e) {
+          e.stopPropagation();
+          state.local.multiLoud = multiLoud().filter(function (k) { return k !== key; }).concat([key]);
+          save();
+          diag("multi", "loading " + key + " though it may have sound");
+          apply();
+        } })]);
     }
     var grip = el("div", { "class": "glorp-tile-grip", "aria-hidden": "true" });
     var tile = el("div", { "class": "glorp-tile", "data-key": key, "data-src": src }, [frame, bar, grip]);
@@ -9662,7 +9675,7 @@
     pick("glorp-multi-sound", "Sound", "multiSound", multiOneSound() ? "one" : "all", [
       ["one", "Only the main stream; the speaker on another makes it the main one"],
       ["all", "Every stream, each with its player's own volume"]]);
-    form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump, Linkers) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player. A player is loaded again when this changes." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump, Linkers) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player, until you load it anyway. A player is loaded again when this changes." }));
     if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
       var back = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
         onclick: function () { delete state.local.multiPos; save(); apply(); } });
