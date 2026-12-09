@@ -17,7 +17,8 @@
 // 10. The speaker with no stream in the hash (the site's own pick): what its player plays takes
 //     the speaker's place, the third stays.
 // 11. The bar above chat: the layout button goes round the three, the floating chat button
-//     turns it on and off; each shows only where it means something.
+//     turns it on and off, the slider sets the background behind chat; each shows only where
+//     it means something. Floating players' own sliders: how see-through each is, kept.
 // 12. Alt held: the players' bars step aside, floating ones let clicks through to the main one.
 // 13. A stream picked in bigscreen's list: the main one goes beside it; with no room, it closes.
 // 14. The speaker with the main stream on a player that can't start muted (Linkers): it keeps
@@ -44,7 +45,7 @@ const strings = (text) => text.split("\n").map((l) => (/"(.*)"/.exec(l) || [])[1
 const code = "(function () {\n\"use strict\";\n" +
   "var state = { settings: {}, local: JSON.parse(localStorage.getItem('test-local') || '{}') };\n" +
   "function save() { localStorage.setItem('test-local', JSON.stringify(state.local)); }\n" +
-  "function guard(n, f) { return f; }\nfunction diag() {}\nfunction setTip(n, t) { n.title = t; return n; }\n" +
+  "function guard(n, f) { return f; }\nfunction diag() {}\nfunction shadeText(v) { return String(v); }\nfunction setTip(n, t) { n.title = t; return n; }\n" +
   "function headerBottom() { return 0; }\nfunction placeGlow() {}\nfunction applyOverlay() { markOverlayButton(); }\n" +
   "var SIDE_BY_SIDE_QUERY = '(orientation: landscape) and (min-width: 40.0625rem)';\n" +
   "function apply() { applyOverlay(); applyMulti(); placeFloatChat(); }\n" +
@@ -209,6 +210,25 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert.strictEqual(await page.evaluate(() => glorpTest.state().local.overlayFloat), true);
     await page.click("#glorp-chat-float");
     assert.strictEqual(await page.evaluate(() => glorpTest.state().local.overlayFloat), false);
+    assert.strictEqual(await shown("glorp-shade-quick"), true, "the background slider, with chat over the stream");
+    await page.fill("#glorp-shade-quick", "50");
+    assert.strictEqual(await page.evaluate(() => glorpTest.state().local.overlayShade), 0.5);
+    // A floating player's own slider: how see-through it is, kept; none in the other layouts.
+    const fadeShown = () => page.evaluate(() => getComputedStyle(document.querySelector(".glorp-tile-fade")).display !== "none");
+    assert.strictEqual(await fadeShown(), true, "floating: the slider");
+    const T = '.glorp-tile[data-key="youtube/AAAAAAAAAAA"]';
+    await page.evaluate((T) => { const f = document.querySelector(T + " .glorp-tile-fade"); f.value = "40"; f.dispatchEvent(new Event("input", { bubbles: true })); }, T);
+    await page.waitForTimeout(250);
+    assert.strictEqual(await page.evaluate((T) => getComputedStyle(document.querySelector(T)).opacity, T), "0.4");
+    await page.reload();
+    await page.waitForTimeout(250);
+    assert.strictEqual(await page.evaluate((T) => getComputedStyle(document.querySelector(T)).opacity, T), "0.4", "kept");
+    assert.strictEqual(await page.evaluate((T) => document.querySelector(T + " .glorp-tile-fade").value, T), "40");
+    await local({ multiLayout: "grid" });
+    assert.strictEqual(await fadeShown(), false, "grid: no slider");
+    assert.strictEqual(await page.evaluate((T) => getComputedStyle(document.querySelector(T)).opacity, T), "1");
+    await local({ multiLayout: "float", multiOpacity: {} });
+    await page.evaluate(() => { glorpTest.state().local.overlay = true; glorpTest.applyMulti(); });
     await page.evaluate(() => { glorpTest.state().local.overlay = false; glorpTest.state().local.multiEmbeds = []; glorpTest.applyMulti(); });
     assert.strictEqual(await shown("glorp-multi-layout-btn"), false, "layout: hidden with none beside the main one");
     await page.evaluate(() => { glorpTest.setMulti("twitch/somebody", true); glorpTest.setMulti("youtube/AAAAAAAAAAA", true); });
@@ -282,8 +302,8 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     const a = await box();
     assert(a.w === 340 && Math.abs(a.h - 504) < 2 && a.x === 1280 - 340 - 16 && a.y === 16, "where it starts: " + JSON.stringify(a));
     assert((await main()).w > 1200, "the stream takes the whole width");
-    await page.mouse.move(a.x + 200, a.y + 16);
-    await page.mouse.down(); await page.mouse.move(a.x - 300, a.y + 116, { steps: 5 }); await page.mouse.up();
+    await page.mouse.move(a.x + a.w - 20, a.y + 16);
+    await page.mouse.down(); await page.mouse.move(a.x + a.w - 520, a.y + 116, { steps: 5 }); await page.mouse.up();
     const b = await box();
     assert(Math.abs(b.x - (a.x - 500)) < 3 && Math.abs(b.y - (a.y + 100)) < 3, "moved: " + JSON.stringify([a, b]));
     await page.mouse.move(b.x + 10, b.y + 16); // on the Popout button

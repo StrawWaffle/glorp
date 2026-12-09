@@ -581,6 +581,14 @@
       apply();
     } });
     floatButton.parentNode.insertBefore(layoutButton, floatButton.nextSibling);
+    // The background behind chat over the stream, at hand (the same as in Glorp's settings).
+    shadeInput = el("input", { type: "range", id: "glorp-shade-quick", min: "0", max: "85", step: "5", "aria-label": "Background behind chat",
+      oninput: function () {
+        state.local.overlayShade = Number(shadeInput.value) / 100;
+        shadeInput.title = "Background behind chat: " + shadeText(state.local.overlayShade);
+        save();
+      } });
+    layoutButton.parentNode.insertBefore(shadeInput, layoutButton.nextSibling);
     markOverlayButton();
     return true;
   }
@@ -594,7 +602,7 @@
     float: LUCIDE_SVG + '<rect width="20" height="14" x="2" y="5" rx="2"/><rect width="8" height="5" x="12" y="12" rx="1"/></svg>',
   };
   var LAYOUT_NAMES = { strip: "the main stream big, the others under it", grid: "all the same size", float: "floating over the main stream" };
-  var floatButton = null, layoutButton = null;
+  var floatButton = null, layoutButton = null, shadeInput = null;
   function markOverlayButton() {
     if (!overlayButton) return;
     var cinema = cinemaOn(document);
@@ -616,6 +624,12 @@
       layoutButton.hidden = !(wrap && wrap.querySelector(":scope>.glorp-tile"));
       if (layoutButton.dataset.layout !== now) { layoutButton.dataset.layout = now; layoutButton.innerHTML = LAYOUT_ICONS[now]; }
       layoutButton.title = "Streams: " + LAYOUT_NAMES[now] + ". Click for " + LAYOUT_NAMES[next];
+    }
+    if (shadeInput) {
+      var shade = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
+      shadeInput.hidden = !(on && cinema);
+      if (document.activeElement !== shadeInput) shadeInput.value = String(Math.round(shade * 100));
+      shadeInput.title = "Background behind chat: " + shadeText(shade);
     }
   }
   // Chat over the stream only makes sense with the stream filling the page: the
@@ -894,6 +908,7 @@
     // cut off rather than pushing the bar's other buttons out.
     var button = inFrame ? "" : ":is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn){display:none}" +
       SIDE_BY_SIDE + "{:is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn):not([hidden]){display:flex}}" +
+      "#glorp-shade-quick{display:none;flex:none;width:72px;margin:0 6px;cursor:pointer}" + SIDE_BY_SIDE + "{#glorp-shade-quick:not([hidden]){display:block}}" +
       "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}.glorp-chat-grip{display:none}" +
       // Something being moved or sized: the pointer isn't lost over a player or chat.
       "html.glorp-moving iframe{pointer-events:none !important}html.glorp-moving{cursor:grabbing}" +
@@ -1794,6 +1809,11 @@
   function multiBeside() { var main = multiMain(); return multiList().filter(function (k) { return k !== main; }).slice(0, MULTI_MAX); }
   /** Streams beside the main one loaded though only the main one should have sound: Glorp can't tell their players to start muted, and you said to load them anyway. */
   function multiLoud() { var l = state.local.multiLoud; return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string"; }) : []; }
+  /** How see-through a floating player is: 0.2 to 1 (not at all). */
+  function multiOpacity(key) {
+    var v = state.local.multiOpacity && state.local.multiOpacity[key];
+    return typeof v === "number" && isFinite(v) ? Math.min(1, Math.max(0.2, v)) : 1;
+  }
   function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
   function multiOneSound() { return state.local.multiSound !== "all"; }
   function multiSplit(key) { var i = key.indexOf("/"); return { platform: key.slice(0, i), id: key.slice(i + 1) }; }
@@ -1873,7 +1893,10 @@
       // The main stream kept on the list as well: it gives way to the newest.
       if (l.length > MULTI_MAX) l = l.filter(function (k) { return k !== main; });
       l.push(key);
-    } else if (multiLoud().indexOf(key) >= 0) state.local.multiLoud = multiLoud().filter(function (k) { return k !== key; });
+    } else {
+      if (multiLoud().indexOf(key) >= 0) state.local.multiLoud = multiLoud().filter(function (k) { return k !== key; });
+      if (state.local.multiOpacity && key in state.local.multiOpacity) { var o = Object.assign({}, state.local.multiOpacity); delete o[key]; state.local.multiOpacity = o; }
+    }
     state.local.multiEmbeds = l;
     save();
     diag("multi", (on ? "added " : "removed ") + key + " (" + l.length + " beside the main one)");
@@ -1948,14 +1971,15 @@
     ".glorp-tile-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 4px}" +
     ".glorp-tile-bar button{flex:none;width:22px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:14px/20px system-ui,sans-serif;cursor:pointer}" +
     ".glorp-tile-bar button:hover{background:#333;color:#fff}" +
+    ".glorp-tile-fade{display:none;flex:none;width:64px;margin:0 4px;cursor:pointer}#stream-wrap.glorp-multi-float .glorp-tile-fade{display:block}" +
     ".glorp-tile-grip{display:none;position:absolute;right:0;bottom:0;z-index:1;width:16px;height:16px;cursor:nwse-resize;touch-action:none;opacity:0}" +
     ".glorp-tile-grip::after{content:'';position:absolute;inset:4px;border:solid rgba(255,255,255,.8);border-width:0 2px 2px 0}" +
     "#stream-wrap.glorp-multi-float .glorp-tile-grip{display:block}.glorp-tile:hover>.glorp-tile-grip{opacity:1}" +
     // Alt held (as for chat over the stream): the bars and grips step aside for each player's own
     // controls, and floating players let clicks through to the main one under them.
     "html[data-glorp-pass] :is(.glorp-tile-bar,.glorp-tile-grip){display:none !important}" +
-    "#stream-wrap.glorp-multi-float>.glorp-tile{transition:opacity .15s}" +
-    "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile{opacity:.35;pointer-events:none}" +
+    "#stream-wrap.glorp-multi-float>.glorp-tile{opacity:var(--glorp-to,1);transition:opacity .15s}" +
+    "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile{opacity:calc(var(--glorp-to,1) * .35);pointer-events:none}" +
     "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile *{pointer-events:none !important}";
   var multiStyle = null, multiWatching = false, multiZ = 4;
   /** On bigscreen's top page: the players beside the main one, as the settings say. */
@@ -1983,6 +2007,7 @@
       var t = wrap.querySelector(':scope>.glorp-tile[data-key="' + CSS.escape(k) + '"]');
       if (!t) { t = multiTile(k, want[k]); wrap.appendChild(t); diag("multi", "player made: " + k + (one ? " (muted)" : "")); }
       t.style.order = String(i + 1);
+      t.style.setProperty("--glorp-to", String(multiOpacity(k)));
       var name = multiName(document, k);
       t.querySelector(".glorp-tile-name").textContent = name;
       var sw = t.querySelector(".glorp-tile-swap");
@@ -2003,7 +2028,17 @@
     var swap = el("button", { type: "button", "class": "glorp-tile-swap", onclick: function (e) { e.stopPropagation(); multiSwap(key); } });
     var close = el("button", { type: "button", "class": "glorp-tile-close", text: "\u2715", "aria-label": "Stop watching this one", tip: "Stop watching this one",
       onclick: function (e) { e.stopPropagation(); setMulti(key, false); } });
-    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), swap, close]);
+    // How see-through it is (floating only), as state.local.multiOpacity[key], this browser only.
+    var fade = el("input", { type: "range", "class": "glorp-tile-fade", min: "20", max: "100", step: "5", value: String(Math.round(multiOpacity(key) * 100)),
+      "aria-label": "How see-through this one is", title: "How see-through this one is",
+      oninput: function () {
+        var o = Object.assign({}, state.local.multiOpacity);
+        o[key] = Number(fade.value) / 100;
+        state.local.multiOpacity = o;
+        tile.style.setProperty("--glorp-to", String(o[key]));
+        save();
+      } });
+    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), fade, swap, close]);
     var frame;
     if (src) {
       frame = document.createElement("iframe");
@@ -2043,7 +2078,7 @@
       placeMultiFloat();
     };
     var clamp = function (v, lo, hi) { return Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi))); };
-    dragFrom(bar, "button", begin, function (dx, dy) {
+    dragFrom(bar, "button,input", begin, function (dx, dy) {
       tile.style.setProperty("--glorp-tx", clamp(from.x + dx, 0, room.width - from.w) + "px");
       tile.style.setProperty("--glorp-ty", clamp(from.y + dy, 0, room.height - from.w * 9 / 16) + "px");
     }, done);
@@ -9655,7 +9690,7 @@
         "Played beside bigscreen's own player, and back after a reload." :
         "None yet. On bigscreen, the ⋯ beside a stream in the list of what chat is watching has \"Watch alongside\".") +
         " Each is a whole player, so " + MULTI_MAX + " at most. Not in a narrow or upright window. This browser only." }),
-      el("p", { "class": "glorp-note", text: "The button beside Popout above chat switches the layout. Hold Alt to reach a player's own controls under Glorp's bar, or the main stream under floating ones." })]));
+      el("p", { "class": "glorp-note", text: "The button beside Popout above chat switches the layout; floating ones have a slider for how see-through they are. Hold Alt to reach a player's own controls under Glorp's bar, or the main stream under floating ones." })]));
     var main = multiMain();
     keys.forEach(function (k) {
       form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
@@ -9683,7 +9718,7 @@
     }
   }
   function fillOverlay(form) {
-    form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream. Hold Alt to reach the player under it." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream, the one after it makes chat float, and the slider there sets the background behind chat. Hold Alt to reach the player under it." }));
     var shadeNow = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
     var shadeLabel = el("label", { "for": "glorp-shade", text: "Background behind chat: " + shadeText(shadeNow) });
     var shade = el("input", { type: "range", id: "glorp-shade", min: "0", max: "85", step: "5", value: String(Math.round(shadeNow * 100)), style: "width:100%",
