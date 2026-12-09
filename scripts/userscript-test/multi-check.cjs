@@ -132,6 +132,16 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert.strictEqual(t[1].src, "https://player.kick.com/another?autoplay=true&muted=true");
     assert.strictEqual(await page.evaluate(() => document.querySelector(".glorp-tile .glorp-tile-name").textContent), "Somebody");
   });
+  await check("DGG Radio's stream beside the main one: with its sound while only the main one has it, unless turned off", async () => {
+    const src = (k) => page.evaluate((k) => document.querySelector('.glorp-tile[data-key="' + k + '"] iframe').src, k);
+    await local({ radioStream: "kick/another" });
+    assert(!/muted/.test(await src("kick/another")), "the station's stream: " + await src("kick/another"));
+    assert(/muted=true/.test(await src("twitch/somebody")), "the others muted");
+    await local({ multiRadioLoud: false });
+    assert(/muted=true/.test(await src("kick/another")), "turned off: muted like the others");
+    await local({ multiRadioLoud: true, radioStream: null });
+    assert(/muted=true/.test(await src("kick/another")));
+  });
   await check("strip: the main one across the top, the others in a row under it", async () => {
     const m = await main(), t = await tiles();
     assert(m.w > 900 && m.y < 5, "main wide at the top: " + JSON.stringify(m));

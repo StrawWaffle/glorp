@@ -88,6 +88,40 @@ test("the next line's setting: the card is drawn again when it changes, here or 
   assert.deepStrictEqual([redraws, r.nextLine], [2, true], "on unless turned off");
 });
 
+test("DGG Radio's stream on bigscreen: as the main stream or a player beside it with sound, told to the card", () => {
+  const multiKeyOf = new Function(between("  function multiKeyOf(src) {", "  /** The name the list shows for [key], else its id. */") + "\nreturn multiKeyOf;")();
+  const on = new Function("multiKeyOf", "document", between("  function radioStreamOn(doc, key) {", "  /** The station's stream kept for bigscreen's page") + "\nreturn radioStreamOn;")(multiKeyOf, {});
+  const page = (hash, main, players) => ({
+    location: { hash },
+    getElementById: (id) => (id === "stream-wrap" ? {} : null),
+    querySelector: (q) => (q === "#embed iframe" && main ? { src: main } : null),
+    querySelectorAll: () => players.map((src) => ({ src })),
+  });
+  const key = "kick/dggjams";
+  assert.strictEqual(on(page("#kick/dggJams", null, []), key), true, "the main stream, by the hash in any case");
+  assert.strictEqual(on(page("", "https://player.kick.com/dggjams?autoplay=true", []), key), true, "the site's own pick");
+  assert.strictEqual(on(page("#kick/destiny", null, ["https://player.kick.com/dggJams?autoplay=true"]), key), true, "beside it, with sound");
+  assert.strictEqual(on(page("#kick/destiny", null, ["https://player.kick.com/dggJams?autoplay=true&muted=true"]), key), false, "beside it, muted");
+  assert.strictEqual(on(page("#kick/destiny", null, ["https://player.twitch.tv/?channel=dggjams&parent=x"]), key), false, "another platform's channel of that name");
+  assert.strictEqual(on(page("#kick/destiny", null, []), key), false);
+  assert.strictEqual(on(page("#kick/dggjams", null, []), null), false, "a station with no stream");
+  // The card hears of it once per change, and the chat lines count it as listening.
+  const check = between("  function radioStreamCheck() {", "  function radioWatchStream(r) {");
+  assert(/if \(on === radio\.streamOn\) return;/.test(check) && /radio\.ui\.streamHere\(on\);/.test(check));
+  assert(/if \(radio\.streamOn\) return true;/.test(between("  function radioListeningNow() {", "  /** One of the card's lines")));
+  assert(/playStream: radioOnBigscreen\(doc\) \? \{/.test(src), "the card's Stream button on bigscreen only");
+});
+
+test("DGG Radio's stream beside the main one keeps its sound while only the main one has it, unless turned off", () => {
+  const apply = between("  function applyMulti() {", "  function multiTile(key, src) {");
+  assert(/var mute = one && k\.toLowerCase\(\) !== radioKey;/.test(apply) && /multiUrl\(p\.platform, p\.id, mute, parents\)/.test(apply));
+  assert(/radioKey = multiRadioLoud\(\) \? radioStreamKey\(\) : null/.test(apply));
+  const keyOf = new Function("state", between("  function radioStreamKey() {", "\n") + "\nreturn radioStreamKey;");
+  assert.strictEqual(keyOf({ local: { radioStream: "kick/dggjams" } })(), "kick/dggjams");
+  assert.strictEqual(keyOf({ local: { radioStream: "kick/<x>" } })(), null);
+  assert.strictEqual(keyOf({ local: {} })(), null);
+});
+
 // ---- Where it sits
 test("the card's place: a fraction of the window's room, kept on screen", () => {
   // A 340×120 card at (630, 380) in a 1000×600 window: the room is 660×480.
@@ -202,7 +236,7 @@ test("Keep my spot: the tower lights only while the card is minimised; no sound"
   const button = between("  function radioRenderButton() {", "  // ---- DGG Radio: who's listening");
   assert(/var asking = radio\.min && !!radio\.ui\.stillHere\(\);/.test(button) && /classList\.toggle\("is-asking", asking\)/.test(button));
   assert(/#glorp-radio-btn\.is-asking\{/.test(src) && /#chat-glorp-radio-btn\.is-asking/.test(src), "both towers have the mark");
-  assert(/onChange: function \(\) \{ if \(radio === r\) radioRenderButton\(\); \}/.test(src), "drawn again as the card changes");
+  assert(/onChange: function \(\) \{ if \(radio === r\) \{ radioRenderButton\(\); radioStreamCheck\(\); \} \}/.test(src), "drawn again as the card changes");
 });
 
 test("minimised and shown again: the card hears of it, so its display scrolls again", () => {
