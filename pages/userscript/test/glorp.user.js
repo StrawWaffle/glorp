@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.13-test.3
+// @version      4.13-test.4
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1966,8 +1966,14 @@
     // Floating players go anywhere in the window, over the docked chat too, as the radio card
     // does: fixed to the window. bigscreen's #stream-panel has contain:layout, which would hold
     // them inside it and under chat, so it's dropped while any float.
-    "#stream-wrap.glorp-multi-float>.glorp-tile{position:fixed;left:var(--glorp-tx);top:var(--glorp-ty);width:var(--glorp-tw);aspect-ratio:16/9;z-index:4;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
+    // #stream-wrap (z-index 2) would hold them under bigscreen's bar of open streams
+    // (.navbar-root, also 2, later in the page), so it isn't a layer of its own then: the bar
+    // goes to 4, still over the main player (3), and the floating players to 5-7, under chat
+    // lying over the stream (20).
+    "#stream-wrap.glorp-multi-float>.glorp-tile{position:fixed;left:var(--glorp-tx);top:var(--glorp-ty);width:var(--glorp-tw);aspect-ratio:16/9;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
     "#stream-panel:has(>#stream-wrap.glorp-multi-float>.glorp-tile){contain:none !important}" +
+    "#stream-wrap.glorp-multi-float:has(>.glorp-tile){z-index:auto !important}" +
+    "#bigscreen-layout:has(#stream-wrap.glorp-multi-float>.glorp-tile) .navbar-root{z-index:4}" +
     ".glorp-tile-bar{position:absolute;top:0;left:0;right:0;z-index:1;display:flex;align-items:center;gap:2px;padding:2px 4px;background:rgba(0,0,0,.75);color:#ddd;" +
       "font:12px/20px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;opacity:0;transition:opacity .15s}" +
     ".glorp-tile:hover>.glorp-tile-bar,html.glorp-moving .glorp-tile-bar{opacity:1}" +
@@ -1985,7 +1991,13 @@
     "#stream-wrap.glorp-multi-float>.glorp-tile{opacity:var(--glorp-to,1);transition:opacity .15s}" +
     "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile{opacity:calc(var(--glorp-to,1) * .35);pointer-events:none}" +
     "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile *{pointer-events:none !important}";
-  var multiStyle = null, multiWatching = false, multiZ = 4;
+  var multiStyle = null, multiWatching = false;
+  /** The player touched last on top of the others: 5, 6, 7 in the order they were touched. */
+  function multiRaise(tile) {
+    var all = Array.prototype.slice.call(tile.parentNode.querySelectorAll(":scope>.glorp-tile"));
+    all.sort(function (a, b) { return (a === tile) - (b === tile) || (parseInt(a.style.zIndex, 10) || 0) - (parseInt(b.style.zIndex, 10) || 0); });
+    all.forEach(function (t, i) { t.style.zIndex = String(5 + i); });
+  }
   /** On bigscreen's top page: the players beside the main one, as the settings say. */
   function applyMulti() {
     if (window.top !== window || !/^\/bigscreen\/?$/.test(location.pathname)) return;
@@ -2066,7 +2078,7 @@
     // Floating: moved by its bar, sized from its corner (the height follows, 16:9), on top once touched.
     var room = null, from = null;
     var begin = function () {
-      tile.style.zIndex = String(++multiZ);
+      multiRaise(tile);
       if (multiLayout() !== "float") return false;
       room = { width: window.innerWidth, height: window.innerHeight };
       var b = tile.getBoundingClientRect();
