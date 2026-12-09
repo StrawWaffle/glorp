@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @require      https://strawwaffle.dev/dgg-radio/card/v/d73fad0bc450e07c74ebe5f4cb6cfc721e961a6a.js#sha256=b7b25e57fc3fa064f4714080a8866b6d74437a2d782ba361e7bbb4eadebfe7f2
+// @require      https://strawwaffle.dev/dgg-radio/card/v/8d555cb607a58269a10a18aba1af2a39ba488dc5.js#sha256=dee004726e186eaa2fe069e99346799c53bde11bd98752318e9c683d1c148a27
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev
