@@ -71,7 +71,7 @@ test("started on the page around chat, with Glorp's log, guard, minimise, grip a
 });
 
 test("the next line's setting: the card is drawn again when it changes, here or from another frame, and only then", () => {
-  assert(/nextLine: "radioNextLine", foldNext: "radioFoldNext", foldYours: "radioFoldYours"/.test(src), "kept in this browser");
+  assert(/nextLine: "radioNextLine", queueTab: "radioQueueTab"/.test(src), "kept in this browser");
   const body = between("  function applyRadio() {", "  function radioStart(slug, keep) {");
   const run = new Function("state", "radio", "chatMounted", "radioSlug", "radioStop", "radioStart", body + "\n applyRadio();");
   let redraws = 0;

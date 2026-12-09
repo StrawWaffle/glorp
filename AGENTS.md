@@ -105,7 +105,7 @@
   again with `handOver()`, keeping the tab), the card's own prefs in this
   browser (`RADIO_PREFS`: the count split, the room's next track under the
   display, `radioNextLine`, on unless false and redrawn with
-  `radio.ui.redraw()` when it changes, and the Queue's folded parts), Glorp's
+  `radio.ui.redraw()` when it changes, and the Queue's tab last picked), Glorp's
   log, and chat. Who's
   listening comes from the card (`radio.ui.listeners()`, DGG Radio's `GET
   /api/stations/:slug/listeners`): its `nicks` listen on the site, its
@@ -161,7 +161,11 @@
   while others are beside, makes it the main stream by the hash, and the old
   main takes its place (`multiMainChanges`; the main stream is read from the
   hash, else from the site's player address, `multiKeyOf`). Floating players
-  keep `multiPos` and `multiOpacity`. Buttons after the overlay button in
+  are fixed to the window and go anywhere in it, over the docked chat too, as
+  the radio card does (`multiPos` as shares of the window's room, and
+  `multiOpacity`); bigscreen's `#stream-panel` has `contain: layout`, which
+  holds fixed children inside it and under chat, so it's set to `none` while
+  any float. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode

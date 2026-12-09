@@ -68,7 +68,7 @@ assert(baseCss, "the overlay button's rules are in the userscript");
 const TOP = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;height:100%}body{display:flex;flex-direction:column}
 .bigscreen-layout{display:flex;flex:1;overflow:hidden;position:relative}
-.stream-panel{display:flex;position:relative;flex:1;flex-direction:column}
+.stream-panel{display:flex;position:relative;flex:1;flex-direction:column;contain:layout}
 .stream-panel__wrap{display:flex;flex:1;flex-direction:column;justify-content:center;align-items:center;padding:2rem}
 .stream-panel__embed{position:relative;z-index:3;aspect-ratio:16/9;height:100%}
 .stream-panel__embed .embed-frame{width:100%;height:100%;border:0;display:block}
@@ -162,6 +162,22 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     await page.reload();
     const back = (await tiles())[0];
     assert(Math.abs(back.x - sized.x) < 3 && Math.abs(back.y - sized.y) < 3 && Math.abs(back.w - sized.w) < 3, "kept: " + JSON.stringify([sized, back]));
+    // Over the docked chat, as the radio card goes: on top of it there, and kept. bigscreen's
+    // stream panel has contain:layout, which on the real page put a fixed player a chat's
+    // width off (chat on the left) and under chat; it's dropped while players float.
+    assert.strictEqual(await page.evaluate(() => getComputedStyle(document.getElementById("stream-panel")).contain), "none", "the stream panel holds nothing in");
+    const chatX = await page.evaluate(() => document.getElementById("chat-panel").getBoundingClientRect().left);
+    await page.evaluate(() => { document.querySelector('.glorp-tile[data-key="twitch/somebody"]').style.zIndex = "99"; });
+    await page.mouse.move(back.x + back.w / 2, back.y + back.h / 2);
+    await page.mouse.move(back.x + 40, back.y + 8);
+    await page.mouse.down(); await page.mouse.move(chatX + 60 + 40, back.y + 8, { steps: 8 }); await page.mouse.up();
+    const over = (await tiles())[0];
+    assert(Math.abs(over.x - (chatX + 60)) < 3, "over the chat: " + JSON.stringify([chatX, over]));
+    const onTop = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest(".glorp-tile"), [chatX + 80, over.y + over.h / 2]);
+    assert(onTop, "on top of chat there");
+    await page.reload();
+    const still = (await tiles())[0];
+    assert(Math.abs(still.x - over.x) < 3 && Math.abs(still.y - over.y) < 3, "kept over the chat: " + JSON.stringify([over, still]));
   });
   await check("the main stream picked from the list: no second player of it", async () => {
     await page.evaluate(() => { location.hash = "kick/another"; });
