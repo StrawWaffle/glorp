@@ -102,7 +102,11 @@
   bar above chat, `#chat-controls`, after Glorp's overlay button, else in chat's
   tools; its 16×16 and 10×10 pixel towers shown at 16 and 20 px), the station
   kept in this browser (`state.local.radioStation`; a switch starts the card
-  again with `handOver()`, keeping the tab), Glorp's log, and chat. Who's
+  again with `handOver()`, keeping the tab), the card's own prefs in this
+  browser (`RADIO_PREFS`: the count split, the room's next track under the
+  display, `radioNextLine`, on unless false and redrawn with
+  `radio.ui.redraw()` when it changes, and the Queue's tab last picked), Glorp's
+  log, and chat. Who's
   listening comes from the card (`radio.ui.listeners()`, DGG Radio's `GET
   /api/stations/:slug/listeners`): its `nicks` listen on the site, its
   `watching` watch the stream the station follows in chat; both are marked
@@ -110,8 +114,21 @@
   after names are one set lookup per new line, and every line again only when
   the list changes. Chat lines about the track (now playing, skipped and by
   whom, as the snapshot's `previous` says, your request) show only while the
-  listener listens (the linked tab plays or is snoozed, or without one their
-  name is on the list), and each kind can be turned off.
+  listener listens (the linked tab plays or is snoozed, the station's stream
+  plays on bigscreen, or without either their name is on the list), and each
+  kind can be turned off.
+  The station's stream (its `streamChannel`, `kick/dggjams` for the main one;
+  `radio.ui.stream()`) is kept as `state.local.radioStream` by chat's frame,
+  for bigscreen's page: beside the main stream it plays with sound even with
+  sound from the main stream only (`multiRadioLoud`, on unless turned off), as
+  music under another stream. Chat's frame watches bigscreen's hash and
+  `#stream-wrap` (`radioStreamOn`: the main stream, or a player of Glorp's
+  beside it whose address doesn't mute it) and tells the card
+  (`radio.ui.streamHere`): it counts the listener with the station (`POST
+  presence`, as the app; destiny.gg chat reports only the main stream as
+  watched, so one beside it wasn't counted), lights its lamp as STREAM, and
+  offers to pause a radio tab playing too. The card's Stream button (on
+  bigscreen) adds the stream beside the main one (`radioPlayStream`).
 - The userscript runs at `document-start` only so that a few lines of page
   script (CSP allows inline) can read chat's frames: they wrap
   `MessageEvent.prototype.data`'s getter, handle each chat frame once as
@@ -157,7 +174,22 @@
   while others are beside, makes it the main stream by the hash, and the old
   main takes its place (`multiMainChanges`; the main stream is read from the
   hash, else from the site's player address, `multiKeyOf`). Floating players
-  keep `multiPos` and `multiOpacity`. Buttons after the overlay button in
+  are fixed to the window and go anywhere in it, over the docked chat too, as
+  the radio card does (`multiPos` as shares of the window's room, and
+  `multiOpacity`); bigscreen's `#stream-panel` has `contain: layout`, which
+  holds fixed children inside it and under chat, so it's set to `none` while
+  any float. `#stream-wrap` (z-index 2) stops being a layer of its own then,
+  or the strip of open streams at the top of chat (`#chat-panel-embeds`, a
+  flex item at z-index 6) would cover them; what's in it keeps its order
+  (the main player 3, its controls 3 after it), and the floating players go
+  to 7-9 (`multiRaise`, the one touched last on top), under chat lying over
+  the stream (20) and bigscreen's dialogs (50 and up). The site's
+  `.navbar-root` is inside `<header>`, its own layer at 1, so it's under
+  them anyway. The page's z-indexes were read live; a flex item's z-index
+  counts without a position, so look at every element, not only positioned
+  ones. In `multi-check.cjs` the stand-in's
+  floating-chat rules apply only while chat floats, so chat is docked in the
+  other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode

@@ -56,7 +56,8 @@ const code = "(function () {\n\"use strict\";\n" +
   cut("  // ---- Floating chat", "  /** #rrggbb as rgba()") +
   cut("  // ---- Several streams at once", "  // ---- Bigscreen's stream: Destiny on Kick") +
   "window.glorpTest = { setMulti: setMulti, applyMulti: applyMulti, multiMain: multiMain, state: function () { return state; } };\n" +
-  "if (state.local.overlayFloat) { mountFloatChat(document.getElementById('bigscreen-layout')); placeFloatChat(); }\n" +
+  // The floating rules apply only while chat floats, as the userscript writes them only then.
+  "if (state.local.overlayFloat) { document.getElementById('test-float').media = 'all'; mountFloatChat(document.getElementById('bigscreen-layout')); placeFloatChat(); }\n" +
   "mountOverlayButton();\napplyMulti();\n})();\n";
 const floatCss = strings(cut('          // Floating: where it was put', '          "#bigscreen-layout>#chat-panel{position:absolute;top:"'));
 const movingCss = strings(cut('      // Something being moved or sized', '      "#chat-controls{container-type'));
@@ -68,18 +69,21 @@ assert(baseCss, "the overlay button's rules are in the userscript");
 const TOP = `<!doctype html><meta charset="utf-8"><style>
 html,body{margin:0;height:100%}body{display:flex;flex-direction:column}
 .bigscreen-layout{display:flex;flex:1;overflow:hidden;position:relative}
-.stream-panel{display:flex;position:relative;flex:1;flex-direction:column}
+.stream-panel{display:flex;position:relative;flex:1;flex-direction:column;contain:layout}
 .stream-panel__wrap{display:flex;flex:1;flex-direction:column;justify-content:center;align-items:center;padding:2rem}
 .stream-panel__embed{position:relative;z-index:3;aspect-ratio:16/9;height:100%}
 .stream-panel__embed .embed-frame{width:100%;height:100%;border:0;display:block}
 .stream-panel--theater .stream-panel__wrap{position:absolute;z-index:2;width:100%;height:100%;padding:0}
 .stream-panel--theater .stream-panel__embed{position:absolute;margin:auto;inset:0;aspect-ratio:16/9;width:unset;max-width:100%;height:unset;max-height:100%}
 #chat-panel{display:flex;flex-direction:column;width:300px;position:relative}
+.header{z-index:1;height:60px;background:#222}.navbar-root{position:relative;z-index:2;height:100%}
+#chat-panel-embeds{z-index:6;min-height:33px;background:#333}
 #chat-controls{height:32px;display:flex;gap:4px;background:#111}#chat-controls button{width:32px}
 :is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn)[hidden]{display:none}#chat-wrap{flex:1;display:flex}#chat-wrap iframe{flex:1;border:0}
-${floatCss}${baseCss}${movingCss}</style>
+</style><style id="test-float" media="not all">${floatCss}</style><style>${baseCss}${movingCss}</style>
 <div class="streams-metadata" data-twitch-parents='["www.destiny.gg","stage.destiny.gg"]'></div>
 <div id="bigscreen-layout" class="bigscreen-layout"><div id="stream-panel" class="stream-panel stream-panel--theater">
+<header class="header"><div class="navbar-root"></div></header>
 <div id="stream-wrap" class="stream-panel__wrap"><div id="embed" class="stream-panel__embed"><iframe class="embed-frame" src="https://player.kick.com/destiny?autoplay=true"></iframe></div></div></div>
 <div id="chat-panel"><div id="chat-controls"><button id="popout">P</button><button id="swap">S</button><span style="flex:1"></span></div>
 <div id="chat-panel-embeds">
@@ -128,6 +132,16 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert.strictEqual(t[1].src, "https://player.kick.com/another?autoplay=true&muted=true");
     assert.strictEqual(await page.evaluate(() => document.querySelector(".glorp-tile .glorp-tile-name").textContent), "Somebody");
   });
+  await check("DGG Radio's stream beside the main one: with its sound while only the main one has it, unless turned off", async () => {
+    const src = (k) => page.evaluate((k) => document.querySelector('.glorp-tile[data-key="' + k + '"] iframe').src, k);
+    await local({ radioStream: "kick/another" });
+    assert(!/muted/.test(await src("kick/another")), "the station's stream: " + await src("kick/another"));
+    assert(/muted=true/.test(await src("twitch/somebody")), "the others muted");
+    await local({ multiRadioLoud: false });
+    assert(/muted=true/.test(await src("kick/another")), "turned off: muted like the others");
+    await local({ multiRadioLoud: true, radioStream: null });
+    assert(/muted=true/.test(await src("kick/another")));
+  });
   await check("strip: the main one across the top, the others in a row under it", async () => {
     const m = await main(), t = await tiles();
     assert(m.w > 900 && m.y < 5, "main wide at the top: " + JSON.stringify(m));
@@ -158,10 +172,45 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     await page.mouse.down(); await page.mouse.move(after.x + after.w + 95, after.y + after.h + 50, { steps: 5 }); await page.mouse.up();
     const sized = (await tiles())[0];
     assert(Math.abs(sized.w - (after.w + 100)) < 3 && Math.abs(sized.h - sized.w * 9 / 16) < 2, "sized: " + JSON.stringify([after, sized]));
-    assert(m.w > 1200, "the main one keeps the whole width");
+    const room = await page.evaluate(() => document.getElementById("stream-wrap").getBoundingClientRect().width);
+    assert(Math.abs(m.w - room) < 2, "the main one keeps the stream's whole width: " + JSON.stringify([m, room]));
     await page.reload();
     const back = (await tiles())[0];
     assert(Math.abs(back.x - sized.x) < 3 && Math.abs(back.y - sized.y) < 3 && Math.abs(back.w - sized.w) < 3, "kept: " + JSON.stringify([sized, back]));
+    // Over the docked chat, as the radio card goes: on top of it there, and kept. bigscreen's
+    // stream panel has contain:layout, which on the real page put a fixed player a chat's
+    // width off (chat on the left) and under chat; it's dropped while players float.
+    assert.strictEqual(await page.evaluate(() => getComputedStyle(document.getElementById("stream-panel")).contain), "none", "the stream panel holds nothing in");
+    const chatX = await page.evaluate(() => document.getElementById("chat-panel").getBoundingClientRect().left);
+    await page.evaluate(() => { document.querySelector('.glorp-tile[data-key="twitch/somebody"]').style.zIndex = "99"; });
+    await page.mouse.move(back.x + back.w / 2, back.y + back.h / 2);
+    await page.mouse.move(back.x + 40, back.y + 8);
+    await page.mouse.down(); await page.mouse.move(chatX - 100 + 40, back.y + 8, { steps: 8 }); await page.mouse.up();
+    const over = (await tiles())[0];
+    assert(Math.abs(over.x - (chatX - 100)) < 3, "over the chat: " + JSON.stringify([chatX, over]));
+    const onTop = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest(".glorp-tile"), [chatX + 80, over.y + over.h / 2]);
+    assert(onTop, "on top of chat there");
+    await page.reload();
+    const still = (await tiles())[0];
+    // Every player over the strip at the top of chat (6) from the start, and after one is moved.
+    const zs = () => page.evaluate(() => [...document.querySelectorAll(".glorp-tile")].map((t) => +getComputedStyle(t).zIndex).sort());
+    assert((await zs()).every((z) => z > 6 && z < 20), "over chat's strip, under chat over the stream: " + await zs());
+    assert(Math.abs(still.x - over.x) < 3 && Math.abs(still.y - over.y) < 3, "kept over the chat: " + JSON.stringify([over, still]));
+    // Over the strip of open streams at the top of chat (#chat-panel-embeds, a flex item at
+    // z-index 6, as on the real page) and the site's header (its own layer at 1).
+    await page.evaluate(() => { document.querySelector('.glorp-tile[data-key="twitch/somebody"]').style.zIndex = "9"; });
+    await page.mouse.move(still.x + still.w / 2, still.y + still.h / 2);
+    await page.mouse.move(still.x + 40, still.y + 8);
+    await page.mouse.down(); await page.mouse.move(still.x + 40 + (chatX - 200 - still.x), 18, { steps: 8 }); await page.mouse.up();
+    const up = (await tiles())[0];
+    assert.deepStrictEqual(await zs(), [7, 8, 9], "the one moved on top, all over chat's strip");
+    const strip = await page.evaluate(() => { const r = document.getElementById("chat-panel-embeds").getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; });
+    assert(up.y < 20 && up.x < strip.x + 20 && up.x + up.w > strip.x + 60, "over the strip: " + JSON.stringify([up, strip]));
+    const at = (x, y) => page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e.closest(".glorp-tile") ? "player" : e.closest("#chat-panel-embeds") ? "strip" : e.closest(".header") ? "header" : e.tagName; }, [x, y]);
+    assert.strictEqual(await at(strip.x + 40, strip.y), "player", "over the strip of open streams");
+    assert.strictEqual(await at(up.x + 30, 45), "player", "over the header");
+    // Back where they start, off chat's buttons, for the checks after this one.
+    await local({ multiPos: {} });
   });
   await check("the main stream picked from the list: no second player of it", async () => {
     await page.evaluate(() => { location.hash = "kick/another"; });

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.13-test.6
+// @version      4.13
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -46,8 +46,8 @@
 // @connect      kick.com
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
-// @downloadURL  https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/test/glorp.user.js
+// @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
@@ -8989,7 +8989,7 @@
   function radioPlayStream(key) {
     var r = radio, top = r.doc.defaultView;
     if (!multiMain()) { top.location.hash = key; return; }
-    if (!top.matchMedia(SIDE_BY_SIDE_QUERY).matches) { r.ui.say("This window is too narrow for streams beside the main one; widen it, or pick dggJams in bigscreen's list."); return; }
+    if (!top.matchMedia(SIDE_BY_SIDE_QUERY).matches) { r.ui.say("This window is too narrow for streams beside the main one; widen it, or pick the station's stream in bigscreen's list."); return; }
     if (multiBeside().length >= MULTI_MAX) { r.ui.say("Already " + MULTI_MAX + " streams beside the main one: close one to add the station's."); return; }
     setMulti(key, true);
   }
@@ -9811,7 +9811,7 @@
       ["one", "Only the main stream; the speaker on another makes it the main one"],
       ["all", "Every stream, each with its player's own volume"]]);
     form.appendChild(checkRow("DGG Radio's stream plays with sound beside the main one", multiRadioLoud(), keepLocal("multiRadioLoud"),
-      { sub: true, disabled: !multiOneSound(), title: "With sound from the main stream only: the stream the DGG Radio card's station plays on (dggJams for the main station) is heard beside it, as music under another stream" }));
+      { sub: true, disabled: !multiOneSound(), title: "With sound from the main stream only: the stream the DGG Radio card's station plays on, as its admin set it on DGG Radio, is heard beside it, as music under another stream" }));
     form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump, Linkers) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player, until you load it anyway. A player is loaded again when this changes." }));
     if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
       var back = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
