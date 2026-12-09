@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.12-test.1
+// @version      4.12-test.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -564,9 +564,37 @@
     } });
     overlayButton.innerHTML = OVERLAY_ICON;
     popout.parentNode.insertBefore(overlayButton, popout.nextSibling);
+    // Beside it: floating chat on and off (only while chat is over the stream), and the
+    // layout of several streams (only while there are some).
+    floatButton = el("button", { type: "button", id: "glorp-chat-float", onclick: function () {
+      state.local.overlayFloat = state.local.overlayFloat !== true;
+      save();
+      apply();
+    } });
+    floatButton.innerHTML = FLOAT_ICON;
+    overlayButton.parentNode.insertBefore(floatButton, overlayButton.nextSibling);
+    layoutButton = el("button", { type: "button", id: "glorp-multi-layout-btn", onclick: function () {
+      var order = ["strip", "grid", "float"];
+      state.local.multiLayout = order[(order.indexOf(multiLayout()) + 1) % order.length];
+      save();
+      diag("multi", "layout " + state.local.multiLayout);
+      apply();
+    } });
+    floatButton.parentNode.insertBefore(layoutButton, floatButton.nextSibling);
     markOverlayButton();
     return true;
   }
+  // Lucide's move (ISC); and the three layouts, drawn the same way (Lucide's layout-panel-top
+  // and layout-grid, and a small picture over a large one).
+  var LUCIDE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="lucide">';
+  var FLOAT_ICON = LUCIDE_SVG + '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg>';
+  var LAYOUT_ICONS = {
+    strip: LUCIDE_SVG + '<rect width="18" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/></svg>',
+    grid: LUCIDE_SVG + '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
+    float: LUCIDE_SVG + '<rect width="20" height="14" x="2" y="5" rx="2"/><rect width="8" height="5" x="12" y="12" rx="1"/></svg>',
+  };
+  var LAYOUT_NAMES = { strip: "the main stream big, the others under it", grid: "all the same size", float: "floating over the main stream" };
+  var floatButton = null, layoutButton = null;
   function markOverlayButton() {
     if (!overlayButton) return;
     var cinema = cinemaOn(document);
@@ -576,6 +604,19 @@
     overlayButton.setAttribute("aria-pressed", String(on && cinema));
     overlayButton.setAttribute("aria-disabled", String(!cinema));
     overlayButton.title = !cinema ? "Chat over the stream (in cinema mode)" : on ? "Chat beside the stream" : "Chat over the stream";
+    if (floatButton) {
+      var floating = state.local.overlayFloat === true;
+      floatButton.hidden = !(on && cinema);
+      floatButton.classList.toggle("control--highlight", floating);
+      floatButton.setAttribute("aria-pressed", String(floating));
+      floatButton.title = floating ? "Chat along the stream's side" : "Floating chat: move it by this bar, size it from its bottom corners";
+    }
+    if (layoutButton) {
+      var wrap = document.getElementById("stream-wrap"), now = multiLayout(), next = { strip: "grid", grid: "float", float: "strip" }[now];
+      layoutButton.hidden = !(wrap && wrap.querySelector(":scope>.glorp-tile"));
+      if (layoutButton.dataset.layout !== now) { layoutButton.dataset.layout = now; layoutButton.innerHTML = LAYOUT_ICONS[now]; }
+      layoutButton.title = "Streams: " + LAYOUT_NAMES[now] + ". Click for " + LAYOUT_NAMES[next];
+    }
   }
   // Chat over the stream only makes sense with the stream filling the page: the
   // site's cinema mode. [doc] is bigscreen's page (the parent's, from chat's frame).
@@ -764,7 +805,8 @@
   }
 
   // Chat over the stream, Alt held: clicks and the wheel go through chat to the
-  // player under it, and chat dims. Marked on bigscreen's page (<html data-glorp-pass>),
+  // player under it, and chat dims. The same for players of Glorp's own beside the main one
+  // ("Several streams at once"): their bars step aside, floating ones let clicks through. Marked on bigscreen's page (<html data-glorp-pass>),
   // which both it and chat's frame can reach; the CSS that acts on it is the overlay's.
   // Alt is heard as a key while one of the two has focus, and from the mouse otherwise
   // (a mouse event says whether Alt is down): once the player has taken focus, its keys
@@ -775,7 +817,9 @@
   function passDoc() { try { return window.top.document; } catch (e) { return null; } }
   function passAllowed() {
     var d = passDoc();
-    return !!d && state.local.overlay === true && !!d.getElementById("bigscreen-layout") && cinemaOn(d);
+    if (!d || !d.getElementById("bigscreen-layout")) return false;
+    // Chat over the stream, or players of Glorp's own beside the main one.
+    return (state.local.overlay === true && cinemaOn(d)) || !!d.querySelector("#stream-wrap>.glorp-tile");
   }
   function passOn() { var d = passDoc(); return !!d && d.documentElement.hasAttribute("data-glorp-pass"); }
   /** Alt's release can't reach us: the player (or another window) has the keys. */
@@ -848,7 +892,8 @@
     // that spilled out of the bar. It stays on one line; in a bar under 320px only its
     // icon shows (its title still says what it is), and if even that is too wide it's
     // cut off rather than pushing the bar's other buttons out.
-    var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}" +
+    var button = inFrame ? "" : ":is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn){display:none}" +
+      SIDE_BY_SIDE + "{:is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn):not([hidden]){display:flex}}" +
       "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}.glorp-chat-grip{display:none}" +
       // Something being moved or sized: the pointer isn't lost over a player or chat.
       "html.glorp-moving iframe{pointer-events:none !important}html.glorp-moving{cursor:grabbing}" +
@@ -1675,7 +1720,7 @@
     // Several streams at once: on bigscreen's page, beside its own player.
     var multiKey = a.getAttribute("data-platform") + "/" + a.getAttribute("data-id");
     if (multiUrl(a.getAttribute("data-platform"), a.getAttribute("data-id"), multiOneSound(), [])) {
-      var inMulti = multiList().indexOf(multiKey) >= 0, full = !inMulti && multiList().length >= MULTI_MAX;
+      var inMulti = multiList().indexOf(multiKey) >= 0, full = !inMulti && multiBeside().length >= MULTI_MAX;
       menu.appendChild(doc.createElement("hr"));
       var along = doc.createElement("button");
       along.type = "button"; along.setAttribute("role", "menuitemcheckbox"); along.setAttribute("aria-checked", String(inMulti));
@@ -1728,8 +1773,12 @@
   var MULTI_ALLOW = "fullscreen; autoplay; encrypted-media; picture-in-picture; web-share";
   function multiList() {
     var l = state.local.multiEmbeds;
-    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); }).slice(0, MULTI_MAX) : [];
+    // One more than are shown: the main stream may be one of them (picked from the list), and
+    // goes back beside it when another is picked.
+    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); }).slice(0, MULTI_MAX + 1) : [];
   }
+  /** Those beside the main stream, not counting it. */
+  function multiBeside() { var main = multiMain(); return multiList().filter(function (k) { return k !== main; }).slice(0, MULTI_MAX); }
   function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
   function multiOneSound() { return state.local.multiSound !== "all"; }
   function multiSplit(key) { var i = key.indexOf("/"); return { platform: key.slice(0, i), id: key.slice(i + 1) }; }
@@ -1763,11 +1812,34 @@
     } catch (e) { /* not on the page */ }
     return [doc.location.hostname];
   }
-  /** What bigscreen's own player shows, as "platform/id", from the hash; null for the site's own pick. */
+  /**
+   * What bigscreen's own player shows, as "platform/id": from the hash, else (the site's own
+   * pick: Destiny, or what it hosts) read back from its player's address; null if neither says.
+   */
   function multiMain() {
-    var m = /^#([a-z-]+)\/(.+)$/i.exec(location.hash);
-    if (!m) return null;
-    try { return m[1].toLowerCase() + "/" + decodeURIComponent(m[2]); } catch (e) { return m[1].toLowerCase() + "/" + m[2]; }
+    var top = document;
+    try { top = window.top.document; } catch (e) { /* another site's page: this one */ }
+    var m = /^#([a-z-]+)\/(.+)$/i.exec(top.location.hash);
+    if (m) { try { return m[1].toLowerCase() + "/" + decodeURIComponent(m[2]); } catch (e) { return m[1].toLowerCase() + "/" + m[2]; } }
+    var f = top.querySelector("#embed iframe");
+    return f ? multiKeyOf(f.src) : null;
+  }
+  /** The "platform/id" a player's address [src] plays, as multiUrl makes them; null for others. */
+  function multiKeyOf(src) {
+    var u;
+    try { u = new URL(src); } catch (e) { return null; }
+    var q = function (k) { return u.searchParams.get(k); }, seg = u.pathname.split("/").filter(Boolean), d = function (x) { try { return decodeURIComponent(x); } catch (e) { return x; } };
+    switch (u.hostname) {
+      case "player.twitch.tv": return q("channel") ? "twitch/" + q("channel") : q("video") ? "twitch-vod/" + q("video") : null;
+      case "clips.twitch.tv": return q("clip") ? "twitch-clip/" + q("clip") : null;
+      case "www.youtube.com": case "www.youtube-nocookie.com": return seg[0] === "embed" && seg[1] ? "youtube/" + d(seg[1]) : null;
+      case "player.kick.com": return seg[0] ? "kick/" + d(seg[0]) : null;
+      case "player.vimeo.com": return seg[0] === "video" && seg[1] ? "vimeo/" + seg[1] : null;
+      case "rumble.com": return seg[0] === "embed" && seg[1] ? "rumble/" + seg[1] : null;
+      case "player.angelthump.com": return q("channel") ? "angelthump/" + q("channel") : null;
+      case "linkers.ooo": return seg[3] === "player" && seg[4] ? "linkers/" + d(seg[4]) : null;
+    }
+    return null;
   }
   /** The name the list shows for [key], else its id. */
   function multiName(doc, key) {
@@ -1780,21 +1852,32 @@
   }
   function setMulti(key, on) {
     var l = multiList().filter(function (k) { return k !== key; });
-    if (on) { if (l.length >= MULTI_MAX) return; l.push(key); }
+    if (on) {
+      var main = multiMain();
+      if (l.filter(function (k) { return k !== main; }).length >= MULTI_MAX) return;
+      // The main stream kept on the list as well: it gives way to the newest.
+      if (l.length > MULTI_MAX) l = l.filter(function (k) { return k !== main; });
+      l.push(key);
+    }
     state.local.multiEmbeds = l;
     save();
     diag("multi", (on ? "added " : "removed ") + key + " (" + l.length + " beside the main one)");
     apply();
   }
-  /** [key] becomes bigscreen's own (with the sound, in "one"); what was there takes its place. */
+  /**
+   * [key] becomes bigscreen's own (with the sound, in "one"); what was there takes its place
+   * and its floating spot. [key] stays on the list, so it goes back beside the main one when
+   * another is picked.
+   */
   function multiSwap(key) {
     var main = multiMain(), l = multiList(), i = l.indexOf(key);
     if (i < 0) return;
-    if (main && l.indexOf(main) < 0) {
-      l[i] = main;
+    if (main) {
+      var j = l.indexOf(main);
+      if (j >= 0) { l[j] = key; l[i] = main; } else { l[i] = main; l.push(key); }
       var pos = Object.assign({}, state.local.multiPos);
       if (pos[key]) { pos[main] = pos[key]; state.local.multiPos = pos; }
-    } else l.splice(i, 1);
+    }
     state.local.multiEmbeds = l;
     save();
     diag("multi", "main now " + key + (main ? ", " + main + " beside it" : ""));
@@ -1827,7 +1910,13 @@
     ".glorp-tile-bar button:hover{background:#333;color:#fff}" +
     ".glorp-tile-grip{display:none;position:absolute;right:0;bottom:0;z-index:1;width:16px;height:16px;cursor:nwse-resize;touch-action:none;opacity:0}" +
     ".glorp-tile-grip::after{content:'';position:absolute;inset:4px;border:solid rgba(255,255,255,.8);border-width:0 2px 2px 0}" +
-    "#stream-wrap.glorp-multi-float .glorp-tile-grip{display:block}.glorp-tile:hover>.glorp-tile-grip{opacity:1}";
+    "#stream-wrap.glorp-multi-float .glorp-tile-grip{display:block}.glorp-tile:hover>.glorp-tile-grip{opacity:1}" +
+    // Alt held (as for chat over the stream): the bars and grips step aside for each player's own
+    // controls, and floating players let clicks through to the main one under them.
+    "html[data-glorp-pass] :is(.glorp-tile-bar,.glorp-tile-grip){display:none !important}" +
+    "#stream-wrap.glorp-multi-float>.glorp-tile{transition:opacity .15s}" +
+    "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile{opacity:.35;pointer-events:none}" +
+    "html[data-glorp-pass] #stream-wrap.glorp-multi-float>.glorp-tile *{pointer-events:none !important}";
   var multiStyle = null, multiWatching = false, multiZ = 4;
   /** On bigscreen's top page: the players beside the main one, as the settings say. */
   function applyMulti() {
@@ -1837,7 +1926,7 @@
     watchMulti(wrap);
     var wide = window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
     var main = multiMain(), one = multiOneSound(), parents = multiParents(document);
-    var keys = wide ? multiList().filter(function (k) { return k !== main; }) : [];
+    var keys = wide ? multiBeside() : [];
     var want = {};
     keys.forEach(function (k) { var p = multiSplit(k), u = multiUrl(p.platform, p.id, one, parents); if (u) want[k] = u; });
     keys = keys.filter(function (k) { return want[k]; });
@@ -1860,6 +1949,7 @@
     wrap.classList.toggle("glorp-multi-grid", any && layout === "grid");
     wrap.classList.toggle("glorp-multi-float", any && layout === "float");
     wrap.style.setProperty("--glorp-n", String(Math.max(1, keys.length)));
+    markOverlayButton();
     placeMultiFloat();
     placeGlow();
   }
@@ -1928,6 +2018,15 @@
     multiStyle.textContent = MULTI_CSS;
     (document.head || document.documentElement).appendChild(multiStyle);
     window.addEventListener("hashchange", guard("several streams", applyMulti));
+    // The site's own pick changing (Destiny going live, a new host) changes its player, not the hash.
+    var embed = document.getElementById("embed");
+    if (embed && typeof MutationObserver !== "undefined") {
+      var soon = null;
+      new MutationObserver(function () {
+        if (soon) return;
+        soon = setTimeout(function () { soon = null; guard("several streams", applyMulti)(); }, 200);
+      }).observe(embed, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    }
     window.matchMedia(SIDE_BY_SIDE_QUERY).addEventListener("change", guard("several streams", applyMulti));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(function () { placeMultiFloat(); }).observe(wrap);
   }
@@ -9485,10 +9584,12 @@
       el("p", { "class": "glorp-note glorp-under", text: (keys.length ?
         "Played beside bigscreen's own player, and back after a reload." :
         "None yet. On bigscreen, the ⋯ beside a stream in the list of what chat is watching has \"Watch alongside\".") +
-        " Each is a whole player, so " + MULTI_MAX + " at most. Not in a narrow or upright window. This browser only." })]));
+        " Each is a whole player, so " + MULTI_MAX + " at most. Not in a narrow or upright window. This browser only." }),
+      el("p", { "class": "glorp-note", text: "The button beside Popout above chat switches the layout. Hold Alt to reach a player's own controls under Glorp's bar, or the main stream under floating ones." })]));
+    var main = multiMain();
     keys.forEach(function (k) {
       form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
-        el("span", { "class": "gs-stream-key", text: k }),
+        el("span", { "class": "gs-stream-key", text: k + (k === main ? " (the main stream now)" : "") }),
         el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setMulti(k, false); } }),
       ]));
     });
