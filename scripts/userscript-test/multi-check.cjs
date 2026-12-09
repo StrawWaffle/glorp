@@ -76,14 +76,15 @@ html,body{margin:0;height:100%}body{display:flex;flex-direction:column}
 .stream-panel--theater .stream-panel__wrap{position:absolute;z-index:2;width:100%;height:100%;padding:0}
 .stream-panel--theater .stream-panel__embed{position:absolute;margin:auto;inset:0;aspect-ratio:16/9;width:unset;max-width:100%;height:unset;max-height:100%}
 #chat-panel{display:flex;flex-direction:column;width:300px;position:relative}
-.navbar-root{position:relative;z-index:2;height:60px;background:#222}
+.header{z-index:1;height:60px;background:#222}.navbar-root{position:relative;z-index:2;height:100%}
+#chat-panel-embeds{z-index:6;min-height:33px;background:#333}
 #chat-controls{height:32px;display:flex;gap:4px;background:#111}#chat-controls button{width:32px}
 :is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn)[hidden]{display:none}#chat-wrap{flex:1;display:flex}#chat-wrap iframe{flex:1;border:0}
 </style><style id="test-float" media="not all">${floatCss}</style><style>${baseCss}${movingCss}</style>
 <div class="streams-metadata" data-twitch-parents='["www.destiny.gg","stage.destiny.gg"]'></div>
 <div id="bigscreen-layout" class="bigscreen-layout"><div id="stream-panel" class="stream-panel stream-panel--theater">
-<div id="stream-wrap" class="stream-panel__wrap"><div id="embed" class="stream-panel__embed"><iframe class="embed-frame" src="https://player.kick.com/destiny?autoplay=true"></iframe></div></div>
-<div class="navbar-root"></div></div>
+<header class="header"><div class="navbar-root"></div></header>
+<div id="stream-wrap" class="stream-panel__wrap"><div id="embed" class="stream-panel__embed"><iframe class="embed-frame" src="https://player.kick.com/destiny?autoplay=true"></iframe></div></div></div>
 <div id="chat-panel"><div id="chat-controls"><button id="popout">P</button><button id="swap">S</button><span style="flex:1"></span></div>
 <div id="chat-panel-embeds">
 <a class="embed-link" href="#twitch/somebody" data-platform="twitch" data-id="somebody"><span class="embed-link__text">Somebody</span></a>
@@ -181,16 +182,25 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert(onTop, "on top of chat there");
     await page.reload();
     const still = (await tiles())[0];
+    // Every player over the strip at the top of chat (6) from the start, and after one is moved.
+    const zs = () => page.evaluate(() => [...document.querySelectorAll(".glorp-tile")].map((t) => +getComputedStyle(t).zIndex).sort());
+    assert((await zs()).every((z) => z > 6 && z < 20), "over chat's strip, under chat over the stream: " + await zs());
     assert(Math.abs(still.x - over.x) < 3 && Math.abs(still.y - over.y) < 3, "kept over the chat: " + JSON.stringify([over, still]));
-    // Over bigscreen's bar of open streams (.navbar-root, z-index 2 after the stream's own 2).
-    await page.evaluate(() => { document.querySelector('.glorp-tile[data-key="twitch/somebody"]').style.zIndex = "7"; });
+    // Over the strip of open streams at the top of chat (#chat-panel-embeds, a flex item at
+    // z-index 6, as on the real page) and the site's header (its own layer at 1).
+    await page.evaluate(() => { document.querySelector('.glorp-tile[data-key="twitch/somebody"]').style.zIndex = "9"; });
     await page.mouse.move(still.x + still.w / 2, still.y + still.h / 2);
     await page.mouse.move(still.x + 40, still.y + 8);
-    await page.mouse.down(); await page.mouse.move(still.x + 40 - (still.x - 100), 18, { steps: 8 }); await page.mouse.up();
+    await page.mouse.down(); await page.mouse.move(still.x + 40 + (chatX - 200 - still.x), 18, { steps: 8 }); await page.mouse.up();
     const up = (await tiles())[0];
-    assert(up.y < 20, "at the top: " + JSON.stringify(up));
-    assert(await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y).closest(".glorp-tile"), [up.x + 60, 40]), "over the bar of open streams");
-    assert.strictEqual(await page.evaluate(() => getComputedStyle(document.querySelector(".navbar-root")).zIndex), "4", "the bar still over the main player");
+    assert.deepStrictEqual(await zs(), [7, 8, 9], "the one moved on top, all over chat's strip");
+    const strip = await page.evaluate(() => { const r = document.getElementById("chat-panel-embeds").getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2 }; });
+    assert(up.y < 20 && up.x < strip.x + 20 && up.x + up.w > strip.x + 60, "over the strip: " + JSON.stringify([up, strip]));
+    const at = (x, y) => page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e.closest(".glorp-tile") ? "player" : e.closest("#chat-panel-embeds") ? "strip" : e.closest(".header") ? "header" : e.tagName; }, [x, y]);
+    assert.strictEqual(await at(strip.x + 40, strip.y), "player", "over the strip of open streams");
+    assert.strictEqual(await at(up.x + 30, 45), "player", "over the header");
+    // Back where they start, off chat's buttons, for the checks after this one.
+    await local({ multiPos: {} });
   });
   await check("the main stream picked from the list: no second player of it", async () => {
     await page.evaluate(() => { location.hash = "kick/another"; });

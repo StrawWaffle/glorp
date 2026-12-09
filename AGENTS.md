@@ -166,10 +166,15 @@
   `multiOpacity`); bigscreen's `#stream-panel` has `contain: layout`, which
   holds fixed children inside it and under chat, so it's set to `none` while
   any float. `#stream-wrap` (z-index 2) stops being a layer of its own then,
-  or bigscreen's bar of open streams (`.navbar-root`, also 2, later in the
-  page) would cover them: the bar goes to 4 (still over the main player, 3),
-  the floating players to 5-7 (`multiRaise`, the one touched last on top),
-  under chat lying over the stream (20). In `multi-check.cjs` the stand-in's
+  or the strip of open streams at the top of chat (`#chat-panel-embeds`, a
+  flex item at z-index 6) would cover them; what's in it keeps its order
+  (the main player 3, its controls 3 after it), and the floating players go
+  to 7-9 (`multiRaise`, the one touched last on top), under chat lying over
+  the stream (20) and bigscreen's dialogs (50 and up). The site's
+  `.navbar-root` is inside `<header>`, its own layer at 1, so it's under
+  them anyway. The page's z-indexes were read live; a flex item's z-index
+  counts without a position, so look at every element, not only positioned
+  ones. In `multi-check.cjs` the stand-in's
   floating-chat rules apply only while chat floats, so chat is docked in the
   other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
