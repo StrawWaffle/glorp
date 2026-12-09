@@ -165,7 +165,13 @@
   the radio card does (`multiPos` as shares of the window's room, and
   `multiOpacity`); bigscreen's `#stream-panel` has `contain: layout`, which
   holds fixed children inside it and under chat, so it's set to `none` while
-  any float. Buttons after the overlay button in
+  any float. `#stream-wrap` (z-index 2) stops being a layer of its own then,
+  or bigscreen's bar of open streams (`.navbar-root`, also 2, later in the
+  page) would cover them: the bar goes to 4 (still over the main player, 3),
+  the floating players to 5-7 (`multiRaise`, the one touched last on top),
+  under chat lying over the stream (20). In `multi-check.cjs` the stand-in's
+  floating-chat rules apply only while chat floats, so chat is docked in the
+  other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
