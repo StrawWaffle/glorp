@@ -27,29 +27,29 @@ offered, say what you did.
 
 ### With SideStore or AltStore (the usual way)
 
-Test builds are published by hand to the rolling pre-release `ios-latest`:
-`Glorp.ipa` and a SideStore/AltStore source. Add the source once, in
-SideStore under **Sources → +**:
+Test builds are built on Codemagic and published by hand to
+https://strawwaffle.dev/dl/glorp-ios/: the .ipa and a SideStore/AltStore
+source. Add the source once, in SideStore under **Sources → +**:
 
-    https://github.com/StrawWaffle/glorp/releases/download/ios-latest/source.json
+    https://strawwaffle.dev/dl/glorp-ios/source.json
 
 then install Glorp from it. A newer test build shows up in SideStore as an
 update (the source lists the newest only; it's newer when the version or the
-build number is). `ios-latest` is replaced on each publish, so the address
-never changes. It's a pre-release without an APK, so Android's update check
-never takes it.
+build number is). The source's address never changes.
 
-### A build from Actions
+(Until December 2026 the builds were on GitHub, at
+`github.com/StrawWaffle/glorp/releases/download/ios-latest/source.json`;
+that source is gone while GitHub hides the account.)
 
-Every run of the workflow also keeps its .ipa as an artifact:
+### The .ipa itself
 
-1. Open https://github.com/StrawWaffle/glorp/actions/workflows/ios.yml and
-   pick a green run.
-2. Under **Artifacts**, download `Glorp-<version>-b<run>-unsigned-ipa` (you
-   need to be signed in to GitHub). It's a zip holding
-   `Glorp-<version>-unsigned.ipa`.
-3. Get it onto the phone (AirDrop, iCloud Drive, or Safari and Files) and
-   in SideStore: **My Apps → +** → pick it.
+The newest two builds are listed in
+https://strawwaffle.dev/dl/glorp-ios/releases.json (docs/RELEASES.md,
+"iPhone builds"), each at `https://strawwaffle.dev/dl/glorp-ios/<ipa>`,
+for example `Glorp-0.1.78-b101.ipa`, with its SHA-256. The iPhone page shows
+the newest. Get it onto the phone (AirDrop, iCloud Drive, or Safari and
+Files) and in SideStore: **My Apps → +** → pick it. Every Codemagic build
+also keeps its .ipa, logs and screenshots as artifacts in Codemagic.
 
 ### What SideStore's free signing means
 
@@ -150,16 +150,36 @@ or copy the report so you can send it another way.
   requests name Glorp in the User-Agent; `ui/` for the players, full screen,
   sign-in). On Windows, `:shared:testAndroidHostTest` compiles the iOS
   metadata, which catches most mistakes; only a Mac links it.
-- The workflow (`.github/workflows/ios.yml`) runs on `main` for pushes that
-  change `iosApp/`, `shared/src/iosMain/` or the workflow itself, and by hand
-  (Actions → iOS → Run workflow, on any branch). It sets the version from
-  `glorp.version` and the build number from the run number; the app reports
-  itself as `<version>-b<run>`, app `ios`.
-- **Publishing** a test build: run it by hand with **publish** ticked. The
-  `publish` job replaces the `ios-latest` pre-release with the new
-  `Glorp.ipa` and `source.json` (`scripts/ios-source.py`). Nothing else
-  publishes; pushes only build.
-- Two jobs, because of GitHub's runners. The .ipa cross-compiles on an Intel
+- **Builds run on Codemagic** (`codemagic.yaml`, workflow `ios`, app
+  `6b193ac212baf1cf16bbfa1d`, a Mac mini M2 with Xcode 26.6 and JDK 21),
+  from the public GitLab mirror (https://gitlab.com/StrawWaffle/glorp), so
+  push to `origin` first. Only by hand: `scripts/ios-build.sh` starts a build of
+  `main` (`scripts/ios-build.sh [--no-publish] [branch]`; it reads the API
+  token from `~/.secrets/glorp/codemagic_api_token`) and prints its address.
+  The free plan has 500 Mac minutes a month and one build at a time, so
+  don't loop reruns. One build: the unsigned .ipa (Release, `iphoneos`, packed
+  as `Payload/Glorp.app` the way SideStore takes it), the shared tests on the
+  simulator (`:shared:iosSimulatorArm64Test`), the app on a simulator with a
+  screenshot, a crash test (`GLORP_CRASH_TEST`) and the check that the next
+  start offers it, then publishing. The sideways tap test (idb) is only in
+  the GitHub workflow. The version comes from `glorp.version`, the build
+  number is 100 + Codemagic's build number (past GitHub's run numbers, so
+  SideStore sees an update); the app reports itself as `<version>-b<build>`,
+  app `ios`. Gradle's and Kotlin/Native's downloads are cached between builds.
+- **Publishing** (`scripts/ios-publish.sh`, the last step, skipped with
+  `--no-publish`): `put`s `Glorp-<version>-b<build>.ipa`, writes `source.json`
+  (`scripts/ios-source.py`), lists the newest 2 builds in `releases.json`,
+  checks the served .ipa's SHA-256 and `prune`s the rest. The upload key is
+  Codemagic's secure group `glorp_ios_upload` (`GLORP_IOS_DEPLOY_KEY_B64`,
+  and the server's host key in `GLORP_IOS_KNOWN_HOSTS`); it can only use the
+  `glorp-ios` folder. A build that fails a test publishes nothing.
+- The GitHub workflow (`.github/workflows/ios.yml`) is unused while GitHub
+  hides the account. It runs on `main` for pushes that change `iosApp/`,
+  `shared/src/iosMain/` or the workflow itself, and by hand (Actions → iOS →
+  Run workflow), with the build number from the run number. Its **publish**
+  option replaced the `ios-latest` pre-release on GitHub with `Glorp.ipa` and
+  `source.json`.
+- Two jobs there, because of GitHub's runners. The .ipa cross-compiles on an Intel
   Mac (`macos-15-intel`). The simulator job needs an arm64 Mac (Compose has
   no Intel simulator target): it runs the shared tests on the simulator
   (`:shared:iosSimulatorArm64Test`), launches the app and screenshots it,

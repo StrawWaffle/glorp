@@ -64,19 +64,42 @@ GitHub answers), but nothing reads them.
 Readers ignore what they don't know, so fields can be added without breaking
 installed apps. Changing what an existing field means needs `schema: 2`.
 
-### Room for iOS
+## iPhone builds
 
-Not built yet (iOS builds need a Mac runner). When it is, a release gets an
-`ios` block next to `android`, and the SideStore/AltStore source sits next to
-the list:
+iPhone test builds have their own folder, https://strawwaffle.dev/dl/glorp-ios/,
+separate from Android's releases: they're built on Codemagic
+(`codemagic.yaml`, docs/IOS.md) and published by `scripts/ios-publish.sh`,
+not by release.sh, so they come and go on their own.
+
+- `Glorp-<version>-b<build>.ipa`: the unsigned .ipa, a new name for every build.
+- `source.json`: the SideStore/AltStore source (`scripts/ios-source.py`, the
+  newest build only), always at this address and, like releases.json,
+  cached only 60 seconds. The server won't replace a file with different
+  bytes, so the publish script takes the old one out first (a releases.json
+  without `source`, then `prune`) and puts the new one in.
+- `releases.json`, the newest 2 builds:
 
 ```json
-"ios": { "ipa": "Glorp-0.1.80.ipa", "build": 123, "size": 0, "sha256": "…" }
+{
+  "schema": 1,
+  "app": "glorp-ios",
+  "page": "https://strawwaffle.dev/glorp/ios/",
+  "source": "source.json",
+  "updated": "2026-12-09T12:00:00Z",
+  "releases": [
+    {
+      "version": "0.1.78",
+      "build": 101,
+      "date": "2026-12-09",
+      "commit": "git commit it was built from",
+      "ios": { "ipa": "Glorp-0.1.78-b101.ipa", "size": 0, "sha256": "…" }
+    }
+  ]
+}
 ```
 
-with a top-level `"sidestore": "source.json"` naming the source file (made by
-`scripts/ios-source.py` with the ipa's address under /dl/glorp/). release.sh
-keeps an existing `ios` block when it rebuilds a release's entry.
+The iPhone page (`pages/ios/`) shows the newest .ipa from it. The upload key
+(Codemagic's group `glorp_ios_upload`) is locked to the `glorp-ios` folder.
 
 **Every file in the folder must be named somewhere in releases.json** (any
 string ending in its name counts), or the next `prune` deletes it.
@@ -89,7 +112,7 @@ data:
 
     ssh -i ~/.ssh/id_ed25519_sw_release -o IdentitiesOnly=yes -o BatchMode=yes ubuntu@141.253.124.137 <command>
 
-- `put glorp <file>`: stores a file. Refuses a name that's there with
+- `put glorp <file>`: stores a file (`glorp-ios` for the iPhone folder, the same commands). Refuses a name that's there with
   different bytes; the same bytes again are fine, so retries are safe.
 - `index glorp`: replaces releases.json atomically (must be a JSON object
   with a `releases` list).
