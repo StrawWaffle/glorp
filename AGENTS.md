@@ -140,6 +140,34 @@
   matched by the list's shown name) are opened by setting the hash and closed
   with the site's `#close-embed-btn`, while Destiny isn't live and no embed was
   picked. Both are this browser's only, not synced.
+- Several streams at once on bigscreen (the userscript's "Several streams at
+  once" block, top page only, this browser only): "Watch alongside" in a
+  stream's ⋯ menu plays it in a player of Glorp's own in `#stream-wrap` beside
+  the site's `#embed`, its address made as bigscreen's own `getEmbedUrl` makes
+  it (`multiUrl`; Twitch's parents from `.streams-metadata`). Up to 3 beside
+  the main one (`state.local.multiEmbeds`, which may also hold the main stream,
+  so it goes back beside when another is picked), kept across reloads, taken
+  out (not hidden) while the page is stacked. Layouts `strip`, `grid`, `float`
+  (`multiLayout`) are CSS on `#stream-wrap`; a player is never moved in the
+  page once made (that reloads it), only made again when its address changes.
+  Sound (`multiSound`): `one`, the others muted by their address (Twitch,
+  Kick, YouTube, Vimeo); one whose player can't be told to start muted
+  (Linkers, Rumble, AngelThump) waits without a player until "Load it anyway"
+  (`multiLoud`); or `all`. A player's speaker, or a pick in bigscreen's list
+  while others are beside, makes it the main stream by the hash, and the old
+  main takes its place (`multiMainChanges`; the main stream is read from the
+  hash, else from the site's player address, `multiKeyOf`). Floating players
+  keep `multiPos` and `multiOpacity`. Buttons after the overlay button in
+  `#chat-controls`: the layout, floating chat, and a slider for the background
+  behind chat (`overlayShade`).
+- Chat over the stream can float (`state.local.overlayFloat`, cinema mode
+  only): moved by `#chat-controls`, sized from every edge and corner, kept as
+  `chatFloatPos` (shares of the room below the header); the site's Swap button
+  is hidden then. Holding Alt (`data-glorp-pass` on bigscreen's page) lets
+  clicks and the wheel through chat, and through floating players, to the
+  player under them; Glorp's bars on players step aside. Heard as a key from
+  either page, or from the mouse once a player has the keys. Checked headless
+  by `multi-check.cjs` and `passthrough-check.cjs` (Playwright, stand-in pages).
 - Userscript settings (`buildPanel`): drawn over the whole page, on
   bigscreen's top page like the lightbox, with a stylesheet of its own whose
   rules are all `!important` (Glorp themes and bigscreen's own checkbox styles
