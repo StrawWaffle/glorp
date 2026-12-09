@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.13-test.2
+// @version      4.13-test.3
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @require      https://strawwaffle.dev/dgg-radio/card/v/c3496dc681b6d2eb3f292d44b7ed0cb8513cbb2f.js#sha256=ca7941eaf2a9a578594f30e69fea806681a8ed63085d131ecb4481f34485335e
+// @require      https://strawwaffle.dev/dgg-radio/card/v/580c0547a05eb48842f9e2ef5d71de24d08293c1.js#sha256=29167036b12005de07c074e1dce905e7d200fd2e42298fdff837c00bb63bfdc2
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev
@@ -1963,7 +1963,11 @@
     ".glorp-tile-wait button:hover{background:#333;color:#fff}" +
     ".glorp-tile:has(>.glorp-tile-wait)>.glorp-tile-bar{opacity:1}" +
     ".stream-panel:not(.stream-panel--theater) #stream-wrap.glorp-multi-float{position:relative}" +
-    "#stream-wrap.glorp-multi-float>.glorp-tile{position:absolute;left:var(--glorp-tx);top:var(--glorp-ty);width:var(--glorp-tw);aspect-ratio:16/9;z-index:4;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
+    // Floating players go anywhere in the window, over the docked chat too, as the radio card
+    // does: fixed to the window. bigscreen's #stream-panel has contain:layout, which would hold
+    // them inside it and under chat, so it's dropped while any float.
+    "#stream-wrap.glorp-multi-float>.glorp-tile{position:fixed;left:var(--glorp-tx);top:var(--glorp-ty);width:var(--glorp-tw);aspect-ratio:16/9;z-index:4;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
+    "#stream-panel:has(>#stream-wrap.glorp-multi-float>.glorp-tile){contain:none !important}" +
     ".glorp-tile-bar{position:absolute;top:0;left:0;right:0;z-index:1;display:flex;align-items:center;gap:2px;padding:2px 4px;background:rgba(0,0,0,.75);color:#ddd;" +
       "font:12px/20px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;opacity:0;transition:opacity .15s}" +
     ".glorp-tile:hover>.glorp-tile-bar,html.glorp-moving .glorp-tile-bar{opacity:1}" +
@@ -2064,8 +2068,9 @@
     var begin = function () {
       tile.style.zIndex = String(++multiZ);
       if (multiLayout() !== "float") return false;
-      room = tile.parentNode.getBoundingClientRect();
-      from = { x: tile.offsetLeft, y: tile.offsetTop, w: tile.offsetWidth };
+      room = { width: window.innerWidth, height: window.innerHeight };
+      var b = tile.getBoundingClientRect();
+      from = { x: b.left, y: b.top, w: b.width };
     };
     var done = function (gone) {
       if (!gone) return;
@@ -2088,16 +2093,20 @@
     }, done);
     return tile;
   }
-  /** Floating players where they were left (state.local.multiPos), else down the left side. */
+  /**
+   * Floating players where they were left (state.local.multiPos: shares of the window's room,
+   * as the radio card's place), else down the stream's left side.
+   */
   function placeMultiFloat() {
     var wrap = document.getElementById("stream-wrap");
     if (!wrap || !wrap.classList.contains("glorp-multi-float") || document.documentElement.classList.contains("glorp-moving")) return;
-    var W = wrap.clientWidth, H = wrap.clientHeight, pos = state.local.multiPos || {};
+    var W = window.innerWidth, H = window.innerHeight, pos = state.local.multiPos || {};
+    var stream = wrap.getBoundingClientRect();
     wrap.querySelectorAll(":scope>.glorp-tile").forEach(function (t, i) {
       var p = pos[t.dataset.key] || {};
-      var w = Math.round(Math.max(160, Math.min(typeof p.w === "number" && p.w > 0 ? p.w * W : W * 0.28, W, H * 16 / 9)));
+      var w = Math.round(Math.max(160, Math.min(typeof p.w === "number" && p.w > 0 ? p.w * W : stream.width * 0.28, W, H * 16 / 9)));
       var h = w * 9 / 16;
-      var at = radioSpot(p, w, h, W, H, { x: 12, y: H - (h + 12) * (i + 1) });
+      var at = radioSpot(p, w, h, W, H, { x: stream.left + 12, y: stream.bottom - (h + 12) * (i + 1) });
       t.style.setProperty("--glorp-tx", at.x + "px");
       t.style.setProperty("--glorp-ty", at.y + "px");
       t.style.setProperty("--glorp-tw", w + "px");
@@ -2134,6 +2143,7 @@
     }
     window.matchMedia(SIDE_BY_SIDE_QUERY).addEventListener("change", guard("several streams", applyMulti));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(function () { placeMultiFloat(); }).observe(wrap);
+    window.addEventListener("resize", guard("several streams", placeMultiFloat));
   }
 
   // ---- Bigscreen's stream: Destiny on Kick, streams that open by themselves
@@ -8677,9 +8687,9 @@
     ".msg-continue:not(.glorp-run-head)>.glorp-radio-mark{display:none}" +
     ".glorp-radio-note b{font-weight:600}";
   // The card's own settings, kept in this browser under these names.
-  // nextLine: the room's next track under the display (on unless false); foldNext, foldYours:
-  // the Queue's Up next and Your queue folded.
-  var RADIO_PREFS = { countSplit: "radioCountSplit", nextLine: "radioNextLine", foldNext: "radioFoldNext", foldYours: "radioFoldYours" };
+  // nextLine: the room's next track under the display (on unless false); queueTab: the
+  // Queue's tab last picked (next, mine, past).
+  var RADIO_PREFS = { countSplit: "radioCountSplit", nextLine: "radioNextLine", queueTab: "radioQueueTab" };
 
   // While the card is on: { ui (DggRadioCard's handle), slug, doc, win, min, chatButton, off }.
   var radio = null;
@@ -8946,7 +8956,7 @@
   function fillRadio(form) {
     var on = state.local.radio === true;
     form.appendChild(checkRow("Show the DGG Radio card", on, keepLocal("radio"),
-      { title: "What DGG Radio plays, with its votes, saving and a Queue, in a small card you can drag anywhere, and who in chat is listening" }));
+      { title: "What DGG Radio plays and what's next, with its votes, saving and a Queue (up next, your queue, played before), in a small card you can drag anywhere, and who in chat is listening" }));
     form.appendChild(checkRow("Show what's next under the display", state.local.radioNextLine !== false, keepLocal("radioNextLine"),
       { sub: true, disabled: !on, title: "The room's next track and who asked for it, and your place when you're further back. A click opens the Queue." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Lines in chat while you listen:" }));
