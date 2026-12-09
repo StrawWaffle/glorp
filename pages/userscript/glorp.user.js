@@ -691,7 +691,7 @@
   // player's where the player doesn't fill the height. { side, top, bottom } in
   // px from the layout's edges, or null.
   function fitBox(layout) {
-    if (state.local.overlayFit !== true) return null;
+    if (state.local.overlayFit !== true || state.local.overlayFloat === true || multiAround()) return null;
     var embed = document.getElementById("embed");
     if (!embed) return null;
     var e = embed.getBoundingClientRect(), l = layout.getBoundingClientRect();
@@ -711,6 +711,7 @@
       var embed = document.getElementById("embed");
       var key = embed ? Math.round(embed.getBoundingClientRect().width) + "x" + Math.round(embed.getBoundingClientRect().left) : "";
       placeGlow();
+      placeFloatChat();
       if (key !== last) { last = key; if (state.local.overlayFit === true) applyOverlay(); }
     });
     sizeWatch.observe(layout);
@@ -762,6 +763,58 @@
     } catch (e) { return 0; }
   }
 
+  // Chat over the stream, Alt held: clicks and the wheel go through chat to the
+  // player under it, and chat dims. Marked on bigscreen's page (<html data-glorp-pass>),
+  // which both it and chat's frame can reach; the CSS that acts on it is the overlay's.
+  // Alt is heard as a key while one of the two has focus, and from the mouse otherwise
+  // (a mouse event says whether Alt is down): once the player has taken focus, its keys
+  // aren't ours, so a moment after it does chat takes the mouse again, and Alt still
+  // held lets it through again at the next move. Alt with Ctrl (AltGr on Windows) and
+  // Alt with another key (a shortcut) aren't it. Nothing runs between events.
+  var pass = { used: false, timer: null };
+  function passDoc() { try { return window.top.document; } catch (e) { return null; } }
+  function passAllowed() {
+    var d = passDoc();
+    return !!d && state.local.overlay === true && !!d.getElementById("bigscreen-layout") && cinemaOn(d);
+  }
+  function passOn() { var d = passDoc(); return !!d && d.documentElement.hasAttribute("data-glorp-pass"); }
+  /** Alt's release can't reach us: the player (or another window) has the keys. */
+  function keysElsewhere() {
+    var d = passDoc();
+    if (!d || !d.hasFocus()) return true;
+    var f = d.activeElement;
+    return !!f && f.tagName === "IFRAME" && !f.closest("#chat-panel");
+  }
+  function setPass(on) {
+    clearTimeout(pass.timer); pass.timer = null;
+    if (on && !passAllowed()) on = false;
+    var d = passDoc();
+    if (d && on !== passOn()) d.documentElement.toggleAttribute("data-glorp-pass", on);
+    // Heard only from the mouse: chat takes it back in a moment, to look again.
+    if (on && keysElsewhere()) pass.timer = setTimeout(function () { setPass(false); }, 800);
+  }
+  function watchPassthrough() {
+    if (window.top !== window && !/^\/embed\/chat/.test(location.pathname)) return;
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Alt" && !e.ctrlKey && !e.metaKey) { if (!passOn() && passAllowed()) { pass.used = true; setPass(true); } }
+      else if (passOn()) setPass(false);
+    }, true);
+    document.addEventListener("keyup", function (e) {
+      if (e.key !== "Alt") return;
+      // Alt alone would open Firefox's menu bar as it's let go.
+      if (pass.used) { e.preventDefault(); pass.used = false; }
+      setPass(false);
+    }, true);
+    document.addEventListener("mousemove", function (e) {
+      var want = e.altKey && !e.ctrlKey && !e.metaKey;
+      if (want !== passOn()) setPass(want);
+    }, true);
+    window.addEventListener("blur", function () {
+      if (passOn() && !pass.timer) pass.timer = setTimeout(function () { setPass(false); }, 800);
+    });
+  }
+  watchPassthrough();
+
   // The event bar's tiles (subscriptions, donations) are painted by chat as a
   // gradient that shows how long each has left, set on the tile itself and redrawn
   // as time passes: in the overlay its two greys become see-through, as they're drawn.
@@ -796,7 +849,9 @@
     // icon shows (its title still says what it is), and if even that is too wide it's
     // cut off rather than pushing the bar's other buttons out.
     var button = inFrame ? "" : "#glorp-overlay{display:none}" + SIDE_BY_SIDE + "{#glorp-overlay{display:flex}}" +
-      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}" +
+      "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}.glorp-chat-grip{display:none}" +
+      // Something being moved or sized: the pointer isn't lost over a player or chat.
+      "html.glorp-moving iframe{pointer-events:none !important}html.glorp-moving{cursor:grabbing}" +
       "#chat-controls{container-type:inline-size}#chat-controls #theater-mode{white-space:nowrap;min-width:0;overflow:hidden}" +
       "@container (max-width: 320px){#chat-controls #theater-mode{font-size:0}#chat-controls #theater-mode svg{margin-inline-end:0}}";
     if (!inFrame) applyAmbient();
@@ -806,12 +861,25 @@
       watchSizes(layout);
       var fit = fitBox(layout);
       var top = headerBottom(layout);
+      var floating = state.local.overlayFloat === true;
+      if (floating) mountFloatChat(layout);
       // Bigscreen's page: chat lifts out of the row and lies over the stream's side,
       // below the site's header so its buttons stay reachable.
       overlayStyle.textContent = SIDE_BY_SIDE + "{" +
         "#bigscreen-layout{position:relative}" +
-        "#bigscreen-layout>#chat-panel{position:absolute;top:" + (fit ? Math.max(top, fit.top) : top) + "px;bottom:" + (fit ? fit.bottom : 0) + "px;right:" + (fit ? fit.side : 0) + "px;z-index:20;background:transparent !important}" +
-        "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:" + (fit ? fit.side : 0) + "px}" +
+        (floating ?
+          // Floating: where it was put, any size, moved by its bar and sized from its bottom corners.
+          "#bigscreen-layout>#chat-panel{position:absolute;left:var(--glorp-cx);top:var(--glorp-cy);width:var(--glorp-cw) !important;height:var(--glorp-ch);right:auto;bottom:auto;min-width:0;z-index:20;background:transparent !important}" +
+          "#bigscreen-layout>#chat-panel:hover{outline:1px solid rgba(255,255,255,.25)}" +
+          "#chat-panel>#chat-panel-resize-bar{display:none}" +
+          "#chat-panel>#chat-controls{cursor:move}#chat-panel>#chat-controls :is(button,a){cursor:pointer}" +
+          ".glorp-chat-grip{display:block;position:absolute;bottom:-7px;z-index:6;width:14px;height:14px;opacity:0;transition:opacity .2s;touch-action:none}" +
+          ".glorp-chat-grip::after{content:'';position:absolute;inset:3px;border:0 solid rgba(255,255,255,.7);border-bottom-width:2px}" +
+          ".glorp-chat-grip[data-side=r]{right:-7px;cursor:nwse-resize}.glorp-chat-grip[data-side=r]::after{border-right-width:2px}" +
+          ".glorp-chat-grip[data-side=l]{left:-7px;cursor:nesw-resize}.glorp-chat-grip[data-side=l]::after{border-left-width:2px}" +
+          "#chat-panel:hover>.glorp-chat-grip,html.glorp-moving .glorp-chat-grip{opacity:1}" :
+          "#bigscreen-layout>#chat-panel{position:absolute;top:" + (fit ? Math.max(top, fit.top) : top) + "px;bottom:" + (fit ? fit.bottom : 0) + "px;right:" + (fit ? fit.side : 0) + "px;z-index:20;background:transparent !important}" +
+          "#bigscreen-layout.chat-left>#chat-panel{right:auto;left:" + (fit ? fit.side : 0) + "px}") +
         // Black around the player, the same black as the video's own letterbox.
         "#stream-panel,#stream-wrap,#stream-panel .stream-panel__backdrop{background-color:#000 !important}" +
         "#stream-panel:not(.stream-panel--theater) #stream-wrap{position:relative}" +
@@ -827,8 +895,13 @@
         "#chat-panel>#chat-panel-embeds{position:absolute;top:2rem;left:0;right:0;z-index:5;transition:opacity .2s}" +
         "#chat-panel:not(:hover)>:is(#chat-controls,#chat-panel-embeds){opacity:0}" +
         "#chat-panel-embeds{background-color:rgba(0,0,0,.8) !important}" +
+        // Alt held: everything goes through chat to the player.
+        "#bigscreen-layout>#chat-panel{transition:opacity .15s}" +
+        "html[data-glorp-pass] #bigscreen-layout>#chat-panel{opacity:.35}" +
+        "html[data-glorp-pass] #bigscreen-layout>#chat-panel,html[data-glorp-pass] #bigscreen-layout>#chat-panel *{pointer-events:none !important}" +
         "}" + button;
       placeGlow(); // the player may have moved
+      placeFloatChat();
     } else if (bigscreenFrame && parentSideBySide()) {
       glassEvents();
       watchMessageBox();
@@ -884,6 +957,110 @@
     } else {
       overlayStyle.textContent = button;
     }
+  }
+
+  // ---- Floating chat (chat over the stream, put anywhere) ----
+  // Chat over the stream as a box of its own: moved by its bar (#chat-controls, never its
+  // buttons), sized from its bottom corners, kept as state.local.chatFloatPos { x, y } (where
+  // in the room left over, 0-1, as the radio card's) and { w, h } (of the room, 0-1), so it
+  // stays on screen as the window changes. The room is bigscreen's layout below its header.
+  // Set as CSS variables on #chat-panel; nothing runs unless it's moved or the window changes.
+  var CHAT_FLOAT_MIN = { w: 260, h: 220 };
+  function floatRoom(layout) {
+    var top = headerBottom(layout), r = layout.getBoundingClientRect();
+    return { top: top, W: r.width, H: Math.max(0, r.height - top) };
+  }
+  /** Chat's box in the layout, in px: { x, y, w, h }, y from the room's top. */
+  function floatChatBox(room) {
+    var p = state.local.chatFloatPos || {};
+    var w = typeof p.w === "number" && p.w > 0 ? p.w * room.W : 340;
+    var h = typeof p.h === "number" && p.h > 0 ? p.h * room.H : room.H * 0.7;
+    w = Math.round(Math.max(Math.min(CHAT_FLOAT_MIN.w, room.W), Math.min(w, room.W)));
+    h = Math.round(Math.max(Math.min(CHAT_FLOAT_MIN.h, room.H), Math.min(h, room.H)));
+    var at = radioSpot(p, w, h, room.W, room.H, { x: room.W - w - 16, y: 16 });
+    return { x: at.x, y: at.y, w: w, h: h };
+  }
+  function setFloatVars(panel, room, b) {
+    panel.style.setProperty("--glorp-cx", b.x + "px");
+    panel.style.setProperty("--glorp-cy", (room.top + b.y) + "px");
+    panel.style.setProperty("--glorp-cw", b.w + "px");
+    panel.style.setProperty("--glorp-ch", b.h + "px");
+  }
+  function placeFloatChat() {
+    if (window.top !== window || state.local.overlayFloat !== true) return;
+    var layout = document.getElementById("bigscreen-layout"), panel = document.getElementById("chat-panel");
+    if (!layout || !panel || layout.classList.contains("glorp-moving-chat")) return;
+    var room = floatRoom(layout);
+    setFloatVars(panel, room, floatChatBox(room));
+  }
+  /**
+   * Moved or sized with a mouse, a pen or a finger from [handle]: [start] gives what to keep
+   * from the pointer going down, [move] gets how far it went (dx, dy), [end] how far in all
+   * (null if it never really moved). While it moves, frames (players, chat) let the pointer
+   * through, so it isn't lost over them.
+   */
+  function dragFrom(handle, skip, start, move, end) {
+    handle.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (skip && e.target.closest && e.target.closest(skip)) return;
+      var sx = e.clientX, sy = e.clientY, id = e.pointerId, moved = false, root = handle.ownerDocument.documentElement;
+      if (start() === false) return;
+      function mv(ev) {
+        if (ev.pointerId !== id) return;
+        if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 4) return;
+        if (!moved) { moved = true; root.classList.add("glorp-moving"); }
+        move(ev.clientX - sx, ev.clientY - sy);
+        ev.preventDefault();
+      }
+      function up(ev) {
+        if (ev.pointerId !== id) return;
+        handle.removeEventListener("pointermove", mv); handle.removeEventListener("pointerup", up); handle.removeEventListener("pointercancel", up);
+        root.classList.remove("glorp-moving");
+        end(moved ? { dx: ev.clientX - sx, dy: ev.clientY - sy } : null);
+      }
+      e.preventDefault();
+      try { handle.setPointerCapture(id); } catch (err) { /* the pointer is already gone */ }
+      handle.addEventListener("pointermove", mv); handle.addEventListener("pointerup", up); handle.addEventListener("pointercancel", up);
+    });
+  }
+  var floatMounted = false;
+  /** Once, on bigscreen's page: the bar moves chat, the grips size it. */
+  function mountFloatChat(layout) {
+    var panel = document.getElementById("chat-panel"), bar = document.getElementById("chat-controls");
+    if (floatMounted || !panel || !bar) return;
+    floatMounted = true;
+    var from = null, room = null;
+    var begin = function () {
+      if (state.local.overlayFloat !== true) return false;
+      room = floatRoom(layout); from = floatChatBox(room);
+      layout.classList.add("glorp-moving-chat");
+    };
+    var done = function (gone) {
+      layout.classList.remove("glorp-moving-chat");
+      if (!gone) { placeFloatChat(); return; }
+      var b = {
+        x: parseFloat(panel.style.getPropertyValue("--glorp-cx")), y: parseFloat(panel.style.getPropertyValue("--glorp-cy")) - room.top,
+        w: parseFloat(panel.style.getPropertyValue("--glorp-cw")), h: parseFloat(panel.style.getPropertyValue("--glorp-ch")),
+      };
+      var at = radioFraction(b.x, b.y, b.w, b.h, room.W, room.H);
+      state.local.chatFloatPos = { x: at.x, y: at.y, w: Math.min(1, b.w / room.W), h: Math.min(1, b.h / room.H) };
+      save();
+      placeFloatChat();
+    };
+    var clamp = function (v, lo, hi) { return Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi))); };
+    dragFrom(bar, "button,a,input,select,[role=button]", begin, function (dx, dy) {
+      setFloatVars(panel, room, { x: clamp(from.x + dx, 0, room.W - from.w), y: clamp(from.y + dy, 0, room.H - from.h), w: from.w, h: from.h });
+    }, done);
+    ["l", "r"].forEach(function (side) {
+      var grip = el("div", { "class": "glorp-chat-grip", "data-side": side, "aria-hidden": "true" });
+      panel.appendChild(grip);
+      dragFrom(grip, null, begin, function (dx, dy) {
+        var h = clamp(from.h + dy, Math.min(CHAT_FLOAT_MIN.h, room.H), room.H - from.y), w, x;
+        if (side === "r") { x = from.x; w = clamp(from.w + dx, Math.min(CHAT_FLOAT_MIN.w, room.W), room.W - from.x); }
+        else { w = clamp(from.w - dx, Math.min(CHAT_FLOAT_MIN.w, room.W), from.x + from.w); x = from.x + from.w - w; }
+        setFloatVars(panel, room, { x: x, y: from.y, w: w, h: h });
+      }, done);
+    });
   }
 
   /** #rrggbb as rgba() at alpha [a]. */
@@ -1353,6 +1530,7 @@
     ".glorp-embed-state{display:inline-flex;align-items:center;margin-left:5px;vertical-align:middle;opacity:.9}.glorp-embed-state svg{display:block}" +
     "#glorp-embed-menu{position:fixed;z-index:2147483400;min-width:210px;padding:4px 0;border:1px solid #3a3a3a;border-radius:6px;background:#252525;color:#ddd;box-shadow:0 2px 8px rgba(0,0,0,.4);font:13px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
     "#glorp-embed-menu button{display:block;width:100%;padding:6px 12px;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
+    "#glorp-embed-menu button:disabled{opacity:.45;cursor:default;background:none}" +
     "#glorp-embed-menu button:hover{background:#2f2f2f}#glorp-embed-menu button[aria-checked=true]::before{content:'\\2713  ';color:#b7fa44}" +
     ".glorp-embed-swatches{display:flex;align-items:center;gap:6px;padding:2px 12px 8px 28px}" +
     "#glorp-embed-menu .glorp-embed-swatch{display:inline-block;flex:none;width:18px;height:18px;padding:0;border:2px solid transparent;border-radius:50%;cursor:pointer}" +
@@ -1494,6 +1672,21 @@
     var autoNote = doc.createElement("div"); autoNote.className = "glorp-embed-note";
     autoNote.textContent = a.getAttribute("data-platform") === "youtube" ? "While Destiny is offline. YouTube streams are matched by the channel name shown." : "While Destiny is offline, ahead of what the site hosts.";
     menu.appendChild(autoNote);
+    // Several streams at once: on bigscreen's page, beside its own player.
+    var multiKey = a.getAttribute("data-platform") + "/" + a.getAttribute("data-id");
+    if (multiUrl(a.getAttribute("data-platform"), a.getAttribute("data-id"), multiOneSound(), [])) {
+      var inMulti = multiList().indexOf(multiKey) >= 0, full = !inMulti && multiList().length >= MULTI_MAX;
+      menu.appendChild(doc.createElement("hr"));
+      var along = doc.createElement("button");
+      along.type = "button"; along.setAttribute("role", "menuitemcheckbox"); along.setAttribute("aria-checked", String(inMulti));
+      along.textContent = "Watch alongside"; along.disabled = full;
+      along.addEventListener("click", function (e) { e.preventDefault(); e.stopPropagation(); setMulti(multiKey, !inMulti); closeStreamMenu(); });
+      menu.appendChild(along);
+      var alongNote = doc.createElement("div"); alongNote.className = "glorp-embed-note";
+      alongNote.textContent = full ? "Already " + MULTI_MAX + " beside the main stream; close one first." :
+        multiOneSound() ? "Its own player beside the main one, muted until you pick it to listen." : "Its own player beside the main one, with its sound.";
+      menu.appendChild(alongNote);
+    }
     doc.body.appendChild(menu);
     var w = doc.defaultView, r = menu.getBoundingClientRect();
     menu.style.left = Math.max(4, Math.min(x, w.innerWidth - r.width - 4)) + "px";
@@ -1512,6 +1705,231 @@
       doc.removeEventListener("mousedown", away, true); doc.removeEventListener("keydown", key2, true); w.removeEventListener("blur", blur);
       if (document !== doc) { document.removeEventListener("mousedown", inChat, true); document.removeEventListener("keydown", key2, true); }
     };
+  }
+
+  // ---- Several streams at once (bigscreen) ----
+  // Streams from the list of what chat is watching, played beside bigscreen's own player:
+  // "Watch alongside" in the ⋯ menu. Glorp makes their players as the site makes its own
+  // (same addresses, same iframe), on bigscreen's top page, in #stream-wrap next to #embed,
+  // and never touches the site's player or the address's hash for them. This browser only:
+  //   state.local.multiEmbeds  ["platform/id", ...], MULTI_MAX at most, kept across reloads;
+  //   state.local.multiLayout  "strip" (the main one big, the others in a row under it),
+  //                            "grid" (all the same size) or "float" (moved and sized by hand);
+  //   state.local.multiSound   "one": only the main stream has sound, the others start muted
+  //                            (by their address) and the speaker on one makes it the main one;
+  //                            "all": every player has its own sound;
+  //   state.local.multiPos     { key: { x, y, w } } for "float": where (0-1 of the room left
+  //                            over) and how wide (0-1 of the room).
+  // Each is a whole player decoding its stream, so they're few; while the page is stacked
+  // (narrow or upright) they're taken out, not hidden, so none plays unseen. A player isn't
+  // moved in the page once made (that would load it again): layouts are CSS on #stream-wrap,
+  // and a player is made again only when its address changes (the sound choice).
+  var MULTI_MAX = 3;
+  var MULTI_ALLOW = "fullscreen; autoplay; encrypted-media; picture-in-picture; web-share";
+  function multiList() {
+    var l = state.local.multiEmbeds;
+    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); }).slice(0, MULTI_MAX) : [];
+  }
+  function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
+  function multiOneSound() { return state.local.multiSound !== "all"; }
+  function multiSplit(key) { var i = key.indexOf("/"); return { platform: key.slice(0, i), id: key.slice(i + 1) }; }
+  /**
+   * A player's address, as bigscreen makes it (its getEmbedUrl), [muted] by the address where
+   * the platform has a way; null for one Glorp can't play here, or can't mute when it must.
+   */
+  function multiUrl(platform, id, muted, parents) {
+    var e = encodeURIComponent, par = (parents || []).map(function (h) { return "&parent=" + e(h); }).join("");
+    switch (platform) {
+      case "twitch": return "https://player.twitch.tv/?channel=" + e(id) + par + (muted ? "&muted=true" : "");
+      case "twitch-vod": return "https://player.twitch.tv/?video=" + e(id) + par + (muted ? "&muted=true" : "");
+      case "twitch-clip": return "https://clips.twitch.tv/embed?clip=" + e(id) + par + (muted ? "&muted=true" : "");
+      case "youtube": return "https://www.youtube.com/embed/" + e(id) + "?autoplay=1&playsinline=1" + (muted ? "&mute=1" : "");
+      case "kick": return "https://player.kick.com/" + e(id) + "?autoplay=true" + (muted ? "&muted=true" : "");
+      case "vimeo": return "https://player.vimeo.com/video/" + e(id) + "?autoplay=1" + (muted ? "&muted=1" : "");
+    }
+    if (muted) return null;
+    switch (platform) {
+      case "rumble": return "https://rumble.com/embed/" + id;
+      case "angelthump": return "https://player.angelthump.com/?channel=" + e(id);
+      case "linkers": return "https://linkers.ooo/streaming/embed/player/" + e(id) + "?autoplay=1";
+    }
+    return null;
+  }
+  /** The hosts Twitch's player is told it's embedded on, as bigscreen tells it. */
+  function multiParents(doc) {
+    try {
+      var l = JSON.parse(doc.querySelector(".streams-metadata[data-twitch-parents]").getAttribute("data-twitch-parents"));
+      if (Array.isArray(l) && l.length) return l.filter(function (h) { return typeof h === "string"; });
+    } catch (e) { /* not on the page */ }
+    return [doc.location.hostname];
+  }
+  /** What bigscreen's own player shows, as "platform/id", from the hash; null for the site's own pick. */
+  function multiMain() {
+    var m = /^#([a-z-]+)\/(.+)$/i.exec(location.hash);
+    if (!m) return null;
+    try { return m[1].toLowerCase() + "/" + decodeURIComponent(m[2]); } catch (e) { return m[1].toLowerCase() + "/" + m[2]; }
+  }
+  /** The name the list shows for [key], else its id. */
+  function multiName(doc, key) {
+    var k = multiSplit(key), list = doc.getElementById("chat-panel-embeds");
+    var a = list && Array.prototype.find.call(list.querySelectorAll("a.embed-link[data-platform][data-id]"), function (x) {
+      return x.getAttribute("data-platform") === k.platform && x.getAttribute("data-id") === k.id;
+    });
+    var t = a && (a.querySelector(".embed-link__text") || a).textContent.trim();
+    return t || k.id;
+  }
+  function setMulti(key, on) {
+    var l = multiList().filter(function (k) { return k !== key; });
+    if (on) { if (l.length >= MULTI_MAX) return; l.push(key); }
+    state.local.multiEmbeds = l;
+    save();
+    diag("multi", (on ? "added " : "removed ") + key + " (" + l.length + " beside the main one)");
+    apply();
+  }
+  /** [key] becomes bigscreen's own (with the sound, in "one"); what was there takes its place. */
+  function multiSwap(key) {
+    var main = multiMain(), l = multiList(), i = l.indexOf(key);
+    if (i < 0) return;
+    if (main && l.indexOf(main) < 0) {
+      l[i] = main;
+      var pos = Object.assign({}, state.local.multiPos);
+      if (pos[key]) { pos[main] = pos[key]; state.local.multiPos = pos; }
+    } else l.splice(i, 1);
+    state.local.multiEmbeds = l;
+    save();
+    diag("multi", "main now " + key + (main ? ", " + main + " beside it" : ""));
+    location.hash = key;
+    apply();
+  }
+  /** Players beside the main one are laid out around it (not floating over it). */
+  function multiAround() {
+    if (window.top !== window || multiLayout() === "float") return false;
+    var wrap = document.getElementById("stream-wrap");
+    return !!wrap && !!wrap.querySelector(":scope>.glorp-tile");
+  }
+  var MULTI_CSS =
+    "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
+    "#stream-wrap.glorp-multi-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}" +
+    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,24%)}" +
+    "#stream-wrap.glorp-multi-strip>#embed{grid-column:1/-1}" +
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
+      "max-width:none !important;max-height:none !important;aspect-ratio:auto !important;order:0}" +
+    ".glorp-tile{position:relative;z-index:3;min-width:0;min-height:0;background:#000}" +
+    ".glorp-tile>iframe{position:absolute;inset:0;width:100%;height:100%;border:0}" +
+    ".stream-panel:not(.stream-panel--theater) #stream-wrap.glorp-multi-float{position:relative}" +
+    "#stream-wrap.glorp-multi-float>.glorp-tile{position:absolute;left:var(--glorp-tx);top:var(--glorp-ty);width:var(--glorp-tw);aspect-ratio:16/9;z-index:4;box-shadow:0 2px 8px rgba(0,0,0,.5)}" +
+    ".glorp-tile-bar{position:absolute;top:0;left:0;right:0;z-index:1;display:flex;align-items:center;gap:2px;padding:2px 4px;background:rgba(0,0,0,.75);color:#ddd;" +
+      "font:12px/20px system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;opacity:0;transition:opacity .15s}" +
+    ".glorp-tile:hover>.glorp-tile-bar,html.glorp-moving .glorp-tile-bar{opacity:1}" +
+    "#stream-wrap.glorp-multi-float .glorp-tile-bar{cursor:move}" +
+    ".glorp-tile-name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding:0 4px}" +
+    ".glorp-tile-bar button{flex:none;width:22px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:14px/20px system-ui,sans-serif;cursor:pointer}" +
+    ".glorp-tile-bar button:hover{background:#333;color:#fff}" +
+    ".glorp-tile-grip{display:none;position:absolute;right:0;bottom:0;z-index:1;width:16px;height:16px;cursor:nwse-resize;touch-action:none;opacity:0}" +
+    ".glorp-tile-grip::after{content:'';position:absolute;inset:4px;border:solid rgba(255,255,255,.8);border-width:0 2px 2px 0}" +
+    "#stream-wrap.glorp-multi-float .glorp-tile-grip{display:block}.glorp-tile:hover>.glorp-tile-grip{opacity:1}";
+  var multiStyle = null, multiWatching = false, multiZ = 4;
+  /** On bigscreen's top page: the players beside the main one, as the settings say. */
+  function applyMulti() {
+    if (window.top !== window || !/^\/bigscreen\/?$/.test(location.pathname)) return;
+    var wrap = document.getElementById("stream-wrap");
+    if (!wrap) return;
+    watchMulti(wrap);
+    var wide = window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
+    var main = multiMain(), one = multiOneSound(), parents = multiParents(document);
+    var keys = wide ? multiList().filter(function (k) { return k !== main; }) : [];
+    var want = {};
+    keys.forEach(function (k) { var p = multiSplit(k), u = multiUrl(p.platform, p.id, one, parents); if (u) want[k] = u; });
+    keys = keys.filter(function (k) { return want[k]; });
+    wrap.querySelectorAll(":scope>.glorp-tile").forEach(function (t) {
+      if (want[t.dataset.key] !== t.dataset.src) { diag("multi", "player closed: " + t.dataset.key); t.remove(); }
+    });
+    keys.forEach(function (k, i) {
+      var t = wrap.querySelector(':scope>.glorp-tile[data-key="' + CSS.escape(k) + '"]');
+      if (!t) { t = multiTile(k, want[k]); wrap.appendChild(t); diag("multi", "player made: " + k + (one ? " (muted)" : "")); }
+      t.style.order = String(i + 1);
+      var name = multiName(document, k);
+      t.querySelector(".glorp-tile-name").textContent = name;
+      var sw = t.querySelector(".glorp-tile-swap");
+      sw.textContent = one ? "\uD83D\uDD0A" : "\u21C4";
+      sw.setAttribute("aria-label", one ? "Listen to " + name + " (it becomes the main stream)" : "Make " + name + " the main stream");
+      setTip(sw, one ? "Listen: this becomes the main stream" : "Make this the main stream");
+    });
+    var layout = multiLayout(), any = keys.length > 0;
+    wrap.classList.toggle("glorp-multi-strip", any && layout === "strip");
+    wrap.classList.toggle("glorp-multi-grid", any && layout === "grid");
+    wrap.classList.toggle("glorp-multi-float", any && layout === "float");
+    wrap.style.setProperty("--glorp-n", String(Math.max(1, keys.length)));
+    placeMultiFloat();
+    placeGlow();
+  }
+  function multiTile(key, src) {
+    var swap = el("button", { type: "button", "class": "glorp-tile-swap", onclick: function (e) { e.stopPropagation(); multiSwap(key); } });
+    var close = el("button", { type: "button", "class": "glorp-tile-close", text: "\u2715", "aria-label": "Stop watching this one", tip: "Stop watching this one",
+      onclick: function (e) { e.stopPropagation(); setMulti(key, false); } });
+    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), swap, close]);
+    var frame = document.createElement("iframe");
+    frame.className = "embed-frame";
+    frame.setAttribute("allow", MULTI_ALLOW);
+    frame.setAttribute("allowfullscreen", "");
+    frame.src = src;
+    var grip = el("div", { "class": "glorp-tile-grip", "aria-hidden": "true" });
+    var tile = el("div", { "class": "glorp-tile", "data-key": key, "data-src": src }, [frame, bar, grip]);
+    // Floating: moved by its bar, sized from its corner (the height follows, 16:9), on top once touched.
+    var room = null, from = null;
+    var begin = function () {
+      tile.style.zIndex = String(++multiZ);
+      if (multiLayout() !== "float") return false;
+      room = tile.parentNode.getBoundingClientRect();
+      from = { x: tile.offsetLeft, y: tile.offsetTop, w: tile.offsetWidth };
+    };
+    var done = function (gone) {
+      if (!gone) return;
+      var x = parseFloat(tile.style.getPropertyValue("--glorp-tx")), y = parseFloat(tile.style.getPropertyValue("--glorp-ty")), w = parseFloat(tile.style.getPropertyValue("--glorp-tw"));
+      var at = radioFraction(x, y, w, w * 9 / 16, room.width, room.height);
+      var pos = Object.assign({}, state.local.multiPos);
+      pos[key] = { x: at.x, y: at.y, w: Math.min(1, w / room.width) };
+      state.local.multiPos = pos;
+      save();
+      placeMultiFloat();
+    };
+    var clamp = function (v, lo, hi) { return Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi))); };
+    dragFrom(bar, "button", begin, function (dx, dy) {
+      tile.style.setProperty("--glorp-tx", clamp(from.x + dx, 0, room.width - from.w) + "px");
+      tile.style.setProperty("--glorp-ty", clamp(from.y + dy, 0, room.height - from.w * 9 / 16) + "px");
+    }, done);
+    dragFrom(grip, null, begin, function (dx) {
+      var w = clamp(from.w + dx, 160, Math.min(room.width - from.x, (room.height - from.y) * 16 / 9));
+      tile.style.setProperty("--glorp-tw", w + "px");
+    }, done);
+    return tile;
+  }
+  /** Floating players where they were left (state.local.multiPos), else down the left side. */
+  function placeMultiFloat() {
+    var wrap = document.getElementById("stream-wrap");
+    if (!wrap || !wrap.classList.contains("glorp-multi-float") || document.documentElement.classList.contains("glorp-moving")) return;
+    var W = wrap.clientWidth, H = wrap.clientHeight, pos = state.local.multiPos || {};
+    wrap.querySelectorAll(":scope>.glorp-tile").forEach(function (t, i) {
+      var p = pos[t.dataset.key] || {};
+      var w = Math.round(Math.max(160, Math.min(typeof p.w === "number" && p.w > 0 ? p.w * W : W * 0.28, W, H * 16 / 9)));
+      var h = w * 9 / 16;
+      var at = radioSpot(p, w, h, W, H, { x: 12, y: H - (h + 12) * (i + 1) });
+      t.style.setProperty("--glorp-tx", at.x + "px");
+      t.style.setProperty("--glorp-ty", at.y + "px");
+      t.style.setProperty("--glorp-tw", w + "px");
+    });
+  }
+  /** Once: the stylesheet, and what changes where the players go (the hash, the page's width, its size). */
+  function watchMulti(wrap) {
+    if (multiWatching) return;
+    multiWatching = true;
+    multiStyle = document.createElement("style");
+    multiStyle.id = "glorp-multi-style";
+    multiStyle.textContent = MULTI_CSS;
+    (document.head || document.documentElement).appendChild(multiStyle);
+    window.addEventListener("hashchange", guard("several streams", applyMulti));
+    window.matchMedia(SIDE_BY_SIDE_QUERY).addEventListener("change", guard("several streams", applyMulti));
+    if (typeof ResizeObserver !== "undefined") new ResizeObserver(function () { placeMultiFloat(); }).observe(wrap);
   }
 
   // ---- Bigscreen's stream: Destiny on Kick, streams that open by themselves
@@ -2296,6 +2714,7 @@
     applyRadio();
     applyPreferKick();
     checkAutoOpen();
+    applyMulti();
   }
 
   // ---- Updates ----------------------------------------------------------------------
@@ -8660,8 +9079,8 @@
     chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons",
     hiding: "hide hidden phrases words flairs filter",
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
-    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open",
-    overlay: "cinema bigscreen overlay shade glow blur",
+    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound",
+    overlay: "cinema bigscreen overlay shade glow blur float floating move alt passthrough",
     radio: "music dgg radio song",
     upload: "paste drop img.fish imgfish put.icu nuuls catbox litterbox controlc upload host where time expire expiry delete deleted undo progress size limit",
     site: "destiny.gg site chat settings cog ignore ignored timestamps",
@@ -9058,9 +9477,42 @@
         el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setAutoOpen(k, false); } }),
       ]));
     });
+    fillMulti(form);
+  }
+  function fillMulti(form) {
+    var keys = multiList();
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Several streams at once" }),
+      el("p", { "class": "glorp-note glorp-under", text: (keys.length ?
+        "Played beside bigscreen's own player, and back after a reload." :
+        "None yet. On bigscreen, the ⋯ beside a stream in the list of what chat is watching has \"Watch alongside\".") +
+        " Each is a whole player, so " + MULTI_MAX + " at most. Not in a narrow or upright window. This browser only." })]));
+    keys.forEach(function (k) {
+      form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
+        el("span", { "class": "gs-stream-key", text: k }),
+        el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setMulti(k, false); } }),
+      ]));
+    });
+    var pick = function (id, label, key, value, options) {
+      var sel = el("select", { "class": "form-control", id: id, onchange: function () { state.local[key] = sel.value; save(); apply(); } });
+      options.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (value === o[0]) opt.selected = true; sel.appendChild(opt); });
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
+    };
+    pick("glorp-multi-layout", "How they're laid out", "multiLayout", multiLayout(), [
+      ["strip", "The main stream big, the others in a row under it"],
+      ["grid", "All the same size"],
+      ["float", "Floating over the main stream, moved by their bar and sized from their corner"]]);
+    pick("glorp-multi-sound", "Sound", "multiSound", multiOneSound() ? "one" : "all", [
+      ["one", "Only the main stream; the speaker on another makes it the main one"],
+      ["all", "Every stream, each with its player's own volume"]]);
+    form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump, Linkers) can only be added with every stream's sound on. A player is loaded again when this changes." }));
+    if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
+      var back = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
+        onclick: function () { delete state.local.multiPos; save(); apply(); } });
+      form.appendChild(el("div", { "class": "form-group" }, [back]));
+    }
   }
   function fillOverlay(form) {
-    form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream. Hold Alt to reach the player under it." }));
     var shadeNow = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
     var shadeLabel = el("label", { "for": "glorp-shade", text: "Background behind chat: " + shadeText(shadeNow) });
     var shade = el("input", { type: "range", id: "glorp-shade", min: "0", max: "85", step: "5", value: String(Math.round(shadeNow * 100)), style: "width:100%",
@@ -9072,8 +9524,19 @@
       // Settled: the panel is drawn again with the rest.
       onchange: function () { apply(); } });
     form.appendChild(el("div", { "class": "form-group" }, [shadeLabel, shade]));
-    form.appendChild(checkRow("Chat stays on the picture", state.local.overlayFit === true, keepLocal("overlayFit"),
-      { title: "Chat's side lines up with the stream's edge, not the window's, and stays within the picture's height" }));
+    var where = el("select", { "class": "form-control", id: "glorp-chat-where", onchange: function () { state.local.overlayFloat = where.value === "float"; save(); apply(); } });
+    [["side", "Along the stream's side, where chat was"], ["float", "Floating: moved by its bar, sized from its bottom corners"]].forEach(function (o) {
+      var opt = el("option", { value: o[0], text: o[1] }); if ((state.local.overlayFloat === true ? "float" : "side") === o[0]) opt.selected = true; where.appendChild(opt);
+    });
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-chat-where", text: "Where chat lies" }), where]));
+    if (state.local.overlayFloat === true) {
+      var put = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating chat back",
+        onclick: function () { delete state.local.chatFloatPos; save(); placeFloatChat(); put.textContent = "Put back"; } });
+      form.appendChild(el("div", { "class": "form-group" }, [put]));
+    } else {
+      form.appendChild(checkRow("Chat stays on the picture", state.local.overlayFit === true, keepLocal("overlayFit"),
+        { title: "Chat's side lines up with the stream's edge, not the window's, and stays within the picture's height" }));
+    }
     var amb = el("select", { "class": "form-control", id: "glorp-ambient-mode", onchange: function () { state.local.ambient = amb.value; save(); apply(); } });
     [["", "Black"], ["glow", "A glow of the stream's colours (experimental)"], ["blur", "The stream's picture, blurred (experimental)"]].forEach(function (o) {
       var opt = el("option", { value: o[0], text: o[1] }); if ((state.local.ambient || "") === o[0]) opt.selected = true; amb.appendChild(opt);
