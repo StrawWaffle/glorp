@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.13-test.5
+// @version      4.13-test.6
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @require      https://strawwaffle.dev/dgg-radio/card/v/580c0547a05eb48842f9e2ef5d71de24d08293c1.js#sha256=29167036b12005de07c074e1dce905e7d200fd2e42298fdff837c00bb63bfdc2
+// @require      https://strawwaffle.dev/dgg-radio/card/v/0250fd8c190616f96a0009611ccc354b55eccad9.js#sha256=470595fe3b56ce112859176b8e80c964b084462a889be4d390219a0c1e6e584b
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev
@@ -1816,6 +1816,10 @@
   }
   function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
   function multiOneSound() { return state.local.multiSound !== "all"; }
+  /** DGG Radio's stream beside the main one plays with sound though only the main one should (on unless turned off). */
+  function multiRadioLoud() { return state.local.multiRadioLoud !== false; }
+  /** The channel the DGG Radio card's station streams to ("kick/dggjams"), kept by the frame the card is in; null for none. */
+  function radioStreamKey() { var k = state.local.radioStream; return typeof k === "string" && /^[a-z-]+\/[\w.-]{1,64}$/.test(k) ? k : null; }
   function multiSplit(key) { var i = key.indexOf("/"); return { platform: key.slice(0, i), id: key.slice(i + 1) }; }
   /**
    * A player's address, as bigscreen makes it (its getEmbedUrl), [muted] by the address where
@@ -1880,7 +1884,7 @@
   function multiName(doc, key) {
     var k = multiSplit(key), list = doc.getElementById("chat-panel-embeds");
     var a = list && Array.prototype.find.call(list.querySelectorAll("a.embed-link[data-platform][data-id]"), function (x) {
-      return x.getAttribute("data-platform") === k.platform && x.getAttribute("data-id") === k.id;
+      return x.getAttribute("data-platform") === k.platform && x.getAttribute("data-id").toLowerCase() === k.id.toLowerCase();
     });
     var t = a && (a.querySelector(".embed-link__text") || a).textContent.trim();
     return t || k.id;
@@ -2007,12 +2011,14 @@
     var wide = window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
     var main = multiMain(), one = multiOneSound(), parents = multiParents(document);
     var keys = wide ? multiBeside() : [];
-    var want = {};
+    var want = {}, radioKey = multiRadioLoud() ? radioStreamKey() : null;
     // A stream whose player can't start muted, while only the main one has sound: its place is
-    // kept without a player ("" here), until its speaker makes it the main one.
+    // kept without a player ("" here), until its speaker makes it the main one. DGG Radio's
+    // stream beside the main one has its sound all the same: it's there to be heard.
     keys.forEach(function (k) {
-      var p = multiSplit(k), u = multiUrl(p.platform, p.id, one, parents);
-      var loud = one && !u ? multiUrl(p.platform, p.id, false, parents) : null;
+      var mute = one && k.toLowerCase() !== radioKey;
+      var p = multiSplit(k), u = multiUrl(p.platform, p.id, mute, parents);
+      var loud = mute && !u ? multiUrl(p.platform, p.id, false, parents) : null;
       if (u) want[k] = u; else if (loud) want[k] = multiLoud().indexOf(k) >= 0 ? loud : "";
     });
     keys = keys.filter(function (k) { return want[k] != null; });
@@ -8751,7 +8757,7 @@
     // Left by a chat frame that reloaded: its listeners are gone with it.
     var oldButton = doc.getElementById("glorp-radio-btn");
     if (oldButton) oldButton.remove();
-    radio = { ui: null, slug: slug, doc: doc, win: win, min: state.local.radioMin === true, nextLine: state.local.radioNextLine !== false, chatButton: null, off: [] };
+    radio = { ui: null, slug: slug, doc: doc, win: win, min: state.local.radioMin === true, nextLine: state.local.radioNextLine !== false, streamOn: false, chatButton: null, off: [] };
     var r = radio;
     r.ui = DggRadioCard.start({
       request: radioCall,
@@ -8779,7 +8785,9 @@
       },
       onSnapshot: function (before, snap) { if (radio === r) radioSnapshot(before, snap); },
       onListeners: function () { if (radio === r) radioMarkAll(); },
-      onChange: function () { if (radio === r) radioRenderButton(); },
+      onChange: function () { if (radio === r) { radioRenderButton(); radioStreamCheck(); } },
+      // On bigscreen: the station's stream played beside the main stream (or as it).
+      playStream: radioOnBigscreen(doc) ? { text: "Stream", title: "Play the station's stream on bigscreen, beside the main stream", onClick: radioPlayStream } : null,
       onLayout: function () { if (radio === r) radioPlace(); },
     });
     if (!doc.getElementById("glorp-radio-style")) {
@@ -8796,6 +8804,7 @@
       [document.getElementById("chat-input-frame"), document.getElementById("chat")].forEach(function (x) { if (x) sizes.observe(x); });
       r.off.push(function () { sizes.disconnect(); });
     }
+    radioWatchStream(r);
     var gone = guard("radio pagehide", function () { if (radio === r) radioStop(); });
     window.addEventListener("pagehide", gone);
     r.off.push(function () { window.removeEventListener("pagehide", gone); });
@@ -8926,6 +8935,65 @@
     b.classList.toggle("is-asking", asking);
   }
 
+  // ---- DGG Radio: its stream on bigscreen
+  // A station that streams somewhere (the main one to kick/dggjams) says where; the card knows
+  // it (radio.ui.stream()). Kept as state.local.radioStream for bigscreen's own page, which plays
+  // it with sound beside the main stream (multiRadioLoud). While it plays on bigscreen, as the
+  // main stream or beside it, the card hears of it (radio.ui.streamHere: counted with the
+  // station, the lamp, a radio tab playing too), and the chat lines count it as listening.
+  // Watched from chat's frame: bigscreen's hash, and what changes in its #stream-wrap.
+  function radioOnBigscreen(doc) {
+    try { return doc !== document && /^\/bigscreen\/?$/.test(doc.location.pathname); } catch (e) { return false; }
+  }
+  /**
+   * Whether the stream [key] ("kick/dggjams") plays with sound on bigscreen's page [doc]: as its
+   * main stream (the hash, else the site's player), or a player of Glorp's beside it whose
+   * address doesn't mute it.
+   */
+  function radioStreamOn(doc, key) {
+    if (!key || !doc.getElementById("stream-wrap")) return false;
+    var m = /^#([a-z-]+)\/(.+)$/i.exec(doc.location.hash), f = doc.querySelector("#embed iframe");
+    var main = m ? m[1] + "/" + m[2] : f ? multiKeyOf(f.src) : null;
+    if (main && main.toLowerCase() === key) return true;
+    return Array.prototype.some.call(doc.querySelectorAll("#stream-wrap>.glorp-tile>iframe"), function (p) {
+      var k = multiKeyOf(p.src);
+      return !!k && k.toLowerCase() === key && !/[?&](muted=(true|1)|mute=1)(&|$)/.test(p.src);
+    });
+  }
+  /** The station's stream kept for bigscreen's page, and whether it plays there, told to the card. */
+  function radioStreamCheck() {
+    if (!radio.ui) return; // the card is still starting
+    var key = radio.ui.stream();
+    if ((radioStreamKey() || null) !== key) { state.local.radioStream = key; save(); }
+    var on = radioOnBigscreen(radio.doc) && radioStreamOn(radio.doc, key);
+    if (on === radio.streamOn) return;
+    radio.streamOn = on;
+    diag("radio", "its stream " + (on ? "plays on bigscreen" : "stopped on bigscreen"));
+    radio.ui.streamHere(on);
+  }
+  function radioWatchStream(r) {
+    if (!radioOnBigscreen(r.doc)) return;
+    var soon = null;
+    var later = function () { clearTimeout(soon); soon = setTimeout(guard("radio stream", function () { if (radio === r) radioStreamCheck(); }), 300); };
+    r.win.addEventListener("hashchange", later);
+    r.off.push(function () { r.win.removeEventListener("hashchange", later); clearTimeout(soon); });
+    var wrap = r.doc.getElementById("stream-wrap"), MO = r.win.MutationObserver;
+    if (wrap && MO) {
+      var mo = new MO(later);
+      mo.observe(wrap, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+      r.off.push(function () { mo.disconnect(); });
+    }
+    later();
+  }
+  /** The card's Stream button: beside the main stream; as it with none, or in a window too narrow for any beside it. */
+  function radioPlayStream(key) {
+    var r = radio, top = r.doc.defaultView;
+    if (!multiMain()) { top.location.hash = key; return; }
+    if (!top.matchMedia(SIDE_BY_SIDE_QUERY).matches) { r.ui.say("This window is too narrow for streams beside the main one; widen it, or pick dggJams in bigscreen's list."); return; }
+    if (multiBeside().length >= MULTI_MAX) { r.ui.say("Already " + MULTI_MAX + " streams beside the main one: close one to add the station's."); return; }
+    setMulti(key, true);
+  }
+
   // ---- DGG Radio: who's listening
   /** The tower after a chatter's name while they listen to the same station (a set lookup per line). */
   function radioMark(msg) {
@@ -8952,6 +9020,7 @@
   }
   /** Whether the listener is listening now: the linked tab's word, else their name on the list. */
   function radioListeningNow() {
+    if (radio.streamOn) return true;
     var snap = radio.ui.snap(), l = radio.ui.listeners(), me = snap && snap.me;
     return radioListening(radio.ui.tabState(), l ? l.set : null, me ? me.username : null);
   }
@@ -9741,6 +9810,8 @@
     pick("glorp-multi-sound", "Sound", "multiSound", multiOneSound() ? "one" : "all", [
       ["one", "Only the main stream; the speaker on another makes it the main one"],
       ["all", "Every stream, each with its player's own volume"]]);
+    form.appendChild(checkRow("DGG Radio's stream plays with sound beside the main one", multiRadioLoud(), keepLocal("multiRadioLoud"),
+      { sub: true, disabled: !multiOneSound(), title: "With sound from the main stream only: the stream the DGG Radio card's station plays on (dggJams for the main station) is heard beside it, as music under another stream" }));
     form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump, Linkers) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player, until you load it anyway. A player is loaded again when this changes." }));
     if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
       var back = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
