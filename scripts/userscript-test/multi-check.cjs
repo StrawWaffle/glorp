@@ -19,7 +19,11 @@
 // 11. The bar above chat: the layout button goes round the three, the floating chat button
 //     turns it on and off; each shows only where it means something.
 // 12. Alt held: the players' bars step aside, floating ones let clicks through to the main one.
-// 13. Floating chat: moved by its bar, not by its buttons; sized from a corner; kept.
+// 13. A stream picked in bigscreen's list: the main one goes beside it; with no room, it closes.
+// 14. The speaker with the main stream on a player that can't start muted (Linkers): it keeps
+//     its place beside, without a player. Linkers' player read back from its address.
+// 15. Floating chat: moved by its bar, not by its buttons; sized from every edge and corner;
+//     kept; no Swap button.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -49,7 +53,7 @@ const code = "(function () {\n\"use strict\";\n" +
   cut("  function radioFraction(", "  // ---- end of DGG Radio: place") +
   cut("  // ---- Floating chat", "  /** #rrggbb as rgba()") +
   cut("  // ---- Several streams at once", "  // ---- Bigscreen's stream: Destiny on Kick") +
-  "window.glorpTest = { setMulti: setMulti, applyMulti: applyMulti, state: function () { return state; } };\n" +
+  "window.glorpTest = { setMulti: setMulti, applyMulti: applyMulti, multiMain: multiMain, state: function () { return state; } };\n" +
   "if (state.local.overlayFloat) { mountFloatChat(document.getElementById('bigscreen-layout')); placeFloatChat(); }\n" +
   "mountOverlayButton();\napplyMulti();\n})();\n";
 const floatCss = strings(cut('          // Floating: where it was put', '          "#bigscreen-layout>#chat-panel{position:absolute;top:"'));
@@ -72,9 +76,11 @@ ${floatCss}${movingCss}</style>
 <div class="streams-metadata" data-twitch-parents='["www.destiny.gg","stage.destiny.gg"]'></div>
 <div id="bigscreen-layout" class="bigscreen-layout"><div id="stream-panel" class="stream-panel stream-panel--theater">
 <div id="stream-wrap" class="stream-panel__wrap"><div id="embed" class="stream-panel__embed"><iframe class="embed-frame" src="https://player.kick.com/destiny?autoplay=true"></iframe></div></div></div>
-<div id="chat-panel"><div id="chat-controls"><button id="popout">P</button><span style="flex:1"></span></div>
+<div id="chat-panel"><div id="chat-controls"><button id="popout">P</button><button id="swap">S</button><span style="flex:1"></span></div>
 <div id="chat-panel-embeds">
-<a class="embed-link" data-platform="twitch" data-id="somebody"><span class="embed-link__text">Somebody</span></a>
+<a class="embed-link" href="#twitch/somebody" data-platform="twitch" data-id="somebody"><span class="embed-link__text">Somebody</span></a>
+<a class="embed-link" href="#linkers/nuddel" data-platform="linkers" data-id="nuddel"><span class="embed-link__text">nuddel</span></a>
+<a class="embed-link" href="#kick/fresh" data-platform="kick" data-id="fresh"><span class="embed-link__text">Fresh</span></a>
 <a class="embed-link" data-platform="kick" data-id="another"><span class="embed-link__text">Another</span></a>
 <a class="embed-link" data-platform="youtube" data-id="AAAAAAAAAAA"><span class="embed-link__text">A Channel</span></a>
 </div><div id="chat-wrap"><iframe src="/chat"></iframe></div></div></div>
@@ -101,7 +107,7 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
   };
   const tiles = () => page.evaluate(() => Array.from(document.querySelectorAll("#stream-wrap>.glorp-tile")).map((t) => {
     const r = t.getBoundingClientRect();
-    return { key: t.dataset.key, src: t.querySelector("iframe").src, x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+    return { key: t.dataset.key, src: (t.querySelector("iframe") || {}).src || "", x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
   }));
   const main = () => page.evaluate(() => { const r = document.getElementById("embed").getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
   const local = (o) => page.evaluate((o) => { const s = glorpTest.state(); Object.assign(s.local, o); localStorage.setItem("test-local", JSON.stringify(s.local)); glorpTest.applyMulti(); }, o);
@@ -232,7 +238,37 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     await page.waitForTimeout(100);
     assert.strictEqual((await tiles()).length, 2);
   });
-  await check("floating chat: moved by its bar (not its buttons), sized from a corner, kept", async () => {
+  await check("a stream picked in bigscreen's list: the main one goes beside it", async () => {
+    assert.strictEqual(await page.evaluate(() => location.hash), "#kick/another");
+    await page.click('a.embed-link[data-id="nuddel"]');
+    await page.waitForTimeout(100);
+    assert.strictEqual(await page.evaluate(() => location.hash), "#linkers/nuddel");
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["twitch/somebody", "youtube/AAAAAAAAAAA", "kick/another", "linkers/nuddel"]);
+    assert.deepStrictEqual((await tiles()).map((x) => x.key), ["twitch/somebody", "youtube/AAAAAAAAAAA", "kick/another"]);
+  });
+  await check("the speaker with a main stream that can't start muted: its place kept, without a player", async () => {
+    await local({ multiSound: "one" });
+    await page.evaluate(() => document.querySelector('.glorp-tile[data-key="twitch/somebody"] .glorp-tile-swap').click());
+    await page.waitForTimeout(100);
+    assert.strictEqual(await page.evaluate(() => location.hash), "#twitch/somebody");
+    assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["kick/another", "linkers/nuddel", "youtube/AAAAAAAAAAA"]);
+    assert.strictEqual(await page.evaluate(() => document.querySelector('.glorp-tile[data-key="linkers/nuddel"]').style.order), "1", "in the speaker's place");
+    const wait = await page.evaluate(() => { const t = document.querySelector('.glorp-tile[data-key="linkers/nuddel"]'); return [!!t.querySelector("iframe"), t.textContent]; });
+    assert.strictEqual(wait[0], false, "no player");
+    assert(/Linkers players can.t start muted, so this one waits here/.test(wait[1]), wait[1]);
+    await page.evaluate(() => { history.replaceState(null, "", location.pathname); document.querySelector("#embed iframe").src = "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1"; });
+    assert.strictEqual(await page.evaluate(() => glorpTest.multiMain()), "linkers/nuddel");
+    await page.evaluate(() => { document.querySelector("#embed iframe").src = "https://player.kick.com/destiny?autoplay=true"; location.hash = "twitch/somebody"; });
+    await page.waitForTimeout(100);
+  });
+  await check("a stream picked in the list with 3 beside: the main one closes", async () => {
+    await page.click('a.embed-link[data-id="fresh"]');
+    await page.waitForTimeout(100);
+    assert.strictEqual(await page.evaluate(() => location.hash), "#kick/fresh");
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["linkers/nuddel", "youtube/AAAAAAAAAAA", "kick/another"]);
+    assert.strictEqual((await tiles()).length, 3);
+  });
+  await check("floating chat: moved by its bar (not its buttons), sized from every edge and corner, kept", async () => {
     await page.evaluate(() => { const s = glorpTest.state(); s.local.overlayFloat = true; s.local.multiEmbeds = []; localStorage.setItem("test-local", JSON.stringify(s.local)); });
     await page.reload();
     const box = () => page.evaluate(() => { const r = document.getElementById("chat-panel").getBoundingClientRect(); return { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }; });
@@ -255,9 +291,18 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     await page.mouse.down(); await page.mouse.move(c.x - 50, c.y + c.h, { steps: 5 }); await page.mouse.up();
     const d = await box();
     assert(Math.abs(d.x - (c.x - 50)) < 3 && Math.abs(d.w - (c.w + 50)) < 3, "sized from the left corner: " + JSON.stringify([c, d]));
+    await page.mouse.move(d.x + d.w, d.y + d.h / 2);
+    await page.mouse.down(); await page.mouse.move(d.x + d.w + 40, d.y + d.h / 2 + 30, { steps: 5 }); await page.mouse.up();
+    const e1 = await box();
+    assert(Math.abs(e1.w - (d.w + 40)) < 3 && e1.h === d.h && e1.x === d.x, "sized from the right edge, width only: " + JSON.stringify([d, e1]));
+    await page.mouse.move(e1.x + e1.w / 2, e1.y);
+    await page.mouse.down(); await page.mouse.move(e1.x + e1.w / 2 + 20, e1.y - 30, { steps: 5 }); await page.mouse.up();
+    const e2 = await box();
+    assert(Math.abs(e2.y - (e1.y - 30)) < 3 && Math.abs(e2.h - (e1.h + 30)) < 3 && e2.w === e1.w && e2.x === e1.x, "sized from the top edge: " + JSON.stringify([e1, e2]));
+    assert.strictEqual(await page.evaluate(() => getComputedStyle(document.getElementById("swap")).display), "none", "no Swap button");
     await page.reload();
     const e = await box();
-    assert(Math.abs(e.x - d.x) < 3 && Math.abs(e.y - d.y) < 3 && Math.abs(e.w - d.w) < 3 && Math.abs(e.h - d.h) < 3, "kept: " + JSON.stringify([d, e]));
+    assert(Math.abs(e.x - e2.x) < 3 && Math.abs(e.y - e2.y) < 3 && Math.abs(e.w - e2.w) < 3 && Math.abs(e.h - e2.h) < 3, "kept: " + JSON.stringify([e2, e]));
   });
 
   await browser.close();
