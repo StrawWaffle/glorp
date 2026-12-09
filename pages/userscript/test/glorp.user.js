@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.13-test.1
+// @version      4.13-test.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10,7 +10,7 @@
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
-// @require      https://strawwaffle.dev/dgg-radio/card/v/8d555cb607a58269a10a18aba1af2a39ba488dc5.js#sha256=dee004726e186eaa2fe069e99346799c53bde11bd98752318e9c683d1c148a27
+// @require      https://strawwaffle.dev/dgg-radio/card/v/c3496dc681b6d2eb3f292d44b7ed0cb8513cbb2f.js#sha256=ca7941eaf2a9a578594f30e69fea806681a8ed63085d131ecb4481f34485335e
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev
@@ -8677,7 +8677,9 @@
     ".msg-continue:not(.glorp-run-head)>.glorp-radio-mark{display:none}" +
     ".glorp-radio-note b{font-weight:600}";
   // The card's own settings, kept in this browser under these names.
-  var RADIO_PREFS = { countSplit: "radioCountSplit" };
+  // nextLine: the room's next track under the display (on unless false); foldNext, foldYours:
+  // the Queue's Up next and Your queue folded.
+  var RADIO_PREFS = { countSplit: "radioCountSplit", nextLine: "radioNextLine", foldNext: "radioFoldNext", foldYours: "radioFoldYours" };
 
   // While the card is on: { ui (DggRadioCard's handle), slug, doc, win, min, chatButton, off }.
   var radio = null;
@@ -8707,7 +8709,12 @@
   function applyRadio() {
     var want = state.local.radio === true && chatMounted;
     if (!want) { if (radio) radioStop(); return; }
-    if (radio && radio.slug === radioSlug()) return;
+    if (radio && radio.slug === radioSlug()) {
+      // The next line turned on or off in the settings: drawn again, here or from another frame.
+      var nextLine = state.local.radioNextLine !== false;
+      if (radio.nextLine !== nextLine) { radio.nextLine = nextLine; radio.ui.redraw(); }
+      return;
+    }
     // Another station: the card starts over, keeping the radio tab it holds.
     var keep = radio ? radio.ui.handOver() : null;
     if (radio) radioStop();
@@ -8722,7 +8729,7 @@
     // Left by a chat frame that reloaded: its listeners are gone with it.
     var oldButton = doc.getElementById("glorp-radio-btn");
     if (oldButton) oldButton.remove();
-    radio = { ui: null, slug: slug, doc: doc, win: win, min: state.local.radioMin === true, chatButton: null, off: [] };
+    radio = { ui: null, slug: slug, doc: doc, win: win, min: state.local.radioMin === true, nextLine: state.local.radioNextLine !== false, chatButton: null, off: [] };
     var r = radio;
     r.ui = DggRadioCard.start({
       request: radioCall,
@@ -8940,6 +8947,8 @@
     var on = state.local.radio === true;
     form.appendChild(checkRow("Show the DGG Radio card", on, keepLocal("radio"),
       { title: "What DGG Radio plays, with its votes, saving and a Queue, in a small card you can drag anywhere, and who in chat is listening" }));
+    form.appendChild(checkRow("Show what's next under the display", state.local.radioNextLine !== false, keepLocal("radioNextLine"),
+      { sub: true, disabled: !on, title: "The room's next track and who asked for it, and your place when you're further back. A click opens the Queue." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Lines in chat while you listen:" }));
     [["radioNoteNow", "Now playing"], ["radioNoteSkip", "A track was skipped"], ["radioNoteMine", "Your own request is playing"]].forEach(function (n) {
       form.appendChild(checkRow(n[1], state.local[n[0]] !== false, keepLocal(n[0]), { sub: true, disabled: !on }));
