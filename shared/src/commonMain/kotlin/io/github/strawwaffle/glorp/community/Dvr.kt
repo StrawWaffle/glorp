@@ -446,6 +446,9 @@ object DvrReplays {
         if ((saved?.get("key") as? JsonPrimitive)?.contentOrNull != playerKey(embed)) save(item, embed, nowSeconds())
     }
 
+    /** Forgets the replay Glorp was showing, so the next start doesn't open it (its place in Continue watching stays). */
+    fun forget() { prefs?.put(SAVED, null) }
+
     /** The replay Glorp was showing when it was closed, if within a day; its place comes back too. */
     fun restore(nowSeconds: Long = nowSeconds()): io.github.strawwaffle.glorp.site.Embed? {
         val text = prefs?.get(SAVED) ?: return null

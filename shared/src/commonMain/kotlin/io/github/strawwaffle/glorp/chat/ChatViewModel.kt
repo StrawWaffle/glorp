@@ -64,6 +64,8 @@ class ChatViewModel(
     origin: String,
     private val store: SessionStore,
     private val prefs: ChatPrefs = MemoryChatPrefs(),
+    /** False after a crash: the replay Glorp was showing is forgotten, not opened again (it may be what crashed). */
+    restoreReplay: Boolean = true,
 ) : ViewModel() {
     private val client = createHttpClient()
 
@@ -325,7 +327,8 @@ class ChatViewModel(
         settings.onChange = ::settingsChanged
         // A replay Android closed Glorp on comes back, where it was (see DvrReplays).
         io.github.strawwaffle.glorp.community.DvrReplays.prefs = prefs
-        io.github.strawwaffle.glorp.community.DvrReplays.restore()?.let { _picked.value = it }
+        if (restoreReplay) io.github.strawwaffle.glorp.community.DvrReplays.restore()?.let { _picked.value = it }
+        else io.github.strawwaffle.glorp.community.DvrReplays.forget()
         // The AngelThump server picked in the player, kept here.
         io.github.strawwaffle.glorp.video.AngelThumpEdges.preferred = input.options.angelThumpServer
         io.github.strawwaffle.glorp.video.AngelThumpEdges.onPreferred = input.options::pickAngelThumpServer

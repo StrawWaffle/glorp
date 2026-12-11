@@ -2,9 +2,13 @@ package io.github.strawwaffle.glorp.video
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.ForwardingSimpleBasePlayer
+import androidx.media3.exoplayer.source.ForwardingTimeline
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -21,7 +25,7 @@ import kotlinx.coroutines.launch
  * stream itself is untouched: only what the session reads is changed.
  */
 @OptIn(UnstableApi::class)
-class SessionPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
+class SessionPlayer(player: Player) : ForwardingSimpleBasePlayer(NoWallClockUnlessLive(player)) {
     private val scope = MainScope()
     private var shown: NowPlayingInfo? = null
     private var canStep = false
@@ -63,4 +67,30 @@ class SessionPlayer(player: Player) : ForwardingSimpleBasePlayer(player) {
 
     /** Stops following [NowPlaying]; the player itself is released by its owner. */
     fun close() = scope.cancel()
+}
+
+/**
+ * The player with a timeline whose windows drop their wall-clock times
+ * (`presentationStartTimeMs`, `windowStartTimeMs`, `elapsedRealtimeEpochOffsetMs`)
+ * when they have no live configuration. A recording with
+ * `EXT-X-PROGRAM-DATE-TIME` (a DGG DVR one) has those times but isn't live, and
+ * Media3 1.11's `SimpleBasePlayer.MediaItemData` refuses them without a live
+ * configuration, so [ForwardingSimpleBasePlayer] would throw on its state.
+ */
+@OptIn(UnstableApi::class)
+private class NoWallClockUnlessLive(player: Player) : ForwardingPlayer(player) {
+    override fun getCurrentTimeline(): Timeline {
+        val timeline = super.getCurrentTimeline()
+        return if (timeline.isEmpty) timeline else object : ForwardingTimeline(timeline) {
+            override fun getWindow(windowIndex: Int, window: Window, defaultPositionProjectionUs: Long): Window {
+                super.getWindow(windowIndex, window, defaultPositionProjectionUs)
+                if (window.liveConfiguration == null) {
+                    window.presentationStartTimeMs = C.TIME_UNSET
+                    window.windowStartTimeMs = C.TIME_UNSET
+                    window.elapsedRealtimeEpochOffsetMs = C.TIME_UNSET
+                }
+                return window
+            }
+        }
+    }
 }
