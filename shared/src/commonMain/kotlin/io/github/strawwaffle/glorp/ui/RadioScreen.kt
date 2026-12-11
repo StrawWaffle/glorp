@@ -10,8 +10,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -169,7 +170,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    // "Add a track": Your queue's tab, scrolled to the tabs (the items before
+    // "Add": Your queue's tab, scrolled to the tabs (the items before
     // them are counted as the list below makes them), the cursor in search.
     fun toSearch() {
         tab = "mine"
@@ -314,13 +315,14 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
         }
         item(key = "buttons") {
             Column(Modifier.padding(top = 12.dp)) {
-                FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // One line: it scrolls sideways rather than wrapping when the screen (or the font) is too narrow.
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Tracks play through the YouTube and SoundCloud plugins, which iOS doesn't run
                     // yet; there each track would fall back to the station's page, loaded again
                     // every track, so Listen waits for them.
                     if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
                     else if (listenHere) Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
-                    if (s != null) Button("Add a track", GlorpIcons.Plus, primary = false, onClick = ::toSearch)
+                    if (s != null) Button("Add", GlorpIcons.Plus, primary = false, onClick = ::toSearch)
                     station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
                 }
                 Text(
