@@ -42,10 +42,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -151,6 +153,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("next") }
     var nextAll by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var mineAll by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var mineFolded by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var account by remember { mutableStateOf(false) }
     val uri = androidx.compose.ui.platform.LocalUriHandler.current
     var savingTo by remember { mutableStateOf(false) }
@@ -163,7 +166,23 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
     // What played before: asked when the view opens and again as each track ends.
     LaunchedEffect(radio.slug, s?.current?.id) { if (s != null) radio.loadHistory() }
 
-    LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // "Add a track": Your queue's tab, scrolled to the tabs (the items before
+    // them are counted as the list below makes them), the cursor in search.
+    fun toSearch() {
+        tab = "mine"
+        val before = 3 + (if (radio.message != null) 1 else 0) + (if (s?.stillHereUntil != null) 1 else 0) +
+            (if (showListeners && radio.listeners != null) 1 else 0) +
+            (if (s != null && s.myNotices.isNotEmpty()) 1 + s.myNotices.size else 0)
+        scope.launch {
+            list.animateScrollToItem(before)
+            if (radio.signedIn != null) runCatching { searchFocus.requestFocus() }
+        }
+    }
+
+    LazyColumn(Modifier.fillMaxSize().background(Palette.Black), state = list) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
@@ -301,6 +320,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                     // every track, so Listen waits for them.
                     if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
                     else if (listenHere) Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
+                    if (s != null) Button("Add a track", GlorpIcons.Plus, primary = false, onClick = ::toSearch)
                     station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
                 }
                 Text(
@@ -348,28 +368,6 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                         }
                     }
                 } else {
-                    item(key = "mineHead") {
-                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                when {
-                                    s.myQueue.isEmpty() -> "Nothing waiting. Search below to add a track."
-                                    !s.inQueue -> "Join the rotation for your tracks to play."
-                                    else -> "You're in the rotation."
-                                },
-                                color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f),
-                            )
-                            if (s.myQueue.isNotEmpty() || s.inQueue) TextButton(onClick = { radio.seat(!s.inQueue) }) {
-                                Text(if (s.inQueue) "Leave the rotation" else "Join the rotation", color = Palette.Blue, fontSize = 13.sp)
-                            }
-                        }
-                    }
-                    items(s.myQueue.take(if (mineAll) Int.MAX_VALUE else SHOWN), key = { "m" + it.id }) { item ->
-                        Track(item, null) {
-                            if (item != s.myQueue.first()) IconAction(GlorpIcons.ToTop, "To the top") { radio.toTop(item.id) }
-                            IconAction(GlorpIcons.Trash, "Take back") { radio.withdraw(item.id) }
-                        }
-                    }
-                    if (s.myQueue.size > SHOWN) item(key = "mineAll") { ShowAll(s.myQueue.size, mineAll) { mineAll = !mineAll } }
                     item(key = "search") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                             val link = words.trim().startsWith("https://")
@@ -382,7 +380,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                                 label = { Text("Search, or paste a YouTube or SoundCloud link") },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                                 keyboardActions = KeyboardActions(onSearch = { go() }),
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
                             )
                             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 if (!link) for ((id, label) in listOf("all" to "All", "youtube" to "YouTube", "soundcloud" to "SoundCloud")) {
@@ -395,6 +393,12 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                             radio.searchNote?.let { Text(it, color = Palette.TextDim, fontSize = 12.sp) }
                         }
                     }
+                    if (radio.results.isNotEmpty()) item(key = "resultsHead") {
+                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Section("Found", null, Modifier.weight(1f))
+                            TextButton(onClick = radio::clearResults) { Text("Clear", color = Palette.Blue, fontSize = 13.sp) }
+                        }
+                    }
                     items(radio.results, key = { "r" + it.url }) { r ->
                         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Art(r.thumbnailUrl, 36)
@@ -405,6 +409,43 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
                             TextButton(onClick = { radio.add(r.url) }) { Text("Add", color = Palette.Blue) }
                         }
                     }
+                    // Your queue folds to one line, so search and its results stay in reach.
+                    if (s.myQueue.isNotEmpty()) item(key = "mineFold") {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                .clickable(role = Role.Button, onClickLabel = if (mineFolded) "Show your queue" else "Hide your queue") { mineFolded = !mineFolded }
+                                .padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Section("Your queue · ${s.myQueue.size}", null, Modifier.weight(1f))
+                            androidx.compose.material3.Icon(
+                                GlorpIcons.ChevronDown, contentDescription = null, tint = Palette.TextDim,
+                                modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = if (mineFolded) 0f else 180f },
+                            )
+                        }
+                    }
+                    item(key = "mineHead") {
+                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                when {
+                                    s.myQueue.isEmpty() -> "Nothing waiting. Search above to add a track."
+                                    !s.inQueue -> "Join the rotation for your tracks to play."
+                                    else -> "You're in the rotation."
+                                },
+                                color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                            )
+                            if (s.myQueue.isNotEmpty() || s.inQueue) TextButton(onClick = { radio.seat(!s.inQueue) }) {
+                                Text(if (s.inQueue) "Leave the rotation" else "Join the rotation", color = Palette.Blue, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                    if (!mineFolded) items(s.myQueue.take(if (mineAll) Int.MAX_VALUE else SHOWN), key = { "m" + it.id }) { item ->
+                        Track(item, null) {
+                            if (item != s.myQueue.first()) IconAction(GlorpIcons.ToTop, "To the top") { radio.toTop(item.id) }
+                            IconAction(GlorpIcons.Trash, "Take back") { radio.withdraw(item.id) }
+                        }
+                    }
+                    if (!mineFolded && s.myQueue.size > SHOWN) item(key = "mineAll") { ShowAll(s.myQueue.size, mineAll) { mineAll = !mineAll } }
                 }
                 "past" -> {
                     if (radio.history.isEmpty()) item(key = "pastNone") { Text("Loading what played…", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }

@@ -69,7 +69,10 @@ private val LiveRed = Color(0xFFE5322D)
  * They appear on a tap and hide after a few seconds. While hidden nothing is
  * polled. Touch as video apps do: a double-tap jumps ten seconds back (left
  * half) or on (right), and holding plays faster (2×, sliding sideways for
- * 1× to 3×).
+ * 1× to 3×); where there's a timeline, buttons either side of the middle
+ * jump ten seconds too. Recordings also have a speed button (0.75× to 3×),
+ * kept for the next recording until the app closes, whose menu holds the
+ * sleep timer (15, 30, 60 minutes or the end of the chapter).
  */
 @Composable
 fun PlayerControls(
@@ -84,11 +87,12 @@ fun PlayerControls(
     // Bumped by every tap on a control, so the hide timer starts over.
     var touched by remember { mutableIntStateOf(0) }
     var menuOpen by remember { mutableStateOf(false) }
+    var speedMenuOpen by remember { mutableStateOf(false) }
 
-    LaunchedEffect(shown, touched, menuOpen, state.playing) {
+    LaunchedEffect(shown, touched, menuOpen, speedMenuOpen, state.playing) {
         if (!shown) return@LaunchedEffect
         // Poll the live offset once a second, only while the controls are up.
-        repeat(if (state.playing && !menuOpen) HIDE_AFTER_SECONDS else Int.MAX_VALUE) {
+        repeat(if (state.playing && !menuOpen && !speedMenuOpen) HIDE_AFTER_SECONDS else Int.MAX_VALUE) {
             controller.refresh()
             delay(1_000)
         }
@@ -100,6 +104,11 @@ fun PlayerControls(
     val replayKey = io.github.strawwaffle.glorp.community.DvrReplays.player?.takeIf { it.second === controller }?.first
     val marks = remember(replayKey) { io.github.strawwaffle.glorp.community.DvrReplays.marks(replayKey) }
     val timeline = state.durationMs > 0 && (!state.live || state.durationMs >= REWINDABLE_MS)
+    // A recording plays at the speed picked last in this run.
+    val recording = state.durationMs > 0 && !state.live
+    LaunchedEffect(controller, recording) {
+        if (recording && lastSpeed != 1f && state.speed == 1f) controller.setSpeed(lastSpeed)
+    }
     // Double-tap jumps where there's a timeline; holding speeds up where
     // there's somewhere to speed to (not at the live edge).
     val canJump by rememberUpdatedState(timeline && !state.failed && lock?.locked != true)
@@ -108,6 +117,14 @@ fun PlayerControls(
     var held by remember { mutableStateOf<Float?>(null) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    // Ten seconds back (side -1) or on (1), from a double-tap or a button; quick ones add up.
+    fun jumpBy(side: Int) {
+        controller.refresh()
+        val now = controller.state.value
+        controller.seekTo((now.positionMs + side * JUMP_MS).coerceIn(0, now.durationMs))
+        val before = jump
+        jump = Jump(side, if (before?.side == side) before.seconds + JUMP_MS / 1000 else JUMP_MS / 1000, (before?.n ?: 0) + 1)
+    }
 
     Box(
         modifier.fillMaxSize().pointerInput(controller) {
@@ -141,12 +158,7 @@ fun PlayerControls(
                             // A second tap (and each quick one after): ten seconds back on the left half, on on the right.
                             canJump && again -> {
                                 pending?.cancel()
-                                val side = if (down.position.x < size.width / 2) -1 else 1
-                                controller.refresh()
-                                val now = controller.state.value
-                                controller.seekTo((now.positionMs + side * JUMP_MS).coerceIn(0, now.durationMs))
-                                val before = jump
-                                jump = Jump(side, if (before?.side == side) before.seconds + JUMP_MS / 1000 else JUMP_MS / 1000, (before?.n ?: 0) + 1)
+                                jumpBy(if (down.position.x < size.width / 2) -1 else 1)
                             }
                             // Waits to see whether a second tap comes.
                             canJump -> pending = scope.launch { delay(viewConfiguration.doubleTapTimeoutMillis); toggle() }
@@ -228,6 +240,30 @@ fun PlayerControls(
         }
         // The floating window has the system's own play and pause; locked, there are none.
         if (!shown || LocalPictureInPicture.current.active || lock?.locked == true) return@Box
+        // Ten seconds back and on, either side of the middle of what's above
+        // the timeline (so a short player's time and timeline stay clear).
+        if (timeline && !state.failed) {
+            Box(Modifier.fillMaxSize().padding(bottom = 96.dp), contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    JumpButton(GlorpIcons.Back10, "10 seconds back") { touched++; jumpBy(-1) }
+                    Spacer(Modifier.size(88.dp))
+                    JumpButton(GlorpIcons.On10, "10 seconds on") { touched++; jumpBy(1) }
+                }
+            }
+        }
+        // The sleep timer, while it's set: what's left.
+        if (state.sleepAtMs != null || state.sleepAtPositionMs != null) {
+            val left = state.sleepAtMs?.let { clock((it - kotlin.time.Clock.System.now().toEpochMilliseconds()).coerceAtLeast(0)) }
+            Row(
+                Modifier.align(Alignment.TopEnd).padding(10.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Icon(GlorpIcons.Moon, contentDescription = "Sleep timer", tint = Palette.Glorp, modifier = Modifier.size(14.dp))
+                Text("  " + (left ?: "end of chapter"), color = Color.White, fontSize = 12.sp)
+            }
+        }
         if (timeline) {
             // Recordings get a timeline, and so do live streams that can be
             // rewound a long way (a VOD still being recorded); a live stream
@@ -239,6 +275,11 @@ fun PlayerControls(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 40.dp, start = 12.dp, end = 12.dp)
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { touched++ },
             ) {
+                // A recording's time sits over the timeline, leaving the bar room for its buttons.
+                if (!state.live) Text(
+                    "${clock(state.positionMs)} / ${clock(state.durationMs)}", color = Color.White, fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 4.dp).background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+                )
                 ScrubBar(state, marks, touched = { touched++ }, seek = controller::seekTo)
             }
         }
@@ -250,9 +291,6 @@ fun PlayerControls(
         ) {
             TextButton(onClick = { touched++; if (state.playing) controller.pause() else controller.play() }) {
                 Text(if (state.playing) "❚❚" else "▶", color = Color.White, fontSize = 16.sp)
-            }
-            if (timeline && !state.live) {
-                Text("${clock(state.positionMs)} / ${clock(state.durationMs)}", color = Color.White, fontSize = 12.sp)
             }
             // Rewound on a live stream with a timeline: how far behind live.
             if (timeline && state.live && !state.atLiveEdge) {
@@ -299,6 +337,47 @@ fun PlayerControls(
                 }
             }
             Spacer(Modifier.weight(1f))
+            // A recording's speed: the speed itself, in Glorp's colour when not normal.
+            if (recording) {
+                Box {
+                    TextButton(
+                        onClick = { touched++; speedMenuOpen = true },
+                        contentPadding = BarPadding,
+                        modifier = Modifier.semantics { contentDescription = "Speed, ${speedLabel(state.speed)}, and sleep timer" },
+                    ) {
+                        Text(speedLabel(state.speed), color = if (state.speed != 1f) Palette.Glorp else Color.White, fontSize = 12.sp)
+                    }
+                    DropdownMenu(expanded = speedMenuOpen, onDismissRequest = { speedMenuOpen = false }) {
+                        MenuHeading("Speed")
+                        for (speed in SPEEDS) {
+                            DropdownMenuItem(
+                                text = { Text(if (speed == 1f) "Normal" else speedLabel(speed), fontWeight = if (state.speed == speed) FontWeight.Bold else null) },
+                                onClick = { speedMenuOpen = false; lastSpeed = speed; controller.setSpeed(speed) },
+                            )
+                        }
+                        // The sleep timer: pauses after a while, or where this chapter ends.
+                        HorizontalDivider()
+                        MenuHeading("Sleep timer")
+                        val timerOn = state.sleepAtMs != null || state.sleepAtPositionMs != null
+                        DropdownMenuItem(
+                            text = { Text("Off", fontWeight = if (!timerOn) FontWeight.Bold else null) },
+                            onClick = { speedMenuOpen = false; controller.sleep() },
+                        )
+                        for (minutes in SLEEP_MINUTES) {
+                            DropdownMenuItem(
+                                text = { Text("$minutes minutes") },
+                                onClick = { speedMenuOpen = false; controller.sleep(ms = minutes * 60_000L) },
+                            )
+                        }
+                        marks.firstOrNull { it.first > state.positionMs + 1_000 }?.let { (end, _) ->
+                            DropdownMenuItem(
+                                text = { Text("End of this chapter", fontWeight = if (state.sleepAtPositionMs != null) FontWeight.Bold else null) },
+                                onClick = { speedMenuOpen = false; controller.sleep(positionMs = end) },
+                            )
+                        }
+                    }
+                }
+            }
             if (lock != null && LocalLockOffered.current) {
                 androidx.compose.material3.IconButton(onClick = { touched++; lock.lock() }) {
                     androidx.compose.material3.Icon(GlorpIcons.Lock, contentDescription = "Lock the player", tint = Color.White, modifier = Modifier.size(20.dp))
@@ -330,7 +409,8 @@ fun PlayerControls(
                 Box {
                     TextButton(onClick = { touched++; menuOpen = true }, contentPadding = BarPadding) {
                         Text(
-                            streamLabel(state, short = state.live && !state.atLiveEdge),
+                            // Short on recordings too, to leave room for the speed.
+                            streamLabel(state, short = (state.live && !state.atLiveEdge) || recording),
                             color = Color.White,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -404,6 +484,28 @@ private const val REWINDABLE_MS = 10 * 60 * 1000L
 
 /** The speeds "Catch up" goes through; after the last, back to normal. */
 private val CATCH_UP_SPEEDS = listOf(1.25f, 1.5f, 2f, 3f)
+
+/** The sleep timer's choices besides the end of a chapter. */
+private val SLEEP_MINUTES = listOf(15, 30, 60)
+
+/** A round button over the video, for jumping ten seconds. */
+@Composable
+private fun JumpButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(52.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape)
+            .clickable(onClickLabel = label, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        androidx.compose.material3.Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(34.dp))
+        Text("10", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** The speeds a recording can be set to. */
+private val SPEEDS = listOf(0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
+
+/** The speed picked last, for the next recording in this run. */
+private var lastSpeed = 1f
 
 /** Held, the player plays at this, sliding sideways between 1× and [MAX_SPEED] in quarters. */
 private const val HOLD_SPEED = 2f

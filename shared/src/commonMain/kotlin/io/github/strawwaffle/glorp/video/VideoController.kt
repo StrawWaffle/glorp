@@ -41,6 +41,12 @@ data class VideoState(
      * drops to normal on arriving there. 1 is normal speed.
      */
     val catchUpSpeed: Float = 1f,
+    /** A recording's speed, as picked ([VideoController.setSpeed]); 1 is normal. */
+    val speed: Float = 1f,
+    /** The sleep timer: when it pauses, by the phone's clock (epoch ms), or null. */
+    val sleepAtMs: Long? = null,
+    /** The sleep timer: the place it pauses at (the end of a chapter), or null. */
+    val sleepAtPositionMs: Long? = null,
     /**
      * Stopped by an error, or stuck loading, and not coming back by itself:
      * the stream needs looking up again (its address may have expired, or
@@ -67,6 +73,14 @@ interface VideoController {
     fun seekTo(positionMs: Long)
     /** Rewound on a live stream: play at [speed] until back at live, then at normal speed. 1 stops. */
     fun catchUp(speed: Float) {}
+    /** A recording only: play at [speed] from now on (1 is normal). */
+    fun setSpeed(speed: Float) {}
+    /**
+     * The sleep timer: pause after [ms] by the clock, or on reaching
+     * [positionMs] in the video; null for both turns it off. Kept by the
+     * player, so it works with the screen off too.
+     */
+    fun sleep(ms: Long? = null, positionMs: Long? = null) {}
     /**
      * A speed only while a finger holds the player; null lets go, back to the
      * speed before. On a live stream it catches up as [catchUp] does.

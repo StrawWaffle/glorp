@@ -310,6 +310,37 @@ class ExoController(
         watchCatchUp()
     }
 
+    override fun setSpeed(speed: Float) {
+        if (_state.value.live) return
+        val s = speed.coerceIn(MIN_SPEED, MAX_CATCH_UP)
+        // Held, letting go comes back to the new speed.
+        if (heldFrom != null) heldFrom = s else player.setPlaybackSpeed(s)
+        _state.update { it.copy(speed = s) }
+    }
+
+    private val sleepNow = Runnable { fallAsleep() }
+    private var sleepMessage: androidx.media3.exoplayer.PlayerMessage? = null
+
+    override fun sleep(ms: Long?, positionMs: Long?) {
+        handler.removeCallbacks(sleepNow)
+        sleepMessage?.cancel()
+        sleepMessage = null
+        if (ms != null) handler.postDelayed(sleepNow, ms)
+        // Delivered on the main thread as playback reaches the place; a seek past it skips it.
+        if (positionMs != null) sleepMessage = player.createMessage { _, _ -> fallAsleep() }
+            .setLooper(Looper.getMainLooper())
+            .setPosition(positionMs)
+            .setDeleteAfterDelivery(true)
+            .send()
+        _state.update { it.copy(sleepAtMs = ms?.let { System.currentTimeMillis() + it }, sleepAtPositionMs = positionMs) }
+    }
+
+    private fun fallAsleep() {
+        AppLog.note("player", "sleep timer: paused")
+        sleep()
+        player.pause()
+    }
+
     /** The speed before a finger started holding the player. */
     private var heldFrom: Float? = null
 
@@ -327,7 +358,9 @@ class ExoController(
 
     private fun stopCatchUp() {
         handler.removeCallbacks(catchUpTick)
-        if (player.playbackParameters.speed != 1f) player.setPlaybackSpeed(1f)
+        // A recording goes back to the speed picked for it, a live stream to normal.
+        val normal = if (_state.value.live) 1f else _state.value.speed
+        if (player.playbackParameters.speed != normal) player.setPlaybackSpeed(normal)
         _state.update { it.copy(catchUpSpeed = 1f) }
     }
 
@@ -454,6 +487,7 @@ class ExoController(
 
     fun release() {
         handler.removeCallbacksAndMessages(null)
+        sleepMessage?.cancel()
         player.removeListener(listener)
         player.release()
     }
@@ -500,6 +534,7 @@ class ExoController(
 
         /** The fastest catch-up offered, and the fastest a held finger plays. */
         const val MAX_CATCH_UP = 3f
+        const val MIN_SPEED = 0.5f
 
         /** Tries of the same address after an error, before looking the stream up again. */
         const val IN_PLACE_RETRIES = 2

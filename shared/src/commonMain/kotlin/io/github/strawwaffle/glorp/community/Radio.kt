@@ -358,6 +358,12 @@ class Radio(
         }
     }
 
+    /** Puts the search results away. */
+    fun clearResults() {
+        results = emptyList()
+        searchNote = null
+    }
+
     /** The first page of what played before (again when the track on air changes), or the next page. */
     fun loadHistory(more: Boolean = false) {
         val station = slug
