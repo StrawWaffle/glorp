@@ -22,10 +22,10 @@ workflows:
         - glorp_ios_upload # GLORP_IOS_DEPLOY_KEY_B64, GLORP_IOS_KNOWN_HOSTS
       vars:
         PUBLISH: "yes"
-        # Marks the build's source (Info.plist GlorpSource, for notices' `sources`).
-        # Empty for ordinary builds; "github" made the last build for the old
-        # GitHub SideStore source (12 Dec 2026).
-        GLORP_SOURCE: ""
+        # GLORP_SOURCE (not set here: Codemagic refuses an empty value) marks the
+        # build's source, Info.plist GlorpSource, for notices' `sources`; set it
+        # when starting a build (scripts/ios-build.sh --source github made the
+        # last build for the old GitHub SideStore source, 12 Dec 2026).
     cache:
       cache_paths:
         - ~/.gradle/caches
