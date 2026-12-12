@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "notices": [
+    {
+      "id": "ios-github-source-moved",
+      "title": "Glorp's iPhone source has moved",
+      "text": "This copy came from the old GitHub source, which gets no more builds. In SideStore, add https://strawwaffle.dev/dl/glorp-ios/source.json, then remove the old source.",
+      "link": "https://strawwaffle.dev/glorp/ios/",
+      "linkLabel": "How",
+      "platforms": ["ios"],
+      "sources": ["github"],
+      "start": "2026-12-12",
+      "end": "2027-03-31"
+    }
+  ]
+}
