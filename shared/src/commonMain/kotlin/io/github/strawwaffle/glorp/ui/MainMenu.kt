@@ -90,6 +90,9 @@ fun MainMenu(
     updateNote: Boolean = false,
     /** The note was answered: OK (false) or "Turn off" (true). */
     onUpdateNote: (off: Boolean) -> Unit = {},
+    /** Notices from strawwaffle.dev not yet dismissed on this device. */
+    notices: List<io.github.strawwaffle.glorp.notice.Notice> = emptyList(),
+    onDismissNotice: (String) -> Unit = {},
 ) {
     LazyColumn(Modifier.fillMaxSize().background(Palette.Black)) {
         item {
@@ -130,6 +133,7 @@ fun MainMenu(
         if (update != null && update !is UpdateState.Idle && update !is UpdateState.UpToDate && update !is UpdateState.Checking) {
             item { UpdateItem(update, onInstallUpdate) }
         }
+        items(notices, key = { "notice:" + it.id }) { NoticeCard(it, onDismiss = { onDismissNotice(it.id) }) }
         if (updateNote) item { UpdateNoteCard(onOk = { onUpdateNote(false) }, onTurnOff = { onUpdateNote(true) }) }
         item { Heading("Account") }
         item {

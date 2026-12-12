@@ -253,6 +253,15 @@ fun GlorpApp(
         var updateCheck by remember(updates) { mutableStateOf(updates?.checking) }
         // Once, until answered: what the update check sends, and the switch to stop it.
         var updateNote by remember(updates) { mutableStateOf(updates?.noteDue == true) }
+        // Notices from strawwaffle.dev/glorp/notices.json: read at start, then every 6 hours while the app runs.
+        val notices = remember { io.github.strawwaffle.glorp.notice.Notices(prefs, appVersion) }
+        LaunchedEffect(notices) {
+            while (true) {
+                notices.refresh(chat.http)
+                kotlinx.coroutines.delay(io.github.strawwaffle.glorp.notice.Notices.REFRESH_MS)
+            }
+        }
+        LaunchedEffect(screen) { notices.recheck() }
         val opening by chat.opening.collectAsStateWithLifecycle()
         // `/open nick` shows that conversation.
         LaunchedEffect(opening) {
@@ -699,6 +708,7 @@ fun GlorpApp(
                         menuOpen = screen != "chat",
                         unreadWhispers = if (account != null) inbox.unread else null,
                         updateReady = update is io.github.strawwaffle.glorp.update.UpdateState.Available,
+                        noticeUnread = notices.unread.isNotEmpty(),
                         onMenu = { screen = if (screen == "chat") "menu" else "chat" },
                         onPick = { chat.watch(it); if (it == null) following = true; playerShown = true },
                         onTogglePlayer = { playerShown = !playerShown },
@@ -760,6 +770,8 @@ fun GlorpApp(
                                 if (off) updateCheck = false
                                 updateNote = false
                             },
+                            notices = notices.unread,
+                            onDismissNotice = notices::dismiss,
                         )
                     }
                 }

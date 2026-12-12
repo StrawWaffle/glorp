@@ -3014,6 +3014,55 @@
   function whisperLine(code) { return "/w StrawWaffle Problem report " + code; }
   // ---- end of Counting
 
+  // ---- Notices: announcements from strawwaffle.dev/glorp/notices.json (docs/NOTICES.md)
+  // The same file as the app's; this script shows those whose `platforms` name
+  // "userscript", for its version (minVersion to maxVersion, both included) and
+  // between `start` and `end` (UTC; a date alone is that whole day).
+  var NOTICES_URL = "https://strawwaffle.dev/glorp/notices.json";
+  var NOTICES_DISMISSED_KEY = "glorp-notices-dismissed"; // ids dismissed in this browser
+  var NOTICES_EVERY = 6 * 3600000;
+  /** The notices in the file's text, or null when it isn't one. A notice that can't be read is left out. */
+  function readNotices(text) {
+    var root;
+    try { root = JSON.parse(text); } catch (e) { return null; }
+    if (!root || root.schema !== 1 || !Array.isArray(root.notices)) return null;
+    var str = function (v) { return typeof v === "string" && v.trim() !== ""; };
+    return root.notices.filter(function (n) {
+      return n && str(n.id) && str(n.title) && typeof n.text === "string" && Array.isArray(n.platforms) &&
+        (n.link == null || (typeof n.link === "string" && n.link.indexOf("https://") === 0));
+    });
+  }
+  /** A time from the file in ms: an ISO time, or a date alone (its first moment, or with endOfDay the next day's); NaN if unreadable. */
+  function noticeTime(v, endOfDay) {
+    if (typeof v !== "string") return NaN;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return Date.parse(v + "T00:00:00Z") + (endOfDay ? 86400000 : 0);
+    return /^\d{4}-\d{2}-\d{2}T/.test(v) ? Date.parse(v) : NaN;
+  }
+  /** Whether version [a] is later than [b] (numbers only; a suffix such as -test.1 is ignored). */
+  function noticeNewer(a, b) {
+    var x = String(a).split("-")[0].split("."), y = String(b).split("-")[0].split(".");
+    for (var i = 0; i < Math.max(x.length, y.length); i++) {
+      var d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0);
+      if (d) return d > 0;
+    }
+    return false;
+  }
+  /** Whether notice [n] is for this script at [version] at [now]. A version-limited one isn't shown when the version is unknown. */
+  function noticeApplies(n, version, now) {
+    if (n.platforms.indexOf("userscript") < 0) return false;
+    var known = version && version !== "?";
+    if (n.minVersion != null && (!known || noticeNewer(n.minVersion, version))) return false;
+    if (n.maxVersion != null && (!known || noticeNewer(version, n.maxVersion))) return false;
+    if (n.start != null) { var s = noticeTime(n.start, false); if (!(s <= now)) return false; }
+    if (n.end != null) { var e = noticeTime(n.end, true); if (!(e > now)) return false; }
+    return true;
+  }
+  /** The notices to show: for this script, not dismissed. */
+  function unreadNotices(list, dismissed, version, now) {
+    return (list || []).filter(function (n) { return dismissed.indexOf(n.id) < 0 && noticeApplies(n, version, now); });
+  }
+  // ---- end of Notices
+
   var COUNT_NOTE = "Glorp checks once a day for a newer version, and that check counts which version you're on. Nothing else is sent: no ID, no address. The counts are public.";
   var REPORT_NOTE = "Sends this report to Glorp's server (only you and StrawWaffle see it; deleted after 90 days). You get a code to whisper to StrawWaffle if you'd like a reply.";
   var STATS_URL = "https://strawwaffle.dev/glorp/stats/";
@@ -3084,9 +3133,10 @@
   function renderBadge() {
     var button = document.getElementById("chat-glorp-btn");
     if (!button) return;
-    var pending = !!latest && newer(latest, installed);
+    var update = !!latest && newer(latest, installed);
+    var pending = update || notices.length > 0;
     var dot = button.querySelector(".glorp-update-dot");
-    setTip(button, pending ? "Glorp: version " + latest + " is out" : "Glorp");
+    setTip(button, update ? "Glorp: version " + latest + " is out" : notices.length ? "Glorp: a notice to read (About)" : "Glorp");
     if (!pending) { if (dot) dot.remove(); return; }
     if (dot) return;
     button.appendChild(el("span", { "class": "glorp-update-dot", "aria-hidden": "true" }));
@@ -3131,6 +3181,74 @@
       } });
       chatLine([COUNT_NOTE + " ", statsLink("See the counts"), " \u00b7 ", off], function () { GM.setValue(NOTICE_KEY, true); });
     });
+  }
+
+  // Notices: read on each chat page and every 6 hours while it's open, with a plain
+  // anonymous GET (nothing sent). Each unread one is a line in chat once per page,
+  // sits at the top of About in the settings, and puts the dot on the Glorp button.
+  var notices = []; // unread, for this script
+  var noticesTold = {}; // ids put in chat on this page
+  function noticeParts(n) {
+    var parts = [el("b", { text: n.title })];
+    if (n.text) parts.push(" " + n.text);
+    if (n.link) parts.push(" ", el("a", { href: n.link, target: "_blank", rel: "noopener", text: n.linkLabel || "Open" }));
+    return parts;
+  }
+  function dismissNotice(id) {
+    return Promise.resolve(GM.getValue(NOTICES_DISMISSED_KEY, [])).then(function (d) {
+      d = Array.isArray(d) ? d : [];
+      if (d.indexOf(id) < 0) d = d.concat([id]);
+      notices = notices.filter(function (n) { return n.id !== id; });
+      return GM.setValue(NOTICES_DISMISSED_KEY, d);
+    }).catch(function () {}).then(function () { renderNotices(); renderBadge(); });
+  }
+  function renderNotices() {
+    var box = panel && panel.querySelector("#glorp-notices");
+    if (!box) return;
+    box.textContent = "";
+    notices.forEach(function (n) {
+      box.appendChild(el("p", { "class": "glorp-note" }, noticeParts(n).concat([" · ", el("a", { href: "#", text: "Dismiss", onclick: function (e) {
+        e.preventDefault();
+        dismissNotice(n.id);
+      } })])));
+    });
+  }
+  function checkNotices() {
+    return new Promise(function (resolve) {
+      GM.xmlHttpRequest({
+        method: "GET", url: NOTICES_URL, anonymous: true, timeout: 15000,
+        onload: function (r) { resolve(r.status === 200 ? readNotices(r.responseText) : null); },
+        onerror: function () { resolve(null); },
+        ontimeout: function () { resolve(null); },
+      });
+    }).then(function (list) {
+      if (!list) { diag("notices", "not read"); return; }
+      return Promise.resolve(GM.getValue(NOTICES_DISMISSED_KEY, [])).then(function (d) {
+        d = Array.isArray(d) ? d : [];
+        // Ids no longer in the file needn't be kept.
+        var ids = list.map(function (n) { return n.id; });
+        var kept = d.filter(function (id) { return ids.indexOf(id) >= 0; });
+        if (kept.length !== d.length) GM.setValue(NOTICES_DISMISSED_KEY, kept);
+        notices = unreadNotices(list, kept, installed, Date.now());
+        diag("notices", "read, " + notices.length + " to show");
+        renderNotices();
+        renderBadge();
+        notices.forEach(function (n) {
+          if (noticesTold[n.id]) return;
+          noticesTold[n.id] = true;
+          var dismiss = el("a", { href: "#", text: "Dismiss", onclick: function (e) {
+            e.preventDefault();
+            dismissNotice(n.id);
+            dismiss.replaceWith("Dismissed.");
+          } });
+          chatLine(noticeParts(n).concat([" · ", dismiss]));
+        });
+      });
+    }).catch(function () {});
+  }
+  function keepCheckingNotices() {
+    checkNotices();
+    setInterval(function () { if (!document.hidden) checkNotices(); }, NOTICES_EVERY);
   }
 
 
@@ -9982,6 +10100,7 @@
   }
   function fillSync(form) { form.appendChild(el("div", { id: "glorp-sync" })); }
   function fillAbout(form) {
+    form.appendChild(el("div", { id: "glorp-notices" }));
     form.appendChild(checkRow("Check for updates", autoCheck(), keepLocal("updateCheck"), { title: "This browser only" }));
     form.appendChild(el("p", { "class": "glorp-note" }, [COUNT_NOTE + " ", statsLink("See the counts"),
       autoCheck() ? "" : " Off: Glorp doesn't check by itself and nothing is counted; the button below still checks, uncounted."]));
@@ -10063,6 +10182,7 @@
     }
     renderSync();
     renderUpdate();
+    renderNotices();
     renderReport();
     renderControlC();
     renderRecent();
@@ -10447,6 +10567,7 @@
     if (autoCheck()) checkUpdate().then(function (isNewer) { if (isNewer) tellChat(); }).catch(function () {});
     keepCheckingUpdates();
     tellCountOnce();
+    keepCheckingNotices();
     return true;
   }
 
