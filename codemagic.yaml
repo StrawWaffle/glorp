@@ -22,6 +22,10 @@ workflows:
         - glorp_ios_upload # GLORP_IOS_DEPLOY_KEY_B64, GLORP_IOS_KNOWN_HOSTS
       vars:
         PUBLISH: "yes"
+        # Marks the build's source (Info.plist GlorpSource, for notices' `sources`).
+        # Empty for ordinary builds; "github" made the last build for the old
+        # GitHub SideStore source (12 Dec 2026).
+        GLORP_SOURCE: ""
     cache:
       cache_paths:
         - ~/.gradle/caches
@@ -48,7 +52,7 @@ workflows:
           set -e
           xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Release \
             -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build/device \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" GLORP_SOURCE="$GLORP_SOURCE" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             build > "$OUT/xcodebuild-device.log" 2>&1 \
             || { grep -E 'error|failed|FAILED' "$OUT/xcodebuild-device.log" | head -80; tail -60 "$OUT/xcodebuild-device.log"; exit 1; }
@@ -71,7 +75,7 @@ workflows:
           xcodebuild -project iosApp/iosApp.xcodeproj -scheme iosApp -configuration Debug \
             -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build/sim ARCHS=arm64 \
-            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" GLORP_SOURCE="$GLORP_SOURCE" \
             CODE_SIGNING_ALLOWED=NO build > "$OUT/xcodebuild-simulator.log" 2>&1 \
             || { grep -E 'error|failed|FAILED' "$OUT/xcodebuild-simulator.log" | head -80; tail -60 "$OUT/xcodebuild-simulator.log"; exit 1; }
           test -d build/sim/Build/Products/Debug-iphonesimulator/Glorp.app

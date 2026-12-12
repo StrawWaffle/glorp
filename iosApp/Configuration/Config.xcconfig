@@ -7,3 +7,6 @@ PRODUCT_NAME = Glorp
 PRODUCT_BUNDLE_IDENTIFIER = io.github.strawwaffle.glorp
 MARKETING_VERSION = 0.1.67
 CURRENT_PROJECT_VERSION = 1
+// Where this build is published (Info.plist GlorpSource, for notices' `sources`).
+// Empty except for builds marked on purpose, e.g. "github".
+GLORP_SOURCE =

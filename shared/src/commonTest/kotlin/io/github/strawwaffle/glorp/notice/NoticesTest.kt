@@ -68,6 +68,23 @@ class NoticesTest {
     }
 
     @Test
+    fun sourcesLimitToMarkedBuilds() {
+        val n = notice().copy(sources = listOf("github"))
+        assertTrue(n.appliesTo("ios", "0.1.80", noon12Dec, source = "github"))
+        assertTrue(!n.appliesTo("ios", "0.1.80", noon12Dec, source = "dl"))
+        assertTrue(!n.appliesTo("ios", "0.1.80", noon12Dec, source = null))
+        assertTrue(!n.appliesTo("ios", "0.1.80", noon12Dec, source = ""))
+        // Without sources, every build, marked or not.
+        assertTrue(notice().appliesTo("ios", "0.1.80", noon12Dec, source = "github"))
+        assertTrue(notice().appliesTo("ios", "0.1.80", noon12Dec))
+        val read = readNotices("""{"schema":1,"notices":[{"id":"s","title":"S","text":"t","platforms":["ios"],"sources":["github"]}]}""")!!
+        assertEquals(listOf("github"), read.single().sources)
+        val notices = Notices(MemoryChatPrefs().apply { put("notices-file", """{"schema":1,"notices":[{"id":"s","title":"S","text":"t","platforms":["ios"],"sources":["github"]}]}""") },
+            "0.1.80", platform = "ios", source = "github", now = { noon12Dec })
+        assertEquals(listOf("s"), notices.unread.map { it.id })
+    }
+
+    @Test
     fun datesAreWholeDaysAndTimesAreExact() {
         assertTrue(notice(start = "2026-12-12", end = "2026-12-12").appliesTo("ios", "1", noon12Dec))
         assertTrue(!notice(start = "2026-12-13").appliesTo("ios", "1", noon12Dec))

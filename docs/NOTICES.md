@@ -40,6 +40,13 @@ synced.
 - `minVersion` / `maxVersion` are inclusive: the app's version for `android`
   and `ios`, the userscript's `@version` for `userscript`. Leave one out for no
   limit. A version-limited notice isn't shown where the version is unknown.
+- `sources` (optional): only builds marked with one of these sources see the
+  notice. An iPhone build is marked by its `GlorpSource` Info.plist key, set at
+  build time (`scripts/ios-build.sh --source github`, the `GLORP_SOURCE`
+  setting); ordinary builds, Android and the userscript are unmarked, so they
+  never show a notice with `sources`. Leave out for every build. Used once so
+  far: `github`, the last build in the old GitHub SideStore source
+  (`ios-latest` release, 12 Dec 2026), told to move to strawwaffle.dev.
 - `start` / `end` are UTC: `2026-12-12` (the whole day) or
   `2026-12-12T18:00:00Z`. Leave out for no limit.
 - A notice that can't be read is skipped; a file that isn't `schema` 1 is

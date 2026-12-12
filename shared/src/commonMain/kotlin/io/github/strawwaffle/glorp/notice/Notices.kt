@@ -25,10 +25,18 @@ import kotlin.time.Instant
 expect val noticePlatform: String
 
 /**
+ * Where this build was published, for notices limited to [Notice.sources]: on
+ * iPhone the `GlorpSource` Info.plist key (set at build time, e.g. "github" for
+ * the last build in the old GitHub SideStore source); null when unmarked.
+ */
+expect val noticeSource: String?
+
+/**
  * One announcement from https://strawwaffle.dev/glorp/notices.json
  * (`pages/notices.json`, docs/NOTICES.md). Shown only on the [platforms] named,
  * to versions from [minVersion] to [maxVersion] (both included), between
- * [start] and [end] (UTC; a date alone is that whole day).
+ * [start] and [end] (UTC; a date alone is that whole day). With [sources],
+ * only builds marked with one of them ([noticeSource]).
  */
 @Serializable
 data class Notice(
@@ -38,6 +46,7 @@ data class Notice(
     val link: String? = null,
     val linkLabel: String? = null,
     val platforms: List<String> = emptyList(),
+    val sources: List<String>? = null,
     val minVersion: String? = null,
     val maxVersion: String? = null,
     val start: String? = null,
@@ -72,11 +81,13 @@ internal fun noticeTime(value: String, endOfDay: Boolean = false): Long? = runCa
 }.getOrNull()
 
 /**
- * Whether [notice] is for [platform] at [version] at [now]. A version-limited
- * notice isn't shown when the version is unknown, nor one whose dates can't be read.
+ * Whether [notice] is for [platform] at [version] at [now], in a build from
+ * [source]. A version-limited notice isn't shown when the version is unknown, a
+ * source-limited one in an unmarked build, nor one whose dates can't be read.
  */
-fun Notice.appliesTo(platform: String, version: String?, now: Long): Boolean {
+fun Notice.appliesTo(platform: String, version: String?, now: Long, source: String? = null): Boolean {
     if (platform !in platforms) return false
+    if (sources != null && (source.isNullOrBlank() || source !in sources)) return false
     val known = version?.takeIf { it.isNotBlank() && it != "?" }
     if (minVersion != null && (known == null || isNewer(minVersion, known))) return false
     if (maxVersion != null && (known == null || isNewer(known, maxVersion))) return false
@@ -97,6 +108,7 @@ class Notices(
     private val prefs: ChatPrefs,
     private val version: String?,
     private val platform: String = noticePlatform,
+    private val source: String? = noticeSource,
     private val now: () -> Long = { Clock.System.now().toEpochMilliseconds() },
 ) {
     private var all: List<Notice> = prefs.get(CACHED)?.let(::readNotices).orEmpty()
@@ -108,7 +120,7 @@ class Notices(
     private fun pick(): List<Notice> {
         val dismissed = prefs.getList(DISMISSED).toSet()
         val t = now()
-        return all.filter { it.id !in dismissed && it.appliesTo(platform, version, t) }
+        return all.filter { it.id !in dismissed && it.appliesTo(platform, version, t, source) }
     }
 
     /** Reads the published file. A failed read keeps what was there. */

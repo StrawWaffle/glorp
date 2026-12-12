@@ -3050,6 +3050,8 @@
   /** Whether notice [n] is for this script at [version] at [now]. A version-limited one isn't shown when the version is unknown. */
   function noticeApplies(n, version, now) {
     if (n.platforms.indexOf("userscript") < 0) return false;
+    // Notices limited to `sources` are for marked app builds; the userscript has none.
+    if (n.sources != null) return false;
     var known = version && version !== "?";
     if (n.minVersion != null && (!known || noticeNewer(n.minVersion, version))) return false;
     if (n.maxVersion != null && (!known || noticeNewer(version, n.maxVersion))) return false;

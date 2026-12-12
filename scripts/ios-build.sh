@@ -3,7 +3,10 @@
 # prints its address. Builds start only this way or by hand in Codemagic:
 # the free plan has 500 Mac minutes a month, so don't loop reruns.
 #
-#   scripts/ios-build.sh [--no-publish] [branch]     (branch: main)
+#   scripts/ios-build.sh [--no-publish] [--source NAME] [branch]     (branch: main)
+#
+# --source marks the build (Info.plist GlorpSource, GLORP_SOURCE) for notices
+# limited to that source (docs/NOTICES.md), e.g. --source github.
 #
 # The Codemagic API token is read from $CODEMAGIC_TOKEN_FILE
 # (default ~/.secrets/glorp/codemagic_api_token).
@@ -11,11 +14,18 @@ set -euo pipefail
 
 app=6b193ac212baf1cf16bbfa1d
 publish=yes
-[ "${1:-}" = --no-publish ] && { publish=no; shift; }
+source=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --no-publish) publish=no; shift ;;
+    --source) source=$2; shift 2 ;;
+    *) break ;;
+  esac
+done
 branch=${1:-main}
 token_file=${CODEMAGIC_TOKEN_FILE:-$HOME/.secrets/glorp/codemagic_api_token}
 
-body=$(printf '{"workflow_id":"ios","branch":"%s","environment":{"variables":{"PUBLISH":"%s"}}}' "$branch" "$publish")
+body=$(printf '{"workflow_id":"ios","branch":"%s","environment":{"variables":{"PUBLISH":"%s","GLORP_SOURCE":"%s"}}}' "$branch" "$publish" "$source")
 answer=$(curl -fsS -X POST https://codemagic.io/api/v3/apps/$app/builds \
   -H "x-auth-token: $(cat "$token_file")" -H "Content-Type: application/json" -d "$body")
 for py in python3 python; do "$py" -c '' 2>/dev/null && break; done

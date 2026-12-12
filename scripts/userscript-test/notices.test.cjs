@@ -42,6 +42,8 @@ test("a file that isn't one is null; bad notices are left out", () => {
 test("only notices naming the userscript", () => {
   assert(noticeApplies(n(), "4.13", NOON));
   assert(!noticeApplies(n({ platforms: ["android", "ios"] }), "4.13", NOON));
+  // `sources` marks app builds only; the userscript never has one.
+  assert(!noticeApplies(n({ sources: ["github"] }), "4.13", NOON));
 });
 
 test("versions are inclusive; unknown versions skip version-limited notices", () => {
