@@ -25,7 +25,9 @@ done
 branch=${1:-main}
 token_file=${CODEMAGIC_TOKEN_FILE:-$HOME/.secrets/glorp/codemagic_api_token}
 
-body=$(printf '{"workflow_id":"ios","branch":"%s","environment":{"variables":{"PUBLISH":"%s","GLORP_SOURCE":"%s"}}}' "$branch" "$publish" "$source")
+# Codemagic refuses an empty variable, so GLORP_SOURCE goes only when given.
+extra=; [ -n "$source" ] && extra=$(printf ',"GLORP_SOURCE":"%s"' "$source")
+body=$(printf '{"workflow_id":"ios","branch":"%s","environment":{"variables":{"PUBLISH":"%s"%s}}}' "$branch" "$publish" "$extra")
 answer=$(curl -fsS -X POST https://codemagic.io/api/v3/apps/$app/builds \
   -H "x-auth-token: $(cat "$token_file")" -H "Content-Type: application/json" -d "$body")
 for py in python3 python; do "$py" -c '' 2>/dev/null && break; done
