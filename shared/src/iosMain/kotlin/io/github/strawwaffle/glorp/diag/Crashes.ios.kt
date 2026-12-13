@@ -55,11 +55,9 @@ object Crashes {
         var previous: ReportUnhandledExceptionHook? = null
         previous = setUnhandledExceptionHook { error ->
             val thread = if (NSThread.isMainThread) "main" else "background"
-            runCatching {
-                FileSystem.SYSTEM.write(path) {
-                    writeUtf8(crashText(error, thread, version, Clock.System.now().toString(), AppLog.lines()))
-                }
-            }
+            val text = runCatching { crashText(error, thread, version, Clock.System.now().toString(), AppLog.lines()) }
+                .getOrElse { "Exception: ${error::class.qualifiedName}: ${redact(error.message.orEmpty()).take(300)}\nThread: $thread, Glorp $version\n" }
+            save(path, text)
             println("Glorp crash: ${error::class.qualifiedName}: ${error.message}")
             error.printStackTrace()
             previous?.invoke(error)
@@ -80,12 +78,28 @@ object Crashes {
                 log.takeLast(60).forEach { append(it).append('\n') }
             }
         }
-        runCatching { FileSystem.SYSTEM.write(file) { writeUtf8(text) } }
+        save(file, text)
         println("Glorp crash: NSException ${e?.name}: ${e?.reason}")
     }
 
+    /**
+     * Writes [text] beside [path] and then moves it into place, so the file
+     * is either whole or absent: the text is made first (a stack trace can
+     * take seconds to symbolicate in a Debug build), and an app killed
+     * meanwhile left an empty file that the next start offered as a crash
+     * (Codemagic build 103's crash test).
+     */
+    private fun save(path: Path, text: String) {
+        runCatching {
+            val tmp = "$path.tmp".toPath()
+            FileSystem.SYSTEM.write(tmp) { writeUtf8(text) }
+            FileSystem.SYSTEM.atomicMove(tmp, path)
+        }
+    }
+
+    /** The saved crash; null when there is none (an empty file from an older build counts as none). */
     fun read(): String? = runCatching {
-        if (FileSystem.SYSTEM.exists(file)) FileSystem.SYSTEM.read(file) { readUtf8() } else null
+        if (FileSystem.SYSTEM.exists(file)) FileSystem.SYSTEM.read(file) { readUtf8() }.takeIf { it.isNotBlank() } else null
     }.getOrNull()
 
     fun clear() {
