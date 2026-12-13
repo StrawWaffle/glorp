@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.13
+// @version      4.14
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -8170,38 +8170,45 @@
 
   // ---- Log search ----------------------------------------------------------------------
   // rustlesearch.dev's chat logs, as the app's log search: by name, words or
-  // both, newest first, a page at a time. Its anonymous use is limited per
-  // address (it says so in a 429), so a page is only asked for when you
-  // search or scroll to the end.
-  var RUSTLE = "https://api-v2.rustlesearch.dev";
-  var search = { name: "", words: "", start: null, end: null, lines: [], loading: false, ended: false, failed: null };
+  // both, newest first, a page at a time. Since December 2026 its API is
+  // GraphQL (the old /anon/* paths answer 404); a page is only asked for when
+  // you search or scroll to the end, as anonymous use may be limited.
+  var RUSTLE = "https://api-v2.rustlesearch.dev/graphql";
+  var RUSTLE_SEARCH = "query Search($input: SearchInput!) { search(input: $input) { nextCursor messages { text ts username } } }";
+  var search = { name: "", words: "", start: null, end: null, lines: [], cursor: null, loading: false, ended: false, failed: null };
   var searchPanel = null;
   function moreSearch() {
     var q = search;
     if ((!q.name && !q.words) || q.loading || q.ended) return;
     q.loading = true; q.failed = null; renderSearch();
-    var url = RUSTLE + "/anon/search?channel=Destinygg" + (q.name ? "&username=" + encodeURIComponent(q.name) : "") +
-      (q.words ? "&text=" + encodeURIComponent(q.words) : "") +
-      (q.start ? "&start_date=" + q.start : "") + (q.end ? "&end_date=" + q.end : "") +
-      (q.lines.length ? "&search_after=" + q.lines[q.lines.length - 1].searchAfter : "");
-    Promise.all([request("GET", url), loadEmoteNames()]).then(function (got) {
+    var input = { channel: "Destinygg" };
+    if (q.name) input.username = q.name;
+    if (q.words) input.text = q.words;
+    if (q.start) input.startDate = q.start;
+    if (q.end) input.endDate = q.end;
+    if (q.cursor) input.after = q.cursor;
+    var body = JSON.stringify({ query: RUSTLE_SEARCH, variables: { input: input } });
+    Promise.all([request("POST", RUSTLE, body), loadEmoteNames()]).then(function (got) {
       if (q !== search) return;
       var r = got[0];
       if (r.status === 429) { q.failed = "rustlesearch.dev's daily limit for this address is used up. Try again tomorrow."; return; }
-      var body = JSON.parse(r.text);
-      if (r.status !== 200 || body.error) { q.failed = body.error || "rustlesearch.dev answered " + r.status + "."; return; }
-      var page = ((body.data || {}).messages || []).map(function (m) {
-        return { id: m.searchAfter, searchAfter: m.searchAfter, date: Date.parse(m.ts), ts: m.ts, nick: m.username, text: m.text };
+      var reply = null;
+      try { reply = JSON.parse(r.text); } catch (e) { /* not JSON: said below by its status */ }
+      var err = reply && reply.errors && reply.errors[0] && reply.errors[0].message;
+      if (r.status !== 200 || !reply || err || !reply.data) { q.failed = err ? "rustlesearch.dev: " + err : "rustlesearch.dev answered " + r.status + "."; return; }
+      var found = reply.data.search || {};
+      (found.messages || []).forEach(function (m) {
+        q.lines.push({ id: m.ts + " " + m.username, date: Date.parse(m.ts), ts: m.ts, nick: m.username, text: m.text });
       });
-      page.forEach(function (l) { q.lines.push(l); });
-      if (page.length < 100) q.ended = true;
+      q.cursor = found.nextCursor || null;
+      if (!q.cursor || !(found.messages || []).length) q.ended = true;
     }).catch(function () { if (q === search) q.failed = "Couldn't reach rustlesearch.dev."; }).then(function () {
       if (q !== search) return;
       q.loading = false; renderSearch();
     });
   }
   function runSearch(name, words, start, end) {
-    search = { name: name, words: words, start: start || null, end: end || null, lines: [], loading: false, ended: false, failed: null };
+    search = { name: name, words: words, start: start || null, end: end || null, lines: [], cursor: null, loading: false, ended: false, failed: null };
     var box = searchPanel && searchPanel.querySelector(".scrollable"); if (box) box.scrollTop = 0;
     renderSearch();
     moreSearch();
