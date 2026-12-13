@@ -15,20 +15,6 @@
       ],
       "start": "2026-12-12",
       "end": "2027-03-31"
-    },
-    {
-      "id": "userscript-test-4.15",
-      "title": "Test notice",
-      "text": "This is how Glorp's notices look. Dismiss it to check it stays gone.",
-      "link": "https://strawwaffle.dev/glorp/",
-      "linkLabel": "Glorp's page",
-      "platforms": [
-        "userscript"
-      ],
-      "minVersion": "4.15",
-      "maxVersion": "4.15",
-      "start": "2026-12-13",
-      "end": "2026-12-20"
     }
   ]
 }
