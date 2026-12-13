@@ -267,6 +267,14 @@
   sends to `POST /report` only when "Send to Glorp" is pressed; GitHub and
   Copy stay as the other ways. Never add an ID or anything else to these
   requests: the wording people were shown says there's nothing else.
+- Notices (`notice/Notices.kt`, `ui/NoticeCard.kt`, the userscript's "Notices"
+  block; docs/NOTICES.md): announcements in `pages/notices.json`, read from
+  https://strawwaffle.dev/glorp/notices.json with a plain GET (nothing sent) at
+  start and every 6 hours, each for the platforms it names (`android`, `ios`,
+  `userscript`) and a version and date range. The app shows them as cards at
+  the top of the menu with a dot on the menu button; the userscript as a chat
+  line, at the top of About and a dot on its button. Dismissed ids stay on the
+  device, never synced. `notices.test.cjs` and `NoticesTest` check both readers.
 - Put **dev** builds on phones (`./gradlew :androidApp:assembleDev`): optimised
   like a release, signed with the debug key, named "Glorp (dev)", talking to the
   test site. Debug builds are for the debugger only: Compose runs several times
