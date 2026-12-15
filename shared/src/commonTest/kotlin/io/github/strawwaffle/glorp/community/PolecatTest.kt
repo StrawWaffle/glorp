@@ -15,7 +15,7 @@ class PolecatTest {
         ]"""
         val lines = parsePolecat(body)!!
         assertEquals(2, lines.size)
-        assertEquals(PolecatLine(11, 1795504220000, "someone", emptyList(), "Glorpy hello"), lines[0])
+        assertEquals(ChatLogLine(11, 1795504220000, "someone", emptyList(), "Glorpy hello"), lines[0])
         assertEquals(listOf("protected", "bot"), lines[1].flairs)
         assertEquals(LogLine(1795504349000, "Bot", "Glorpy a link"), lines[1].logLine())
     }

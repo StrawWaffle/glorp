@@ -53,20 +53,21 @@ class LookBack(
     }
 
     suspend fun mentions(nick: String, limit: Int): Result {
-        // polecat.me's logger first: any sign-in, and it keeps everything.
+        // The Glorp API first (StrawWaffle's chat archive, the last ~35 days), then
+        // polecat.me's logger: neither needs a sign-in.
+        if (mentionsServer != null) {
+            val found = text("${mentionsServer.trimEnd('/')}/mentions") {
+                parameter("nick", nick)
+                parameter("since", 0)
+            }?.let(::parseServiceMentions)
+            if (found != null) return Result.Lines(found.takeLast(limit), "StrawWaffle's chat archive")
+        }
         io.github.strawwaffle.glorp.community.Polecat(client).mentions(nick, size = limit.coerceAtLeast(1))?.let { found ->
             return Result.Lines(found.take(limit).map { it.logLine() }.reversed(), "polecat.me")
         }
         if (cookies != null) {
             val body = siteGet("/api/chat/mentions", nick, limit) ?: return Result.Failed("No mentions for $nick received. Try again later.")
             return parseSiteMentions(body)?.let { Result.Lines(it.takeLast(limit), null) } ?: Result.Failed("No mentions for $nick received. Try again later.")
-        }
-        if (mentionsServer != null) {
-            val found = text("${mentionsServer.trimEnd('/')}/mentions") {
-                parameter("nick", nick)
-                parameter("since", 0)
-            }?.let(::parseServiceMentions)
-            if (!found.isNullOrEmpty()) return Result.Lines(found.takeLast(limit), "the last hours of chat")
         }
         return fromLogs(RustleQuery(text = nick), limit)
     }

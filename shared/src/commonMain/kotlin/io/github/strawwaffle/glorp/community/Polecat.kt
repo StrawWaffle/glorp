@@ -21,21 +21,24 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlin.time.Clock
 
-/** A message naming someone, as polecat.me logged it. */
-data class PolecatLine(val id: Long, val at: Long, val nick: String, val flairs: List<String>, val text: String) {
-    fun logLine() = LogLine(at, nick, text)
-}
-
 /**
  * polecat.me's chat logger: every destiny.gg message naming someone, back to
  * December 2025, with no sign-in. It allows 60 requests a minute and says so
  * in `RateLimit-*` headers; when it's used up (or answers 429) nothing more
- * is asked of it until it says it has refilled, and callers fall back on
- * the Glorp API's mentions (server/).
+ * is asked of it until it says it has refilled. The fallback for when the
+ * Glorp API (StrawWaffle's chat archive, [GlorpChat]) doesn't answer.
  */
-class Polecat(private val client: HttpClient) {
+class Polecat(private val client: HttpClient) : ChatHistory {
+    override val credit = "polecat.me's chat logs"
+
+    override suspend fun mentions(nick: String, loaded: List<ChatLogLine>): MentionsPage? =
+        mentions(nick, PAGE, loaded.size)?.let { MentionsPage(it, it.size < PAGE) }
+
+    // polecat's cursor is its message id.
+    override fun after(line: ChatLogLine) = line.id
+
     /** A page of mentions of [nick], newest first; null when polecat can't be asked or didn't answer. */
-    suspend fun mentions(nick: String, size: Int = PAGE, offset: Int = 0): List<PolecatLine>? {
+    suspend fun mentions(nick: String, size: Int = PAGE, offset: Int = 0): List<ChatLogLine>? {
         io.github.strawwaffle.glorp.chat.DevDemo.answer("$BASE/api/mentions/$nick")?.let { return if (offset > 0) emptyList() else parsePolecat(it)?.sortedByDescending { l -> l.at } }
         if (Clock.System.now().toEpochMilliseconds() < resting) return null
         return try {
@@ -60,7 +63,9 @@ class Polecat(private val client: HttpClient) {
      * everyone or only [users], a page of [size] after [afterId]; null when
      * polecat can't be asked or didn't answer.
      */
-    suspend fun convo(users: List<String>, from: Long, to: Long?, afterId: Long? = null, size: Int = CONVO_PAGE): ConvoPage? {
+    override suspend fun convo(users: List<String>, from: Long, to: Long?, after: Long?): ConvoPage? = convo(users, from, to, after, CONVO_PAGE)
+
+    suspend fun convo(users: List<String>, from: Long, to: Long?, afterId: Long?, size: Int): ConvoPage? {
         io.github.strawwaffle.glorp.chat.DevDemo.answer("$BASE/api/convo_range?users=${users.joinToString(",")}")?.let { return if (afterId != null) ConvoPage(emptyList(), null) else parseConvo(it) }
         if (Clock.System.now().toEpochMilliseconds() < resting) return null
         return try {
@@ -120,7 +125,7 @@ fun polecatLinkOf(link: String): PolecatLink? {
 }
 
 /** A page of a conversation, oldest first, and the id to ask after for the next (null at the end). */
-data class ConvoPage(val lines: List<PolecatLine>, val next: Long?)
+data class ConvoPage(val lines: List<ChatLogLine>, val next: Long?)
 
 /** `{messages: [...as mentions], next_after_id}`. */
 internal fun parseConvo(body: String): ConvoPage? = runCatching {
@@ -140,14 +145,14 @@ internal fun polecatTime(at: Long): String {
 }
 
 /** `[{id, date (ms), nick, flairs ("a,b"), text}]`. */
-internal fun parsePolecat(body: String): List<PolecatLine>? = runCatching {
+internal fun parsePolecat(body: String): List<ChatLogLine>? = runCatching {
     polecatLines(chatJson.parseToJsonElement(body) as JsonArray)
 }.getOrNull()
 
-private fun polecatLines(array: JsonArray): List<PolecatLine> =
+private fun polecatLines(array: JsonArray): List<ChatLogLine> =
     array.mapNotNull { item ->
         val o = item as? JsonObject ?: return@mapNotNull null
-        PolecatLine(
+        ChatLogLine(
             id = (o["id"] as? JsonPrimitive)?.longOrNull ?: 0L,
             at = (o["date"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null,
             nick = (o["nick"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null,

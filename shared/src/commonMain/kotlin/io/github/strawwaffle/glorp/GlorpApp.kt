@@ -913,6 +913,7 @@ fun GlorpApp(
                             argument = communityArg,
                             titles = chat.linkTitles,
                             inChat = chat::inChat,
+                            api = syncServer,
                         ) }
                         when (screen) {
                             // A new link or name starts the search afresh, even with the screen open.

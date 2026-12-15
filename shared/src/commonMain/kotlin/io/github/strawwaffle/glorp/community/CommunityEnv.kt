@@ -28,8 +28,13 @@ class CommunityEnv(
     val titles: io.github.strawwaffle.glorp.site.LinkTitles? = null,
     /** Whether someone (lower case) is in chat now: names in logged lines become tappable. */
     val inChat: (String) -> Boolean = { false },
+    /** The Glorp API (server/), for logged chat from StrawWaffle's archive; null leaves polecat.me. */
+    val api: String? = null,
 ) {
+    /** Logged chat: StrawWaffle's archive through [api], polecat.me when it can't answer. */
+    fun histories() = ChatHistories(api?.let { GlorpChat(http, it) }, Polecat(http))
+
     /** The same, opened with [argument], and other screens opened through [onOpen]. */
     fun with(argument: String?, onOpen: (String, String?) -> Unit = this.onOpen) =
-        CommunityEnv(http, emotes, flairs, account, onClose, onWatch, onOpen, argument, titles, inChat)
+        CommunityEnv(http, emotes, flairs, account, onClose, onWatch, onOpen, argument, titles, inChat, api)
 }

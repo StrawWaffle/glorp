@@ -21,7 +21,7 @@ class ConvoTest {
     @Test
     fun pagesOfAConversation() {
         val page = parseConvo("""{"messages":[{"id":5,"date":$at,"nick":"a","flairs":"flair1","text":"hi"}],"next_after_id":5}""")!!
-        assertEquals(listOf(PolecatLine(5, at, "a", listOf("flair1"), "hi")), page.lines)
+        assertEquals(listOf(ChatLogLine(5, at, "a", listOf("flair1"), "hi")), page.lines)
         assertEquals(5L, page.next)
         assertNull(parseConvo("""{"messages":[],"next_after_id":null}""")!!.next)
         assertNull(parseConvo("not json"))
@@ -40,8 +40,8 @@ class ConvoTest {
     @Test
     fun theMarkedLine() {
         val mark = ConvoMark("Someone", at, "hello there")
-        assertTrue(mark.matches(PolecatLine(1, at + 900, "someone", emptyList(), " hello there")))
-        assertFalse(mark.matches(PolecatLine(1, at + 3_000, "someone", emptyList(), "hello there")))
-        assertFalse(mark.matches(PolecatLine(1, at, "someone", emptyList(), "other")))
+        assertTrue(mark.matches(ChatLogLine(1, at + 900, "someone", emptyList(), " hello there")))
+        assertFalse(mark.matches(ChatLogLine(1, at + 3_000, "someone", emptyList(), "hello there")))
+        assertFalse(mark.matches(ChatLogLine(1, at, "someone", emptyList(), "other")))
     }
 }

@@ -61,27 +61,38 @@ internal data class ConvoQuery(val users: List<String>, val from: Long, val to: 
 
 /** The line a conversation was opened around, marked in it. */
 internal data class ConvoMark(val nick: String, val at: Long, val text: String, val to: String? = null) {
-    fun matches(line: PolecatLine) = line.nick.equals(nick, ignoreCase = true) && kotlin.math.abs(line.at - at) < 2_000 &&
+    fun matches(line: ChatLogLine) = line.nick.equals(nick, ignoreCase = true) && kotlin.math.abs(line.at - at) < 2_000 &&
         (text.isBlank() || line.text.trim() == text.trim())
 }
 
 /** What's loaded of one conversation, page by page. */
 @Stable
 internal class Convo(val query: ConvoQuery) {
-    var lines by mutableStateOf<List<PolecatLine>>(emptyList())
+    var lines by mutableStateOf<List<ChatLogLine>>(emptyList())
     var next: Long? = null
     var loading by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var ended by mutableStateOf(false)
+    /** Whichever answered the first page; [next] is its cursor, so the rest come from it. */
+    var source by mutableStateOf<ChatHistory?>(null)
 }
 
 /**
- * The Conversation tab: polecat.me's chat between two times, oldest first,
- * 200 lines a page, asked only when shown or scrolled to the end. The last
- * [KEPT] are kept while the window is open, so going back to one asks nothing.
+ * The Conversation tab: chat between two times, oldest first, 200 lines a
+ * page, asked only when shown or scrolled to the end. It comes from
+ * StrawWaffle's chat archive (every message since 2013) through the Glorp
+ * API, or polecat.me's logs (from December 2025) when that doesn't answer.
+ * The last [KEPT] are kept while the window is open, so going back to one
+ * asks nothing.
  */
 @Stable
-internal class Conversations(private val polecat: Polecat, private val scope: CoroutineScope) {
+internal class Conversations(private val histories: ChatHistories, private val scope: CoroutineScope) {
+    /** Where the current conversation's lines come from, once one has answered. */
+    val source: ChatHistory? get() = current?.source
+
+    /** The earliest time the sources can answer for. */
+    val logsStart get() = if (histories.glorp != null) GlorpChat.LOGS_START else Polecat.LOGS_START
+
     var current by mutableStateOf<Convo?>(null)
         private set
     var mark by mutableStateOf<ConvoMark?>(null)
@@ -155,12 +166,16 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
         extending = true
         extendFailed = false
         scope.launch {
-            val got = ArrayList<PolecatLine>()
+            val got = ArrayList<ChatLogLine>()
             var after: Long? = null
             var pages = 0
+            // The same source as what's loaded, so the lines join up.
+            var source = old.source
             while (true) {
-                val page = polecat.convo(q.users, wider.from, q.from, after)
-                if (page == null) { extending = false; extendFailed = true; return@launch }
+                val answer = histories.first(source?.let(::listOf) ?: histories.all) { it.convo(q.users, wider.from, q.from, after) }
+                if (answer == null) { extending = false; extendFailed = true; return@launch }
+                source = answer.first
+                val page = answer.second
                 got += page.lines
                 after = page.next
                 if (after == null || ++pages >= EXTEND_PAGES) break
@@ -172,6 +187,7 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
                 it.lines = got.filter { l -> l.id !in known } + old.lines
                 it.next = old.next
                 it.ended = old.ended
+                it.source = source
             }
             keep(convo)
             current = convo
@@ -186,7 +202,8 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
         val wider = old.query.copy(to = (to + STEP).takeIf { it < now })
         val convo = kept[wider] ?: Convo(wider).also {
             it.lines = old.lines
-            it.next = old.lines.lastOrNull()?.id
+            it.source = old.source
+            it.next = old.lines.lastOrNull()?.let { l -> old.source?.after(l) }
         }
         keep(convo)
         current = convo
@@ -200,9 +217,11 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
         convo.failed = false
         scope.launch {
             val q = convo.query
-            val page = polecat.convo(q.users, q.from, q.to, convo.next)
+            val answer = histories.first(convo.source?.let(::listOf) ?: histories.all) { it.convo(q.users, q.from, q.to, convo.next) }
             convo.loading = false
-            if (page == null) { convo.failed = true; return@launch }
+            if (answer == null) { convo.failed = true; return@launch }
+            val page = answer.second
+            convo.source = answer.first
             convo.lines = convo.lines + page.lines
             convo.next = page.next
             if (page.next == null) convo.ended = true
@@ -214,7 +233,9 @@ internal class Conversations(private val polecat: Polecat, private val scope: Co
         }
     }
 
+    /** polecat.me's page for this conversation, when it's polecat's; the archive has no page. */
     fun siteLink(): String? {
+        if (source !is Polecat) return null
         val q = current?.query ?: return null
         return buildString {
             append("${Polecat.BASE}/convo?from=").append(polecatTime(q.from))
@@ -275,10 +296,12 @@ internal fun ConvoScreen(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 title()
-                Text("From polecat.me's chat logs", color = Palette.TextDim, fontSize = 12.sp)
+                convos.source?.let { Text("From ${it.credit}", color = Palette.TextDim, fontSize = 12.sp) }
             }
-            TextButton(onClick = { runCatching { uri.openUri(convos.siteLink() ?: "${Polecat.BASE}/convo") } }) {
-                Text("Open on site", color = Palette.Blue, fontSize = 13.sp)
+            convos.siteLink()?.let { link ->
+                TextButton(onClick = { runCatching { uri.openUri(link) } }) {
+                    Text("Open on site", color = Palette.Blue, fontSize = 13.sp)
+                }
             }
         }
         if (editing || convo == null) ConvoForm(convos) { editing = false }
@@ -365,7 +388,7 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
                 when {
                     convos.extending -> CircularProgressIndicator(color = Palette.Blue, modifier = Modifier.padding(8.dp))
                     else -> TextButton(onClick = convos::earlier) {
-                        Text(if (convos.extendFailed) "polecat.me didn't answer. Try again" else "10 minutes earlier", color = Palette.Blue, fontSize = 13.sp)
+                        Text(if (convos.extendFailed) "Chat logs didn't answer. Try again" else "10 minutes earlier", color = Palette.Blue, fontSize = 13.sp)
                     }
                 }
             }
@@ -384,12 +407,12 @@ private fun ConvoLines(env: CommunityEnv, convos: Conversations, convo: Convo, o
                 when {
                     convo.loading -> CircularProgressIndicator(color = Palette.Blue)
                     convo.failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("polecat.me isn't answering right now, or asked to wait a minute.", color = Palette.TextDim, fontSize = 13.sp)
+                        Text("Chat logs aren't answering right now. Try again in a minute.", color = Palette.TextDim, fontSize = 13.sp)
                         TextButton(onClick = convos::more) { Text("Try again", color = Palette.Blue) }
                     }
-                    // polecat doesn't log that far back (or that moment): rustlesearch.dev might.
+                    // Nothing logged then (polecat starts in December 2025): rustlesearch.dev might have it.
                     convo.ended && items.isEmpty() -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (convo.lines.isEmpty()) "polecat.me has no chat logged then." else "No lines to each other here.", color = Palette.TextDim, fontSize = 13.sp)
+                        Text(if (convo.lines.isEmpty()) "No chat logged then." else "No lines to each other here.", color = Palette.TextDim, fontSize = 13.sp)
                         if (mark != null) TextButton(onClick = { onRustle(mark) }) { Text("Look in Log search", color = Palette.Blue) }
                     }
                     convo.ended && (convo.query.to ?: Long.MAX_VALUE) < Clock.System.now().toEpochMilliseconds() -> TextButton(onClick = convos::later) { Text("10 minutes later", color = Palette.Blue, fontSize = 13.sp) }
@@ -440,7 +463,7 @@ private fun ConvoForm(convos: Conversations, onShown: () -> Unit) {
         }
     }
     picking?.let { which ->
-        PickTime(if (which == "from") from else to ?: from, onDismiss = { picking = null }) {
+        PickTime(if (which == "from") from else to ?: from, convos.logsStart, onDismiss = { picking = null }) {
             if (which == "from") from = it else to = it
             picking = null
         }
@@ -450,7 +473,7 @@ private fun ConvoForm(convos: Conversations, onShown: () -> Unit) {
 /** A day, then a time of it, in the phone's time; never after now. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PickTime(start: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
+private fun PickTime(start: Long, earliest: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit) {
     val now = remember { Clock.System.now().toEpochMilliseconds() }
     val local = start + localOffsetMillis(start)
     var day by remember { mutableStateOf<Long?>(null) } // the day picked, as UTC midnight
@@ -459,7 +482,7 @@ private fun PickTime(start: Long, onDismiss: () -> Unit, onPick: (Long) -> Unit)
             initialSelectedDateMillis = local / 86_400_000L * 86_400_000L,
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long) = utcTimeMillis <= now + localOffsetMillis(now) &&
-                    utcTimeMillis >= Polecat.LOGS_START - 86_400_000L
+                    utcTimeMillis >= earliest - 86_400_000L
             },
         )
         DatePickerDialog(

@@ -59,7 +59,7 @@ class UserActions(
     val knownProfile: (String) -> io.github.strawwaffle.glorp.site.ProfileCard? = { null },
     /** Opens the chat log search for a name. */
     val recent: (String) -> Unit,
-    /** Messages naming them (polecat.me), in the Mentions tab. */
+    /** Messages naming them (StrawWaffle's chat archive), in the Mentions tab. */
     val mentions: (String) -> Unit,
     val ignore: (String) -> Unit,
     val unignore: (String) -> Unit,

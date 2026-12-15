@@ -929,8 +929,8 @@ private fun NotificationSettings(
         SettingsHeading("Chat")
         SwitchRow(
             "Someone mentions me",
-            // From polecat.me's logger (Glorp's own service as a backup), which needs no sign-in.
-            "Found in polecat.me's chat logs. Tapping it opens the chat around the message, even once it has left chat. Follows your account, as on the site",
+            // From StrawWaffle's chat archive through Glorp's own service (polecat.me's logger as a backup); no sign-in needed.
+            "Found in StrawWaffle's chat archive. Tapping it opens the chat around the message, even once it has left chat. Follows your account, as on the site",
             options.mentions,
         ) { on -> turn(on) { settings.setBool("notificationhighlight", on) } }
         SwitchRow(

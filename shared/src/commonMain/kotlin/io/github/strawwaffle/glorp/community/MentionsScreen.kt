@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.sp
 import io.github.strawwaffle.glorp.chat.ChatLine
 import io.github.strawwaffle.glorp.ui.Palette
 import io.github.strawwaffle.glorp.ui.mentionPattern
+import io.ktor.http.encodeURLParameter
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -41,18 +42,20 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlin.time.Instant
 
-/** What the mentions screen has loaded for one name, page by page from polecat.me. */
+/** What the mentions screen has loaded for one name, page by page. */
 private class MentionsState(
-    private val polecat: Polecat,
+    private val histories: ChatHistories,
     private val scope: CoroutineScope,
     val nick: String,
-    /** A message a link pointed at: pages load until it's found, up to [SEEK_PAGES]. */
+    /** A polecat.me message a link pointed at: pages load from polecat until it's found, up to [SEEK_PAGES]. */
     val seek: Long? = null,
 ) {
-    var lines by mutableStateOf<List<PolecatLine>>(emptyList())
+    var lines by mutableStateOf<List<ChatLogLine>>(emptyList())
     var loading by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var ended by mutableStateOf(false)
+    /** Whichever answered the first page; the rest come from it. */
+    var source by mutableStateOf<ChatHistory?>(null)
     private var job: Job? = null
 
     fun more() {
@@ -60,18 +63,16 @@ private class MentionsState(
         loading = true
         failed = false
         job = scope.launch {
-            val page = polecat.mentions(nick, Polecat.PAGE, lines.size)
+            val order = source?.let(::listOf) ?: if (seek != null) listOf(histories.polecat) else histories.all
+            val got = histories.first(order) { it.mentions(nick, lines) }
             loading = false
-            when {
-                page == null -> failed = true
-                page.isEmpty() -> ended = true
-                else -> {
-                    val known = lines.mapTo(HashSet()) { it.id }
-                    lines = lines + page.filter { it.id !in known }
-                    if (page.size < Polecat.PAGE) ended = true
-                    if (seek != null && lines.none { it.id == seek } && !ended && lines.size < SEEK_PAGES * Polecat.PAGE) more()
-                }
-            }
+            if (got == null) { failed = true; return@launch }
+            val (from, page) = got
+            source = from
+            val known = lines.mapTo(HashSet()) { it.id }
+            lines = lines + page.lines.filter { it.id !in known }
+            if (page.ended || page.lines.isEmpty()) ended = true
+            if (seek != null && lines.none { it.id == seek } && !ended && lines.size < SEEK_PAGES * Polecat.PAGE) more()
         }
     }
 
@@ -82,23 +83,24 @@ private class MentionsState(
 
 /**
  * Everything said to someone (you, unless another name is typed), newest
- * first, from polecat.me's chat logger: it keeps every message that names
- * someone, back to December 2025. Tapping a line opens the chat around it.
+ * first, from StrawWaffle's chat archive through the Glorp API: the last ~35
+ * days. polecat.me's logger stands in when the API doesn't answer. Tapping a
+ * line opens the chat around it.
  */
 @Composable
 fun MentionsScreen(
     env: CommunityEnv,
     title: @Composable () -> Unit = { Text("Mentions", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp) },
     /** A line tapped, and whose mentions these are: the chat around it; by default rustlesearch.dev's. */
-    onLine: ((PolecatLine, String) -> Unit)? = null,
+    onLine: ((ChatLogLine, String) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
-    val polecat = remember(env.http) { Polecat(env.http) }
+    val histories = remember(env.http, env.api) { env.histories() }
     // Opened from a polecat.me link: its name, and the message it points at.
     val link = remember(env.argument) { env.argument?.let(::polecatLinkOf) }
     var typed by remember { mutableStateOf(link?.nick ?: env.argument ?: env.account?.nick.orEmpty()) }
     var shown by remember { mutableStateOf(typed.trim()) }
-    val state = remember(shown) { MentionsState(polecat, scope, shown, link?.message?.takeIf { shown.equals(link.nick, ignoreCase = true) }) }
+    val state = remember(shown) { MentionsState(histories, scope, shown, link?.message?.takeIf { shown.equals(link.nick, ignoreCase = true) }) }
     val list = rememberLazyListState()
     val uri = LocalUriHandler.current
     val me = env.account?.nick
@@ -118,9 +120,9 @@ fun MentionsScreen(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 title()
-                Text("From polecat.me's chat logs", color = Palette.TextDim, fontSize = 12.sp)
+                state.source?.let { Text("From ${it.credit}", color = Palette.TextDim, fontSize = 12.sp) }
             }
-            TextButton(onClick = { runCatching { uri.openUri("${Polecat.BASE}/mentions") } }) {
+            if (state.source is Polecat) TextButton(onClick = { runCatching { uri.openUri("${Polecat.BASE}/mentions") } }) {
                 Text("Open on site", color = Palette.Blue, fontSize = 13.sp)
             }
         }
@@ -154,11 +156,14 @@ fun MentionsScreen(
                 CircularProgressIndicator(color = Palette.Blue)
             }
             state.lines.isEmpty() && state.failed -> Retry(state)
-            state.lines.isEmpty() && state.ended -> Hint("No mentions of $shown.")
+            state.lines.isEmpty() && state.ended -> Column {
+                Hint("No mentions of $shown.")
+                Older(state, uri)
+            }
         }
         if (state.lines.isEmpty()) return@Column
         val known = remember(state.lines) { state.lines.mapTo(HashSet()) { it.nick.lowercase() }.apply { add(shown.lowercase()) } }
-        val soughtIndex = if (sought == null) -1 else items.indexOfFirst { it is PolecatLine && it.id == sought }
+        val soughtIndex = if (sought == null) -1 else items.indexOfFirst { it is ChatLogLine && it.id == sought }
         LaunchedEffect(soughtIndex) { if (soughtIndex >= 0) list.scrollToItem(maxOf(0, soughtIndex - 2)) }
         if (sought != null && soughtIndex < 0 && !state.loading && (state.ended || state.lines.size >= MentionsState.SEEK_PAGES * Polecat.PAGE)) {
             Hint("The linked message wasn't found in the newest ${state.lines.size}; it may be older.")
@@ -167,7 +172,7 @@ fun MentionsScreen(
             items.forEachIndexed { i, item ->
                 when (item) {
                     is String -> item(key = "day$i", contentType = "day") { DayDivider(dayLabel(item)) }
-                    is PolecatLine -> item(key = item.id, contentType = "line") {
+                    is ChatLogLine -> item(key = item.id, contentType = "line") {
                         val line = remember(item, known) { ChatLine.user(item.nick, item.flairs, item.text, item.at, subTier = Int.MAX_VALUE).withNames(known, env.inChat) }
                         LogRow(env, line, false, stamp(item.at, local = true).substring(11, 16), item.id == sought, me, null, onNick = { env.onOpen("nick", it) }) {
                             if (onLine != null) onLine(item, shown) else env.onOpen("rustle", LogMessage("Destinygg", item.text, Instant.fromEpochMilliseconds(item.at).toString(), item.nick, item.at).siteLink())
@@ -180,7 +185,7 @@ fun MentionsScreen(
                     when {
                         state.loading -> CircularProgressIndicator(color = Palette.Blue)
                         state.failed -> Retry(state)
-                        state.ended -> Text("No older mentions", color = Palette.TextDim, fontSize = 12.sp)
+                        state.ended -> Older(state, uri)
                     }
                 }
             }
@@ -188,10 +193,26 @@ fun MentionsScreen(
     }
 }
 
+/** Where the list stops: the archive's mentions go back ~35 days, polecat.me's further. */
+@Composable
+private fun Older(state: MentionsState, uri: androidx.compose.ui.platform.UriHandler) {
+    val glorp = state.source as? GlorpChat
+    val from = glorp?.windowFrom
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            if (from != null) "Mentions here go back to ${localWhen(from)}" else "No older mentions",
+            color = Palette.TextDim, fontSize = 12.sp,
+        )
+        if (glorp != null) TextButton(onClick = { runCatching { uri.openUri("${Polecat.BASE}/mentions?usernames=${state.nick.encodeURLParameter()}") } }) {
+            Text("Older ones on polecat.me", color = Palette.Blue, fontSize = 13.sp)
+        }
+    }
+}
+
 @Composable
 private fun Retry(state: MentionsState) {
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text("polecat.me isn't answering right now, or asked to wait a minute.", color = Palette.TextDim, fontSize = 13.sp)
+        Text("Chat logs aren't answering right now. Try again in a minute.", color = Palette.TextDim, fontSize = 13.sp)
         TextButton(onClick = state::more) { Text("Try again", color = Palette.Blue) }
     }
 }

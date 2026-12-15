@@ -23,7 +23,8 @@ class AlertsTest {
     private var mentions = "[]"
     private var conversations = "[]"
     private val requests = mutableListOf<String>()
-    private var served = "[]"
+    /** What the Glorp API's /mentions answers; null: it's down. */
+    private var served: String? = "[]"
     /** What polecat.me answers; null: it's down. */
     private var polecat: String? = null
 
@@ -35,7 +36,7 @@ class AlertsTest {
                 headers = json,
             )
             "/api/chat/mentions" -> respond("""{"success":true,"data":$mentions}""", headers = json)
-            "/m/mentions" -> respond("""{"mentions":$served}""", headers = json)
+            "/m/mentions" -> served?.let { respond("""{"mentions":$it}""", headers = json) } ?: respond("", io.ktor.http.HttpStatusCode.BadGateway)
             "/api/mentions/Me" -> polecat?.let { respond(it, headers = json) } ?: respond("", io.ktor.http.HttpStatusCode.BadGateway)
             "/api/messages/conversations" -> respond("""{"data":{"results":$conversations}}""", headers = json)
             else -> respond("", io.ktor.http.HttpStatusCode.NotFound)
@@ -106,24 +107,25 @@ class AlertsTest {
         assertEquals(listOf("Pal mentioned you"), alerts.map { it.title })
         // The exact time: the link goes straight to the message.
         assertEquals(second, (rustleLinkOf(alerts[0].open) as RustleLink.Around).message.at)
-        // polecat.me was down each time, so the service answered.
-        assertTrue(requests.all { it == "/m/mentions" || it == "/api/mentions/Me" })
+        // The service answered each time, so polecat.me wasn't asked.
+        assertTrue(requests.all { it == "/m/mentions" })
     }
 
     @Test
-    fun polecatComesFirst() = runTest {
+    fun polecatStandsInWhenTheServiceIsDown() = runTest {
         settings.set("notificationhighlight", JsonPrimitive(true))
         val check = { AlertCheck(client, site, prefs, options, null, "Me", server = "https://glorp.example/m/") }
         val first = kotlin.time.Clock.System.now().toEpochMilliseconds() + 60_000
         val second = first + 61_000
+        served = null
         polecat = """[{"id":1,"date":$first,"nick":"Friend","flairs":"","text":"hey Me"}]"""
         assertEquals(emptyList(), check().run())
         polecat = """[{"id":2,"date":$second,"nick":"Pal","flairs":"","text":"Me?"},{"id":1,"date":$first,"nick":"Friend","flairs":"","text":"hey Me"}]"""
         val alerts = check().run()
         assertEquals(listOf("Pal mentioned you"), alerts.map { it.title })
         assertEquals(second, (rustleLinkOf(alerts[0].open) as RustleLink.Around).message.at)
-        // The service wasn't needed.
-        assertTrue("/m/mentions" !in requests)
+        // The service was asked first each time.
+        assertEquals(listOf("/m/mentions", "/api/mentions/Me", "/m/mentions", "/api/mentions/Me"), requests)
     }
 
     @Test

@@ -40,15 +40,15 @@ val FINDER_TABS = listOf("mentions" to "Mentions", "rustle" to "Log search", "co
 /**
  * Mentions, Log search and Conversation in one window, as in the userscript.
  * A line tapped in Mentions or Log search opens the chat around it in
- * Conversation (from polecat.me, which logs from December 2025; older lines
- * keep rustlesearch.dev's view). A tab is made the first time it's shown and
+ * Conversation (from StrawWaffle's chat archive, back to 2013; with only
+ * polecat.me, from December 2025, and older lines keep rustlesearch.dev's view). A tab is made the first time it's shown and
  * kept while the window is open, so going back to one asks nothing again;
  * Back goes to the tab before.
  */
 @Composable
 fun FinderScreen(env: CommunityEnv, start: String) {
     val scope = rememberCoroutineScope()
-    val convos = remember(env.http) { Conversations(Polecat(env.http), scope) }
+    val convos = remember(env.http, env.api) { Conversations(env.histories(), scope) }
     var tab by remember { mutableStateOf(start) }
     // A name tapped: their messages, or what's said to them.
     var asking by remember { mutableStateOf<String?>(null) }
@@ -126,7 +126,7 @@ fun FinderScreen(env: CommunityEnv, start: String) {
                         when (id) {
                             "mentions" -> MentionsScreen(tabEnv, title = {}) { line, of -> around(line.nick, line.at, line.text, of) }
                             "rustle" -> RustleSearchScreen(tabEnv, title = {}) { m ->
-                                (m.channel.equals("Destinygg", ignoreCase = true) && m.at >= Polecat.LOGS_START)
+                                (m.channel.equals("Destinygg", ignoreCase = true) && m.at >= convos.logsStart)
                                     .also { if (it) around(m.username, m.at, m.text) }
                             }
                             else -> ConvoScreen(tabEnv, convos, title = {}, onNick = { asking = it }) { mark ->

@@ -12,7 +12,7 @@ package io.github.strawwaffle.glorp.chat
  * - [syncNick] (`--es sync-demo Nick`): Settings → Sync shows this device as
  *   connected as that nick. Nothing is sent: there's no token.
  * - [answers] (`files/dev-answers.json`, `{"<part of the address>": <JSON>}`):
- *   DGG Radio's and polecat.me's reads answered with made-up data instead of
+ *   DGG Radio's, the Glorp API's chat logs' and polecat.me's reads answered with made-up data instead of
  *   asking them; their writes do nothing. The longest matching part wins.
  */
 object DevDemo {

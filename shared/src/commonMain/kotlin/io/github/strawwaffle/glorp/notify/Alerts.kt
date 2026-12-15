@@ -132,11 +132,13 @@ class AlertCheck(
         }
         if (cookies != null && options.whispers) found(whispers(cookies))
         if (nick != null && options.mentions) {
-            // polecat.me first; Glorp's own service when polecat can't be asked; the site's list last.
-            val fromPolecat = polecatMentions(nick)
+            // Glorp's own service (StrawWaffle's chat archive) first; polecat.me when it
+            // doesn't answer; the site's list last.
+            val fromServer = server?.let { serverMentions(it, nick) }
+            val fromPolecat = if (fromServer == null) polecatMentions(nick) else null
             when {
+                fromServer != null -> found(fromServer)
                 fromPolecat != null -> found(fromPolecat)
-                server != null -> found(serverMentions(server, nick))
                 cookies != null -> found(mentions(nick))
             }
         }
@@ -207,16 +209,17 @@ class AlertCheck(
     }
 
     /**
-     * Mentions from Glorp's own service, which watches chat for everyone:
-     * any sign-in, and exact times, so tapping one opens straight to it.
+     * Mentions from Glorp's own service, which reads StrawWaffle's chat
+     * archive: any sign-in, and exact times, so tapping one opens straight to
+     * it. Null when it didn't answer, so polecat.me can stand in.
      */
-    private suspend fun serverMentions(server: String, nick: String): List<Alert> {
+    private suspend fun serverMentions(server: String, nick: String): List<Alert>? {
         val seen = prefs.get(SERVER_SEEN)?.toLongOrNull()
         val body = get("${server.trimEnd('/')}/mentions") {
             parameter("nick", nick)
             seen?.let { parameter("since", it) }
-        } ?: return emptyList()
-        val found = parseServerMentions(body) ?: return emptyList()
+        } ?: return null
+        val found = parseServerMentions(body) ?: return null
         prefs.put(SERVER_SEEN, maxOf(found.maxOfOrNull { it.at } ?: 0, seen ?: kotlin.time.Clock.System.now().toEpochMilliseconds()).toString())
         if (seen == null) return emptyList()
         return found.filter { it.at > seen && it.username !in ignored }.takeLast(MAX_EACH).map {
