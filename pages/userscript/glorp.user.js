@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.15
+// @version      4.16
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1578,11 +1578,12 @@
   function cssValue(v) { return '"' + String(v).replace(/["\\]/g, "\\$&") + '"'; }
   function streamRulesCss() {
     // Main chat's lines only: never whispers, in main chat or in a conversation's window.
+    // A line that mentions you keeps chat's mention colour over a stream's highlight, as in the app.
     var r = streamRules(), css = "", keep = ":not(.msg-own):not(.msg-highlight):not(.msg-whisper)", main = ".chat-output:not(.chat-output-whisper) ";
     Object.keys(r).forEach(function (k) {
       var on = main + ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]";
       if (r[k] === "hide") css += on + keep + "{display:none!important}\n";
-      else if (r[k].indexOf("highlight:") === 0) css += on + "{box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
+      else if (r[k].indexOf("highlight:") === 0) css += on + ":not(.msg-highlight){box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
       else if (r[k] === "only") css += main + ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep + "{display:none!important}\n";
     });
     return css;
