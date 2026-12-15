@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.18-test.5
+// @version      4.18-test.6
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1180,7 +1180,8 @@
       function postToChat(blob, name, done) {
         var settled = false, timer = null;
         function onAck(e) {
-          if (e.source !== window.top || !e.data || e.data.glorpFileAck !== 1) return;
+          // The answer comes from chat's frame (it sends it), not bigscreen's page: told by the site.
+          if ((e.origin !== "https://www.destiny.gg" && e.origin !== "https://www.omniliberal.dev") || !e.data || e.data.glorpFileAck !== 1) return;
           settled = true;
           clearTimeout(timer);
           window.removeEventListener("message", onAck);
@@ -4897,7 +4898,8 @@
     topWin.addEventListener("message", function (e) {
       if (topWin._glorpPlayerFiles !== me || e.origin !== "https://player.kick.com") return;
       var d = e.data;
-      if (!d || d.glorpFile !== 1 || !(d.bytes instanceof ArrayBuffer)) return;
+      // The bytes come from another frame, whose ArrayBuffer isn't this one's: no instanceof.
+      if (!d || d.glorpFile !== 1 || Object.prototype.toString.call(d.bytes) !== "[object ArrayBuffer]") return;
       function reply(ok, why) { try { e.source.postMessage({ glorpFileAck: 1, ok: ok, why: why || "" }, e.origin); } catch (x) { /* the player went away */ } }
       var ext = PLAYER_FILE_TYPES[d.type], input = document.getElementById("chat-input-control");
       if (!ext) return reply(false, "Glorp's upload takes PNG pictures and MP4 videos from the player.");

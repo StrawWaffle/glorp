@@ -7,7 +7,8 @@
 //    the delay, catching up, rewinding into the recording, faster, back to live, a pause that
 //    plays on from where it was, quality.
 // 2. Kick in a frame of a stand-in bigscreen page: a screenshot and a 30 s clip, saved and
-//    posted to the page as Glorp's chat takes them; closing goes on from the pause.
+//    posted to chat, whose frame (the userscript's watchPlayerFiles) offers them for upload;
+//    closing goes on from the pause.
 // 3. Kick with Kickstiny's mark on the page: Glorp says so and stays out.
 // 4. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
 //    stream, Fastest picks one.
@@ -166,13 +167,20 @@ async function until(fn, ms, what) {
 
     await check("Kick: screenshot and clip, saved and posted to chat", async () => {
       // A stand-in for bigscreen's page on destiny.gg's address (answered here, never asked of
-      // destiny.gg) with Kick's player in a frame, taking files as Glorp's chat would.
-      const STAND_IN = "https://www.destiny.gg/glorp-players-check";
+      // destiny.gg): Kick's player in one frame, chat in another of the same site running the
+      // userscript's own watchPlayerFiles (the upload dialog stood in for), as on bigscreen,
+      // where chat's frame listens on the top page and the bytes come from another frame.
+      const STAND_IN = "https://www.destiny.gg/glorp-players-check", CHAT = STAND_IN + "-chat";
+      const fa = src.indexOf("  var PLAYER_FILE_TYPES"), fb = src.indexOf("  function watchPlayers() {");
+      assert(fa > 0 && fb > fa, "watchPlayerFiles is in the userscript");
+      const chatCode = "(function () {\nvar state = { local: {} };\nfunction uploadsOn() { return true; }\nfunction openSettings() {}\nfunction diag() {}\n" +
+        "function askToUpload(file, input) { file.slice(0, 12).arrayBuffer().then(function (b) { window.top.got.push({ name: file.name, type: file.type, size: file.size, head: Array.from(new Uint8Array(b)), input: input.id }); }); }\n" +
+        src.slice(fa, fb) + "\nwatchPlayerFiles();\n})();";
       await context.route(STAND_IN, (route) => route.fulfill({ contentType: "text/html", body:
         "<!doctype html><body style='margin:0;background:#000'><iframe src='" + kickUrl + "' allow='fullscreen; autoplay' style='border:0;width:960px;height:540px'></iframe>" +
-        "<script>window.got = []; addEventListener('message', function (e) { if (e.origin !== 'https://player.kick.com' || !e.data || e.data.glorpFile !== 1) return;" +
-        " got.push({ name: e.data.name, type: e.data.type, size: e.data.bytes.byteLength, head: Array.from(new Uint8Array(e.data.bytes.slice(0, 12))) });" +
-        " e.source.postMessage({ glorpFileAck: 1, ok: true }, e.origin); });</script></body>" }));
+        "<iframe src='" + CHAT + "' style='border:0;width:300px;height:100px'></iframe><script>window.got = [];</script></body>" }));
+      await context.route(CHAT, (route) => route.fulfill({ contentType: "text/html", body:
+        "<!doctype html><body><textarea id='chat-input-control'></textarea><script>" + chatCode.replace(/<\/script/g, "<\/script") + "</script></body>" }));
       const p = await context.newPage();
       await p.addInitScript("if (location.hostname === 'player.kick.com') {" + init("kick") + "}");
       await p.goto(STAND_IN);
