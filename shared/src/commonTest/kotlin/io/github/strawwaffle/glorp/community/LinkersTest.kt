@@ -1,8 +1,16 @@
 package io.github.strawwaffle.glorp.community
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 // In the shape of linkers.ooo's /api/media-links (2026-11-25), with made-up posts.
 class LinkersTest {
@@ -66,5 +74,43 @@ class LinkersTest {
         assertEquals(now + 45_000, restUntil(now, retryAfter = null, reset = 1_795_600_045L))
         assertEquals(now + 20_000, restUntil(now, retryAfter = null, reset = 20))
         assertEquals(now + 60_000, restUntil(now, retryAfter = null, reset = null))
+    }
+
+    /** The archive answering when [archiveUp], linkers.ooo always, each with one post. */
+    private fun client(archiveUp: Boolean, asked: MutableList<String>) = HttpClient(MockEngine { request ->
+        asked += request.url.encodedPath
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val post = """{"links":[{"id":%d,"timestamp":"2026-11-25T09:40:14.000Z","user":"a","url":"https://x.com/a/status/1","mediaType":"twitter"}],"offset":20,"hasMore":true}"""
+        when {
+            request.url.host == "linkers.ooo" -> respond(post.replace("%d", "2"), HttpStatusCode.OK, json)
+            archiveUp && request.url.encodedPath.endsWith("/reactions") -> respond("""{"messages":[]}""", HttpStatusCode.OK, json)
+            archiveUp -> respond(post.replace("%d", "1"), HttpStatusCode.OK, json)
+            else -> respond("{}", HttpStatusCode.BadGateway, json)
+        }
+    })
+
+    @Test
+    fun theArchiveFirstAndAListKeepsItsSource() = runTest {
+        val asked = mutableListOf<String>()
+        val up = Linkers(client(true, asked), "https://api.test")
+        val first = up.page(LinksQuery(), 0)!!
+        assertTrue(first.archive && first.posts[0].archive)
+        assertEquals(listOf("/links"), asked)
+        assertEquals(emptyList(), up.reactions(first.posts[0]))
+        assertEquals("/links/1/reactions", asked.last())
+
+        asked.clear()
+        val down = Linkers(client(false, asked), "https://api.test")
+        val fallback = down.page(LinksQuery(), 0)!!
+        assertEquals(false, fallback.archive)
+        assertEquals(listOf("/links", "/api/media-links"), asked)
+        // A list that began at the archive doesn't carry on at linkers.ooo: the offsets differ.
+        asked.clear()
+        assertNull(down.page(LinksQuery(), 20, from = true))
+        assertEquals(listOf("/links"), asked)
+        // And one that began at linkers.ooo stays there.
+        asked.clear()
+        down.page(LinksQuery(), 20, from = false)
+        assertEquals(listOf("/api/media-links"), asked)
     }
 }

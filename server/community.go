@@ -12,14 +12,16 @@ import (
 	"time"
 )
 
-// Polls, nukes and mutelinks, from the chat archive rather than mitchdev.net
-// and vyneer.me (plan step 7). Each answer is the archive's own, passed
+// Polls, links, nukes and mutelinks, from the chat archive rather than
+// mitchdev.net, linkers.ooo and vyneer.me (plan step 7). Each answer is the archive's own, passed
 // through and kept a short while, so a room full of phones asks it once:
 //
 //	GET /polls?before|after=<id>&search=&startedBy=&sort=asc  →  mitchdev.net's /dgg/polls shape
 //	GET /poll/<id>                                             →  {"data":{...poll}}
 //	GET /polls/makers                                          →  [{"name","count"}]
 //	GET /polls/yeevpepe                                        →  {"totalYee","totalPepe","points":[...]}
+//	GET /links?sort=&timeframe=&types=&nsfw=&user=&offset=&limit=  →  linkers.ooo's /api/media-links shape, ~35 days
+//	GET /links/<id>/reactions                                  →  {"messages":[{"timestamp","user","message","user_flairs"}]}
 //	GET /modstate  →  {"nukes":[{"word","type","duration","by","at","until"}],"mutelinks":{"status","duration","user","at"}|null,"updatedAt","stale"}
 //
 // Polls come from every chat poll since 2026-11-09 and, before that, a copy
@@ -86,6 +88,7 @@ func (up *upstream) fetch(ctx context.Context, u string, ttl time.Duration, now 
 var (
 	pollID    = regexp.MustCompile(`^\d{1,12}$`)
 	pollQuery = []string{"before", "after", "search", "startedBy", "sort"}
+	linkQuery = []string{"limit", "offset", "nsfw", "sort", "timeframe", "types", "user"}
 )
 
 func mountCommunity(mux *http.ServeMux, up *upstream, archiveURL, modstateURL string, limit *limiter) {
@@ -133,6 +136,23 @@ func mountCommunity(mux *http.ServeMux, up *upstream, archiveURL, modstateURL st
 	})
 	mux.HandleFunc("GET /polls/yeevpepe", func(w http.ResponseWriter, r *http.Request) {
 		serve(w, r, archive+"/polls/yeevpepe", 10*time.Minute)
+	})
+	mux.HandleFunc("GET /links", func(w http.ResponseWriter, r *http.Request) {
+		q := url.Values{}
+		for _, k := range linkQuery {
+			if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" && len(v) <= 100 {
+				q.Set(k, v)
+			}
+		}
+		serve(w, r, archive+"/links?"+q.Encode(), 30*time.Second)
+	})
+	mux.HandleFunc("GET /links/{id}/reactions", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if !pollID.MatchString(id) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "a link id"})
+			return
+		}
+		serve(w, r, archive+"/links/"+id+"/reaction-messages", time.Minute)
 	})
 	mux.HandleFunc("GET /modstate", func(w http.ResponseWriter, r *http.Request) {
 		serve(w, r, modstateURL, 5*time.Second)

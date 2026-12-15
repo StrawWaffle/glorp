@@ -22,6 +22,10 @@ func TestCommunityPassesThroughAndCaches(t *testing.T) {
 		case r.URL.Path == "/poll/404":
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"detail":"no such poll"}`)
+		case r.URL.Path == "/links":
+			io.WriteString(w, `{"links":[],"offset":20,"hasMore":false}`)
+		case r.URL.Path == "/links/7/reaction-messages":
+			io.WriteString(w, `{"messages":[]}`)
 		case r.URL.Path == "/modstate":
 			io.WriteString(w, `{"nukes":[],"mutelinks":null}`)
 		default:
@@ -63,6 +67,15 @@ func TestCommunityPassesThroughAndCaches(t *testing.T) {
 	}
 	if code, _ := get("/polls/makers"); code != 502 {
 		t.Fatalf("archive failing: %d", code)
+	}
+	if code, _ := get("/links?sort=reactions&timeframe=1d&offset=20&bogus=1"); code != 200 || lastQuery.Load().(string) != "offset=20&sort=reactions&timeframe=1d" {
+		t.Fatalf("links: %d %q", code, lastQuery.Load())
+	}
+	if code, body := get("/links/7/reactions"); code != 200 || body != `{"messages":[]}` {
+		t.Fatalf("link reactions: %d %s", code, body)
+	}
+	if code, _ := get("/links/x/reactions"); code != 400 {
+		t.Fatalf("bad link id: %d", code)
 	}
 	if code, body := get("/modstate"); code != 200 || !strings.Contains(body, `"nukes":[]`) {
 		t.Fatalf("modstate: %d %s", code, body)

@@ -81,6 +81,8 @@ private class LinksState(private val api: Linkers, private val scope: CoroutineS
     var loading by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var ended by mutableStateOf(false)
+    /** Where this list comes from, once its first page has come in: the archive (true) or linkers.ooo. */
+    var archive by mutableStateOf<Boolean?>(null)
     private var next = 0
 
     fun more() {
@@ -88,9 +90,10 @@ private class LinksState(private val api: Linkers, private val scope: CoroutineS
         loading = true
         failed = false
         scope.launch {
-            val page = api.page(query, next)
+            val page = api.page(query, next, archive)
             loading = false
             if (page == null) { failed = true; return@launch }
+            archive = page.archive
             // Each post once: a page can repeat one from an earlier page (new links shift
             // the offsets) or even list it twice itself, and the list keys posts by id.
             val known = posts.mapTo(HashSet()) { it.id }
@@ -106,7 +109,8 @@ private val timeframes = listOf("6h" to "6 hours", "12h" to "12 hours", "1d" to 
 
 /**
  * The links and pictures posted in chat, newest first or most reacted to,
- * from Pizza's linkers.ooo: pictures shown, YouTube ready to play here,
+ * from StrawWaffle's chat archive (the last 35 days), or Pizza's linkers.ooo
+ * when it doesn't answer: pictures shown, YouTube ready to play here,
  * Reddit and X posts as cards, and the replies and emotes each got. Tapping
  * a name shows only their posts. A card's title or post is asked for only
  * once the card is placed on screen, and kept with chat's own (see
@@ -116,7 +120,7 @@ private val timeframes = listOf("6h" to "6 hours", "12h" to "12 hours", "1d" to 
 @Composable
 fun LinksScreen(env: CommunityEnv) {
     val scope = rememberCoroutineScope()
-    val api = remember(env.http) { Linkers(env.http) }
+    val api = remember(env.http, env.api) { Linkers(env.http, env.api) }
     var query by remember { mutableStateOf(LinksQuery(user = env.argument?.takeIf { it.isNotBlank() })) }
     val state = remember(query) { LinksState(api, scope, query) }
     // A new set of filters starts at the top of its own list.
@@ -139,7 +143,7 @@ fun LinksScreen(env: CommunityEnv) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Links", color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                Credit()
+                Credit(state.archive)
             }
             TextButton(onClick = { runCatching { uri.openUri(Linkers.BASE) } }) { Text("Open on site", color = Palette.Blue, fontSize = 13.sp) }
         }
@@ -409,7 +413,7 @@ private fun ReactionsSheet(env: CommunityEnv, api: Linkers, post: LinkPost, me: 
             )
             val got = messages
             when {
-                failed -> Hint("linkers.ooo isn't answering right now, or asked to wait a minute.")
+                failed -> Hint(if (post.archive) "The chat archive isn't answering right now." else "linkers.ooo isn't answering right now, or asked to wait a minute.")
                 got == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = Palette.Blue)
                 }
@@ -426,10 +430,10 @@ private fun ReactionsSheet(env: CommunityEnv, api: Linkers, post: LinkPost, me: 
 }
 
 @Composable
-private fun Credit() {
-    val text = remember {
+private fun Credit(archive: Boolean? = null) {
+    val text = remember(archive) {
         buildAnnotatedString {
-            append("From Pizza's ")
+            append(if (archive == true) "From StrawWaffle's chat archive, the last 35 days. Pictures from Pizza's " else "From Pizza's ")
             withLink(LinkAnnotation.Url(Linkers.BASE, TextLinkStyles(SpanStyle(color = Palette.Blue)))) { append("linkers.ooo") }
         }
     }
@@ -440,7 +444,12 @@ private fun Credit() {
 private fun Retry(api: Linkers, state: LinksState) {
     Column(Modifier.fillMaxWidth().padding(16.dp)) {
         Text(
-            if (api.resting) "linkers.ooo asked to wait a minute." else "linkers.ooo isn't answering right now.",
+            when {
+                state.archive == true -> "The chat archive isn't answering right now."
+                api.resting -> "linkers.ooo asked to wait a minute."
+                state.archive == false -> "linkers.ooo isn't answering right now."
+                else -> "Neither the chat archive nor linkers.ooo is answering right now."
+            },
             color = Palette.TextDim,
             fontSize = 13.sp,
         )

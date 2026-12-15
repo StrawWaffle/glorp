@@ -34,12 +34,14 @@ Each caller may ask 60 times a minute, across all endpoints. `/health`
 answers 503 while chat isn't connected (it's needed for votes), which is
 also Docker's health check.
 
-## Polls, nukes and mutelinks
+## Polls, links, nukes and mutelinks
 
     GET /polls?before|after=<id>&search=&startedBy=&sort=asc   mitchdev.net's /dgg/polls shape, 50 a page
     GET /poll/<id>          {"data":{…poll}}
     GET /polls/makers       [{"name":"…","count":n}]
     GET /polls/yeevpepe     {"totalYee":n,"totalPepe":n,"points":[…]}
+    GET /links?sort=&timeframe=&types=&nsfw=&user=&offset=&limit=   linkers.ooo's /api/media-links shape
+    GET /links/<id>/reactions   {"messages":[{"timestamp","user","message","user_flairs"}]}
     GET /modstate           {"nukes":[{"word","type","duration","by","at","until"}],"mutelinks":{"status","duration","user","at"}|null,"updatedAt":ms,"stale":false}
 
 Passed through from the chat archive (`ARCHIVE_URL`) and its relay
@@ -48,7 +50,10 @@ Passed through from the chat archive (`ARCHIVE_URL`) and its relay
 before that, a copy of mitchdev.net's archive; a poll's id is the second it
 stopped, as at mitchdev.net, so the app can fall back to mitchdev.net midway
 through a list. Nukes and mutelinks are read from the chat bot's own answers,
-in place of vyneer.me; banned phrases still come from vyneer.me.
+in place of vyneer.me; banned phrases still come from vyneer.me. Links cover
+the archive's hot store (the last ~35 days); a reaction is a reply naming the
+poster in the 90 s after, as at linkers.ooo. No pictures are copied: the app
+still shows linkers.ooo's saved copy when there is one.
 
 ## Movie-night votes
 

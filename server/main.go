@@ -13,7 +13,7 @@
 //	GET /latest?app&version[&tests][&count]  →  the newest release, counting versions (latest.go, counts.go)
 //	GET /stats                            →  the version counts per day (counts.go)
 //	POST /report                          →  a problem report, kept 90 days (reports.go)
-//	GET /polls, /poll/<id>, /polls/makers, /polls/yeevpepe, /modstate  →  polls, nukes and mutelinks from the archive (community.go)
+//	GET /polls, /poll/<id>, /polls/makers, /polls/yeevpepe, /links, /links/<id>/reactions, /modstate  →  from the archive (community.go)
 //
 // Mentions and votes keep nothing about who asks. `glorp-api reports list|show|delete`
 // reads the stored reports.
