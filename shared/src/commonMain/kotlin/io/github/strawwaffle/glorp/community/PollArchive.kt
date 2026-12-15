@@ -42,6 +42,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.foundation.layout.size
+import io.github.strawwaffle.glorp.ui.GlorpIcons
+import androidx.compose.material3.Icon
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -134,6 +139,7 @@ private fun PollList(feed: PollFeed, listState: LazyListState, env: CommunityEnv
     // Back to the top whenever the query changes.
     LaunchedEffect(feed.query) { listState.scrollToItem(0) }
 
+    // One short row (search folds into an icon) so the polls get the room.
     Filters(feed)
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item { Header(env, feed.total) }
@@ -197,16 +203,19 @@ private fun Header(env: CommunityEnv, total: Int?) {
 @Composable
 private fun Filters(feed: PollFeed) {
     var text by remember(feed) { mutableStateOf(feed.query.search) }
+    // Search folds into an icon on the filter row until it's tapped, and stays open while there's a search.
+    var searching by remember(feed) { mutableStateOf(feed.query.search.isNotEmpty()) }
     val focus = LocalFocusManager.current
+    val searchFocus = remember { FocusRequester() }
     // Typing searches once it pauses; Search on the keyboard searches at once.
     LaunchedEffect(text) {
         if (text.trim() == feed.query.search) return@LaunchedEffect
         delay(700)
         feed.show(feed.query.copy(search = text.trim()))
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        Box(
-            Modifier.fillMaxWidth().background(Palette.Navy, RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 9.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
+        if (searching) Box(
+            Modifier.fillMaxWidth().padding(top = 4.dp).background(Palette.Navy, RoundedCornerShape(4.dp)).padding(horizontal = 10.dp, vertical = 9.dp),
         ) {
             if (text.isEmpty()) Text("Search questions and options", color = Palette.TextDim, fontSize = 14.sp)
             BasicTextField(
@@ -220,21 +229,30 @@ private fun Filters(feed: PollFeed) {
                     focus.clearFocus()
                     feed.show(feed.query.copy(search = text.trim()))
                 }),
-                modifier = Modifier.fillMaxWidth().padding(end = if (text.isEmpty()) 0.dp else 28.dp),
+                modifier = Modifier.fillMaxWidth().padding(end = 28.dp).focusRequester(searchFocus),
             )
-            if (text.isNotEmpty()) {
-                Text(
-                    "✕",
-                    color = Palette.TextDim,
-                    fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.CenterEnd).clickable {
-                        text = ""
-                        feed.show(feed.query.copy(search = ""))
-                    },
+            Text(
+                "✕",
+                color = Palette.TextDim,
+                fontSize = 14.sp,
+                modifier = Modifier.align(Alignment.CenterEnd).clickable {
+                    text = ""
+                    searching = false
+                    focus.clearFocus()
+                    if (feed.query.search.isNotEmpty()) feed.show(feed.query.copy(search = ""))
+                },
+            )
+            LaunchedEffect(Unit) { if (text.isEmpty()) searchFocus.requestFocus() }
+        }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!searching) {
+                Icon(
+                    GlorpIcons.Search,
+                    "Search questions and options",
+                    tint = Palette.Blue,
+                    modifier = Modifier.clickable { searching = true }.padding(end = 12.dp, top = 6.dp, bottom = 6.dp).size(20.dp),
                 )
             }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             StarterPicker(feed)
             Spacer(Modifier.weight(1f))
             Text(
