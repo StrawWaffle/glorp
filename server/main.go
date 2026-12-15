@@ -41,7 +41,8 @@ func main() {
 		os.Exit(reportsCommand(os.Args[2:], env("DATA_DIR", "/data"), os.Stdout, os.Stderr, time.Now()))
 	}
 	listen := flag.String("listen", env("LISTEN", ":8080"), "address to serve on")
-	chatURL := flag.String("chat", env("CHAT_URL", "wss://chat.destiny.gg/ws"), "destiny.gg chat socket")
+	chatURL := flag.String("chat", env("CHAT_URL", "ws://dgg-archive-relay:8000/ws"), "chat socket: the chat archive's relay")
+	chatFallback := flag.String("chat-fallback", env("CHAT_FALLBACK_URL", "wss://chat.destiny.gg/ws"), "destiny.gg chat, when the relay doesn't answer (empty: none)")
 	archiveURL := flag.String("archive", env("ARCHIVE_URL", "http://dgg-archive:8000"), "StrawWaffle's chat archive")
 	dataDir := flag.String("data", env("DATA_DIR", "/data"), "folder for settings sync's files")
 	check := flag.Bool("check", false, "ask a running server's /health and exit 0 if chat is connected (for Docker's health check)")
@@ -53,7 +54,8 @@ func main() {
 	archive := &Archive{URL: *archiveURL, Client: &http.Client{Timeout: 10 * time.Second}}
 	votes := NewVotes(dinkdonkTitle(&http.Client{Timeout: 10 * time.Second}))
 	chat := &Chat{
-		URL: *chatURL,
+		URL:      *chatURL,
+		Fallback: *chatFallback,
 		OnBroadcast: func(text string, at int64) {
 			if vote, ok := voteIn(text, at); ok {
 				go votes.Add(vote, time.Now())

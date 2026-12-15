@@ -38,7 +38,11 @@ also Docker's health check.
 
 It also watches chat's broadcasts for dinkdonk.mov's movie-night votes
 (every poll and rating opens with a broadcast that is just its link, and
-closes after three to five minutes) and tells phones at once:
+closes after three to five minutes) and tells phones at once. Chat comes from
+the chat archive's relay (`CHAT_URL`, ws://dgg-archive-relay:8000/ws, about a
+second behind chat), so StrawWaffle's services share one destiny.gg
+connection; when the relay refuses or drops, destiny.gg's own socket
+(`CHAT_FALLBACK_URL`) takes over and the relay is tried again after 5 minutes.
 
     GET /votes        {"open":[{"kind":"poll","id":"…","url":"…","title":"…","at":ms}],"nightUntil":ms}
     GET /votes/live   websocket: {"type":"state",…} on connecting, then {"type":"vote","vote":{…}}
@@ -195,7 +199,7 @@ From the repo root (`compose.yaml` there builds this folder):
   HTTP to the container's 8080, for the Cloudflare tunnel. The app only
   talks to it over HTTPS.
 - **Settings:** environment variables, from `.env` next to `compose.yaml`;
-  see `.env.example` (`GLORP_API_PORT`, `ARCHIVE_URL`, `CHAT_URL`,
+  see `.env.example` (`GLORP_API_PORT`, `ARCHIVE_URL`, `CHAT_URL`, `CHAT_FALLBACK_URL`,
   `GLORP_DGG_CLIENT_ID`, `GLORP_DGG_CLIENT_SECRET`, `GLORP_PUBLIC_URL`).
   The two destiny.gg values are the only secrets; `.env` is ignored by git.
 - **Data:** the named volume `glorp-api-data` on `/data` (sync's files,

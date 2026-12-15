@@ -26,14 +26,24 @@ const (
 	handshakeTimeout = 10 * time.Second
 	// The user list on connect is a few hundred kilobytes at busy times.
 	readLimit = 8 << 20
+	// On the fallback, how long before trying the preferred socket again.
+	preferAgainAfter = 5 * time.Minute
 )
 
 // Chat holds one anonymous connection to destiny.gg chat and hands every
 // broadcast to OnBroadcast; chat messages themselves come from the archive.
 // An anonymous connection gets `ME null`, the backlog (HISTORY), the user list
 // (NAMES), then the live stream.
+//
+// URL is normally the chat archive's relay, which passes on the frames of the
+// archive's own destiny.gg connection (NAMES first, no backlog). When it
+// refuses or drops before it is stable, Fallback (destiny.gg itself) takes
+// over, and after PreferAgain the relay is tried again.
 type Chat struct {
-	URL string
+	URL      string
+	Fallback string
+	// How long to stay on Fallback before trying URL again (preferAgainAfter when zero).
+	PreferAgain time.Duration
 	// Broadcasts (chat's system announcements): text and when, in milliseconds.
 	OnBroadcast func(text string, at int64)
 	connected   atomic.Bool
@@ -44,11 +54,34 @@ func (c *Chat) Connected() bool { return c.connected.Load() }
 // Run connects and reconnects, with chat-gui's backoff, until ctx ends.
 func (c *Chat) Run(ctx context.Context) {
 	attempts := 0
+	var fallbackSince time.Time // zero: on URL
+	preferAgain := c.PreferAgain
+	if preferAgain == 0 {
+		preferAgain = preferAgainAfter
+	}
 	for ctx.Err() == nil {
 		attempts++
-		openedAt := c.connectOnce(ctx)
-		if !openedAt.IsZero() && time.Since(openedAt) >= stableAfter {
+		url, connCtx, cancel := c.URL, ctx, context.CancelFunc(func() {})
+		if !fallbackSince.IsZero() {
+			// The fallback runs until it's time to try the preferred socket again.
+			url = c.Fallback
+			connCtx, cancel = context.WithDeadline(ctx, fallbackSince.Add(preferAgain))
+		}
+		openedAt := c.connectOnce(connCtx, url)
+		cancel()
+		stable := !openedAt.IsZero() && time.Since(openedAt) >= stableAfter
+		if stable {
 			attempts = 0
+		}
+		switch {
+		case fallbackSince.IsZero() && !stable && c.Fallback != "":
+			log.Printf("chat: %s unavailable, using %s", c.URL, c.Fallback)
+			fallbackSince, attempts = time.Now(), 0
+			continue
+		case !fallbackSince.IsZero() && time.Since(fallbackSince) >= preferAgain:
+			log.Printf("chat: trying %s again", c.URL)
+			fallbackSince, attempts = time.Time{}, 0
+			continue
 		}
 		select {
 		case <-ctx.Done():
@@ -69,12 +102,12 @@ func retryDelay(attempts int, random func() float64) time.Duration {
 	return least + time.Duration(random()*float64(w-least))
 }
 
-func (c *Chat) connectOnce(ctx context.Context) time.Time {
+func (c *Chat) connectOnce(ctx context.Context, url string) time.Time {
 	var last atomic.Int64
 	touch := func() { last.Store(time.Now().UnixNano()) }
 	dialCtx, cancelDial := context.WithTimeout(ctx, handshakeTimeout)
 	// No Origin header: destiny.gg refuses other sites' origins and takes none.
-	conn, _, err := websocket.Dial(dialCtx, c.URL, &websocket.DialOptions{
+	conn, _, err := websocket.Dial(dialCtx, url, &websocket.DialOptions{
 		HTTPHeader:     http.Header{"User-Agent": []string{UserAgent}},
 		OnPingReceived: func(context.Context, []byte) bool { touch(); return true },
 		OnPongReceived: func(context.Context, []byte) { touch() },
@@ -90,7 +123,7 @@ func (c *Chat) connectOnce(ctx context.Context) time.Time {
 	opened := time.Now()
 	touch()
 	c.connected.Store(true)
-	log.Printf("chat: connected")
+	log.Printf("chat: connected to %s", url)
 	defer func() {
 		c.connected.Store(false)
 		_ = conn.CloseNow()

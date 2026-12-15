@@ -11,7 +11,8 @@ services:
     restart: unless-stopped
     environment:
       ARCHIVE_URL: ${ARCHIVE_URL:-http://dgg-archive:8000}
-      CHAT_URL: ${CHAT_URL:-wss://chat.destiny.gg/ws}
+      CHAT_URL: ${CHAT_URL:-ws://dgg-archive-relay:8000/ws}
+      CHAT_FALLBACK_URL: ${CHAT_FALLBACK_URL:-wss://chat.destiny.gg/ws}
       DATA_DIR: /data
       GLORP_PUBLIC_URL: ${GLORP_PUBLIC_URL:-https://glorp-api.strawwaffle.dev}
       # destiny.gg's OAuth app "Glorp sync"; without them /sync answers 503.
@@ -23,7 +24,8 @@ services:
       - "${GLORP_API_PORT:-8087}:8080"
     networks:
       - default
-      # dgg-archive's network for other stacks; the archive answers there as dgg-archive.
+      # dgg-archive's network for other stacks; the archive answers there as dgg-archive,
+      # its chat relay as dgg-archive-relay.
       - dgg-archive-chat
     volumes:
       # Sync's device-token hashes and settings, version counts, problem
