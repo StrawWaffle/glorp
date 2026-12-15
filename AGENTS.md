@@ -43,7 +43,8 @@
   for testing sign-in providers. Anything it writes then hits the real site, so
   use it with care. Only `https://` origins are accepted.
 - The Glorp API service (`server/`, `compose.yaml`; `glorp.apiUrl` in
-  `gradle.properties`) serves mentions, movie-night votes, settings sync,
+  `gradle.properties`) serves mentions and conversations (from StrawWaffle's
+  chat archive, dgg-archive), movie-night votes, settings sync,
   the daily update check (`GET /latest`, GitHub's JSON (read only by app
   versions before 0.1.75) or the userscript's version, cached 15 minutes; with `count=1` it counts the version per UTC
   day, public at `GET /stats`) and problem reports (`POST /report`, a

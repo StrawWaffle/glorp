@@ -1,5 +1,5 @@
-# The Glorp API service (server/, see server/README.md): mentions, movie-night
-# votes, settings sync, update checks with version counts, problem reports. Everything else in this repo is the Android app,
+# The Glorp API service (server/, see server/README.md): mentions and
+# conversations from StrawWaffle's chat archive, movie-night votes, settings sync, update checks with version counts, problem reports. Everything else in this repo is the Android app,
 # which isn't deployed. A deploy runs `docker compose up -d --build` here;
 # settings come from the environment (see .env.example).
 services:
@@ -10,7 +10,7 @@ services:
     image: glorp-api:latest
     restart: unless-stopped
     environment:
-      KEEP: ${KEEP:-2h}
+      ARCHIVE_URL: ${ARCHIVE_URL:-http://dgg-archive:8000}
       CHAT_URL: ${CHAT_URL:-wss://chat.destiny.gg/ws}
       DATA_DIR: /data
       GLORP_PUBLIC_URL: ${GLORP_PUBLIC_URL:-https://glorp-api.strawwaffle.dev}
@@ -21,6 +21,10 @@ services:
       # Plain HTTP for the Cloudflare tunnel only: every rate limit trusts the
       # tunnel's CF-Connecting-IP header.
       - "${GLORP_API_PORT:-8087}:8080"
+    networks:
+      - default
+      # dgg-archive's network for other stacks; the archive answers there as dgg-archive.
+      - dgg-archive-chat
     volumes:
       # Sync's device-token hashes and settings, version counts, problem
       # reports (server/README.md).
@@ -43,3 +47,7 @@ services:
 
 volumes:
   glorp-api-data:
+
+networks:
+  dgg-archive-chat:
+    external: true

@@ -1,12 +1,13 @@
-// The Glorp API service. One anonymous connection to destiny.gg chat, the
-// last couple of hours of messages in memory, and an endpoint that says who
-// mentioned a name since a given time: the app asks it in the background for
-// its mention notifications, so phones need neither a chat connection nor the
-// site's login for them. It also tells phones about movie-night votes, and
-// keeps Glorp's own settings for settings sync.
+// The Glorp API service. Mentions and conversations come from StrawWaffle's
+// chat archive (dgg-archive, archive.go): the app asks for mentions in the
+// background for its notifications, so phones need neither a chat connection
+// nor the site's login for them. One anonymous connection to destiny.gg chat
+// watches broadcasts to tell phones about movie-night votes, and it keeps
+// Glorp's own settings for settings sync.
 //
-//	GET /mentions?nick=<name>&since=<ms>  →  {"mentions":[{"nick","text","at"}...]}
-//	GET /health                           →  {"connected":true,"messages":n,"since":ms}
+//	GET /mentions?nick=<name>&since=<ms>|before=<ms>  →  {"mentions":[{"id","nick","text","at","flairs"}...],"windowFrom":ms}
+//	GET /convo?from=<ms>[&to=<ms>][&users=a,b][&after=<ms>]  →  {"messages":[...as mentions],"next":ms|null}
+//	GET /health                           →  {"connected":true}
 //	GET /votes, GET /votes/live           →  dinkdonk.mov movie-night votes (votes.go)
 //	/sync/...                             →  settings sync, signed in with destiny.gg (sync.go)
 //	GET /latest?app&version[&tests][&count]  →  the newest release, counting versions (latest.go, counts.go)
@@ -29,6 +30,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -39,8 +41,8 @@ func main() {
 		os.Exit(reportsCommand(os.Args[2:], env("DATA_DIR", "/data"), os.Stdout, os.Stderr, time.Now()))
 	}
 	listen := flag.String("listen", env("LISTEN", ":8080"), "address to serve on")
-	keep := flag.Duration("keep", envDuration("KEEP", 2*time.Hour), "how long messages are kept")
 	chatURL := flag.String("chat", env("CHAT_URL", "wss://chat.destiny.gg/ws"), "destiny.gg chat socket")
+	archiveURL := flag.String("archive", env("ARCHIVE_URL", "http://dgg-archive:8000"), "StrawWaffle's chat archive")
 	dataDir := flag.String("data", env("DATA_DIR", "/data"), "folder for settings sync's files")
 	check := flag.Bool("check", false, "ask a running server's /health and exit 0 if chat is connected (for Docker's health check)")
 	flag.Parse()
@@ -48,11 +50,10 @@ func main() {
 		os.Exit(healthCheck(*listen))
 	}
 
-	store := NewStore(*keep)
+	archive := &Archive{URL: *archiveURL, Client: &http.Client{Timeout: 10 * time.Second}}
 	votes := NewVotes(dinkdonkTitle(&http.Client{Timeout: 10 * time.Second}))
 	chat := &Chat{
-		URL:       *chatURL,
-		OnMessage: func(m Message) { store.Add(m, time.Now()) },
+		URL: *chatURL,
 		OnBroadcast: func(text string, at int64) {
 			if vote, ok := voteIn(text, at); ok {
 				go votes.Add(vote, time.Now())
@@ -112,7 +113,7 @@ func main() {
 
 	server := &http.Server{
 		Addr:              *listen,
-		Handler:           routes(store, chat, votes, syncer, latest, reports, newLimiter(60, time.Minute)),
+		Handler:           routes(archive, chat, votes, syncer, latest, reports, newLimiter(60, time.Minute)),
 		ReadHeaderTimeout: 5 * time.Second,
 		// A sync sign-in waits on destiny.gg twice (8 s each at most).
 		WriteTimeout: 20 * time.Second,
@@ -123,7 +124,7 @@ func main() {
 		defer cancel()
 		_ = server.Shutdown(shutdown)
 	}()
-	log.Printf("serving on %s, keeping %s of chat", *listen, *keep)
+	log.Printf("serving on %s, mentions from %s", *listen, *archiveURL)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
@@ -131,9 +132,13 @@ func main() {
 
 var nickShape = regexp.MustCompile(`^\w{3,20}$`)
 
-const maxMentions = 50
+const (
+	maxMentions = 50
+	convoPage   = 200
+	maxUsers    = 10
+)
 
-func routes(store *Store, chat *Chat, votes *Votes, syncer *Sync, latest *Latest, reports *Reports, limit *limiter) http.Handler {
+func routes(archive *Archive, chat *Chat, votes *Votes, syncer *Sync, latest *Latest, reports *Reports, limit *limiter) http.Handler {
 	mux := http.NewServeMux()
 	syncer.Mount(mux)
 	mux.HandleFunc("GET /latest", latest.serve)
@@ -152,24 +157,78 @@ func routes(store *Store, chat *Chat, votes *Votes, syncer *Sync, latest *Latest
 			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
 			return
 		}
-		nick := r.URL.Query().Get("nick")
+		q := r.URL.Query()
+		nick := q.Get("nick")
 		if !nickShape.MatchString(nick) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "nick: 3 to 20 letters, digits or _"})
 			return
 		}
-		since, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+		before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
+		since, err := strconv.ParseInt(q.Get("since"), 10, 64)
 		if err != nil {
 			since = time.Now().Add(-time.Hour).UnixMilli()
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"mentions": store.Mentions(nick, since, maxMentions)})
+		lines, windowFrom, err := archive.Mentions(r.Context(), nick, since, before, maxMentions)
+		if err != nil {
+			log.Printf("mentions: %v", err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the chat archive didn't answer"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"mentions": lines, "windowFrom": windowFrom})
+	})
+	mux.HandleFunc("GET /convo", func(w http.ResponseWriter, r *http.Request) {
+		if !limit.allow(clientIP(r)) {
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow down"})
+			return
+		}
+		q := r.URL.Query()
+		from, err := strconv.ParseInt(q.Get("from"), 10, 64)
+		if err != nil || from <= 0 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "from: a time in milliseconds"})
+			return
+		}
+		now := time.Now().UnixMilli()
+		to, err := strconv.ParseInt(q.Get("to"), 10, 64)
+		if err != nil || to > now {
+			to = now
+		}
+		after, err := strconv.ParseInt(q.Get("after"), 10, 64)
+		if err != nil || after < from-1 {
+			after = from - 1
+		}
+		var users []string
+		for _, u := range strings.Split(q.Get("users"), ",") {
+			if u = strings.TrimSpace(u); u == "" {
+				continue
+			}
+			if !nickShape.MatchString(u) {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "users: names of 3 to 20 letters, digits or _"})
+				return
+			}
+			users = append(users, u)
+		}
+		if len(users) > maxUsers {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "users: at most 10"})
+			return
+		}
+		lines, next, err := archive.Convo(r.Context(), users, after, to, convoPage)
+		if err != nil {
+			log.Printf("convo: %v", err)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "the chat archive didn't answer"})
+			return
+		}
+		body := map[string]any{"messages": lines, "next": nil}
+		if next > 0 {
+			body["next"] = next
+		}
+		writeJSON(w, http.StatusOK, body)
 	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		count, since := store.Span()
 		status := http.StatusOK
 		if !chat.Connected() {
 			status = http.StatusServiceUnavailable
 		}
-		writeJSON(w, status, map[string]any{"connected": chat.Connected(), "messages": count, "since": since})
+		writeJSON(w, status, map[string]any{"connected": chat.Connected()})
 	})
 	return mux
 }
@@ -241,13 +300,6 @@ func healthCheck(listen string) int {
 func env(name, fallback string) string {
 	if v := os.Getenv(name); v != "" {
 		return v
-	}
-	return fallback
-}
-
-func envDuration(name string, fallback time.Duration) time.Duration {
-	if d, err := time.ParseDuration(os.Getenv(name)); err == nil && d > 0 {
-		return d
 	}
 	return fallback
 }

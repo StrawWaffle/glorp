@@ -15,7 +15,7 @@ import (
 
 // UserAgent names this service to destiny.gg, so whoever runs its servers can
 // see what is connecting and where to find it.
-const UserAgent = "Glorp mentions (+https://github.com/StrawWaffle/glorp)"
+const UserAgent = "Glorp API (+https://github.com/StrawWaffle/glorp)"
 
 const (
 	// One that stays up this long resets the backoff: the server completes
@@ -29,11 +29,11 @@ const (
 )
 
 // Chat holds one anonymous connection to destiny.gg chat and hands every
-// message to OnMessage. An anonymous connection gets `ME null`, the backlog
-// (HISTORY), the user list (NAMES), then the live stream.
+// broadcast to OnBroadcast; chat messages themselves come from the archive.
+// An anonymous connection gets `ME null`, the backlog (HISTORY), the user list
+// (NAMES), then the live stream.
 type Chat struct {
-	URL       string
-	OnMessage func(Message)
+	URL string
 	// Broadcasts (chat's system announcements): text and when, in milliseconds.
 	OnBroadcast func(text string, at int64)
 	connected   atomic.Bool
@@ -124,9 +124,6 @@ func (c *Chat) connectOnce(ctx context.Context) time.Time {
 		}
 		touch()
 		if kind == websocket.MessageText {
-			for _, m := range messagesIn(string(data)) {
-				c.OnMessage(m)
-			}
 			if c.OnBroadcast != nil {
 				for _, b := range broadcastsIn(string(data)) {
 					c.OnBroadcast(b.Text, b.At)
@@ -136,40 +133,21 @@ func (c *Chat) connectOnce(ctx context.Context) time.Time {
 	}
 }
 
+// broadcast is one of chat's announcements: its text and when, in milliseconds.
+type broadcast struct {
+	Text string
+	At   int64
+}
+
 type wireMessage struct {
 	Nick      string `json:"nick"`
 	Data      string `json:"data"`
 	Timestamp int64  `json:"timestamp"`
 }
 
-// messagesIn reads the chat messages in one frame: a MSG, or the MSGs of a
-// HISTORY backlog. Anything else gives none.
-func messagesIn(raw string) []Message {
-	event, payload, _ := strings.Cut(raw, " ")
-	switch strings.ToUpper(event) {
-	case "MSG":
-		var w wireMessage
-		if json.Unmarshal([]byte(payload), &w) != nil || w.Nick == "" || w.Timestamp == 0 {
-			return nil
-		}
-		return []Message{{Nick: w.Nick, Text: w.Data, At: w.Timestamp}}
-	case "HISTORY":
-		var lines []string
-		if json.Unmarshal([]byte(payload), &lines) != nil {
-			return nil
-		}
-		var out []Message
-		for _, line := range lines {
-			out = append(out, messagesIn(line)...)
-		}
-		return out
-	}
-	return nil
-}
-
 // broadcastsIn reads chat's broadcasts in one frame, or in a HISTORY
 // backlog: `BROADCAST {"data":"…","timestamp":…}`, with no nick.
-func broadcastsIn(raw string) []Message {
+func broadcastsIn(raw string) []broadcast {
 	event, payload, _ := strings.Cut(raw, " ")
 	switch strings.ToUpper(event) {
 	case "BROADCAST":
@@ -177,13 +155,13 @@ func broadcastsIn(raw string) []Message {
 		if json.Unmarshal([]byte(payload), &w) != nil || w.Data == "" || w.Timestamp == 0 {
 			return nil
 		}
-		return []Message{{Text: w.Data, At: w.Timestamp}}
+		return []broadcast{{Text: w.Data, At: w.Timestamp}}
 	case "HISTORY":
 		var lines []string
 		if json.Unmarshal([]byte(payload), &lines) != nil {
 			return nil
 		}
-		var out []Message
+		var out []broadcast
 		for _, line := range lines {
 			out = append(out, broadcastsIn(line)...)
 		}

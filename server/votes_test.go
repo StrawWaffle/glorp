@@ -27,9 +27,6 @@ func TestVoteFromBroadcast(t *testing.T) {
 	if b := broadcastsIn(history); len(b) != 1 || b[0].At != 2 {
 		t.Fatalf("history: %v", b)
 	}
-	if m := messagesIn(`BROADCAST {"data":"x","timestamp":3}`); len(m) != 0 {
-		t.Fatal("a broadcast isn't a chat message")
-	}
 }
 
 func TestVotesStateAndNight(t *testing.T) {
@@ -55,7 +52,7 @@ func TestVotesStateAndNight(t *testing.T) {
 
 func TestLiveSocketTellsOfNewVotes(t *testing.T) {
 	v := NewVotes(func(Vote) string { return "Pilot" })
-	srv := httptest.NewServer(routes(NewStore(time.Hour), &Chat{}, v, nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(60, time.Minute)))
+	srv := httptest.NewServer(routes(&Archive{}, &Chat{}, v, nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(60, time.Minute)))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

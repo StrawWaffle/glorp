@@ -1,73 +1,132 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
 
-func TestMessagesInFrames(t *testing.T) {
-	msg := `MSG {"nick":"Friend","features":[],"timestamp":1795400612944,"data":"hey Glorp"}`
-	got := messagesIn(msg)
-	if len(got) != 1 || got[0] != (Message{Nick: "Friend", Text: "hey Glorp", At: 1795400612944}) {
-		t.Fatalf("MSG: %+v", got)
+func TestBroadcastsInFrames(t *testing.T) {
+	b := `BROADCAST {"data":"https://dinkdonk.mov/poll/x","timestamp":1795400612944}`
+	got := broadcastsIn(b)
+	if len(got) != 1 || got[0] != (broadcast{Text: "https://dinkdonk.mov/poll/x", At: 1795400612944}) {
+		t.Fatalf("BROADCAST: %+v", got)
 	}
-	history, _ := json.Marshal([]string{msg, `MSG {"nick":"Other","timestamp":1795400613000,"data":"x"}`, `JOIN {"nick":"x"}`})
-	if got := messagesIn("HISTORY " + string(history)); len(got) != 2 {
+	history, _ := json.Marshal([]string{b, `MSG {"nick":"Other","timestamp":1795400613000,"data":"x"}`})
+	if got := broadcastsIn("HISTORY " + string(history)); len(got) != 1 {
 		t.Fatalf("HISTORY: %+v", got)
 	}
-	for _, raw := range []string{"NAMES {}", "MSG not json", `MSG {"data":"no nick"}`, ""} {
-		if got := messagesIn(raw); len(got) != 0 {
-			t.Fatalf("%q gave %+v", raw, got)
+}
+
+// fakeArchive answers /mentions and /chat/range from rows, as dgg-archive does.
+func fakeArchive(t *testing.T, rows []archiveRow) (*Archive, *[]url.Values) {
+	asked := &[]url.Values{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		*asked = append(*asked, q)
+		ms := func(name string) int64 {
+			f, _ := strconv.ParseFloat(q.Get(name), 64)
+			return int64(math.Round(f * 1000))
 		}
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		at := func(row archiveRow) int64 { l, _ := lineOf(row); return l.At }
+		switch r.URL.Path {
+		case "/mentions":
+			out := []archiveRow{}
+			for i := len(rows) - 1; i >= 0 && len(out) < limit; i-- {
+				if (q.Has("before") && at(rows[i]) < ms("before")) || (q.Has("since") && at(rows[i]) > ms("since")) {
+					out = append(out, rows[i])
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"as_of": map[string]any{"window_from": "2026-11-10T00:00:00Z"}, "messages": out})
+		case "/chat/range":
+			users := map[string]bool{}
+			for _, u := range strings.Split(q.Get("users"), ",") {
+				if u != "" {
+					users[strings.ToLower(u)] = true
+				}
+			}
+			out := []archiveRow{}
+			for _, row := range rows {
+				if a := at(row); a >= ms("from") && a < ms("to") && (len(users) == 0 || users[strings.ToLower(row.Nick)]) {
+					out = append(out, row)
+				}
+			}
+			truncated := len(out) > limit
+			if truncated {
+				out = out[:limit]
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"truncated": truncated, "messages": out})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return &Archive{URL: srv.URL, Client: srv.Client()}, asked
+}
+
+func row(nick, text string, at int64) archiveRow {
+	return archiveRow{Nick: nick, Text: text, TS: time.UnixMilli(at).UTC().Format(time.RFC3339Nano)}
+}
+
+func TestMentionsFromTheArchive(t *testing.T) {
+	a, _ := fakeArchive(t, []archiveRow{row("Friend", "hey glorp", 1_000), row("Pal", "@Glorp you there?", 2_000), row("Pal", "glorp?", 3_000)})
+	got, windowFrom, err := a.Mentions(context.Background(), "Glorp", 1_000, 0, 50)
+	if err != nil || len(got) != 2 || got[0].At != 2_000 || got[1].At != 3_000 || windowFrom == 0 {
+		t.Fatalf("since, oldest first: %+v %d %v", got, windowFrom, err)
+	}
+	if got[0].Flairs == nil {
+		t.Fatal("flairs should be [] rather than null")
+	}
+	got, _, _ = a.Mentions(context.Background(), "Glorp", 0, 3_000, 1)
+	if len(got) != 1 || got[0].At != 2_000 {
+		t.Fatalf("before pages back from the newest: %+v", got)
 	}
 }
 
-func TestMentionsAreWordsBySomeoneElse(t *testing.T) {
-	now := time.UnixMilli(1_000_000_000)
-	s := NewStore(2 * time.Hour)
-	add := func(nick, text string, at int64) { s.Add(Message{Nick: nick, Text: text, At: at}, now) }
-	add("Friend", "hey glorp look", 999_000_000)
-	add("Friend", "glorpy things", 999_100_000)
-	add("Glorp", "me, Glorp", 999_200_000)
-	add("Pal", "@Glorp you there?", 999_300_000)
-	add("Pal", "@Glorp you there?", 999_300_000) // the backlog again on reconnect
-	got := s.Mentions("glorp", 0, 50)
-	if len(got) != 2 || got[0].Nick != "Friend" || got[1].Nick != "Pal" {
-		t.Fatalf("mentions: %+v", got)
+func TestConvoPagesNeverSplitAMillisecond(t *testing.T) {
+	rows := []archiveRow{row("a", "1", 1_000), row("b", "2", 2_000), row("a", "3", 2_000), row("b", "4", 3_000), row("c", "5", 4_000)}
+	a, _ := fakeArchive(t, rows)
+	got, next, err := a.Convo(context.Background(), nil, 999, 10_000, 2)
+	// Two fit; the third shares 2000 with the second, so the page stops at 1000.
+	if err != nil || len(got) != 1 || got[0].At != 1_000 || next != 1_000 {
+		t.Fatalf("page 1: %+v next %d %v", got, next, err)
 	}
-	if got := s.Mentions("glorp", 999_000_000, 50); len(got) != 1 || got[0].Nick != "Pal" {
-		t.Fatalf("since: %+v", got)
+	got, next, _ = a.Convo(context.Background(), nil, next, 10_000, 2)
+	if len(got) != 2 || got[0].ID == got[1].ID || next != 2_000 {
+		t.Fatalf("page 2 keeps 2000 whole: %+v next %d", got, next)
 	}
-	if got := s.Mentions("glorp", 0, 1); len(got) != 1 || got[0].Nick != "Pal" {
-		t.Fatalf("limit keeps the newest: %+v", got)
+	got, next, _ = a.Convo(context.Background(), []string{"B", "c"}, next, 10_000, 2)
+	if len(got) != 2 || got[0].Text != "4" || got[1].Text != "5" || next != 0 {
+		t.Fatalf("users, to the end: %+v next %d", got, next)
 	}
 }
 
-func TestOldMessagesGo(t *testing.T) {
-	s := NewStore(time.Hour)
-	start := time.UnixMilli(10 * 3_600_000)
-	s.Add(Message{Nick: "a", Text: "glorp", At: start.UnixMilli()}, start)
-	later := start.Add(2 * time.Hour)
-	s.Add(Message{Nick: "b", Text: "glorp", At: later.UnixMilli()}, later)
-	if n, since := s.Span(); n != 1 || since != later.UnixMilli() {
-		t.Fatalf("kept %d since %d", n, since)
+func TestConvoHandsBackACursorOverAQuietStretch(t *testing.T) {
+	day := int64(24 * time.Hour / time.Millisecond)
+	a, asked := fakeArchive(t, []archiveRow{row("a", "late", 1_000+100*day)})
+	got, next, err := a.Convo(context.Background(), nil, 0, 200*day, 200)
+	if err != nil || len(got) != 0 || next == 0 || len(*asked) != convoRanges {
+		t.Fatalf("an empty stretch: %+v next %d asked %d", got, next, len(*asked))
 	}
-	// A backlog line older than the newest still goes in its place.
-	s.Add(Message{Nick: "c", Text: "glorp", At: later.UnixMilli() - 1000}, later)
-	if got := s.Mentions("glorp", 0, 50); len(got) != 2 || got[0].Nick != "c" {
-		t.Fatalf("order: %+v", got)
+	got, _, _ = a.Convo(context.Background(), []string{"a"}, 0, 200*day, 200)
+	if len(got) != 1 {
+		t.Fatalf("31-day ranges with users reach it: %+v", got)
 	}
 }
 
 func TestEndpoints(t *testing.T) {
-	s := NewStore(time.Hour)
-	now := time.Now()
-	s.Add(Message{Nick: "Friend", Text: "hi Glorp", At: now.UnixMilli()}, now)
+	now := time.Now().UnixMilli()
+	a, _ := fakeArchive(t, []archiveRow{row("Friend", "hi Glorp", now)})
 	chat := &Chat{}
-	h := routes(s, chat, NewVotes(func(Vote) string { return "" }), nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(2, time.Minute))
+	h := routes(a, chat, NewVotes(func(Vote) string { return "" }), nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(4, time.Minute))
 
 	get := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
@@ -75,12 +134,18 @@ func TestEndpoints(t *testing.T) {
 		return w
 	}
 	w := get("/mentions?nick=Glorp&since=0")
-	var body struct{ Mentions []Message }
+	var body struct{ Mentions []Line }
 	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &body) != nil || len(body.Mentions) != 1 {
 		t.Fatalf("mentions: %d %s", w.Code, w.Body)
 	}
 	if w := get("/mentions?nick=bad!name"); w.Code != 400 {
 		t.Fatalf("bad nick: %d", w.Code)
+	}
+	if w := get("/convo?from=1&users=a,b!"); w.Code != 400 {
+		t.Fatalf("bad users: %d", w.Code)
+	}
+	if w := get("/convo?from=" + strconv.FormatInt(now-1000, 10)); w.Code != 200 || !strings.Contains(w.Body.String(), "hi Glorp") {
+		t.Fatalf("convo: %d %s", w.Code, w.Body)
 	}
 	if w := get("/mentions?nick=Glorp"); w.Code != 429 {
 		t.Fatalf("limit: %d", w.Code)

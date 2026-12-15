@@ -1,24 +1,38 @@
 # Glorp API service
 
-The server behind Glorp's mention notifications, movie-night votes,
+The server behind Glorp's mentions and conversations, movie-night votes,
 settings sync, update checks (with public version counts) and problem
 reports. It runs at `https://glorp-api.strawwaffle.dev`.
 
-## Mentions
+## Mentions and conversations
 
-One anonymous connection to destiny.gg chat, the last two hours of messages
-in memory, and an endpoint saying who mentioned a name since a given time.
-Glorp asks it in the background for mention notifications, so phones need
-no chat connection and no site login for them. Nothing about who asks is
-kept, in memory or on disk.
+Both come from StrawWaffle's chat archive (dgg-archive), reached on the
+Docker network `dgg-archive-chat` (`ARCHIVE_URL`, default
+`http://dgg-archive:8000`). The archive keeps every message since 2013;
+mentions cover its last ~35 days, conversations any time. Glorp asks for
+mentions in the background for its notifications, so phones need no chat
+connection and no site login for them. Nothing about who asks is kept, in
+memory or on disk.
 
-    GET /mentions?nick=<name>&since=<ms>   {"mentions":[{"nick":"…","text":"…","at":1795400612944}]}
-    GET /health                            {"connected":true,"messages":161,"since":1795404963119}
+    GET /mentions?nick=<name>&since=<ms>    {"mentions":[{"id":1,"nick":"…","text":"…","at":1795400612944,"flairs":["subscriber"]}],"windowFrom":ms}
+    GET /mentions?nick=<name>&before=<ms>   the same, paging back
+    GET /convo?from=<ms>[&to=<ms>][&users=a,b][&after=<ms>]   {"messages":[…as mentions],"next":ms|null}
+    GET /health                             {"connected":true}
 
 A mention is the name as a word (as chat highlights it) in someone else's
-message; at most the newest 50 after `since` (default: the last hour). Each
-caller may ask 60 times a minute. `/health` answers 503 while chat isn't
-connected, which is also Docker's health check.
+message; at most 50, oldest first: the newest after `since` (default: the
+last hour), or with `before` the newest before it. `windowFrom` is how far
+back mentions go.
+
+A conversation is chat from `from` to `to` (default now), everyone's or up
+to 10 users', oldest first, 200 lines a page. Ask again with `after=<next>`
+until `next` is null. A page never splits a millisecond, so `id` (the time
+and the line's place within that millisecond) is unique across pages. Over
+a quiet stretch a page can be short or empty with a `next`: keep asking.
+
+Each caller may ask 60 times a minute, across all endpoints. `/health`
+answers 503 while chat isn't connected (it's needed for votes), which is
+also Docker's health check.
 
 ## Movie-night votes
 
@@ -181,13 +195,13 @@ From the repo root (`compose.yaml` there builds this folder):
   HTTP to the container's 8080, for the Cloudflare tunnel. The app only
   talks to it over HTTPS.
 - **Settings:** environment variables, from `.env` next to `compose.yaml`;
-  see `.env.example` (`GLORP_API_PORT`, `KEEP`, `CHAT_URL`,
+  see `.env.example` (`GLORP_API_PORT`, `ARCHIVE_URL`, `CHAT_URL`,
   `GLORP_DGG_CLIENT_ID`, `GLORP_DGG_CLIENT_SECRET`, `GLORP_PUBLIC_URL`).
   The two destiny.gg values are the only secrets; `.env` is ignored by git.
 - **Data:** the named volume `glorp-api-data` on `/data` (sync's files,
   `counts.json` and `reports/`, see above). The container's own file system is read-only; the image makes
   `/data` owned by distroless's nonroot user, so a new volume is writable.
-  Mentions and votes keep nothing: a restart starts with chat's backlog.
+  Mentions, conversations and votes keep nothing: a restart starts with chat's backlog.
 - **Nothing to do by hand.** It shuts down cleanly on SIGTERM.
 - **Resources:** about 11 MB of memory (limited to 128 MB); the build is a
   small Go program on `golang:1.27-alpine`, and the image is distroless.
