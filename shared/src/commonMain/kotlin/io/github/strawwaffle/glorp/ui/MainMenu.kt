@@ -148,8 +148,8 @@ fun MainMenu(
         item { Item("DGG Radio", "What's on, listen, vote and queue", { onCommunity("radio") }) { Text("♪", color = Palette.Glorp, fontSize = 20.sp) } }
         item { Item("Mentions", if (account != null) "Messages naming you, from the last 35 days" else "Messages naming someone, from the last 35 days", { onCommunity("mentions") }) { EmoteIcon(emotes, "FerretLOL", GlorpIcons.At) } }
         item { Item("Chat log search", "rustlesearch.dev", { onCommunity("rustle") }) { Picture(Res.drawable.menu_rustle) } }
-        item { Item("Links", "Posted in chat, from linkers.ooo", { onCommunity("links") }) { Picture(Res.drawable.menu_linkers) } }
-        item { Item("Poll archive", "mitchdev.net", { onCommunity("polls") }) { Vector(GlorpIcons.Poll) } }
+        item { Item("Links", "Posted in chat", { onCommunity("links") }) { Picture(Res.drawable.menu_linkers) } }
+        item { Item("Poll archive", "From the chat archive and mitchdev.net", { onCommunity("polls") }) { Vector(GlorpIcons.Poll) } }
         item { Item("Movie nights", "dinkdonk.mov", { onCommunity("dinkdonk") }) { Picture(Res.drawable.menu_dinkdonk) } }
         item { Item("Stream replays", "Destiny's past streams, from DGG DVR", { onCommunity("dvr") }) { Vector(GlorpIcons.Replay) } }
 

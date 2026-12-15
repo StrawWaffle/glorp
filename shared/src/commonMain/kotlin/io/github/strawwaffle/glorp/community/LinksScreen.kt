@@ -53,8 +53,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.strawwaffle.glorp.chat.ChatLine
+import io.github.strawwaffle.glorp.chat.Segment
+import io.github.strawwaffle.glorp.chat.segments
 import io.github.strawwaffle.glorp.site.Embed
 import io.github.strawwaffle.glorp.site.InlinePreview
+import io.github.strawwaffle.glorp.site.inlinePreviews
 import io.github.strawwaffle.glorp.site.LinkTitles
 import io.github.strawwaffle.glorp.site.clockOf
 import io.github.strawwaffle.glorp.site.mediaOf
@@ -242,9 +245,15 @@ private fun Post(
     val uri = LocalUriHandler.current
     val line = remember(post) { chatLine(post.nick, post.flairs, post.message, post.at) }
     val open = { if (!linkCard(post.url, post.message)) runCatching { uri.openUri(post.url) } }
+    // With pictures and X posts in chat turned on, the chat line already shows this link's preview under itself.
+    val options = LocalInlinePictures.current?.options
+    val previewed = remember(post, options) {
+        options != null && options.on && inlinePreviews(post.message, segments(line, env.emotes).mapNotNull { (it as? Segment.Link)?.url }, options)
+            .any { it.link == post.url }
+    }
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
         LogRow(env, line, false, time, false, me, mention, onNick, onTap = open)
-        Media(env, post, open)
+        if (!previewed) Media(env, post, open)
         if (post.reactions.isNotEmpty()) {
             FlowRow(
                 Modifier.padding(start = TEXT_START, end = 12.dp, top = 4.dp),
