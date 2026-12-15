@@ -930,7 +930,7 @@ private fun NotificationSettings(
         SwitchRow(
             "Someone mentions me",
             // From StrawWaffle's chat archive through Glorp's own service (polecat.me's logger as a backup); no sign-in needed.
-            "Found in StrawWaffle's chat archive. Tapping it opens the chat around the message, even once it has left chat. Follows your account, as on the site",
+            "Tapping it opens the chat around the message, even once it has left chat. Follows your account, as on the site",
             options.mentions,
         ) { on -> turn(on) { settings.setBool("notificationhighlight", on) } }
         SwitchRow(

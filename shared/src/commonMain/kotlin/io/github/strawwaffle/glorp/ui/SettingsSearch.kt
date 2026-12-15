@@ -109,7 +109,7 @@ internal val SETTINGS_INDEX: List<Findable> = listOf(
     notifications("Muted", "Never notify for these", "bigscreen mute channels"),
     notifications("A poll or rating opens", "Movie nights (dinkdonk.mov): they close after about 3 minutes", "movie night vote dinkdonk"),
     notifications("A movie night is about to start", "A quarter of an hour before each session on dinkdonk.mov's schedule", "movie night reminder dinkdonk"),
-    notifications("Someone mentions me", "Found in StrawWaffle's chat archive", "mentions"),
+    notifications("Someone mentions me", "Tapping it opens the chat around the message", "mentions"),
     notifications("Whispers", "Tapping it opens the conversation", "messages dm private"),
     notifications("Look every", "How often Glorp checks the site when it's closed", "interval often check minutes battery"),
     notifications("Sound and vibration", "Android's settings for each kind set its sound and vibration", "vibrate ringtone silent"),

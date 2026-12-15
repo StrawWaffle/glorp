@@ -33,8 +33,8 @@ data class MentionsPage(val lines: List<ChatLogLine>, val ended: Boolean)
  * cursors don't mean the same thing.
  */
 interface ChatHistory {
-    /** As the screens credit it: "From …". */
-    val credit: String
+    /** As the screens credit it: "From …"; null for Glorp's own archive, which needs no credit. */
+    val credit: String?
 
     /** The mentions of [nick] older than those [loaded] (newest first); null when it didn't answer. */
     suspend fun mentions(nick: String, loaded: List<ChatLogLine>): MentionsPage?
@@ -63,7 +63,7 @@ class ChatHistories(val glorp: GlorpChat?, val polecat: Polecat) {
  * days for mentions. No sign-in; the API allows 60 requests a minute.
  */
 class GlorpChat(private val client: HttpClient, private val base: String) : ChatHistory {
-    override val credit = "StrawWaffle's chat archive"
+    override val credit: String? = null
 
     /** How far back mentions go (epoch ms), once a page has said; null before. */
     var windowFrom: Long? = null

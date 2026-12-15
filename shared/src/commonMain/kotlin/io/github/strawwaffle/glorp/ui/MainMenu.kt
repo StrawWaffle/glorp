@@ -149,7 +149,7 @@ fun MainMenu(
         item { Item("Mentions", if (account != null) "Messages naming you, from the last 35 days" else "Messages naming someone, from the last 35 days", { onCommunity("mentions") }) { EmoteIcon(emotes, "FerretLOL", GlorpIcons.At) } }
         item { Item("Chat log search", "rustlesearch.dev", { onCommunity("rustle") }) { Picture(Res.drawable.menu_rustle) } }
         item { Item("Links", "Posted in chat", { onCommunity("links") }) { Picture(Res.drawable.menu_linkers) } }
-        item { Item("Poll archive", "From the chat archive and mitchdev.net", { onCommunity("polls") }) { Vector(GlorpIcons.Poll) } }
+        item { Item("Poll archive", "Every chat poll", { onCommunity("polls") }) { Vector(GlorpIcons.Poll) } }
         item { Item("Movie nights", "dinkdonk.mov", { onCommunity("dinkdonk") }) { Picture(Res.drawable.menu_dinkdonk) } }
         item { Item("Stream replays", "Destiny's past streams, from DGG DVR", { onCommunity("dvr") }) { Vector(GlorpIcons.Replay) } }
 
@@ -241,12 +241,12 @@ private fun EmoteIcon(emotes: Emotes?, name: String, fallback: ImageVector) {
 private class Thanks(val who: String, val what: String, val link: String?)
 
 private val credits = listOf(
-    Thanks("polecat.me", "Mentions", "https://polecat.me/mentions"),
+    Thanks("polecat.me", "Mentions and look-back when Glorp's own archive doesn't answer", "https://polecat.me/mentions"),
     Thanks("rustlesearch.dev", "Chat log search", "https://rustlesearch.dev/"),
-    Thanks("linkers.ooo, by Pizza", "Links", "https://linkers.ooo/"),
-    Thanks("mitchdev.net, by Mitch", "Poll archive", "https://mitchdev.net/dgg/"),
+    Thanks("linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"),
+    Thanks("mitchdev.net, by Mitch", "Poll archive: every poll before November 2026, and the list when Glorp's own archive doesn't answer", "https://mitchdev.net/dgg/"),
     Thanks("dinkdonk.mov, by Mitch", "Movie nights", "https://dinkdonk.mov/"),
-    Thanks("vyneer.me, by vyneer", "Nuke, mutelinks and banned phrase warnings", "https://vyneer.me/"),
+    Thanks("vyneer.me, by vyneer", "Banned phrase warnings, and nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"),
     Thanks("Grayjay, by FUTO", "YouTube playback and DGG Radio's SoundCloud tracks, through its YouTube and SoundCloud plugins (downloaded from FUTO, under their own licence, AGPL-3.0) and code adapted from it (Source First License 1.1)", "https://grayjay.app/"),
     Thanks("Roboto, by Google", "The site's font (Apache 2.0)", null),
     Thanks("Lucide", "The cinema mode icon, as the site's bigscreen has it, and the player lock's (ISC; from Feather, MIT)", "https://lucide.dev/"),

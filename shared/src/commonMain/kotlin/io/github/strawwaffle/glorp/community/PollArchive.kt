@@ -174,15 +174,9 @@ private val linkStyle get() = TextLinkStyles(SpanStyle(color = Palette.Blue, tex
 @Composable
 private fun Header(env: CommunityEnv, total: Int?) {
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 4.dp)) {
-        Text(
-            buildAnnotatedString {
-                total?.let { append(if (it == 1) "1 poll · " else "${grouped(it)} polls · ") }
-                append("From StrawWaffle's chat archive and ")
-                withLink(LinkAnnotation.Url(PollApi.SITE, linkStyle)) { append("mitchdev.net") }
-            },
-            color = Palette.TextDim,
-            fontSize = 12.sp,
-        )
+        total?.let {
+            Text(if (it == 1) "1 poll" else "${grouped(it)} polls", color = Palette.TextDim, fontSize = 12.sp)
+        }
         PollSession.yeePepe?.let { yp ->
             val density = LocalDensity.current
             val rendered = remember(yp, env.emotes, density) {
@@ -371,15 +365,6 @@ private fun PollDetail(poll: Poll, env: CommunityEnv, onBack: () -> Unit, onStar
                     modifier = Modifier.clickable { onStarter(poll.startedBy) }.padding(vertical = 8.dp),
                 )
             }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                buildAnnotatedString {
-                    append("From StrawWaffle's chat archive and ")
-                    withLink(LinkAnnotation.Url(PollApi.SITE, linkStyle)) { append("mitchdev.net") }
-                },
-                color = Palette.TextDim,
-                fontSize = 12.sp,
-            )
             Spacer(Modifier.height(24.dp))
         }
     }

@@ -60,7 +60,7 @@ class LookBack(
                 parameter("nick", nick)
                 parameter("since", 0)
             }?.let(::parseServiceMentions)
-            if (found != null) return Result.Lines(found.takeLast(limit), "StrawWaffle's chat archive")
+            if (found != null) return Result.Lines(found.takeLast(limit), null)
         }
         io.github.strawwaffle.glorp.community.Polecat(client).mentions(nick, size = limit.coerceAtLeast(1))?.let { found ->
             return Result.Lines(found.take(limit).map { it.logLine() }.reversed(), "polecat.me")

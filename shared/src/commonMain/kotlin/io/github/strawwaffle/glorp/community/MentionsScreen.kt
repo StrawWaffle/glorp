@@ -120,7 +120,7 @@ fun MentionsScreen(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 title()
-                state.source?.let { Text("From ${it.credit}", color = Palette.TextDim, fontSize = 12.sp) }
+                state.source?.credit?.let { Text("From $it", color = Palette.TextDim, fontSize = 12.sp) }
             }
             if (state.source is Polecat) TextButton(onClick = { runCatching { uri.openUri("${Polecat.BASE}/mentions") } }) {
                 Text("Open on site", color = Palette.Blue, fontSize = 13.sp)

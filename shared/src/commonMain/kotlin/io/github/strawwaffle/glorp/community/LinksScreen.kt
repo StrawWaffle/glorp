@@ -442,7 +442,7 @@ private fun ReactionsSheet(env: CommunityEnv, api: Linkers, post: LinkPost, me: 
 private fun Credit(archive: Boolean? = null) {
     val text = remember(archive) {
         buildAnnotatedString {
-            append(if (archive == true) "From StrawWaffle's chat archive, the last 35 days. Pictures from Pizza's " else "From Pizza's ")
+            append(if (archive == true) "The last 35 days. Pictures from Pizza's " else "From Pizza's ")
             withLink(LinkAnnotation.Url(Linkers.BASE, TextLinkStyles(SpanStyle(color = Palette.Blue)))) { append("linkers.ooo") }
         }
     }

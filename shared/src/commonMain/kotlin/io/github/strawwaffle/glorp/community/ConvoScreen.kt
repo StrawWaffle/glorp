@@ -296,7 +296,7 @@ internal fun ConvoScreen(
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 title()
-                convos.source?.let { Text("From ${it.credit}", color = Palette.TextDim, fontSize = 12.sp) }
+                convos.source?.credit?.let { Text("From $it", color = Palette.TextDim, fontSize = 12.sp) }
             }
             convos.siteLink()?.let { link ->
                 TextButton(onClick = { runCatching { uri.openUri(link) } }) {
