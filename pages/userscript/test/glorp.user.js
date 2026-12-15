@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.18-test.1
+// @version      4.18-test.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -301,52 +301,335 @@
       if (text != null) n.textContent = text;
       return n;
     }
+    function count(n) { return n >= 10000 ? Math.round(n / 1000) + "K" : n >= 1000 ? (Math.round(n / 100) / 10) + "K" : String(n); }
 
-    // The bar: over the top of the player while the mouse moves on it, plain, like the
-    // player's own controls. A line of its own stays while rewound or catching up.
-    var bar = null, chip = null, hideTimer = null, holding = false;
-    function mountBar() {
-      if (bar) return;
-      var style = make("style", {}, "#glorp-pbar{position:fixed;left:0;right:0;top:0;z-index:2147483000;display:flex;align-items:center;gap:8px;padding:6px 10px;" +
-        "background:rgba(0,0,0,.75);color:#fff;font:500 12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;transition:opacity .15s}" +
-        "#glorp-pbar.on{opacity:1;pointer-events:auto}#glorp-pbar .g-name{color:#b7fa44;font-weight:600}" +
-        "#glorp-pbar button,#glorp-pbar select{font:inherit;color:#fff;background:#1d1d1d;border:1px solid #555;border-radius:3px;padding:1px 7px;cursor:pointer;flex:none}" +
-        "#glorp-pbar button:hover,#glorp-pbar select:hover{border-color:#aaa}#glorp-pbar [hidden]{display:none}" +
-        "#glorp-pbar input[type=range]{flex:1;min-width:60px;margin:0;accent-color:#b7fa44;cursor:pointer}" +
-        "#glorp-pbar .g-gap{flex:1}#glorp-pbar .g-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
-        "#glorp-pchip{position:fixed;left:8px;top:8px;z-index:2147482999;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;" +
-        "font:600 12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;pointer-events:none}#glorp-pchip[hidden]{display:none}");
+    // ---- The player's controls, Glorp's in place of its own. The channel and the
+    // stream's title along the top, the controls along the bottom; both while the mouse
+    // moves over the player, gone 3 s after it stops or at once when it leaves.
+    var ICONS = {
+      play: "M7 4.5v15l12.5-7.5z",
+      pause: "M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z",
+      sound: "M4 9h3.5L12 5v14l-4.5-4H4zM15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12",
+      muted: "M4 9h3.5L12 5v14l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5",
+      gear: "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 2.5l1.6 2.6 3-.5.6 3 2.6 1.6-1.3 2.8 1.3 2.8-2.6 1.6-.6 3-3-.5L12 21.5l-1.6-2.6-3 .5-.6-3-2.6-1.6 1.3-2.8-1.3-2.8 2.6-1.6.6-3 3 .5z",
+      full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+      unfull: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
+    };
+    function icon(name) {
+      var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      path.setAttribute("d", ICONS[name]);
+      svg.appendChild(path);
+      return svg;
+    }
+    function setIcon(button, name) {
+      if (button.dataset.icon === name) return;
+      button.dataset.icon = name;
+      button.textContent = "";
+      button.appendChild(icon(name));
+    }
+    var CSS = "html.glorp-player-idle,html.glorp-player-idle *{cursor:none!important}" +
+      "#glorp-player{position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:#fff;font:500 13px/1.35 system-ui,-apple-system,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none}" +
+      "#glorp-player .gp-hit{position:absolute;inset:0;pointer-events:auto}" +
+      "#glorp-player .gp-top,#glorp-player .gp-bottom{position:absolute;left:0;right:0;pointer-events:auto;background:rgba(14,14,16,.86);transition:opacity .12s}" +
+      "#glorp-player.gp-hidden .gp-top,#glorp-player.gp-hidden .gp-bottom,#glorp-player.gp-hidden .gp-menu{opacity:0;pointer-events:none}" +
+      "#glorp-player.gp-hidden .gp-top *,#glorp-player.gp-hidden .gp-bottom *{pointer-events:none}" +
+      "#glorp-player .gp-top{top:0;display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid rgba(255,255,255,.08)}" +
+      "#glorp-player .gp-channel{font-weight:700;flex:none}#glorp-player .gp-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#d8d8d8}" +
+      "#glorp-player .gp-facts{flex:none;color:#aaa;display:flex;gap:10px}" +
+      "#glorp-player .gp-bottom{bottom:0;padding:4px 8px 6px;border-top:1px solid rgba(255,255,255,.08)}" +
+      "#glorp-player .gp-line{position:relative;height:20px;margin:0 4px;cursor:pointer;touch-action:none}" +
+      "#glorp-player .gp-track{position:absolute;left:0;right:0;top:7px;height:6px;border-radius:2px;background:rgba(255,255,255,.22)}" +
+      "#glorp-player .gp-line:hover .gp-track,#glorp-player .gp-line.gp-drag .gp-track{top:6px;height:8px}" +
+      "#glorp-player .gp-fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:#b7fa44}" +
+      "#glorp-player .gp-thumb{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#b7fa44}" +
+      "#glorp-player .gp-bubble{position:absolute;bottom:22px;transform:translateX(-50%);padding:2px 6px;border-radius:3px;background:#000;white-space:nowrap;pointer-events:none}" +
+      "#glorp-player .gp-row{display:flex;align-items:center;gap:4px;height:36px}" +
+      "#glorp-player button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;min-width:32px;padding:0 6px;border:0;border-radius:3px;background:none;color:inherit;font:inherit;cursor:pointer}" +
+      "#glorp-player button:hover{background:rgba(255,255,255,.12)}#glorp-player button:focus-visible{outline:2px solid #b7fa44;outline-offset:-2px}" +
+      "#glorp-player svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}" +
+      "#glorp-player button[data-icon=play] svg,#glorp-player button[data-icon=pause] svg{fill:currentColor;stroke:none}" +
+      "#glorp-player .gp-vol{width:70px;accent-color:#fff;cursor:pointer}" +
+      "#glorp-player .gp-status{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}" +
+      "#glorp-player .gp-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#e5484d;margin-right:6px;vertical-align:1px}" +
+      "#glorp-player .gp-dot.gp-behind{background:#888}" +
+      "#glorp-player .gp-gap{flex:1}#glorp-player .gp-speed.gp-on{color:#b7fa44}#glorp-player [hidden]{display:none!important}" +
+      "#glorp-player .gp-menu{position:absolute;right:8px;bottom:52px;min-width:180px;max-height:70vh;overflow:auto;pointer-events:auto;padding:4px 0;border-radius:4px;background:rgba(14,14,16,.96);border:1px solid rgba(255,255,255,.12)}" +
+      "#glorp-player .gp-menu h6{margin:6px 12px 2px;font-size:11px;font-weight:600;color:#999}" +
+      "#glorp-player .gp-menu button{display:flex;justify-content:space-between;width:100%;height:28px;padding:0 12px;border-radius:0}" +
+      "#glorp-player .gp-menu button.gp-picked::after{content:'\\2713';color:#b7fa44}" +
+      "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
+      "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
+      "#glorp-player:not(.gp-hidden) .gp-chip{display:none}";
+
+    /**
+     * Draws the controls for [p], which says what the player has:
+     * video() (the <video>), paused(), toggle(), volume() 0-1, setVolume(v), muted(),
+     * setMuted(m), info() ({ channel, title, viewers, startedAt } or null),
+     * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
+     * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
+     * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
+     * { title, value, options: [[value, label]], pick(v) }), and native (CSS that
+     * hides the player's own controls). Returns { render, destroy }.
+     */
+    function shell(p) {
+      var style = make("style", {}, CSS + p.native);
       document.head.appendChild(style);
-      bar = make("div", { id: "glorp-pbar" });
-      bar.appendChild(make("span", { "class": "g-name", title: "Glorp's controls (settings: Glorp in chat, Bigscreen's stream)" }, "Glorp"));
-      chip = make("div", { id: "glorp-pchip", hidden: "" });
-      document.body.appendChild(bar);
-      document.body.appendChild(chip);
-      bar.addEventListener("pointerenter", function () { holding = true; });
-      bar.addEventListener("pointerleave", function () { holding = false; nudge(); });
-      document.addEventListener("pointermove", nudge, { passive: true });
-      document.addEventListener("pointerdown", nudge, { passive: true });
-    }
-    function nudge() {
-      if (!bar) return;
-      bar.classList.add("on");
-      clearTimeout(hideTimer);
-      hideTimer = setTimeout(function () {
-        if (holding || bar.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return nudge();
-        bar.classList.remove("on");
-      }, 2500);
-    }
-    function unmountBar() {
-      if (bar) bar.remove();
-      if (chip) chip.remove();
-      bar = chip = null;
-      document.removeEventListener("pointermove", nudge);
-      document.removeEventListener("pointerdown", nudge);
-    }
-    function showChip(text) {
-      if (!chip) return;
-      chip.hidden = !text;
-      if (text && chip.textContent !== text) chip.textContent = text;
+      var root = make("div", { id: "glorp-player", "class": "gp-hidden" });
+      var hit = make("div", { "class": "gp-hit" });
+      var top = make("div", { "class": "gp-top" });
+      var channel = make("span", { "class": "gp-channel" }), title = make("span", { "class": "gp-title" }), facts = make("span", { "class": "gp-facts" });
+      top.append(channel, title, facts);
+      var bottom = make("div", { "class": "gp-bottom" });
+      var line = make("div", { "class": "gp-line", role: "slider", tabindex: "0", "aria-label": "Rewind the broadcast" });
+      var track = make("div", { "class": "gp-track" }), fill = make("div", { "class": "gp-fill" }), thumb = make("div", { "class": "gp-thumb" }), bubble = make("div", { "class": "gp-bubble", hidden: "" });
+      track.appendChild(fill);
+      line.append(track, thumb, bubble);
+      var row = make("div", { "class": "gp-row" });
+      var play = make("button", { type: "button", "aria-label": "Play (Space)" });
+      var mute = make("button", { type: "button", "aria-label": "Mute (M)" });
+      var vol = make("input", { type: "range", "class": "gp-vol", min: "0", max: "1", step: "0.02", "aria-label": "Volume" });
+      var status = make("span", { "class": "gp-status" });
+      var live = make("button", { type: "button", hidden: "", title: "Back to live" }, "Live");
+      var gap = make("span", { "class": "gp-gap" });
+      var speed = make("button", { type: "button", "class": "gp-speed", hidden: "" });
+      var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
+      var full = make("button", { type: "button", "aria-label": "Fullscreen (F)" });
+      setIcon(gear, "gear");
+      row.append(play, mute, vol, status, live, gap, speed, gear, full);
+      bottom.append(line, row);
+      var menu = make("div", { "class": "gp-menu", hidden: "", role: "menu" });
+      var note = make("div", { "class": "gp-note", hidden: "" }), chip = make("div", { "class": "gp-chip", hidden: "" });
+      root.append(hit, top, bottom, menu, note, chip);
+      document.body.appendChild(root);
+
+      // Shown while the mouse moves, kept while it's on the controls or the menu is
+      // open, hidden 3 s after it stops or at once when it leaves the player. The
+      // browser also sends moves when what's under a still mouse changes; only a move
+      // to another spot counts.
+      var idleTimer = null, over = false, inside = false, lastX = -1, lastY = -1, noteTimer = null, dragging = null;
+      function show() {
+        root.classList.remove("gp-hidden");
+        document.documentElement.classList.remove("glorp-player-idle");
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(hide, 3000);
+      }
+      function hide() {
+        clearTimeout(idleTimer);
+        if (over || !menu.hidden || dragging || (document.activeElement && root.contains(document.activeElement) && document.activeElement.matches(":focus-visible"))) {
+          idleTimer = setTimeout(hide, 3000);
+          return;
+        }
+        root.classList.add("gp-hidden");
+        document.documentElement.classList.toggle("glorp-player-idle", inside);
+      }
+      function moved(e) {
+        if (e.clientX === lastX && e.clientY === lastY) return;
+        lastX = e.clientX; lastY = e.clientY;
+        inside = true;
+        show();
+      }
+      document.addEventListener("pointermove", moved, { passive: true });
+      document.documentElement.addEventListener("pointerleave", function () {
+        inside = false; over = false; lastX = lastY = -1;
+        if (menu.hidden && !dragging) { root.classList.add("gp-hidden"); document.documentElement.classList.remove("glorp-player-idle"); }
+      });
+      [top, bottom, menu].forEach(function (n) {
+        n.addEventListener("pointerenter", function () { over = true; show(); });
+        n.addEventListener("pointerleave", function () { over = false; show(); });
+      });
+      function say(text) {
+        note.textContent = text;
+        note.hidden = false;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(function () { note.hidden = true; }, 900);
+      }
+
+      function toggleFull() {
+        if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+        else document.documentElement.requestFullscreen().catch(function () {});
+      }
+      function togglePlay() { var was = p.paused(); p.toggle(); say(was ? "Play" : "Paused"); render(); }
+      function toggleMute() { p.setMuted(!p.muted()); say(p.muted() ? "Muted" : "Sound on"); render(); }
+      function seekBy(d) {
+        var t = p.timeline();
+        if (!t) return false;
+        p.seek(Math.max(0, t.position + d));
+        say((d < 0 ? "−" : "+") + Math.abs(d) + " s");
+        render();
+        return true;
+      }
+      // A click on the picture plays or pauses, after a moment, so a double-click
+      // (fullscreen) doesn't do both.
+      var clickTimer = null;
+      hit.addEventListener("click", function () {
+        if (!menu.hidden) { closeMenu(); return; }
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(togglePlay, 220);
+      });
+      hit.addEventListener("dblclick", function () { clearTimeout(clickTimer); toggleFull(); });
+      play.addEventListener("click", togglePlay);
+      mute.addEventListener("click", toggleMute);
+      vol.addEventListener("input", function () { p.setVolume(Number(vol.value)); if (p.muted() && Number(vol.value) > 0) p.setMuted(false); render(); });
+      // The wheel over the volume turns it up or down.
+      [mute, vol].forEach(function (n) {
+        n.addEventListener("wheel", function (e) {
+          e.preventDefault();
+          p.setVolume(Math.max(0, Math.min(1, p.volume() + (e.deltaY < 0 ? 0.05 : -0.05))));
+          if (p.muted()) p.setMuted(false);
+          say(Math.round(p.volume() * 100) + "%");
+          render();
+        }, { passive: false });
+      });
+      live.addEventListener("click", function () { p.goLive(); render(); });
+      speed.addEventListener("click", function () { p.speedClick(); render(); });
+      full.addEventListener("click", toggleFull);
+      document.addEventListener("fullscreenchange", function () { render(); });
+
+      function closeMenu() { menu.hidden = true; gear.setAttribute("aria-expanded", "false"); }
+      function drawMenu() {
+        menu.textContent = "";
+        p.menu().forEach(function (s) {
+          menu.appendChild(make("h6", {}, s.title));
+          s.options.forEach(function (o) {
+            var b = make("button", { type: "button", role: "menuitemradio", "class": o[0] === s.value ? "gp-picked" : "" }, o[1]);
+            b.addEventListener("click", function () { s.pick(o[0]); closeMenu(); render(); });
+            menu.appendChild(b);
+          });
+        });
+      }
+      gear.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (!menu.hidden) { closeMenu(); return; }
+        drawMenu();
+        menu.hidden = false;
+        gear.setAttribute("aria-expanded", "true");
+        show();
+      });
+      document.addEventListener("pointerdown", function (e) { if (!menu.hidden && !menu.contains(e.target) && e.target !== gear && !gear.contains(e.target)) closeMenu(); }, true);
+
+      // The timeline: dragging shows the time it would go to, letting go goes there;
+      // hovering shows the time under the mouse.
+      function at(e) {
+        var t = p.timeline(), r = line.getBoundingClientRect();
+        if (!t || r.width <= 0) return null;
+        var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        return { time: ratio * t.end, x: ratio * r.width, end: t.end };
+      }
+      function bubbleAt(pt) {
+        if (!pt) { bubble.hidden = true; return; }
+        bubble.hidden = false;
+        bubble.textContent = pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time);
+        var half = bubble.offsetWidth / 2, w = line.getBoundingClientRect().width;
+        bubble.style.left = Math.max(half, Math.min(w - half, pt.x)) + "px";
+      }
+      line.addEventListener("pointermove", function (e) {
+        var pt = at(e);
+        if (dragging) dragging = pt || dragging;
+        bubbleAt(pt);
+        if (dragging) render();
+      });
+      line.addEventListener("pointerleave", function () { if (!dragging) bubble.hidden = true; });
+      line.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0) return;
+        dragging = at(e);
+        if (!dragging) return;
+        line.setPointerCapture(e.pointerId);
+        line.classList.add("gp-drag");
+        bubbleAt(dragging);
+        render();
+      });
+      function endDrag(go) {
+        if (!dragging) return;
+        var d = dragging;
+        dragging = null;
+        line.classList.remove("gp-drag");
+        bubble.hidden = true;
+        if (go) p.seek(d.time);
+        render();
+      }
+      line.addEventListener("pointerup", function () { endDrag(true); });
+      line.addEventListener("pointercancel", function () { endDrag(false); });
+      line.addEventListener("keydown", function (e) {
+        var d = { ArrowLeft: -5, ArrowRight: 5, PageDown: -60, PageUp: 60 }[e.key];
+        if (d == null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        seekBy(e.shiftKey ? d * 6 : d);
+      });
+
+      // Keys, anywhere in the player: Space or K, M, F, and the arrows to go back or on.
+      function onKey(e) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        var tag = e.target && e.target.tagName;
+        if (tag === "INPUT" && e.target !== vol || tag === "TEXTAREA" || tag === "SELECT") return;
+        var k = e.key.toLowerCase();
+        if (k === " " || k === "k") { if (tag === "BUTTON" && k === " ") return; e.preventDefault(); togglePlay(); }
+        else if (k === "m") { e.preventDefault(); toggleMute(); }
+        else if (k === "f") { e.preventDefault(); toggleFull(); }
+        else if ((k === "arrowleft" || k === "arrowright") && e.target !== vol) {
+          if (seekBy((k === "arrowleft" ? -5 : 5) * (e.shiftKey ? 6 : 1))) e.preventDefault();
+        } else if (k === "escape" && !menu.hidden) closeMenu();
+        else return;
+        show();
+      }
+      document.addEventListener("keydown", onKey, true);
+
+      function render() {
+        if (!root.isConnected) return;
+        var info = p.info() || {};
+        channel.textContent = info.channel || "";
+        title.textContent = info.title || "";
+        title.title = info.title || "";
+        var f = [];
+        if (info.viewers != null) f.push(count(info.viewers) + " watching");
+        if (info.startedAt) f.push(clockText((Date.now() - info.startedAt) / 1000));
+        facts.textContent = f.join("  ·  ");
+        top.hidden = !info.channel && !info.title;
+
+        var t = p.timeline();
+        line.hidden = !t || !(t.end > 5);
+        if (t && !line.hidden) {
+          var pos = dragging ? dragging.time : t.rewound ? t.position : t.end;
+          var ratio = Math.max(0, Math.min(1, pos / t.end));
+          fill.style.width = ratio * 100 + "%";
+          thumb.style.left = ratio * 100 + "%";
+          line.setAttribute("aria-valuetext", t.rewound ? clockText(t.position) + " of " + clockText(t.end) : "Live");
+        }
+        var paused = p.paused();
+        setIcon(play, paused ? "play" : "pause");
+        play.setAttribute("aria-label", (paused ? "Play" : "Pause") + " (Space)");
+        var m = p.muted();
+        setIcon(mute, m ? "muted" : "sound");
+        mute.setAttribute("aria-label", (m ? "Sound on" : "Mute") + " (M)");
+        if (document.activeElement !== vol) vol.value = String(m ? 0 : p.volume());
+        var s = p.status();
+        status.textContent = "";
+        status.appendChild(make("span", { "class": "gp-dot" + (s.live ? "" : " gp-behind") }));
+        status.appendChild(document.createTextNode(s.text));
+        live.hidden = !p.live();
+        var sp = p.speed();
+        speed.hidden = !sp;
+        if (sp) { speed.textContent = sp.label; speed.title = sp.title; speed.classList.toggle("gp-on", !!sp.on); }
+        setIcon(full, document.fullscreenElement ? "unfull" : "full");
+        full.setAttribute("aria-label", (document.fullscreenElement ? "Leave fullscreen" : "Fullscreen") + " (F)");
+        gear.hidden = !p.menu().length;
+        chip.hidden = !s.chip;
+        if (s.chip) chip.textContent = s.chip;
+      }
+      render();
+      return {
+        render: render,
+        destroy: function () {
+          document.removeEventListener("pointermove", moved);
+          document.removeEventListener("keydown", onKey, true);
+          clearTimeout(idleTimer);
+          document.documentElement.classList.remove("glorp-player-idle");
+          root.remove();
+          style.remove();
+        },
+      };
     }
 
     if (kind === "kick") kick();
@@ -356,7 +639,7 @@
     function kick() {
       var slug = (location.pathname.split("/")[1] || "").toLowerCase();
       if (!/^[\w-]{1,40}$/.test(slug)) return;
-      var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null;
+      var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null, ui = null;
       window.addEventListener("load", function () { loadedAt = Date.now(); });
       if (document.readyState === "complete") loadedAt = Date.now();
       (function find() {
@@ -380,7 +663,7 @@
             var ref = h.memoizedState && typeof h.memoizedState === "object" && "current" in h.memoizedState ? h.memoizedState.current : null;
             if (!ref || typeof ref !== "object") continue;
             var t = ref.core && typeof ref.core === "object" ? ref.core : ref;
-            if (["setQuality", "setAutoQualityMode", "getLiveLatency", "getBufferDuration", "setPlaybackRate", "getState"].every(function (n) { return typeof t[n] === "function"; })) return t;
+            if (["setQuality", "setAutoQualityMode", "getLiveLatency", "getBufferDuration", "setPlaybackRate", "getState", "play", "pause", "isPaused", "setVolume", "getVolume", "setMuted", "isMuted"].every(function (n) { return typeof t[n] === "function"; })) return t;
           }
         }
         return null;
@@ -392,32 +675,59 @@
       }
 
       var emitter = null, canRewind = false;
-      var rec = null, recAt = 0, recRetry = 60000, recTimer = null;
+      var info = null, rec = null, recAt = 0, infoTimer = null;
       var rewound = false, livePath = null, held = [], pending = null, rewindRate = 1;
-      var liveRate = 1, extra = 0, buffering = false, dragging = false;
-      var ui = {};
+      var liveRate = 1, extra = 0, buffering = false;
+      var VOLUME_KEY = "glorp-kick-volume", QUALITY_KEY = "glorp-kick-quality";
       function start() {
         running = true;
         emitter = core.emitter && core.emitter.emitter;
-        canRewind = ["load", "seekTo", "getPosition", "getDuration", "getPath", "play", "isPaused", "isSeeking", "addEventListener", "removeEventListener"].every(function (n) { return typeof core[n] === "function"; }) &&
+        canRewind = ["load", "seekTo", "getPosition", "getDuration", "getPath", "addEventListener", "removeEventListener"].every(function (n) { return typeof core[n] === "function"; }) &&
           !!emitter && ["rawListeners", "on", "removeListener"].every(function (n) { return typeof emitter[n] === "function"; });
-        mountBar();
-        ui.range = make("input", { type: "range", min: "0", max: "1", step: "1", value: "1", "aria-label": "Rewind", hidden: "" });
-        ui.range.addEventListener("input", function () { dragging = true; ui.text.textContent = "−" + clockText(Number(ui.range.max) - Number(ui.range.value)); });
-        ui.range.addEventListener("change", function () { dragging = false; seek(Number(ui.range.value)); });
-        ui.back = make("button", { type: "button", title: "Back 30 seconds", hidden: "", onclick: function () { seek(position() - 30); } }, "−30 s");
-        ui.gap = make("span", { "class": "g-gap" });
-        ui.text = make("span", { "class": "g-text" });
-        ui.speed = make("button", { type: "button", hidden: "", onclick: function () {
-          var speeds = [1, 1.25, 1.5, 2, 3];
-          rewindRate = speeds[(speeds.indexOf(rewindRate) + 1) % speeds.length];
-          if (rewound) core.setPlaybackRate(rewindRate);
-          render();
-        } });
-        ui.live = make("button", { type: "button", title: "Back to live", hidden: "", onclick: goLive }, "Live");
-        ui.quality = make("select", { title: "Quality (kept for Kick's player in this browser)", onchange: function () { pickQuality(ui.quality.value); } });
-        [ui.range, ui.back, ui.gap, ui.text, ui.speed, ui.live, ui.quality].forEach(function (n) { bar.appendChild(n); });
-        if (canRewind) discover();
+        // The volume last set here; whether it starts muted stays the page's (bigscreen asks).
+        var v = Number(stored(VOLUME_KEY));
+        if (stored(VOLUME_KEY) != null && v >= 0 && v <= 1) core.setVolume(v);
+        ui = shell({
+          native: "main .z-controls,main div.absolute.top-0.right-0.left-0{display:none!important}",
+          paused: function () { return core.isPaused(); },
+          toggle: function () { if (core.isPaused()) core.play(); else core.pause(); },
+          volume: function () { return core.getVolume(); },
+          setVolume: function (x) { core.setVolume(x); store(VOLUME_KEY, String(x)); },
+          muted: function () { return core.isMuted(); },
+          setMuted: function (m) { core.setMuted(m); },
+          info: function () { return info; },
+          timeline: function () {
+            if (!rec || !canRewind) return null;
+            var end = timelineEnd();
+            return end > 5 ? { end: end, position: position(), rewound: rewound } : null;
+          },
+          seek: seek,
+          status: function () {
+            var end = timelineEnd(), pos = position();
+            if (rewound) return { live: false, text: clockText(pos) + " / " + clockText(end) + "  ·  " + clockText(end - pos) + " behind", chip: "−" + clockText(end - pos) + (rewindRate > 1 ? " · " + rewindRate + "×" : "") };
+            var lat = core.getLiveLatency();
+            return { live: true, text: "Live" + (isFinite(lat) && lat > 0 ? "  ·  " + lat.toFixed(1) + " s behind" : "") + (liveRate > 1 ? "  ·  catching up" : ""), chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
+          },
+          live: function () { return rewound; },
+          goLive: goLive,
+          speed: function () {
+            if (rewound) return { label: rewindRate > 1 ? rewindRate + "×" : "Catch up", title: rewindRate > 1 ? "Playing at " + rewindRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: rewindRate > 1 };
+            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null;
+          },
+          speedClick: function () {
+            if (!rewound) return;
+            var speeds = [1, 1.25, 1.5, 2, 3];
+            rewindRate = speeds[(speeds.indexOf(rewindRate) + 1) % speeds.length];
+            core.setPlaybackRate(rewindRate);
+          },
+          menu: function () {
+            var list = qualities(), cur = core.getQuality(), want = stored(QUALITY_KEY) || "auto";
+            if (!list.length) return [];
+            return [{ title: "Quality", value: want, pick: pickQuality,
+              options: [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best (" + list[0].name + ")"]].concat(list.map(function (q) { return [q.name, q.name]; })) }];
+          },
+        });
+        refresh();
         timer = setInterval(tick, 500);
         tick();
       }
@@ -425,40 +735,42 @@
         running = false;
         if (rewound) goLive();
         clearInterval(timer);
-        clearTimeout(recTimer);
+        clearTimeout(infoTimer);
         if (liveRate !== 1) { liveRate = 1; try { core.setPlaybackRate(1); } catch (e) { /* gone */ } }
-        unmountBar();
-        ui = {};
+        if (ui) ui.destroy();
+        ui = null;
       }
 
-      // The broadcast's recording, as Kick's own site asks for it: the channel's current
-      // broadcast names its vod_id, and the playback API answers with its "dvr" playlist.
-      function discover() {
-        clearTimeout(recTimer);
+      // The channel's broadcast (title, viewers, start) every minute, and its recording as
+      // Kick's own site asks for it: the broadcast names its vod_id, and the playback API
+      // answers with its "dvr" playlist. Asked again for a new broadcast, or after 15 minutes.
+      function refresh() {
+        clearTimeout(infoTimer);
         fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(slug) + "/info", { cache: "no-store" }).then(function (r) {
           return r.ok ? r.json() : null;
-        }).then(function (info) {
-          var ls = info && info.livestream;
-          if (!ls || !ls.vod_id) return null;
+        }).then(function (j) {
+          if (!running || !j) return;
+          var ls = j.livestream;
+          info = {
+            channel: (j.user && j.user.username) || slug,
+            title: ls && ls.session_title || "",
+            viewers: ls && typeof ls.viewer_count === "number" ? ls.viewer_count : null,
+            startedAt: ls ? parseKickTime(ls.start_time) || null : null,
+          };
+          if (!canRewind || !ls || !ls.vod_id || rewound) return;
+          if (rec && rec.id === ls.id && Date.now() - recAt < 15 * 60000) return;
           return fetch("https://web.kick.com/api/v1/stream/" + encodeURIComponent(ls.vod_id) + "/playback", {
             method: "POST", headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ video_player: { player: {} }, video_session: {}, user_session: {} }),
-          }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
-            var dvr = j && j.playback_url && j.playback_url.dvr;
-            var startedAt = parseKickTime(ls.start_time);
-            return dvr && isFinite(startedAt) ? { source: dvr, start: startedAt, id: ls.id } : null;
+          }).then(function (r) { return r.ok ? r.json() : null; }).then(function (pb) {
+            var dvr = pb && pb.playback_url && pb.playback_url.dvr, startedAt = parseKickTime(ls.start_time);
+            if (dvr && isFinite(startedAt) && !rewound) { rec = { source: dvr, start: startedAt, id: ls.id }; recAt = Date.now(); }
           });
-        }).then(function (found) {
+        }).catch(function () { /* again in a minute */ }).then(function () {
           if (!running) return;
-          if (found) { if (!rewound || !rec) rec = found; recAt = Date.now(); recRetry = 60000; }
-          else again();
-          render();
-        }, function () { if (running) again(); });
-      }
-      // Backs off to 15 minutes for a channel whose recording doesn't show up.
-      function again() {
-        recTimer = setTimeout(discover, recRetry);
-        recRetry = Math.min(recRetry * 2, 15 * 60000);
+          infoTimer = setTimeout(refresh, 60000);
+          if (ui) ui.render();
+        });
       }
       // A recording reports a huge length while it isn't known yet.
       function recDuration() {
@@ -506,7 +818,6 @@
         pending = d == null ? t : null;
         core.seekTo(t);
         core.play();
-        render();
       }
       // Back to live: the live playlist again in the same player, no reload (the page is
       // loaded again only if that fails).
@@ -514,6 +825,7 @@
         if (!rewound) return;
         rewound = false;
         pending = null;
+        rewindRate = 1;
         try { core.setPlaybackRate(1); } catch (e) { /* as below */ }
         emitter.removeListener("Ended", goLive);
         core.removeEventListener("PlayerError", recError);
@@ -528,11 +840,9 @@
         setTimeout(function () { core.removeEventListener("PlayerError", failed); }, 15000);
         core.load(path);
         core.play();
-        discover();
-        render();
+        refresh();
       }
 
-      var QUALITY_KEY = "glorp-kick-quality";
       function qualities() { try { return (core.getQualities() || []).slice().sort(function (a, b) { return b.bitrate - a.bitrate; }); } catch (e) { return []; } }
       function pickQuality(name) {
         store(QUALITY_KEY, name === "auto" ? null : name);
@@ -575,47 +885,23 @@
           var want = state === "Playing" && !core.isPaused() ? catchUpRate(core.getLiveLatency(), cfg.behind + extra, core.getBufferDuration(), cfg.catchUp, liveRate) : 1;
           if (want !== liveRate) { liveRate = want; core.setPlaybackRate(want); }
           applyQuality(false);
-          if (rec && Date.now() - recAt > 15 * 60000) { recAt = Date.now(); discover(); }
         }
-        render();
-      }
-      function render() {
-        if (!running || !bar) return;
-        var end = timelineEnd(), pos = position(), has = !!rec && canRewind && end > 5;
-        ui.range.hidden = !has;
-        ui.back.hidden = !has;
-        ui.gap.hidden = has;
-        if (has && !dragging) { ui.range.max = String(Math.floor(end)); ui.range.value = String(Math.floor(pos)); }
-        ui.live.hidden = !rewound;
-        ui.speed.hidden = !rewound;
-        ui.speed.textContent = rewindRate > 1 ? rewindRate + "×" : "Catch up";
-        ui.speed.title = rewindRate > 1 ? "Catching up at " + rewindRate + "×; click for faster or normal" : "Play faster until it reaches live";
-        var lat = core.getLiveLatency();
-        if (!dragging) ui.text.textContent = rewound ? "−" + clockText(end - pos) + " behind" :
-          "Live" + (isFinite(lat) && lat > 0 ? " · " + lat.toFixed(1) + " s behind" : "") + (liveRate > 1 ? " · catching up " + liveRate + "×" : "");
-        showChip(rewound ? "−" + clockText(end - pos) + (rewindRate > 1 ? " · " + rewindRate + "×" : "") : liveRate > 1 ? "Catching up " + liveRate + "×" : "");
-        var list = qualities(), want = stored(QUALITY_KEY) || "auto", cur = core.getQuality();
-        var opts = [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best"]].concat(list.map(function (q) { return [q.name, q.name]; }));
-        var sig = opts.map(function (o) { return o.join("="); }).join("|");
-        if (ui.quality.dataset.sig !== sig) {
-          ui.quality.textContent = "";
-          ui.quality.dataset.sig = sig;
-          opts.forEach(function (o) { ui.quality.appendChild(make("option", { value: o[0] }, o[1])); });
-        }
-        if (ui.quality.value !== want) ui.quality.value = opts.some(function (o) { return o[0] === want; }) ? want : "auto";
+        if (ui) ui.render();
       }
     }
 
     // ---- AngelThump: hls.js, given to its controls (found as Edge Picker finds it).
     function angelthump() {
       // Not ?linkers=: that page shows a linkers.ooo stream.
-      if (new URL(location.href).searchParams.has("linkers")) return;
+      var params = new URL(location.href).searchParams;
+      if (params.has("linkers")) return;
+      var channelName = params.get("channel") || "";
       var SERVERS = ["nyc1", "sfo1", "ams1", "fra1", "sgp1"];
-      var SERVER_KEY = "glorp-at-server";
-      var other = null, decided = false, running = false, timer = null;
+      var SERVER_KEY = "glorp-at-server", VOLUME_KEY = "glorp-at-volume";
+      var other = null, decided = false, running = false, timer = null, infoTimer = null, ui = null, info = null;
       var pick = stored(SERVER_KEY) || "site";
       var fastest = null, probing = false, bad = {}, playlist = null, siteServer = null, serving = null;
-      var stalls = [], liveRate = 1, extra = 0, video = null, waitingAt = 0, ui = {}, hls = null, hlsButton = null;
+      var stalls = [], liveRate = 1, extra = 0, video = null, waitingAt = 0, hls = null, hlsButton = null;
       function edgePicker() { return !!window.__angelthumpEdgePicker; }
       function on() { return cfg.at !== false && !other && !edgePicker(); }
       // The server picked, while Glorp has the player; null for AngelThump's own choice.
@@ -669,18 +955,18 @@
         probing = true;
         Promise.all(SERVERS.map(function (s) {
           var host = s + ".angelthump.com", t0 = performance.now(), ctl = new AbortController();
-          var stop = setTimeout(function () { ctl.abort(); }, 4000);
+          var stopper = setTimeout(function () { ctl.abort(); }, 4000);
           return pageFetch.call(window, edgeRewrite(playlist, host), { cache: "no-store", credentials: "omit", signal: ctl.signal }).then(function (r) {
             return r.ok ? r.text() : "";
           }).then(function (text) {
-            clearTimeout(stop);
+            clearTimeout(stopper);
             return text.indexOf("#EXTM3U") === 0 && !/#EXT-X-ENDLIST/.test(text) && !(bad[host] > Date.now()) ? { host: host, ms: performance.now() - t0 } : null;
-          }, function () { clearTimeout(stop); return null; });
+          }, function () { clearTimeout(stopper); return null; });
         })).then(function (all) {
           probing = false;
           var best = all.filter(Boolean).sort(function (a, b) { return a.ms - b.ms; })[0];
           fastest = best ? best.host : null;
-          render();
+          if (ui) ui.render();
         });
       }
       function setPick(v) {
@@ -688,7 +974,6 @@
         store(SERVER_KEY, v === "site" ? null : v);
         fastest = null;
         if (v === "fastest") probe();
-        render();
       }
       function findHls() {
         var button = document.querySelector('button[aria-label="Settings"]');
@@ -706,6 +991,7 @@
         }
         return 0;
       }
+      function latency() { var h = findHls(); return h ? h.latency : NaN; }
       function decide() {
         if (!decided) return;
         var want = on();
@@ -724,28 +1010,67 @@
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", settle, { once: true });
       else settle();
 
+      function server(h) { return h ? h.split(".")[0].toUpperCase() : ""; }
       function start() {
         running = true;
-        mountBar();
-        ui.text = make("span", { "class": "g-text" });
-        ui.gap = make("span", { "class": "g-gap" });
-        ui.live = make("button", { type: "button", title: "Jump to live", hidden: "", onclick: function () {
-          var h = findHls(), t = h && h.liveSyncPosition;
-          if (video && isFinite(t)) video.currentTime = t;
-        } }, "Live");
-        ui.server = make("select", { title: "The AngelThump server the stream comes from (this browser)", onchange: function () { setPick(ui.server.value); } });
-        [ui.text, ui.gap, ui.live, ui.server].forEach(function (n) { bar.appendChild(n); });
+        ui = shell({
+          // AngelThump's logo and controls share one box beside the video.
+          native: "video~.MuiBox-root{display:none!important}",
+          paused: function () { return !video || video.paused; },
+          toggle: function () { if (!video) return; if (video.paused) video.play().catch(function () {}); else video.pause(); },
+          volume: function () { return video ? video.volume : 1; },
+          setVolume: function (x) { if (video) video.volume = x; store(VOLUME_KEY, String(x)); },
+          muted: function () { return !video || video.muted; },
+          setMuted: function (m) { if (video) video.muted = m; },
+          info: function () { return info; },
+          timeline: function () { return null; },
+          seek: function () {},
+          status: function () {
+            var lat = latency(), behind = isFinite(lat) && lat > 0;
+            return { live: !behind || lat <= cfg.behind + 3, text: (behind ? lat.toFixed(1) + " s behind" : "Live") + (serving ? "  ·  " + server(serving) : "") + (liveRate > 1 ? "  ·  catching up" : ""),
+              chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
+          },
+          live: function () { var lat = latency(); return isFinite(lat) && lat > cfg.behind + 3; },
+          goLive: function () { var h = findHls(), t = h && h.liveSyncPosition; if (video && isFinite(t)) video.currentTime = t; },
+          speed: function () { return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null; },
+          speedClick: function () {},
+          menu: function () {
+            return [{ title: "Server", value: pick, pick: setPick,
+              options: [["site", "AngelThump's pick" + (siteServer ? " (" + server(siteServer) + ")" : "")],
+                ["fastest", "Fastest" + (fastest ? " (" + server(fastest) + ")" : probing ? " (testing…)" : "")]]
+                .concat(SERVERS.map(function (s) { var h = s + ".angelthump.com"; return [h, s.toUpperCase() + (bad[h] > Date.now() ? " (failing)" : "")]; })) }];
+          },
+        });
         if (pick === "fastest") probe();
+        refresh();
         timer = setInterval(tick, 500);
         tick();
       }
       function stop() {
         running = false;
         clearInterval(timer);
+        clearTimeout(infoTimer);
         if (video && liveRate !== 1) video.playbackRate = 1;
         liveRate = 1;
-        unmountBar();
-        ui = {};
+        if (ui) ui.destroy();
+        ui = null;
+      }
+      // The stream's title, viewers and start, every minute.
+      function refresh() {
+        clearTimeout(infoTimer);
+        if (!channelName) return;
+        fetch("https://api.angelthump.com/v3/streams?username=" + encodeURIComponent(channelName), { cache: "no-store" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (list) {
+          var s = Array.isArray(list) ? list[0] : null, u = s && s.user;
+          info = { channel: (u && (u.display_name || u.username)) || channelName, title: (u && u.title) || "",
+            viewers: s && s.viewer_count != null && isFinite(Number(s.viewer_count)) ? Number(s.viewer_count) : null,
+            startedAt: s && Date.parse(s.createdAt) || null };
+        }).catch(function () {}).then(function () {
+          if (!running) return;
+          infoTimer = setTimeout(refresh, 60000);
+          if (ui) ui.render();
+        });
       }
       function onWaiting() {
         if (!video || video.seeking || video.paused) return;
@@ -763,7 +1088,11 @@
           if (video) video.removeEventListener("waiting", onWaiting);
           video = v;
           liveRate = 1;
-          if (video) video.addEventListener("waiting", onWaiting);
+          if (video) {
+            video.addEventListener("waiting", onWaiting);
+            var vol = Number(stored(VOLUME_KEY));
+            if (stored(VOLUME_KEY) != null && vol >= 0 && vol <= 1) video.volume = vol;
+          }
         }
         if (pick === "fastest" && !fastest) probe();
         var h = findHls(), lat = h ? h.latency : NaN;
@@ -771,24 +1100,7 @@
           var want = !video.paused && !video.seeking ? catchUpRate(lat, cfg.behind + extra, ahead(video), cfg.catchUp, liveRate) : 1;
           if (want !== liveRate || (want > 1 && video.playbackRate !== want)) { liveRate = want; video.playbackRate = want; }
         }
-        render(lat);
-      }
-      function render(lat) {
-        if (!running || !bar) return;
-        var behind = isFinite(lat) && lat > 0;
-        ui.text.textContent = (behind ? lat.toFixed(1) + " s behind" : "Live") + (serving ? " · " + serving.split(".")[0].toUpperCase() : "") + (liveRate > 1 ? " · catching up " + liveRate + "×" : "");
-        ui.live.hidden = !(behind && lat > cfg.behind + 3);
-        showChip(liveRate > 1 ? "Catching up " + liveRate + "×" : "");
-        var opts = [["site", "AngelThump's pick" + (siteServer ? " (" + siteServer.split(".")[0].toUpperCase() + ")" : "")],
-          ["fastest", "Fastest" + (fastest ? " (" + fastest.split(".")[0].toUpperCase() + ")" : probing ? " (testing…)" : "")]]
-          .concat(SERVERS.map(function (s) { return [s + ".angelthump.com", s.toUpperCase() + (bad[s + ".angelthump.com"] > Date.now() ? " (failing)" : "")]; }));
-        var sig = opts.map(function (o) { return o.join("="); }).join("|");
-        if (ui.server.dataset.sig !== sig) {
-          ui.server.textContent = "";
-          ui.server.dataset.sig = sig;
-          opts.forEach(function (o) { ui.server.appendChild(make("option", { value: o[0] }, o[1])); });
-        }
-        if (ui.server.value !== pick) ui.server.value = pick;
+        if (ui) ui.render();
       }
     }
   }
@@ -10630,7 +10942,7 @@
   function fillPlayers(form) {
     var cfg = playerConfig(state.local);
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
-      el("p", { "class": "glorp-note glorp-under", text: "Controls of Glorp's along the top of Kick's and AngelThump's players, on bigscreen and wherever they're embedded. They show while the mouse moves over the player. This browser only." })]));
+      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
     form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
       { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
     form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
