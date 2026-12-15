@@ -213,7 +213,14 @@
   finds it, the delay from `getLiveLatency`, speed by `setPlaybackRate`;
   rewinding loads the broadcast's recording (`web.kick.com/api/v1/stream/<vod_id>/playback`,
   as `Resolver.kt`) into the same player with Kick's `Ended` listeners held,
-  and going live loads the live playlist again, no reload. AngelThump:
+  and going live loads the live playlist again, no reload. Pausing while live
+  keeps the spot (`livePause`) and play goes on from it in the recording (a
+  pause under about 10 s, shorter than the recording trails live, goes back
+  to live). On Destiny's stream the timeline shows the LWOD chapters written
+  so far, from DGG DVR's `/now.json` on dgg-dvr-stremio.strawwaffle.dev every
+  2 minutes (`liveChapters`: YouTube's clock moved to Kick's recording;
+  `chapterColor` is DGG DVR's `src/lib/kinds.ts`, which `players.test.cjs`
+  compares when `../dgg-dvr` is there). AngelThump:
   hls.js from the Settings button's props, as Edge Picker finds it; the
   server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.

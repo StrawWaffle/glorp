@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "
 const start = src.indexOf("  // ---- Stream players: page\n");
 const end = src.indexOf("  // ---- end of Stream players: page\n");
 assert(start > 0 && end > start, "the Stream players: page block is in the userscript");
-const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite } = new Function(src.slice(start, end) +
-  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite };")();
+const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters } = new Function(src.slice(start, end) +
+  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters };")();
 const cfgStart = src.indexOf("  var PLAYER_BEHIND = ");
 const { playerConfig } = new Function(src.slice(cfgStart, src.indexOf("  // ---- Stream players: page\n")) + "\nreturn { playerConfig };")();
 
@@ -75,6 +75,30 @@ test("settings: defaults, and nothing odd gets through", () => {
   assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest" }), { kick: false, at: true, catchUp: 2, behind: 15 });
   assert.strictEqual(playerConfig({ playerCatchUp: 9 }).catchUp, 1.5);
   assert.strictEqual(playerConfig({ playerDelay: "nope" }).behind, 3.5);
+});
+
+test("LWOD chapters: DGG DVR's kind colours", () => {
+  assert.strictEqual(chapterColor("Watching: H3 SLOP"), "#5f9ea0");
+  assert.strictEqual(chapterColor("Clicking Links: Random links"), "#c8794a");
+  assert.strictEqual(chapterColor("AFK: Intro screen"), "#4a4e55");
+  assert.strictEqual(chapterColor("Debate: someone"), "#d9b44a");
+  assert.strictEqual(chapterColor("Something new: x"), "#b0a57f");
+  assert.strictEqual(chapterColor("no kind here"), "#2a3330");
+  // The same colours as DGG DVR's own list, when its checkout is beside this one.
+  const kinds = path.join(root, "..", "dgg-dvr", "src", "lib", "kinds.ts");
+  if (fs.existsSync(kinds)) {
+    const theirs = [...fs.readFileSync(kinds, "utf8").matchAll(/\["[^"]+", "(#[0-9a-f]{6})"/g)].map((m) => m[1]);
+    const mine = [...src.slice(src.indexOf("function chapterColor"), src.indexOf("function liveChapters")).matchAll(/\["(#[0-9a-f]{6})"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(mine, theirs);
+  }
+});
+
+test("LWOD chapters: moved from YouTube's clock to Kick's recording, for this broadcast only", () => {
+  const now = { live: true, kick_start: 1000, youtube_start: 1010, chapters: [[70, "Watching: b"], [0, "AFK: a", "sheet/row"], ["x", "bad"]] };
+  assert.deepStrictEqual(liveChapters(now, 1000).map((c) => [c.at, c.label]), [[10, "AFK: a"], [80, "Watching: b"]]);
+  assert.deepStrictEqual(liveChapters(Object.assign({}, now, { kick_start: 9000 }), 1000), []);
+  assert.deepStrictEqual(liveChapters(Object.assign({}, now, { live: false }), 1000), []);
+  assert.deepStrictEqual(liveChapters(now, NaN), []);
 });
 
 if (failed) { console.log(failed + " failed"); process.exit(1); }

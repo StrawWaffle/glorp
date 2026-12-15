@@ -4,7 +4,8 @@
 //   node scripts/userscript-test/players-check.cjs <path to playwright> <live Kick channel> [live AngelThump channel]
 // A live AngelThump channel is looked up when none is given. Checks:
 // 1. Kick: Glorp's controls in place of Kick's, the title, hiding when the mouse stops, keys,
-//    the delay, catching up, rewinding into the recording, faster, back to live, quality.
+//    the delay, catching up, rewinding into the recording, faster, back to live, a pause that
+//    plays on from where it was, quality.
 // 2. Kick with Kickstiny's mark on the page: Glorp says so and stays out.
 // 3. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
 //    stream, Fastest picks one.
@@ -20,7 +21,7 @@ const { chromium } = require(pwPath);
 const src = fs.readFileSync(path.join(__dirname, "..", "..", "pages/userscript/glorp.user.js"), "utf8");
 const a = src.indexOf("  // ---- Stream players: page\n"), b = src.indexOf("  // ---- end of Stream players: page\n");
 assert(a > 0 && b > a, "the Stream players: page block is in the userscript");
-const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, glorpPlayerPage];")().map(String).join("\n");
+const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, glorpPlayerPage];")().map(String).join("\n");
 
 const CONFIG = { kick: true, at: true, catchUp: 1.5, behind: 3.5 };
 function init(kind, before, config) {
@@ -63,6 +64,11 @@ async function until(fn, ms, what) {
       assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector("main .z-controls")).display), "none", "Kick's own controls are hidden");
       await until(async () => /^Live\s+\u00b7\s+[\d.]+ s behind/.test(await status(p)), 20000, "the delay shows");
       await until(() => p.evaluate(() => document.querySelector("#glorp-player .gp-channel").textContent.length > 0 && document.querySelector("#glorp-player .gp-title").textContent.length > 0), 15000, "the channel and the stream's title");
+      // Destiny's stream: DGG DVR's LWOD chapters colour the timeline, and the one playing is named.
+      if (kickChannel === "destiny") {
+        await until(() => p.evaluate(() => document.querySelectorAll("#glorp-player .gp-seg").length > 0 && !document.querySelector("#glorp-player .gp-chap").hidden), 40000, "LWOD chapters on the timeline");
+        console.log("     chapters: " + await p.evaluate(() => document.querySelectorAll("#glorp-player .gp-seg").length) + ", now: " + await p.evaluate(() => document.querySelector("#glorp-player .gp-chap").textContent));
+      }
       // The bars: shown by moving the mouse, gone 3 s after it stops.
       await wake(p);
       assert.strictEqual(await p.evaluate(() => document.getElementById("glorp-player").classList.contains("gp-hidden")), false, "shown while the mouse moves");
@@ -112,10 +118,30 @@ async function until(fn, ms, what) {
       await until(async () => /^Live/.test(await status(p)) && await p.evaluate(() => document.querySelector("#glorp-player button[title='Back to live']").hidden), 15000, "back to live");
       await until(() => p.evaluate(() => { const v = document.querySelector("video"); return !v.paused && v.readyState >= 3; }), 15000, "playing live again");
       assert.strictEqual(p.url(), kickUrl, "no reload");
+      // Paused while live for 25 s: play goes on from there in the recording, not from live.
+      await p.keyboard.press(" ");
+      await until(() => p.evaluate(() => document.querySelector("video").paused), 3000, "paused");
+      await sleep(25000);
+      const paused = await status(p);
+      assert(/^Paused\s+·\s+0:(2\d|3\d) behind live$/.test(paused), "paused, about 25 s behind: " + paused);
+      await p.keyboard.press(" ");
+      await until(async () => /behind$/.test(await status(p)) && await p.evaluate(() => { const v = document.querySelector("video"); return !v.paused && v.readyState >= 3; }), 20000, "playing on from the pause");
+      const resumed = await status(p);
+      const behind = /·\s+(\d+):(\d\d) behind$/.exec(resumed);
+      assert(behind && Number(behind[1]) * 60 + Number(behind[2]) >= 15 && Number(behind[1]) * 60 + Number(behind[2]) <= 50, "from where it was paused: " + resumed);
+      await wake(p);
+      await p.click("#glorp-player button[title='Back to live']");
+      await until(async () => /^Live/.test(await status(p)), 15000, "back to live after the pause");
       // Quality: picked in the settings menu, and kept.
       await wake(p);
-      await p.click("#glorp-player button[aria-label=Settings]");
-      const q = await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu button")].map((b) => b.textContent).filter((t) => /^\d+p/.test(t)).pop());
+      // (Kick lists its qualities a moment after the live playlist loads again.)
+      const q = await until(async () => {
+        await wake(p);
+        if (await p.evaluate(() => document.querySelector("#glorp-player .gp-menu").hidden)) await p.click("#glorp-player button[aria-label=Settings]");
+        const found = await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu button")].map((b) => b.textContent).filter((t) => /^\d+p/.test(t)).pop());
+        if (!found) await p.keyboard.press("Escape");
+        return found;
+      }, 15000, "Kick's qualities in the menu");
       await p.click("#glorp-player .gp-menu button:text-is('" + q + "')");
       assert.strictEqual(await p.evaluate(() => localStorage.getItem("glorp-kick-quality")), q);
       await p.evaluate(() => localStorage.removeItem("glorp-kick-quality"));

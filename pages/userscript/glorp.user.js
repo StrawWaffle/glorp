@@ -274,6 +274,32 @@
   function edgeRewrite(url, host) {
     return String(url).replace(/^https:\/\/[^/]+/i, "https://" + host);
   }
+  /**
+   * An LWOD chapter's colour by its kind, the label before its colon ("Watching: ..."),
+   * as DGG DVR colours them (its src/lib/kinds.ts).
+   */
+  function chapterColor(label) {
+    var m = /^([^:]{1,30}):/.exec(String(label || "")), k = m ? m[1].trim() : "";
+    if (!k) return "#2a3330";
+    var kinds = [["#5f9ea0", /^(watching|ipad|meme|media)/i], ["#c8794a", /^(clicking links|links|r\/lsf|reddit)/i],
+      ["#6fbf8e", /^(talking w|convo w|call-ins|call ins)/i], ["#d9b44a", /^(events?|debate)/i], ["#8fb34a", /^"?gaming/i],
+      ["#9a86c8", /^(research|reading)/i], ["#c46a8c", /slop/i], ["#8a9098", /^(chatting|tangent|\?\?\?)/i], ["#4a4e55", /^afk/i], ["#b0a57f", /./]];
+    for (var i = 0; i < kinds.length; i++) if (kinds[i][1].test(k)) return kinds[i][0];
+    return "#2a3330";
+  }
+  /**
+   * DGG DVR's live chapters (its /now.json: seconds on the YouTube stream's clock) on the
+   * clock of Kick's recording, which starts at [kickStart] (Unix seconds); [] when they're
+   * for another broadcast. Sorted, each { at, label, color }.
+   */
+  function liveChapters(now, kickStart) {
+    if (!now || !now.live || !Array.isArray(now.chapters) || !isFinite(kickStart)) return [];
+    if (isFinite(now.kick_start) && Math.abs(now.kick_start - kickStart) > 900) return [];
+    var ytStart = isFinite(now.youtube_start) ? now.youtube_start : isFinite(now.start) ? now.start : kickStart;
+    return now.chapters.filter(function (c) { return Array.isArray(c) && isFinite(c[0]) && typeof c[1] === "string"; })
+      .map(function (c) { return { at: Math.max(0, c[0] + ytStart - kickStart), label: c[1], color: chapterColor(c[1]) }; })
+      .sort(function (a, b) { return a.at - b.at; });
+  }
   /** Glorp's part of the player page; [kind] is "kick" or "at". */
   function glorpPlayerPage(kind) {
     if (window.__glorpPlayer) return;
@@ -343,6 +369,10 @@
       "#glorp-player .gp-track{position:absolute;left:0;right:0;top:7px;height:6px;border-radius:2px;background:rgba(255,255,255,.22)}" +
       "#glorp-player .gp-line:hover .gp-track,#glorp-player .gp-line.gp-drag .gp-track{top:6px;height:8px}" +
       "#glorp-player .gp-fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:#b7fa44}" +
+      "#glorp-player .gp-segs{position:absolute;inset:0;border-radius:2px;overflow:hidden}#glorp-player .gp-seg{position:absolute;top:0;bottom:0;border-left:2px solid rgba(14,14,16,.9)}" +
+      "#glorp-player .gp-shade{position:absolute;top:0;bottom:0;right:0;background:rgba(14,14,16,.6)}" +
+      "#glorp-player .gp-chap{flex:0 1 auto;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}" +
+      "#glorp-player .gp-chap i,#glorp-player .gp-bubble i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:0}" +
       "#glorp-player .gp-thumb{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#b7fa44}" +
       "#glorp-player .gp-bubble{position:absolute;bottom:22px;transform:translateX(-50%);padding:2px 6px;border-radius:3px;background:#000;white-space:nowrap;pointer-events:none}" +
       "#glorp-player .gp-row{display:flex;align-items:center;gap:4px;height:36px}" +
@@ -355,9 +385,9 @@
       "#glorp-player .gp-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#e5484d;margin-right:6px;vertical-align:1px}" +
       "#glorp-player .gp-dot.gp-behind{background:#888}" +
       "#glorp-player .gp-gap{flex:1}#glorp-player .gp-speed.gp-on{color:#b7fa44}#glorp-player [hidden]{display:none!important}" +
-      "#glorp-player .gp-menu{position:absolute;right:8px;bottom:52px;min-width:180px;max-height:70vh;overflow:auto;pointer-events:auto;padding:4px 0;border-radius:4px;background:rgba(14,14,16,.96);border:1px solid rgba(255,255,255,.12)}" +
+      "#glorp-player .gp-menu{position:absolute;right:8px;bottom:52px;min-width:180px;max-width:min(420px,90vw);max-height:70vh;overflow:auto;pointer-events:auto;padding:4px 0;border-radius:4px;background:rgba(14,14,16,.96);border:1px solid rgba(255,255,255,.12)}" +
       "#glorp-player .gp-menu h6{margin:6px 12px 2px;font-size:11px;font-weight:600;color:#999}" +
-      "#glorp-player .gp-menu button{display:flex;justify-content:space-between;width:100%;height:28px;padding:0 12px;border-radius:0}" +
+      "#glorp-player .gp-menu button{display:flex;justify-content:space-between;width:100%;height:28px;padding:0 12px;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}" +
       "#glorp-player .gp-menu button.gp-picked::after{content:'\\2713';color:#b7fa44}" +
       "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
       "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
@@ -369,6 +399,7 @@
      * setMuted(m), info() ({ channel, title, viewers, startedAt } or null),
      * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
      * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
+     * chapters() ([{ at, label, color }] on the timeline's clock, or []),
      * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
      * { title, value, options: [[value, label]], pick(v) }), and native (CSS that
      * hides the player's own controls). Returns { render, destroy }.
@@ -380,11 +411,13 @@
       var hit = make("div", { "class": "gp-hit" });
       var top = make("div", { "class": "gp-top" });
       var channel = make("span", { "class": "gp-channel" }), title = make("span", { "class": "gp-title" }), facts = make("span", { "class": "gp-facts" });
-      top.append(channel, title, facts);
+      var chap = make("span", { "class": "gp-chap", hidden: "" });
+      top.append(channel, title, chap, facts);
       var bottom = make("div", { "class": "gp-bottom" });
       var line = make("div", { "class": "gp-line", role: "slider", tabindex: "0", "aria-label": "Rewind the broadcast" });
       var track = make("div", { "class": "gp-track" }), fill = make("div", { "class": "gp-fill" }), thumb = make("div", { "class": "gp-thumb" }), bubble = make("div", { "class": "gp-bubble", hidden: "" });
-      track.appendChild(fill);
+      var segs = make("div", { "class": "gp-segs" }), shade = make("div", { "class": "gp-shade", hidden: "" });
+      track.append(segs, fill, shade);
       line.append(track, thumb, bubble);
       var row = make("div", { "class": "gp-row" });
       var play = make("button", { type: "button", "aria-label": "Play (Space)" });
@@ -520,7 +553,10 @@
       function bubbleAt(pt) {
         if (!pt) { bubble.hidden = true; return; }
         bubble.hidden = false;
-        bubble.textContent = pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time);
+        bubble.textContent = "";
+        var c = chapterAt(pt.time);
+        if (c) { var dot = make("i"); dot.style.background = c.color; bubble.append(dot, c.label, make("br")); }
+        bubble.appendChild(document.createTextNode(pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time)));
         var half = bubble.offsetWidth / 2, w = line.getBoundingClientRect().width;
         bubble.style.left = Math.max(half, Math.min(w - half, pt.x)) + "px";
       }
@@ -576,6 +612,12 @@
       }
       document.addEventListener("keydown", onKey, true);
 
+      /** The chapter playing at [time] on the timeline, or null. */
+      function chapterAt(time) {
+        var list = p.chapters(), found = null;
+        for (var i = 0; i < list.length && list[i].at <= time + 0.5; i++) found = list[i];
+        return found;
+      }
       function render() {
         if (!root.isConnected) return;
         var info = p.info() || {};
@@ -595,7 +637,36 @@
           var ratio = Math.max(0, Math.min(1, pos / t.end));
           fill.style.width = ratio * 100 + "%";
           thumb.style.left = ratio * 100 + "%";
+          // LWOD chapters: the timeline in their kinds' colours, what's ahead shaded.
+          var list = p.chapters(), sig = list.length ? list.length + ":" + list[list.length - 1].at + ":" + Math.round(t.end / 10) : "";
+          if (segs.dataset.sig !== sig) {
+            segs.dataset.sig = sig;
+            segs.textContent = "";
+            list.forEach(function (c, i) {
+              var to = i + 1 < list.length ? list[i + 1].at : t.end;
+              if (c.at >= t.end) return;
+              var seg = make("div", { "class": "gp-seg" });
+              seg.style.left = c.at / t.end * 100 + "%";
+              seg.style.width = Math.max(0, Math.min(to, t.end) - c.at) / t.end * 100 + "%";
+              seg.style.background = c.color;
+              segs.appendChild(seg);
+            });
+          }
+          fill.hidden = !!list.length;
+          shade.hidden = !list.length;
+          shade.style.left = ratio * 100 + "%";
           line.setAttribute("aria-valuetext", t.rewound ? clockText(t.position) + " of " + clockText(t.end) : "Live");
+        }
+        // The chapter playing now, after the title.
+        var cur = t && !line.hidden ? chapterAt(t.rewound ? t.position : t.end) : null;
+        chap.hidden = !cur;
+        if (cur && chap.dataset.label !== cur.label + cur.color) {
+          chap.dataset.label = cur.label + cur.color;
+          chap.textContent = "";
+          var ci = make("i");
+          ci.style.background = cur.color;
+          chap.append(ci, cur.label);
+          chap.title = "LWOD chapter, from DGG DVR (still being written)";
         }
         var paused = p.paused();
         setIcon(play, paused ? "play" : "pause");
@@ -677,8 +748,28 @@
       var emitter = null, canRewind = false;
       var info = null, rec = null, recAt = 0, infoTimer = null;
       var rewound = false, livePath = null, held = [], pending = null, rewindRate = 1;
+      // Paused while live: where in the broadcast (seconds from its start, as the recording
+      // counts) and since when, so play carries on from there in the recording.
+      var livePause = null;
       var liveRate = 1, extra = 0, buffering = false;
       var VOLUME_KEY = "glorp-kick-volume", QUALITY_KEY = "glorp-kick-quality";
+      var chapters = [], chapterTimer = null, chapterNow = null;
+      // Destiny's stream: the LWOD chapters written so far, from DGG DVR (it reads the sheet
+      // every 5 minutes while he's live), asked every 2 minutes.
+      function loadChapters() {
+        clearTimeout(chapterTimer);
+        if (slug !== "destiny") return;
+        fetch("https://dgg-dvr-stremio.strawwaffle.dev/now.json", { cache: "no-store", credentials: "omit" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (j) { if (j) chapterNow = j; placeChapters(); }, function () { /* again in 2 minutes */ }).then(function () {
+          if (running) chapterTimer = setTimeout(loadChapters, 120000);
+        });
+      }
+      function placeChapters() {
+        var start = rec ? rec.start / 1000 : info && info.startedAt ? info.startedAt / 1000 : NaN;
+        chapters = liveChapters(chapterNow, start);
+        if (ui) ui.render();
+      }
       function start() {
         running = true;
         emitter = core.emitter && core.emitter.emitter;
@@ -690,7 +781,7 @@
         ui = shell({
           native: "main .z-controls,main div.absolute.top-0.right-0.left-0{display:none!important}",
           paused: function () { return core.isPaused(); },
-          toggle: function () { if (core.isPaused()) core.play(); else core.pause(); },
+          toggle: function () { if (core.isPaused()) resume(); else pauseHere(); },
           volume: function () { return core.getVolume(); },
           setVolume: function (x) { core.setVolume(x); store(VOLUME_KEY, String(x)); },
           muted: function () { return core.isMuted(); },
@@ -699,16 +790,21 @@
           timeline: function () {
             if (!rec || !canRewind) return null;
             var end = timelineEnd();
-            return end > 5 ? { end: end, position: position(), rewound: rewound } : null;
+            return end > 5 ? { end: end, position: livePause && !rewound ? Math.min(livePause.at, end) : position(), rewound: rewound || !!livePause } : null;
           },
           seek: seek,
+          chapters: function () { return chapters; },
           status: function () {
             var end = timelineEnd(), pos = position();
+            if (livePause && !rewound) {
+              var back = rec ? (Date.now() - rec.start) / 1000 - livePause.at : (Date.now() - livePause.since) / 1000;
+              return { live: false, text: "Paused  ·  " + clockText(back) + " behind live", chip: "Paused · −" + clockText(back) };
+            }
             if (rewound) return { live: false, text: clockText(pos) + " / " + clockText(end) + "  ·  " + clockText(end - pos) + " behind", chip: "−" + clockText(end - pos) + (rewindRate > 1 ? " · " + rewindRate + "×" : "") };
             var lat = core.getLiveLatency();
             return { live: true, text: "Live" + (isFinite(lat) && lat > 0 ? "  ·  " + lat.toFixed(1) + " s behind" : "") + (liveRate > 1 ? "  ·  catching up" : ""), chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
           },
-          live: function () { return rewound; },
+          live: function () { return rewound || !!livePause; },
           goLive: goLive,
           speed: function () {
             if (rewound) return { label: rewindRate > 1 ? rewindRate + "×" : "Catch up", title: rewindRate > 1 ? "Playing at " + rewindRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: rewindRate > 1 };
@@ -722,17 +818,27 @@
           },
           menu: function () {
             var list = qualities(), cur = core.getQuality(), want = stored(QUALITY_KEY) || "auto";
-            if (!list.length) return [];
-            return [{ title: "Quality", value: want, pick: pickQuality,
-              options: [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best (" + list[0].name + ")"]].concat(list.map(function (q) { return [q.name, q.name]; })) }];
+            var sections = [];
+            if (list.length) sections.push({ title: "Quality", value: want, pick: pickQuality,
+              options: [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best (" + list[0].name + ")"]].concat(list.map(function (q) { return [q.name, q.name]; })) });
+            // LWOD chapters from DGG DVR, newest first; a pick goes there.
+            var end = timelineEnd(), at = livePause && !rewound ? livePause.at : position(), here = -1;
+            chapters.forEach(function (c, i) { if (c.at <= at + 0.5) here = i; });
+            var opts = [];
+            for (var i = chapters.length - 1; i >= 0; i--) if (chapters[i].at < end) opts.push(["c" + i, clockText(chapters[i].at) + "  " + chapters[i].label]);
+            if (opts.length && rec && canRewind) sections.push({ title: "LWOD chapters (DGG DVR, still being written)", value: "c" + here, options: opts,
+              pick: function (v) { var c = chapters[Number(v.slice(1))]; if (c) seek(c.at); } });
+            return sections;
           },
         });
         refresh();
+        loadChapters();
         timer = setInterval(tick, 500);
         tick();
       }
       function stop() {
         running = false;
+        clearTimeout(chapterTimer);
         if (rewound) goLive();
         clearInterval(timer);
         clearTimeout(infoTimer);
@@ -769,6 +875,7 @@
         }).catch(function () { /* again in a minute */ }).then(function () {
           if (!running) return;
           infoTimer = setTimeout(refresh, 60000);
+          if (chapterNow) placeChapters();
           if (ui) ui.render();
         });
       }
@@ -796,7 +903,24 @@
         });
       }
       function recError() { goLive(); }
+      // Pausing while live keeps the spot (Kick's player would go back to live on play);
+      // play then goes on from it in the recording. The recording trails live by about
+      // 10 s, so after a shorter pause it goes on from live instead.
+      function pauseHere() {
+        if (!rewound && rec && canRewind) {
+          var lat = core.getLiveLatency();
+          livePause = { at: Math.max(0, (Date.now() - rec.start) / 1000 - (isFinite(lat) && lat > 0 ? lat : 0)), since: Date.now() };
+        }
+        core.pause();
+      }
+      function resume() {
+        var lp = livePause;
+        livePause = null;
+        if (lp && !rewound && lp.at < timelineEnd() - 2) seek(lp.at);
+        else core.play();
+      }
       function seek(t) {
+        livePause = null;
         if (!rec || !canRewind) return;
         var d = rewound ? recDuration() : null, end = timelineEnd(), last = d != null ? d : end;
         t = Math.max(0.1, Math.min(t, last));
@@ -822,6 +946,7 @@
       // Back to live: the live playlist again in the same player, no reload (the page is
       // loaded again only if that fails).
       function goLive() {
+        if (livePause && !rewound) { livePause = null; core.play(); return; }
         if (!rewound) return;
         rewound = false;
         pending = null;
@@ -865,6 +990,8 @@
         // Kickstiny installed after all (it can start late): it has the player.
         if (kickstiny()) { other = "kickstiny"; tell(other); stop(); return; }
         var state = core.getState();
+        // Played by something else (Kick's player itself): live it is.
+        if (livePause && !rewound && !core.isPaused()) livePause = null;
         if (rewound) {
           holdEnded();
           var d = recDuration();
@@ -1024,6 +1151,7 @@
           setMuted: function (m) { if (video) video.muted = m; },
           info: function () { return info; },
           timeline: function () { return null; },
+          chapters: function () { return []; },
           seek: function () {},
           status: function () {
             var lat = latency(), behind = isFinite(lat) && lat > 0;
@@ -1105,7 +1233,7 @@
     }
   }
   // ---- end of Stream players: page
-  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, glorpPlayerPage];
+  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, glorpPlayerPage];
 
   /** In a player's frame: puts the page part in, hands it the settings, and keeps what it found. */
   function playerFrame(kind) {
@@ -10942,7 +11070,7 @@
   function fillPlayers(form) {
     var cfg = playerConfig(state.local);
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
-      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
+      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, and Destiny's timeline shows the LWOD chapters written so far (from DGG DVR). They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
     form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
       { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
     form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
