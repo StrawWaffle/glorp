@@ -340,6 +340,7 @@
       gear: "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 2.5l1.6 2.6 3-.5.6 3 2.6 1.6-1.3 2.8 1.3 2.8-2.6 1.6-.6 3-3-.5L12 21.5l-1.6-2.6-3 .5-.6-3-2.6-1.6 1.3-2.8-1.3-2.8 2.6-1.6.6-3 3 .5z",
       full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
       unfull: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
+      chapters: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
     };
     function icon(name) {
       var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
@@ -389,6 +390,10 @@
       "#glorp-player .gp-menu h6{margin:6px 12px 2px;font-size:11px;font-weight:600;color:#999}" +
       "#glorp-player .gp-menu button{display:flex;justify-content:space-between;width:100%;height:28px;padding:0 12px;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}" +
       "#glorp-player .gp-menu button.gp-picked::after{content:'\\2713';color:#b7fa44}" +
+      "#glorp-player .gp-opt{min-width:0;overflow:hidden;text-overflow:ellipsis}#glorp-player .gp-opt b{font-weight:500;color:#999;margin-right:8px}" +
+      "#glorp-player .gp-opt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;vertical-align:0}" +
+      "#glorp-player .gp-pic{display:block;width:192px;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
+      "#glorp-player .gp-bubble{text-align:center}" +
       "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
       "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
       "#glorp-player:not(.gp-hidden) .gp-chip{display:none}";
@@ -400,6 +405,8 @@
      * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
      * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
      * chapters() ([{ at, label, color }] on the timeline's clock, or []),
+     * chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
+     * picture's address for the timeline's hover, or null),
      * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
      * { title, value, options: [[value, label]], pick(v) }), and native (CSS that
      * hides the player's own controls). Returns { render, destroy }.
@@ -427,10 +434,12 @@
       var live = make("button", { type: "button", hidden: "", title: "Back to live" }, "Live");
       var gap = make("span", { "class": "gp-gap" });
       var speed = make("button", { type: "button", "class": "gp-speed", hidden: "" });
+      var chapBtn = make("button", { type: "button", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
+      setIcon(chapBtn, "chapters");
       var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
       var full = make("button", { type: "button", "aria-label": "Fullscreen (F)" });
       setIcon(gear, "gear");
-      row.append(play, mute, vol, status, live, gap, speed, gear, full);
+      row.append(play, mute, vol, status, live, gap, speed, chapBtn, gear, full);
       bottom.append(line, row);
       var menu = make("div", { "class": "gp-menu", hidden: "", role: "menu" });
       var note = make("div", { "class": "gp-note", hidden: "" }), chip = make("div", { "class": "gp-chip", hidden: "" });
@@ -520,27 +529,49 @@
       full.addEventListener("click", toggleFull);
       document.addEventListener("fullscreenchange", function () { render(); });
 
-      function closeMenu() { menu.hidden = true; gear.setAttribute("aria-expanded", "false"); }
-      function drawMenu() {
+      // One panel above the bar, for the settings (gear) or the chapters (their own button).
+      // An option is [value, label] or [value, label, colour, time].
+      var menuFor = null;
+      function closeMenu() {
+        menu.hidden = true;
+        menuFor = null;
+        gear.setAttribute("aria-expanded", "false");
+        chapBtn.setAttribute("aria-expanded", "false");
+      }
+      function drawMenu(sections) {
         menu.textContent = "";
-        p.menu().forEach(function (s) {
+        sections.forEach(function (s) {
           menu.appendChild(make("h6", {}, s.title));
           s.options.forEach(function (o) {
-            var b = make("button", { type: "button", role: "menuitemradio", "class": o[0] === s.value ? "gp-picked" : "" }, o[1]);
+            var b = make("button", { type: "button", role: "menuitemradio", "class": o[0] === s.value ? "gp-picked" : "" });
+            var text = make("span", { "class": "gp-opt" });
+            if (o[2]) { var dot = make("i"); dot.style.background = o[2]; text.appendChild(dot); }
+            if (o[3]) text.appendChild(make("b", {}, o[3]));
+            text.appendChild(document.createTextNode(o[1]));
+            b.appendChild(text);
             b.addEventListener("click", function () { s.pick(o[0]); closeMenu(); render(); });
             menu.appendChild(b);
           });
         });
+        if (menuFor === "chapters") {
+          var picked = menu.querySelector(".gp-picked");
+          if (picked) picked.scrollIntoView({ block: "nearest" });
+        }
       }
-      gear.addEventListener("click", function (e) {
-        e.stopPropagation();
-        if (!menu.hidden) { closeMenu(); return; }
-        drawMenu();
+      function openMenu(which, button, sections) {
+        if (!menu.hidden && menuFor === which) { closeMenu(); return; }
+        closeMenu();
+        menuFor = which;
+        drawMenu(sections);
         menu.hidden = false;
-        gear.setAttribute("aria-expanded", "true");
+        button.setAttribute("aria-expanded", "true");
         show();
-      });
-      document.addEventListener("pointerdown", function (e) { if (!menu.hidden && !menu.contains(e.target) && e.target !== gear && !gear.contains(e.target)) closeMenu(); }, true);
+      }
+      gear.addEventListener("click", function (e) { e.stopPropagation(); openMenu("settings", gear, p.menu()); });
+      chapBtn.addEventListener("click", function (e) { e.stopPropagation(); var c = p.chapterMenu(); if (c) openMenu("chapters", chapBtn, [c]); });
+      document.addEventListener("pointerdown", function (e) {
+        if (!menu.hidden && !menu.contains(e.target) && !gear.contains(e.target) && !chapBtn.contains(e.target)) closeMenu();
+      }, true);
 
       // The timeline: dragging shows the time it would go to, letting go goes there;
       // hovering shows the time under the mouse.
@@ -550,10 +581,24 @@
         var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
         return { time: ratio * t.end, x: ratio * r.width, end: t.end };
       }
+      // The frame of the moment under the mouse, where the player has them (Kick: one a
+      // minute, a full-size picture each), asked for once the mouse rests a moment there.
+      var pic = make("img", { "class": "gp-pic", alt: "" }), picTimer = null;
+      pic.addEventListener("load", function () { pic.classList.add("gp-shown"); });
+      pic.addEventListener("error", function () { pic.classList.remove("gp-shown"); });
       function bubbleAt(pt) {
-        if (!pt) { bubble.hidden = true; return; }
+        if (!pt) { bubble.hidden = true; clearTimeout(picTimer); return; }
         bubble.hidden = false;
         bubble.textContent = "";
+        var url = p.frameAt(pt.time);
+        if (url) {
+          bubble.appendChild(pic);
+          if (pic.dataset.want !== url) {
+            pic.dataset.want = url;
+            clearTimeout(picTimer);
+            picTimer = setTimeout(function () { if (pic.getAttribute("src") !== url) { pic.classList.remove("gp-shown"); pic.src = url; } }, 120);
+          }
+        }
         var c = chapterAt(pt.time);
         if (c) { var dot = make("i"); dot.style.background = c.color; bubble.append(dot, c.label, make("br")); }
         bubble.appendChild(document.createTextNode(pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time)));
@@ -686,6 +731,7 @@
         setIcon(full, document.fullscreenElement ? "unfull" : "full");
         full.setAttribute("aria-label", (document.fullscreenElement ? "Leave fullscreen" : "Fullscreen") + " (F)");
         gear.hidden = !p.menu().length;
+        chapBtn.hidden = !p.chapterMenu();
         chip.hidden = !s.chip;
         if (s.chip) chip.textContent = s.chip;
       }
@@ -821,14 +867,26 @@
             var sections = [];
             if (list.length) sections.push({ title: "Quality", value: want, pick: pickQuality,
               options: [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best (" + list[0].name + ")"]].concat(list.map(function (q) { return [q.name, q.name]; })) });
-            // LWOD chapters from DGG DVR, newest first; a pick goes there.
-            var end = timelineEnd(), at = livePause && !rewound ? livePause.at : position(), here = -1;
-            chapters.forEach(function (c, i) { if (c.at <= at + 0.5) here = i; });
-            var opts = [];
-            for (var i = chapters.length - 1; i >= 0; i--) if (chapters[i].at < end) opts.push(["c" + i, clockText(chapters[i].at) + "  " + chapters[i].label]);
-            if (opts.length && rec && canRewind) sections.push({ title: "LWOD chapters (DGG DVR, still being written)", value: "c" + here, options: opts,
-              pick: function (v) { var c = chapters[Number(v.slice(1))]; if (c) seek(c.at); } });
             return sections;
+          },
+          // Kick keeps a frame of the recording a minute (thumb<N>.jpg beside its playlist
+          // while live; DGG DVR reads the sheets it makes of them later).
+          frameAt: function (t) {
+            if (!rec || !/\/media\/hls\//.test(rec.source)) return null;
+            var n = Math.min(Math.floor(t / 60), Math.floor(timelineEnd() / 60) - 1);
+            return n >= 0 ? rec.source.replace(/\/media\/hls\/.*$/, "/media/thumbnails/thumb" + n + ".jpg") : null;
+          },
+          // LWOD chapters from DGG DVR, in order; a pick goes there.
+          chapterMenu: function () {
+            if (!chapters.length || !rec || !canRewind) return null;
+            var end = timelineEnd(), at = livePause && !rewound ? livePause.at : position(), here = -1, opts = [];
+            chapters.forEach(function (c, i) {
+              if (c.at >= end) return;
+              if (c.at <= at + 0.5) here = i;
+              opts.push(["c" + i, c.label, c.color, clockText(c.at)]);
+            });
+            return opts.length ? { title: "LWOD chapters (from DGG DVR, still being written)", value: "c" + here, options: opts,
+              pick: function (v) { var c = chapters[Number(v.slice(1))]; if (c) seek(c.at); } } : null;
           },
         });
         refresh();
@@ -1152,6 +1210,8 @@
           info: function () { return info; },
           timeline: function () { return null; },
           chapters: function () { return []; },
+          chapterMenu: function () { return null; },
+          frameAt: function () { return null; },
           seek: function () {},
           status: function () {
             var lat = latency(), behind = isFinite(lat) && lat > 0;

@@ -107,6 +107,18 @@ async function until(fn, ms, what) {
       await until(async () => /behind$/.test(await status(p)) && await p.evaluate(() => !document.querySelector("#glorp-player button[title='Back to live']").hidden), 20000, "rewound");
       const t1 = await status(p);
       assert(/\u00b7\s+(2|3):\d\d behind$/.test(t1), "about 3 minutes behind: " + t1);
+      // Hovering the timeline shows Kick's frame of that minute.
+      await wake(p);
+      await p.mouse.move(box.x + box.w * 0.5, box.y);
+      await until(() => p.evaluate(() => { const i = document.querySelector("#glorp-player .gp-bubble .gp-pic.gp-shown"); return !!i && i.naturalWidth > 0 && /\/media\/thumbnails\/thumb\d+\.jpg$/.test(i.src); }), 10000, "a frame in the hover");
+      if (kickChannel === "destiny") {
+        // The chapters' own button lists them; a pick goes there.
+        await wake(p);
+        await p.click("#glorp-player button[aria-label='LWOD chapters']");
+        const items = await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu button")].map((b) => b.textContent));
+        assert(items.length > 0 && items.every((t) => /^\d+:\d\d/.test(t)), "chapters with their times: " + items.slice(0, 3).join(" | "));
+        await p.keyboard.press("Escape");
+      }
       // Faster: Catch up goes to 1.25x, then 1.5x.
       await wake(p);
       await p.click("#glorp-player .gp-speed");
@@ -142,7 +154,7 @@ async function until(fn, ms, what) {
         if (!found) await p.keyboard.press("Escape");
         return found;
       }, 15000, "Kick's qualities in the menu");
-      await p.click("#glorp-player .gp-menu button:text-is('" + q + "')");
+      await p.click("#glorp-player .gp-menu .gp-opt:text-is('" + q + "')");
       assert.strictEqual(await p.evaluate(() => localStorage.getItem("glorp-kick-quality")), q);
       await p.evaluate(() => localStorage.removeItem("glorp-kick-quality"));
       await p.close();
@@ -192,7 +204,7 @@ async function until(fn, ms, what) {
         const pickServer = async (text) => {
           await wake(p);
           await p.click("#glorp-player button[aria-label=Settings]");
-          await p.click("#glorp-player .gp-menu button:text-matches('^" + text + "')");
+          await p.click("#glorp-player .gp-menu .gp-opt:text-matches('^" + text + "')");
         };
         await pickServer(label);
         await until(async () => (await servedFrom(p)).slice(-2).every((h) => h === other), 20000, "pieces from " + other);

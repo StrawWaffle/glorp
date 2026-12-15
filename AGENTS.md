@@ -220,7 +220,10 @@
   so far, from DGG DVR's `/now.json` on dgg-dvr-stremio.strawwaffle.dev every
   2 minutes (`liveChapters`: YouTube's clock moved to Kick's recording;
   `chapterColor` is DGG DVR's `src/lib/kinds.ts`, which `players.test.cjs`
-  compares when `../dgg-dvr` is there). AngelThump:
+  compares when `../dgg-dvr` is there), listed by their own button. The
+  timeline's hover shows Kick's frame of that minute (`media/thumbnails/thumb<N>.jpg`
+  beside the recording's playlist while live, one a minute, full size; asked
+  for once the mouse rests 120 ms). AngelThump:
   hls.js from the Settings button's props, as Edge Picker finds it; the
   server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.
