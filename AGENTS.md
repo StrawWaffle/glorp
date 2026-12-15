@@ -223,7 +223,21 @@
   compares when `../dgg-dvr` is there), listed by their own button. The
   timeline's hover shows Kick's frame of that minute (`media/thumbnails/thumb<N>.jpg`
   beside the recording's playlist while live, one a minute, full size; asked
-  for once the mouse rests 120 ms). AngelThump:
+  for once the mouse rests 120 ms). Screenshots (S) and clips (C), Kick only:
+  a screenshot is the playing picture as a PNG; Clip pauses (live: as a pause
+  does), marks the 30 s before and opens a strip of the minutes around it
+  (IN/OUT dragged, or I/O at the playing moment, Preview plays the part from
+  the recording); Make clip fetches only the recording's pieces that cover
+  it (`hlsVariants`, `hlsPieces`, `clipRequests`: Kick's live recording is
+  byte ranges of larger .ts files) and Mediabunny (the userscript's own pin,
+  `players.test.cjs` checks they match) copies them into an MP4 in a blob:
+  worker, encoding only if a copy can't be made. The newest ~10 s wait until
+  the recording has them (up to a minute). Close goes on from the pause.
+  Save downloads it; Post in chat sends it by postMessage to bigscreen's page
+  (`https://www.destiny.gg` or the test site), where chat's frame
+  (`watchPlayerFiles`, listening on the top page, origin player.kick.com
+  only, PNG and MP4 up to 300 MB) opens Glorp's upload with it and answers
+  `glorpFileAck`. AngelThump:
   hls.js from the Settings button's props, as Edge Picker finds it; the
   server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.

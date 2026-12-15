@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "
 const start = src.indexOf("  // ---- Stream players: page\n");
 const end = src.indexOf("  // ---- end of Stream players: page\n");
 assert(start > 0 && end > start, "the Stream players: page block is in the userscript");
-const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters } = new Function(src.slice(start, end) +
-  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters };")();
+const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests } = new Function(src.slice(start, end) +
+  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests };")();
 const cfgStart = src.indexOf("  var PLAYER_BEHIND = ");
 const { playerConfig } = new Function(src.slice(cfgStart, src.indexOf("  // ---- Stream players: page\n")) + "\nreturn { playerConfig };")();
 
@@ -99,6 +99,34 @@ test("LWOD chapters: moved from YouTube's clock to Kick's recording, for this br
   assert.deepStrictEqual(liveChapters(Object.assign({}, now, { kick_start: 9000 }), 1000), []);
   assert.deepStrictEqual(liveChapters(Object.assign({}, now, { live: false }), 1000), []);
   assert.deepStrictEqual(liveChapters(now, NaN), []);
+});
+
+test("clips: Kick's qualities and its byte-range pieces", () => {
+  const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=1920x1080,VIDEO=\"1080p60\"\n1080p60/byte-range-variant.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=1,RESOLUTION=852x480\n480p30/v.m3u8\n";
+  const base = "https://stream.kick.com/x/media/hls/byte-range-multivariant.m3u8?t=1";
+  assert.deepStrictEqual(hlsVariants(master, base), [
+    { name: "1080p60", height: 1080, url: "https://stream.kick.com/x/media/hls/1080p60/byte-range-variant.m3u8" },
+    { name: "480p", height: 480, url: "https://stream.kick.com/x/media/hls/480p30/v.m3u8" }]);
+  const media = "#EXTM3U\n#EXT-X-TARGETDURATION:12\n#EXTINF:2.000,\n#EXT-X-BYTERANGE:100@0\n0.ts\n#EXTINF:2.000,\n#EXT-X-BYTERANGE:50\n0.ts\n#EXTINF:1.5,\n#EXT-X-BYTERANGE:70@0\n1.ts\n#EXTINF:2,\n2.ts\n";
+  const pieces = hlsPieces(media, "https://stream.kick.com/x/media/hls/720p60/v.m3u8");
+  assert.deepStrictEqual(pieces.map((p) => [p.start, p.dur, p.url.slice(-4), p.off, p.len]), [
+    [0, 2, "0.ts", 0, 100], [2, 2, "0.ts", 100, 50], [4, 1.5, "1.ts", 0, 70], [5.5, 2, "2.ts", null, null]]);
+});
+
+test("clips: the pieces a part needs, one before IN, ranges of a file together", () => {
+  const pieces = [
+    { start: 0, dur: 2, url: "a", off: 0, len: 100 }, { start: 2, dur: 2, url: "a", off: 100, len: 50 },
+    { start: 4, dur: 2, url: "a", off: 150, len: 60 }, { start: 6, dur: 2, url: "b", off: 0, len: 70 }, { start: 8, dur: 2, url: "c", off: null, len: null }];
+  assert.deepStrictEqual(clipRequests(pieces, 4.5, 7), { first: 2, requests: [{ url: "a", off: 100, len: 110 }, { url: "b", off: 0, len: 70 }] });
+  assert.deepStrictEqual(clipRequests(pieces, 0.5, 1), { first: 0, requests: [{ url: "a", off: 0, len: 100 }] });
+  assert.deepStrictEqual(clipRequests(pieces, 8, 9), { first: 6, requests: [{ url: "b", off: 0, len: 70 }, { url: "c", off: null, len: null }] });
+  assert.strictEqual(clipRequests(pieces, 20, 30), null);
+});
+
+test("clips: the player loads the same pinned Mediabunny as the userscript's video editing", () => {
+  const pins = [...src.matchAll(/var MEDIABUNNY = (\[[^\]]+\]);/g)].map((m) => m[1]);
+  assert.strictEqual(pins.length, 2);
+  assert.strictEqual(pins[0], pins[1]);
 });
 
 if (failed) { console.log(failed + " failed"); process.exit(1); }

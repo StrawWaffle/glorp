@@ -300,6 +300,60 @@
       .map(function (c) { return { at: Math.max(0, c[0] + ytStart - kickStart), label: c[1], color: chapterColor(c[1]) }; })
       .sort(function (a, b) { return a.at - b.at; });
   }
+  /**
+   * The qualities in an HLS multivariant playlist [text] at [base]: [{ name, height, url }],
+   * as listed (Kick's: highest first). The name is Kick's VIDEO="720p60", else the height.
+   */
+  function hlsVariants(text, base) {
+    var out = [], lines = String(text).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i]), url = lines[i + 1];
+      if (!m || !url || url.charAt(0) === "#") continue;
+      var name = (/VIDEO="([^"]+)"/.exec(m[1]) || [])[1], h = Number((/RESOLUTION=\d+x(\d+)/.exec(m[1]) || [])[1]) || 0;
+      out.push({ name: name || (h ? h + "p" : "?"), height: h, url: new URL(url, base).href });
+    }
+    return out;
+  }
+  /**
+   * The pieces of an HLS media playlist [text] at [base]: [{ start, dur, url, off, len }], start
+   * from the playlist's beginning. off and len are the byte range (EXT-X-BYTERANGE, its offset
+   * following the last range of the same file when it's left out); null for whole files.
+   */
+  function hlsPieces(text, base) {
+    var out = [], t = 0, dur = null, range = null, ends = {}, lines = String(text).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim(), m;
+      if ((m = /^#EXTINF:([\d.]+)/.exec(line))) { dur = parseFloat(m[1]); continue; }
+      if ((m = /^#EXT-X-BYTERANGE:(\d+)(?:@(\d+))?/.exec(line))) { range = { len: Number(m[1]), off: m[2] != null ? Number(m[2]) : null }; continue; }
+      if (!line || line.charAt(0) === "#" || dur === null) continue;
+      var url = new URL(line, base).href, off = null, len = null;
+      if (range) { len = range.len; off = range.off != null ? range.off : ends[url] || 0; ends[url] = off + len; }
+      out.push({ start: t, dur: dur, url: url, off: off, len: len });
+      t += dur; dur = null; range = null;
+    }
+    return out;
+  }
+  /**
+   * The pieces a clip from [inT] to [outT] needs, one more before IN (a copy starts at the key
+   * frame before it), fetched as few requests as can be: ranges of one file that follow each
+   * other go together. Returns { first, requests: [{ url, off, len }] } or null.
+   */
+  function clipRequests(pieces, inT, outT) {
+    var at = -1, to = -1;
+    for (var i = 0; i < pieces.length; i++) {
+      var pc = pieces[i];
+      if (pc.start + pc.dur > inT && pc.start < outT) { if (at < 0) at = i; to = i; }
+    }
+    if (at < 0) return null;
+    if (at > 0) at--;
+    var reqs = [];
+    for (var j = at; j <= to; j++) {
+      var q = pieces[j], last = reqs[reqs.length - 1];
+      if (last && last.url === q.url && q.off != null && last.off != null && last.off + last.len === q.off) last.len += q.len;
+      else reqs.push({ url: q.url, off: q.off, len: q.len });
+    }
+    return { first: pieces[at].start, requests: reqs };
+  }
   /** Glorp's part of the player page; [kind] is "kick" or "at". */
   function glorpPlayerPage(kind) {
     if (window.__glorpPlayer) return;
@@ -341,6 +395,8 @@
       full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
       unfull: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
       chapters: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+      shot: "M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
+      clip: "M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM8.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM8 8.5l12 8.5M8 15.5l12-8.5",
     };
     function icon(name) {
       var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
@@ -394,6 +450,21 @@
       "#glorp-player .gp-opt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;vertical-align:0}" +
       "#glorp-player .gp-pic{display:block;width:192px;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
       "#glorp-player .gp-bubble{text-align:center}" +
+      "#glorp-player .gp-panel{position:absolute;left:0;right:0;pointer-events:auto;padding:8px 12px;background:rgba(14,14,16,.95);border-top:1px solid rgba(255,255,255,.1)}" +
+      "#glorp-player .gp-panel button{border:1px solid rgba(255,255,255,.22)}#glorp-player .gp-panel button:disabled{opacity:.45;cursor:default}" +
+      "#glorp-player .gp-panel .gp-go{background:#2a74c6;border-color:#2a74c6}#glorp-player .gp-panel .gp-go:hover{background:#3a84d6}" +
+      "#glorp-player .gp-panel select{font:inherit;color:#fff;background:#1d1d1d;border:1px solid #555;border-radius:3px;height:32px;padding:0 4px}" +
+      "#glorp-player .gp-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#glorp-player .gp-head b{font-weight:700}" +
+      "#glorp-player .gp-says{color:#aaa;flex:1;min-width:10em}#glorp-player .gp-says.gp-bad{color:#ff8f8f}" +
+      "#glorp-player .gp-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}" +
+      "#glorp-player .gp-cstrip{position:relative;height:30px;margin:10px 5px 2px;border-radius:3px;background:rgba(255,255,255,.12);cursor:pointer;touch-action:none}" +
+      "#glorp-player .gp-cwin{position:absolute;top:0;bottom:0;box-sizing:border-box;border:2px solid #b7fa44;border-radius:3px;background:rgba(183,250,68,.25);cursor:grab}" +
+      "#glorp-player .gp-chandle{position:absolute;top:-4px;bottom:-4px;width:10px;margin-left:-5px;border-radius:2px;background:#b7fa44;cursor:ew-resize}" +
+      "#glorp-player .gp-cnow{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;pointer-events:none}" +
+      "#glorp-player .gp-cpause{position:absolute;bottom:-9px;margin-left:-5px;border:5px solid transparent;border-bottom-color:#e5484d;pointer-events:none}" +
+      "#glorp-player .gp-cends{display:flex;justify-content:space-between;margin:4px 5px 0;color:#888;font-size:11px}" +
+      "#glorp-player .gp-file{display:flex;align-items:center;gap:12px;margin-top:6px}#glorp-player .gp-file-pic{width:160px;height:90px;object-fit:contain;border-radius:3px;background:#000}" +
+      "#glorp-player .gp-file-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}#glorp-player .gp-file-text span{color:#aaa}" +
       "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
       "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
       "#glorp-player:not(.gp-hidden) .gp-chip{display:none}";
@@ -405,7 +476,8 @@
      * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
      * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
      * chapters() ([{ at, label, color }] on the timeline's clock, or []),
-     * chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
+     * tools() ([{ id, icon, label, key, shown(), run() }]), panelKey(key) (whether the open
+     * panel took a key), chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
      * picture's address for the timeline's hover, or null),
      * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
      * { title, value, options: [[value, label]], pick(v) }), and native (CSS that
@@ -439,11 +511,22 @@
       var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
       var full = make("button", { type: "button", "aria-label": "Fullscreen (F)" });
       setIcon(gear, "gear");
-      row.append(play, mute, vol, status, live, gap, speed, chapBtn, gear, full);
+      var tools = {};
+      row.append(play, mute, vol, status, live, gap, speed);
+      p.tools().forEach(function (t) {
+        var b = make("button", { type: "button", "aria-label": t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : ""), title: t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : "") });
+        setIcon(b, t.icon);
+        b.addEventListener("click", function (e) { e.stopPropagation(); closeMenu(); t.run(); });
+        tools[t.id] = { button: b, tool: t };
+        row.appendChild(b);
+      });
+      row.append(chapBtn, gear, full);
       bottom.append(line, row);
       var menu = make("div", { "class": "gp-menu", hidden: "", role: "menu" });
       var note = make("div", { "class": "gp-note", hidden: "" }), chip = make("div", { "class": "gp-chip", hidden: "" });
-      root.append(hit, top, bottom, menu, note, chip);
+      // Tool buttons (Kick's screenshot and clip), and a panel above the bar for what they open.
+      var panel = make("div", { "class": "gp-panel", hidden: "" });
+      root.append(hit, top, bottom, menu, panel, note, chip);
       document.body.appendChild(root);
 
       // Shown while the mouse moves, kept while it's on the controls or the menu is
@@ -459,7 +542,7 @@
       }
       function hide() {
         clearTimeout(idleTimer);
-        if (over || !menu.hidden || dragging || (document.activeElement && root.contains(document.activeElement) && document.activeElement.matches(":focus-visible"))) {
+        if (over || !menu.hidden || !panel.hidden || dragging || (document.activeElement && root.contains(document.activeElement) && document.activeElement.matches(":focus-visible"))) {
           idleTimer = setTimeout(hide, 3000);
           return;
         }
@@ -646,6 +729,12 @@
         var tag = e.target && e.target.tagName;
         if (tag === "INPUT" && e.target !== vol || tag === "TEXTAREA" || tag === "SELECT") return;
         var k = e.key.toLowerCase();
+        // An open panel's own keys first (the clip maker's I and O), then the tools' keys.
+        if (!panel.hidden && p.panelKey(k)) { e.preventDefault(); show(); return; }
+        for (var id in tools) {
+          var t = tools[id];
+          if (t.tool.key === k && !t.button.hidden) { e.preventDefault(); t.tool.run(); show(); return; }
+        }
         if (k === " " || k === "k") { if (tag === "BUTTON" && k === " ") return; e.preventDefault(); togglePlay(); }
         else if (k === "m") { e.preventDefault(); toggleMute(); }
         else if (k === "f") { e.preventDefault(); toggleFull(); }
@@ -728,6 +817,8 @@
         var sp = p.speed();
         speed.hidden = !sp;
         if (sp) { speed.textContent = sp.label; speed.title = sp.title; speed.classList.toggle("gp-on", !!sp.on); }
+        for (var id in tools) tools[id].button.hidden = !tools[id].tool.shown();
+        if (!panel.hidden) panel.style.bottom = bottom.offsetHeight + "px";
         setIcon(full, document.fullscreenElement ? "unfull" : "full");
         full.setAttribute("aria-label", (document.fullscreenElement ? "Leave fullscreen" : "Fullscreen") + " (F)");
         gear.hidden = !p.menu().length;
@@ -738,6 +829,14 @@
       render();
       return {
         render: render,
+        say: say,
+        /** Shows [node] in the panel above the bar (null closes it); the bars stay while it's open. */
+        panel: function (node) {
+          panel.textContent = "";
+          panel.hidden = !node;
+          if (node) { panel.appendChild(node); show(); }
+          render();
+        },
         destroy: function () {
           document.removeEventListener("pointermove", moved);
           document.removeEventListener("keydown", onKey, true);
@@ -869,6 +968,17 @@
               options: [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best (" + list[0].name + ")"]].concat(list.map(function (q) { return [q.name, q.name]; })) });
             return sections;
           },
+          tools: function () {
+            return [{ id: "shot", icon: "shot", label: "Screenshot", key: "s", shown: function () { return true; }, run: screenshot },
+              { id: "clip", icon: "clip", label: "Clip", key: "c", shown: function () { return !!rec && canRewind; }, run: startClip }];
+          },
+          panelKey: function (k) {
+            if (!clip) return false;
+            if (k === "i") { markClip("in"); return true; }
+            if (k === "o") { markClip("out"); return true; }
+            if (k === "escape") { closeClip(); return true; }
+            return false;
+          },
           // Kick keeps a frame of the recording a minute (thumb<N>.jpg beside its playlist
           // while live; DGG DVR reads the sheets it makes of them later).
           frameAt: function (t) {
@@ -897,6 +1007,9 @@
       function stop() {
         running = false;
         clearTimeout(chapterTimer);
+        clearTimeout(clipTimer);
+        clip = null;
+        clipUi = null;
         if (rewound) goLive();
         clearInterval(timer);
         clearTimeout(infoTimer);
@@ -1026,6 +1139,370 @@
         refresh();
       }
 
+      // ---- Screenshots and clips. Kick's pieces on stream.kick.com may be read by any site, and
+      // its player's picture by the page. A screenshot is the picture as it plays. A clip: Clip
+      // pauses (live: where it was, as a pause does), marks the 30 s before, and opens a strip
+      // of the minutes around it with IN and OUT to drag (or I and O at the playing moment);
+      // Preview plays the part from the recording. Make clip fetches just the pieces of the
+      // recording that cover it and Mediabunny (pinned, as the userscript's video editing loads
+      // it) copies them into an MP4, never encoded again. Close carries on from the pause, and
+      // Catch up gets back to live. The newest ~10 s aren't in the recording yet: a clip marked
+      // up to the pause waits (up to a minute) until they are.
+      var MEDIABUNNY = ["https://cdn.jsdelivr.net/npm/mediabunny@1.66.0/dist/bundles/mediabunny.min.cjs", "515308bfb924787acc9247f3f9da759ec78cce93b67a5037ed08f9ae46849ea1"];
+      var CLIP_MAX = 600, CLIP_QUALITY_KEY = "glorp-kick-clip-quality", mbCode = null;
+      var clip = null, clipTimer = null, clipUi = null;
+      function sizeText(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+      function day() { var d = new Date(), two = function (n) { return (n < 10 ? "0" : "") + n; }; return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); }
+      function nameAt(t) { return "kick-" + slug + "-" + day() + "-" + clockText(t).replace(/:/g, "."); }
+      function playingAt() { return livePause && !rewound ? livePause.at : position(); }
+
+      // Save, or Post in chat: the file goes to bigscreen's page, where Glorp's chat (the userscript
+      // there) opens its upload with it; nothing is uploaded until it's confirmed there.
+      function fileActions(blob, name) {
+        var url = URL.createObjectURL(blob), says = make("span", { "class": "gp-says" });
+        var save = make("button", { type: "button" }, "Save");
+        save.addEventListener("click", function () {
+          var a = make("a", { href: url, download: name });
+          document.body.appendChild(a); a.click(); a.remove();
+          says.textContent = "Saved as " + name;
+        });
+        var post = make("button", { type: "button", "class": "gp-go" }, "Post in chat");
+        post.hidden = window.top === window;
+        post.addEventListener("click", function () {
+          says.textContent = "Opening Glorp's upload…";
+          postToChat(blob, name, function (ok, why) { says.textContent = ok ? "In Glorp's upload on bigscreen: pick where it goes there." : why; says.classList.toggle("gp-bad", !ok); });
+        });
+        var box = make("div", { "class": "gp-buttons" });
+        box.append(save, post, says);
+        box.release = function () { URL.revokeObjectURL(url); };
+        return box;
+      }
+      function postToChat(blob, name, done) {
+        var settled = false, timer = null;
+        function onAck(e) {
+          if (e.source !== window.top || !e.data || e.data.glorpFileAck !== 1) return;
+          settled = true;
+          clearTimeout(timer);
+          window.removeEventListener("message", onAck);
+          done(!!e.data.ok, String(e.data.why || "Glorp's chat didn't take it."));
+        }
+        window.addEventListener("message", onAck);
+        timer = setTimeout(function () {
+          if (settled) return;
+          window.removeEventListener("message", onAck);
+          done(false, "No Glorp chat on this page: Post in chat works on destiny.gg's bigscreen with the Glorp userscript. Save it instead.");
+        }, 4000);
+        blob.arrayBuffer().then(function (bytes) {
+          ["https://www.destiny.gg", "https://www.omniliberal.dev"].forEach(function (origin) {
+            try { window.top.postMessage({ glorpFile: 1, name: name, type: blob.type, bytes: bytes }, origin); } catch (e) { /* not that site */ }
+          });
+        });
+      }
+
+      function screenshot() {
+        var v = document.querySelector("video");
+        if (!v || !v.videoWidth) { ui.say("No picture yet"); return; }
+        var c = document.createElement("canvas");
+        c.width = v.videoWidth; c.height = v.videoHeight;
+        try { c.getContext("2d").drawImage(v, 0, 0); } catch (e) { ui.say("Kick's player won't give its picture"); return; }
+        var name = nameAt(rec ? playingAt() : 0) + ".png";
+        c.toBlob(function (blob) {
+          if (!blob) { ui.say("Screenshot failed"); return; }
+          ui.say("Screenshot");
+          // The clip maker has the panel: the screenshot goes where its clip would.
+          if (clip) { if (clip.result) clip.result.release(); clip.result = fileActions(blob, name); clipSay("Screenshot ready (" + c.width + "×" + c.height + ")."); return; }
+          var box = make("div"), head = make("div", { "class": "gp-head" }), file = make("div", { "class": "gp-file" }), pic = make("img", { "class": "gp-file-pic", alt: "" });
+          var actions = fileActions(blob, name), text = make("div", { "class": "gp-file-text" }), close = make("button", { type: "button" }, "Close");
+          pic.src = URL.createObjectURL(blob);
+          text.append(make("b", {}, "Screenshot"), make("span", {}, c.width + "×" + c.height + " (the quality playing) · " + sizeText(blob.size)), actions);
+          close.addEventListener("click", function () { actions.release(); URL.revokeObjectURL(pic.src); ui.panel(null); });
+          actions.appendChild(close);
+          file.append(pic, text);
+          head.appendChild(file);
+          box.appendChild(head);
+          ui.panel(box);
+        }, "image/png");
+      }
+
+      function startClip() {
+        if (clip || !rec || !canRewind) return;
+        if (!core.isPaused()) pauseHere();
+        var at = playingAt();
+        clip = { p: at, inT: Math.max(0, at - 30), outT: at, variants: [], quality: stored(CLIP_QUALITY_KEY) || "720p60", pieces: null, end: 0,
+          waitUntil: Date.now() + 60000, waiting: false, previewing: false, busy: false, says: "Reading Kick's recording…", bad: false, result: null, win: null };
+        buildClip();
+        loadClipList();
+      }
+      function clipSay(text, bad) { if (!clip) return; clip.says = text; clip.bad = !!bad; drawClip(); }
+      function loadClipList() {
+        fetch(rec.source, { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("Kick didn't give the recording (" + r.status + ")");
+          return r.text();
+        }).then(function (text) {
+          if (!clip) return;
+          clip.variants = hlsVariants(text, rec.source);
+          if (!clip.variants.length) throw new Error("No qualities in Kick's recording");
+          return loadClipPieces();
+        }).catch(function (e) { clipSay(String(e.message || e), true); });
+      }
+      function clipVariant() {
+        var v = clip.variants.filter(function (x) { return x.name === clip.quality; })[0];
+        return v || clip.variants.filter(function (x) { return x.height && x.height <= 720; })[0] || clip.variants[clip.variants.length - 1];
+      }
+      function loadClipPieces() {
+        clearTimeout(clipTimer);
+        var v = clipVariant();
+        return fetch(v.url, { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("Kick didn't give the " + v.name + " pieces (" + r.status + ")");
+          return r.text();
+        }).then(function (text) {
+          if (!clip) return;
+          clip.pieces = hlsPieces(text, v.url);
+          var last = clip.pieces[clip.pieces.length - 1];
+          clip.end = last ? last.start + last.dur : 0;
+          // The recording hasn't reached the pause yet: asked again every 4 s, for up to a minute.
+          clip.waiting = clip.end < clip.p - 0.5 && Date.now() < clip.waitUntil;
+          if (clip.waiting) clipTimer = setTimeout(function () { loadClipPieces().catch(function (e) { clipSay(String(e.message || e), true); }); }, 4000);
+          if (!clip.waiting && clip.outT > clip.end) { clip.outT = clip.end; clip.inT = Math.min(clip.inT, Math.max(0, clip.end - 1)); }
+          clipSay(clip.waiting ? "Waiting for Kick's recording to reach the pause (" + Math.ceil(clip.p - clip.end) + " s to go)…" : "Drag IN and OUT, or press I and O at the moment playing.");
+        });
+      }
+      function markClip(which) {
+        if (!clip || clip.busy) return;
+        var t = Math.round((rewound ? core.getPosition() : playingAt()) * 2) / 2;
+        if (which === "in") { clip.inT = Math.max(0, t); if (clip.outT - clip.inT < 1 || clip.outT - clip.inT > CLIP_MAX) clip.outT = Math.min(clipLast(), clip.inT + 30); }
+        else { clip.outT = Math.min(clipLast(), t); if (clip.outT - clip.inT < 1 || clip.outT - clip.inT > CLIP_MAX) clip.inT = Math.max(0, clip.outT - 30); }
+        clip.result = null;
+        clip.win = null;
+        drawClip();
+      }
+      // The furthest OUT can go: the recording's end, or the pause while waiting for it.
+      function clipLast() { return Math.max(clip.end, clip.waiting ? clip.p : 0) || clip.p; }
+      function previewClip() {
+        if (!clip || clip.busy) return;
+        clip.previewing = true;
+        seek(clip.inT);
+        drawClip();
+      }
+      function closeClip() {
+        if (!clip) return;
+        clearTimeout(clipTimer);
+        if (clip.result) clip.result.release();
+        var at = clip.p;
+        clip = null;
+        clipUi = null;
+        ui.panel(null);
+        // Back to where it was paused, playing; Catch up (or Live) gets back to live.
+        if (at < timelineEnd() - 2) seek(at);
+        else if (rewound) goLive();
+        else { livePause = null; core.play(); }
+      }
+      function mediabunny() {
+        if (!mbCode) {
+          mbCode = fetch(MEDIABUNNY[0]).then(function (r) {
+            if (!r.ok) throw new Error("the video tools didn't download");
+            return r.arrayBuffer();
+          }).then(function (buf) {
+            return crypto.subtle.digest("SHA-256", buf).then(function (h) {
+              var hex = Array.prototype.map.call(new Uint8Array(h), function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+              if (hex !== MEDIABUNNY[1]) throw new Error("the video tools didn't match their checksum");
+              return new TextDecoder().decode(buf);
+            });
+          }).catch(function (e) { mbCode = null; throw e; });
+        }
+        return mbCode;
+      }
+      // The worker's part, after Mediabunny's own code in a blob: worker (DGG DVR's clip worker).
+      function clipWorker() {
+        var M = self.Mediabunny;
+        self.onmessage = function (e) {
+          var m = e.data;
+          (async function () {
+            var input = new M.Input({ source: new M.BlobSource(m.file), formats: M.ALL_FORMATS });
+            var v = await input.getPrimaryVideoTrack();
+            if (!v) throw new Error("no picture in it");
+            var first = await v.getFirstTimestamp();
+            var output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "in-memory" }), target: new M.BufferTarget() });
+            var video = {};
+            if (m.encode) {
+              var codec = await M.getFirstEncodableVideoCodec(["avc", "vp9", "av1"], { width: v.displayWidth, height: v.displayHeight, quality: M.QUALITY_HIGH });
+              if (!codec) throw new Error("this browser can't encode video");
+              video = { codec: codec, quality: M.QUALITY_HIGH, forceTranscode: true };
+            }
+            var opts = { input: input, output: output, tracks: "primary", trim: { start: first + m.start, end: first + m.end }, video: video };
+            // Copy: keep the key frame before IN and what follows; the edit list hides them.
+            if (!m.encode) opts.copy = { mode: "forced", boundaryPolicy: "expand" };
+            var c = await M.Conversion.init(opts);
+            if (!c.isValid || c.discardedTracks.length) throw new Error(m.encode ? "this browser can't convert it" : "COPY");
+            c.onProgress = function (p) { self.postMessage({ progress: p }); };
+            await c.execute();
+            var bytes = output.target.buffer;
+            self.postMessage({ bytes: bytes }, [bytes]);
+          })().catch(function (err) { self.postMessage({ error: String((err && err.message) || err) }); });
+        };
+      }
+      function cutClip(file, start, end, encode, progress) {
+        return mediabunny().then(function (code) {
+          var url = URL.createObjectURL(new Blob([code, "\n;(", String(clipWorker), ")();"], { type: "text/javascript" }));
+          var w = new Worker(url);
+          return new Promise(function (ok, fail) {
+            w.onerror = function (e) { if (e.preventDefault) e.preventDefault(); fail(new Error("the video tools stopped" + (e.message ? ": " + e.message : ""))); };
+            w.onmessage = function (e) {
+              var r = e.data;
+              if (typeof r.progress === "number") progress(r.progress);
+              else if (r.error) fail(new Error(r.error));
+              else ok(r.bytes);
+            };
+            w.postMessage({ file: file, start: start, end: end, encode: encode });
+          }).then(function (b) { w.terminate(); URL.revokeObjectURL(url); return b; }, function (e) { w.terminate(); URL.revokeObjectURL(url); throw e; });
+        });
+      }
+      function makeClip() {
+        if (!clip || clip.busy || !clip.pieces || clip.waiting) return;
+        var inT = clip.inT, outT = Math.min(clip.outT, clip.end), want = clipRequests(clip.pieces, inT, outT);
+        if (outT - inT < 1 || !want) { clipSay("Mark at least a second of the recording.", true); return; }
+        var c = clip, total = want.requests.reduce(function (a, r) { return a + (r.len || 0); }, 0), got = 0, blobs = [];
+        if (clip.result) { clip.result.release(); clip.result = null; }
+        c.busy = true;
+        clipSay("Fetching the pieces…");
+        var chain = Promise.resolve();
+        want.requests.forEach(function (r) {
+          chain = chain.then(function () {
+            if (clip !== c) throw new Error("closed");
+            var headers = r.off != null ? { Range: "bytes=" + r.off + "-" + (r.off + r.len - 1) } : {};
+            return fetch(r.url, { headers: headers }).then(function (res) {
+              if (!res.ok) throw new Error("Kick didn't give a piece (" + res.status + ")");
+              return res.blob().then(function (b) {
+                // A whole file back for a range (no 206): just the range of it.
+                if (r.off != null && res.status === 200) b = b.slice(r.off, r.off + r.len);
+                blobs.push(b);
+                got += b.size;
+                if (clip === c) clipSay("Fetching the pieces: " + (total ? Math.round(got / total * 100) + " %" : sizeText(got)));
+              });
+            });
+          });
+        });
+        chain.then(function () {
+          var file = new Blob(blobs, { type: "video/mp2t" });
+          var progress = function (p) { if (clip === c) clipSay("Making the clip: " + Math.round(p * 100) + " %"); };
+          return cutClip(file, inT - want.first, outT - want.first, false, progress).catch(function (e) {
+            if (String(e.message) !== "COPY") throw e;
+            return cutClip(file, inT - want.first, outT - want.first, true, progress);
+          });
+        }).then(function (bytes) {
+          if (clip !== c) return;
+          c.busy = false;
+          var blob = new Blob([bytes], { type: "video/mp4" }), len = Math.round(outT - inT);
+          var name = nameAt(inT) + "-" + len + "s.mp4";
+          c.result = fileActions(blob, name);
+          clipSay("Clip ready: " + clipVariant().name + ", " + len + " s, " + sizeText(blob.size) + ".");
+        }).catch(function (e) {
+          if (clip !== c) return;
+          c.busy = false;
+          if (String(e.message) !== "closed") clipSay("Couldn't make the clip: " + String(e.message || e), true);
+        });
+      }
+
+      // The clip maker's panel: a strip of the minutes around the marks.
+      function buildClip() {
+        var box = make("div"), head = make("div", { "class": "gp-head" }), title = make("b", {}, "Clip"), marks = make("span"), quality = make("select", { "aria-label": "Clip quality" });
+        var says = make("span", { "class": "gp-says" }), strip = make("div", { "class": "gp-cstrip" }), win = make("div", { "class": "gp-cwin" });
+        var hin = make("div", { "class": "gp-chandle", title: "IN (I)" }), hout = make("div", { "class": "gp-chandle", title: "OUT (O)" }), now = make("div", { "class": "gp-cnow" }), paused = make("div", { "class": "gp-cpause", title: "Where you paused" });
+        var ends = make("div", { "class": "gp-cends" }), from = make("span"), to = make("span");
+        var buttons = make("div", { "class": "gp-buttons" });
+        var setIn = make("button", { type: "button", title: "IN at the moment playing (I)" }, "IN here"), setOut = make("button", { type: "button", title: "OUT at the moment playing (O)" }, "OUT here");
+        var preview = make("button", { type: "button" }, "Preview"), go = make("button", { type: "button", "class": "gp-go" }, "Make clip"), close = make("button", { type: "button", title: "Back to where you paused (Esc)" }, "Close");
+        var result = make("div");
+        quality.addEventListener("change", function () {
+          clip.quality = quality.value;
+          store(CLIP_QUALITY_KEY, quality.value);
+          clip.result = null;
+          clipSay("Reading Kick's recording…");
+          loadClipPieces().catch(function (e) { clipSay(String(e.message || e), true); });
+        });
+        setIn.addEventListener("click", function () { markClip("in"); });
+        setOut.addEventListener("click", function () { markClip("out"); });
+        preview.addEventListener("click", previewClip);
+        go.addEventListener("click", makeClip);
+        close.addEventListener("click", closeClip);
+        head.append(title, marks, quality, says);
+        strip.append(win, hin, hout, now, paused);
+        ends.append(from, to);
+        buttons.append(setIn, setOut, preview, go, close);
+        box.append(head, strip, ends, buttons, result);
+        // Dragging: a handle moves its mark, the marked part moves both, elsewhere the nearer mark goes there.
+        var drag = null;
+        function timeAt(e) {
+          var r = strip.getBoundingClientRect(), w = clip.win;
+          return w[0] + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (w[1] - w[0]);
+        }
+        strip.addEventListener("pointerdown", function (e) {
+          if (!clip || clip.busy || e.button !== 0) return;
+          var t = timeAt(e);
+          drag = e.target === hin ? { what: "in" } : e.target === hout ? { what: "out" } : e.target === win ? { what: "both", from: t, inT: clip.inT, outT: clip.outT } :
+            { what: Math.abs(t - clip.inT) < Math.abs(t - clip.outT) ? "in" : "out" };
+          strip.setPointerCapture(e.pointerId);
+          move(e);
+        });
+        function move(e) {
+          if (!drag || !clip) return;
+          var t = Math.round(timeAt(e) * 2) / 2, last = clipLast();
+          if (drag.what === "in") clip.inT = Math.max(0, Math.min(t, clip.outT - 1, last - 1));
+          else if (drag.what === "out") clip.outT = Math.min(last, Math.max(t, clip.inT + 1));
+          else {
+            var d = Math.round((t - drag.from) * 2) / 2, len = drag.outT - drag.inT;
+            clip.inT = Math.max(0, Math.min(drag.inT + d, last - len));
+            clip.outT = clip.inT + len;
+          }
+          if (clip.outT - clip.inT > CLIP_MAX) { if (drag.what === "in") clip.outT = clip.inT + CLIP_MAX; else clip.inT = clip.outT - CLIP_MAX; }
+          clip.result = null;
+          drawClip();
+        }
+        strip.addEventListener("pointermove", move);
+        strip.addEventListener("pointerup", function () { drag = null; clip && (clip.win = null); drawClip(); });
+        strip.addEventListener("pointercancel", function () { drag = null; });
+        clipUi = { box: box, marks: marks, quality: quality, says: says, win: win, hin: hin, hout: hout, now: now, paused: paused, from: from, to: to,
+          setIn: setIn, setOut: setOut, preview: preview, go: go, result: result, dragging: function () { return !!drag; } };
+        ui.panel(box);
+        drawClip();
+      }
+      function drawClip() {
+        if (!clip || !clipUi) return;
+        var u = clipUi, last = clipLast();
+        // The strip: three minutes, from a little before IN to a little after OUT or the pause,
+        // kept still while a mark is dragged.
+        if (!clip.win || !u.dragging()) {
+          var w1 = Math.min(last, Math.max(clip.outT, clip.p) + 20), w0 = Math.max(0, Math.min(clip.inT - 20, w1 - 180));
+          if (!clip.win || clip.inT < clip.win[0] || clip.outT > clip.win[1] || !u.dragging()) clip.win = [w0, Math.max(w1, w0 + 10)];
+        }
+        var w = clip.win, span = w[1] - w[0], pct = function (t) { return Math.max(0, Math.min(100, (t - w[0]) / span * 100)) + "%"; };
+        u.win.style.left = pct(clip.inT);
+        u.win.style.width = Math.max(0, (Math.min(clip.outT, w[1]) - Math.max(clip.inT, w[0])) / span * 100) + "%";
+        u.hin.style.left = pct(clip.inT);
+        u.hout.style.left = pct(clip.outT);
+        u.paused.style.left = pct(clip.p);
+        var playing = rewound ? core.getPosition() : playingAt();
+        u.now.hidden = !(playing >= w[0] && playing <= w[1]);
+        u.now.style.left = pct(playing);
+        u.from.textContent = clockText(w[0]);
+        u.to.textContent = clockText(w[1]);
+        u.marks.textContent = clockText(clip.inT) + " → " + clockText(clip.outT) + "  ·  " + Math.round(clip.outT - clip.inT) + " s";
+        var names = clip.variants.map(function (v) { return v.name; }).join("|");
+        if (u.quality.dataset.names !== names) {
+          u.quality.dataset.names = names;
+          u.quality.textContent = "";
+          clip.variants.forEach(function (v) { u.quality.appendChild(make("option", { value: v.name }, v.name)); });
+        }
+        if (clip.variants.length) u.quality.value = clipVariant().name;
+        u.quality.hidden = !clip.variants.length;
+        u.says.textContent = clip.says;
+        u.says.classList.toggle("gp-bad", clip.bad);
+        u.setIn.disabled = u.setOut.disabled = u.preview.disabled = clip.busy;
+        u.go.disabled = clip.busy || !clip.pieces || clip.waiting;
+        if (clip.result && clip.result.parentNode !== u.result) { u.result.textContent = ""; u.result.appendChild(clip.result); }
+        if (!clip.result) u.result.textContent = "";
+      }
+
       function qualities() { try { return (core.getQualities() || []).slice().sort(function (a, b) { return b.bitrate - a.bitrate; }); } catch (e) { return []; } }
       function pickQuality(name) {
         store(QUALITY_KEY, name === "auto" ? null : name);
@@ -1061,7 +1538,9 @@
           }
           if (state === "Playing" && core.getPlaybackRate() !== rewindRate) core.setPlaybackRate(rewindRate);
           // Caught up with the end of the recording: live from here.
-          if (state === "Playing" && d != null && core.getPosition() >= d - 2) goLive();
+          // The clip maker's preview stops at OUT.
+          if (clip && clip.previewing && core.getPosition() >= clip.outT) { core.pause(); clip.previewing = false; }
+          if (state === "Playing" && d != null && core.getPosition() >= d - 2 && !clip) goLive();
         } else {
           // Each stall while catching up holds it 2 s further back (up to 8 s more), rather
           // than racing to the same spot to stall again.
@@ -1071,6 +1550,7 @@
           if (want !== liveRate) { liveRate = want; core.setPlaybackRate(want); }
           applyQuality(false);
         }
+        if (clip) drawClip();
         if (ui) ui.render();
       }
     }
@@ -1212,6 +1692,8 @@
           chapters: function () { return []; },
           chapterMenu: function () { return null; },
           frameAt: function () { return null; },
+          tools: function () { return []; },
+          panelKey: function () { return false; },
           seek: function () {},
           status: function () {
             var lat = latency(), behind = isFinite(lat) && lat > 0;
@@ -1293,7 +1775,7 @@
     }
   }
   // ---- end of Stream players: page
-  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, glorpPlayerPage];
+  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests, glorpPlayerPage];
 
   /** In a player's frame: puts the page part in, hands it the settings, and keeps what it found. */
   function playerFrame(kind) {
@@ -4399,6 +4881,34 @@
       } });
       chatLine([o[1] + " is installed, so Glorp leaves " + o[2] + " to it: no catch-up, rewind or picks of Glorp's there. To use Glorp's, turn " +
         o[1] + " off in your userscript manager. ", hide]);
+    });
+  }
+  // A screenshot or clip from Glorp in Kick's player ("Post in chat"): bigscreen's page gets
+  // it by postMessage from player.kick.com, and chat's frame (the same site, so it can listen
+  // there) offers it as a paste would be, in Glorp's upload. Nothing is uploaded until that's
+  // confirmed. Only PNG pictures and MP4 videos, up to the upload's own limit. A reloaded chat
+  // frame takes over from the one before.
+  var PLAYER_FILE_TYPES = { "image/png": ".png", "video/mp4": ".mp4" };
+  function watchPlayerFiles() {
+    var topWin;
+    try { topWin = window.top; if (topWin === window || !topWin.document) return; } catch (e) { return; }
+    var me = {};
+    topWin._glorpPlayerFiles = me;
+    topWin.addEventListener("message", function (e) {
+      if (topWin._glorpPlayerFiles !== me || e.origin !== "https://player.kick.com") return;
+      var d = e.data;
+      if (!d || d.glorpFile !== 1 || !(d.bytes instanceof ArrayBuffer)) return;
+      function reply(ok, why) { try { e.source.postMessage({ glorpFileAck: 1, ok: ok, why: why || "" }, e.origin); } catch (x) { /* the player went away */ } }
+      var ext = PLAYER_FILE_TYPES[d.type], input = document.getElementById("chat-input-control");
+      if (!ext) return reply(false, "Glorp's upload takes PNG pictures and MP4 videos from the player.");
+      if (d.bytes.byteLength > 300 * 1048576) return reply(false, "Too big for Glorp's upload (300 MB at most).");
+      if (!input) return reply(false, "Glorp's chat isn't ready yet.");
+      if (!uploadsOn()) { if (!state.local.uploadExplained) state.local.uploadShowNote = true; openSettings("upload"); return reply(false, "Uploads are off: Glorp's settings opened at Uploads, on bigscreen."); }
+      var name = String(d.name || "").replace(/[^\w.-]+/g, "-").slice(0, 100);
+      if (name.slice(-ext.length) !== ext) name = "kick" + ext;
+      diag("player", "a " + ext.slice(1) + " from Kick's player, " + d.bytes.byteLength + " bytes, to the upload");
+      askToUpload(new File([d.bytes], name, { type: d.type }), input);
+      reply(true);
     });
   }
   function watchPlayers() {
@@ -11130,7 +11640,7 @@
   function fillPlayers(form) {
     var cfg = playerConfig(state.local);
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
-      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, and Destiny's timeline shows the LWOD chapters written so far (from DGG DVR). They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
+      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from DGG DVR), and the camera and scissors make a screenshot or a clip (S, C) to save or post in chat. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
     form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
       { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
     form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
@@ -11813,6 +12323,7 @@
     tellCountOnce();
     keepCheckingNotices();
     watchPlayers();
+    watchPlayerFiles();
     return true;
   }
 

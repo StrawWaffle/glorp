@@ -6,10 +6,12 @@
 // 1. Kick: Glorp's controls in place of Kick's, the title, hiding when the mouse stops, keys,
 //    the delay, catching up, rewinding into the recording, faster, back to live, a pause that
 //    plays on from where it was, quality.
-// 2. Kick with Kickstiny's mark on the page: Glorp says so and stays out.
-// 3. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
+// 2. Kick in a frame of a stand-in bigscreen page: a screenshot and a 30 s clip, saved and
+//    posted to the page as Glorp's chat takes them; closing goes on from the pause.
+// 3. Kick with Kickstiny's mark on the page: Glorp says so and stays out.
+// 4. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
 //    stream, Fastest picks one.
-// 4. AngelThump with Edge Picker's mark: Glorp says so, stays out, and moves no request.
+// 5. AngelThump with Edge Picker's mark: Glorp says so, stays out, and moves no request.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -21,7 +23,7 @@ const { chromium } = require(pwPath);
 const src = fs.readFileSync(path.join(__dirname, "..", "..", "pages/userscript/glorp.user.js"), "utf8");
 const a = src.indexOf("  // ---- Stream players: page\n"), b = src.indexOf("  // ---- end of Stream players: page\n");
 assert(a > 0 && b > a, "the Stream players: page block is in the userscript");
-const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, glorpPlayerPage];")().map(String).join("\n");
+const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests, glorpPlayerPage];")().map(String).join("\n");
 
 const CONFIG = { kick: true, at: true, catchUp: 1.5, behind: 3.5 };
 function init(kind, before, config) {
@@ -32,6 +34,8 @@ function init(kind, before, config) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 async function check(name, fn) {
+  // ONLY=<words>: just the checks whose name has them.
+  if (process.env.ONLY && name.indexOf(process.env.ONLY) < 0) return;
   try { await fn(); console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n     " + e.message); }
 }
 async function until(fn, ms, what) {
@@ -46,7 +50,7 @@ async function until(fn, ms, what) {
 
 (async () => {
   const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
-  const context = await browser.newContext({ viewport: { width: 960, height: 540 } });
+  const context = await browser.newContext({ viewport: { width: 960, height: 540 }, acceptDownloads: true });
   try {
     const kickUrl = "https://player.kick.com/" + kickChannel + "?autoplay=true&muted=true";
 
@@ -157,6 +161,64 @@ async function until(fn, ms, what) {
       await p.click("#glorp-player .gp-menu .gp-opt:text-is('" + q + "')");
       assert.strictEqual(await p.evaluate(() => localStorage.getItem("glorp-kick-quality")), q);
       await p.evaluate(() => localStorage.removeItem("glorp-kick-quality"));
+      await p.close();
+    });
+
+    await check("Kick: screenshot and clip, saved and posted to chat", async () => {
+      // A stand-in for bigscreen's page on destiny.gg's address (answered here, never asked of
+      // destiny.gg) with Kick's player in a frame, taking files as Glorp's chat would.
+      const STAND_IN = "https://www.destiny.gg/glorp-players-check";
+      await context.route(STAND_IN, (route) => route.fulfill({ contentType: "text/html", body:
+        "<!doctype html><body style='margin:0;background:#000'><iframe src='" + kickUrl + "' allow='fullscreen; autoplay' style='border:0;width:960px;height:540px'></iframe>" +
+        "<script>window.got = []; addEventListener('message', function (e) { if (e.origin !== 'https://player.kick.com' || !e.data || e.data.glorpFile !== 1) return;" +
+        " got.push({ name: e.data.name, type: e.data.type, size: e.data.bytes.byteLength, head: Array.from(new Uint8Array(e.data.bytes.slice(0, 12))) });" +
+        " e.source.postMessage({ glorpFileAck: 1, ok: true }, e.origin); });</script></body>" }));
+      const p = await context.newPage();
+      await p.addInitScript("if (location.hostname === 'player.kick.com') {" + init("kick") + "}");
+      await p.goto(STAND_IN);
+      const f = await until(async () => p.frames().find((x) => /player\.kick\.com/.test(x.url())), 15000, "Kick's frame");
+      await until(() => f.evaluate(() => !!document.getElementById("glorp-player")), 40000, "Glorp's controls in the frame");
+      const click = (sel) => f.evaluate((s) => document.querySelector(s).click(), sel);
+      const says = () => f.evaluate(() => { const s = document.querySelector("#glorp-player .gp-panel .gp-says"); return s ? s.textContent : ""; });
+      // Screenshot: a PNG to save or post.
+      await until(() => f.evaluate(() => { const v = document.querySelector("video"); return v && v.videoWidth > 0; }), 20000, "a picture");
+      await click("#glorp-player button[aria-label^='Screenshot']");
+      await until(() => f.evaluate(() => !!document.querySelector("#glorp-player .gp-panel .gp-file-pic")), 10000, "the screenshot's panel");
+      const shotSave = p.waitForEvent("download");
+      await f.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-panel button")].find((b) => b.textContent === "Save").click());
+      const shot = await shotSave;
+      assert(/^kick-[\w-]+-\d{4}-\d\d-\d\d-[\d.]+\.png$/.test(shot.suggestedFilename()), "named: " + shot.suggestedFilename());
+      await f.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-panel button")].find((b) => b.textContent === "Post in chat").click());
+      await until(() => p.evaluate(() => window.got.length === 1), 10000, "the screenshot at bigscreen's page");
+      const png = await p.evaluate(() => window.got[0]);
+      assert.strictEqual(png.type, "image/png");
+      assert.deepStrictEqual(png.head.slice(1, 4), [80, 78, 71], "a PNG");
+      await until(async () => /In Glorp's upload/.test(await says()), 5000, "the player says it's in the upload");
+      await f.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-panel button")].find((b) => b.textContent === "Close").click());
+      // Clip: pauses, marks the 30 s before, waits for the recording, makes an MP4.
+      await click("#glorp-player button[aria-label^='Clip']");
+      await until(() => f.evaluate(() => document.querySelector("video").paused), 5000, "paused for the clip");
+      await until(async () => /Drag IN and OUT/.test(await says()), 75000, "the recording reaches the pause");
+      assert(/\u00b7\s+30 s$/.test(await f.evaluate(() => document.querySelector("#glorp-player .gp-panel .gp-head span").textContent)), "30 s marked");
+      await click("#glorp-player .gp-panel .gp-go");
+      await until(async () => /^Clip ready/.test(await says()) || /Couldn't/.test(await says()), 120000, "the clip made");
+      assert(/^Clip ready/.test(await says()), await says());
+      const clipSave = p.waitForEvent("download");
+      await f.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-panel button")].find((b) => b.textContent === "Save").click());
+      const saved = await clipSave;
+      assert(/-30s\.mp4$/.test(saved.suggestedFilename()), "named: " + saved.suggestedFilename());
+      const bytes = fs.readFileSync(await saved.path());
+      // CLIP_OUT=<folder>: keep the clip and a picture of the clip maker there.
+      if (process.env.CLIP_OUT) { fs.writeFileSync(path.join(process.env.CLIP_OUT, "clip.mp4"), bytes); await p.screenshot({ path: path.join(process.env.CLIP_OUT, "clip-panel.png") }); }
+      assert.strictEqual(bytes.slice(4, 8).toString("latin1"), "ftyp", "an MP4");
+      console.log("     clip: " + Math.round(bytes.length / 1024) + " KB, " + await says());
+      await f.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-panel button")].find((b) => b.textContent === "Post in chat").click());
+      await until(() => p.evaluate(() => window.got.length === 2), 15000, "the clip at bigscreen's page");
+      assert.strictEqual(await p.evaluate(() => window.got[1].type), "video/mp4");
+      // Close: carries on from the pause, in the recording.
+      await f.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-panel button")].find((b) => b.textContent === "Close").click());
+      await until(() => f.evaluate(() => { const v = document.querySelector("video"); return !v.paused && v.readyState >= 3; }), 20000, "playing on from the pause");
+      assert(/behind$/.test(await f.evaluate(() => document.querySelector("#glorp-player .gp-status").textContent)), "in the recording, behind live");
       await p.close();
     });
 
