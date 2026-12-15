@@ -202,7 +202,14 @@
   `playerDelay` as the app's live delays), this browser only, in a
   `glorp-player-config` event; picks made in a player (Kick's quality,
   AngelThump's server) stay in that site's localStorage. Catching up is the
-  app's rule (`catchUpRate`). Kick: IVS found through React as Kickstiny
+  app's rule (`catchUpRate`). Both players get Glorp's own controls
+  (`shell`) in place of theirs, which are hidden by CSS: the channel, the
+  stream's title, viewers and uptime along the top (asked of Kick's channel
+  info and AngelThump's streams API once a minute), play, sound, status,
+  catch-up speed, a settings menu and fullscreen along the bottom, with
+  Kick's timeline above them. They show on mouse moves that change the
+  pointer's place (the browser also sends moves when the page changes under a
+  still mouse) and hide 3 s after, or at once when it leaves. Kick: IVS found through React as Kickstiny
   finds it, the delay from `getLiveLatency`, speed by `setPlaybackRate`;
   rewinding loads the broadcast's recording (`web.kick.com/api/v1/stream/<vod_id>/playback`,
   as `Resolver.kt`) into the same player with Kick's `Ended` listeners held,

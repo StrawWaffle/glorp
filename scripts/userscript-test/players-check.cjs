@@ -3,9 +3,11 @@
 // can't play Kick's H.264). The page part goes in as the page starts, as the userscript puts it.
 //   node scripts/userscript-test/players-check.cjs <path to playwright> <live Kick channel> [live AngelThump channel]
 // A live AngelThump channel is looked up when none is given. Checks:
-// 1. Kick: Glorp's bar, the delay, catching up, rewinding into the recording, faster, back to live.
+// 1. Kick: Glorp's controls in place of Kick's, the title, hiding when the mouse stops, keys,
+//    the delay, catching up, rewinding into the recording, faster, back to live, quality.
 // 2. Kick with Kickstiny's mark on the page: Glorp says so and stays out.
-// 3. AngelThump: the bar, a server picked by hand carries the stream, Fastest picks one.
+// 3. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
+//    stream, Fastest picks one.
 // 4. AngelThump with Edge Picker's mark: Glorp says so, stays out, and moves no request.
 "use strict";
 const fs = require("fs");
@@ -47,39 +49,76 @@ async function until(fn, ms, what) {
   try {
     const kickUrl = "https://player.kick.com/" + kickChannel + "?autoplay=true&muted=true";
 
-    await check("Kick: bar, delay, catching up, rewind, faster, back to live", async () => {
+    const status = (p) => p.evaluate(() => document.querySelector("#glorp-player .gp-status").textContent);
+    // Moves the mouse over the player, so the bars show.
+    const wake = async (p) => { await p.mouse.move(300 + Math.random() * 50, 200); await p.mouse.move(320 + Math.random() * 50, 210); };
+
+    await check("Kick: Glorp's controls instead of Kick's, title, delay, catching up, rewind, faster, back to live", async () => {
       const p = await context.newPage();
       await p.addInitScript(init("kick"));
       await p.goto(kickUrl);
       await until(() => p.evaluate(() => window.__seen.length > 0), 30000, "Glorp decided");
       assert.deepStrictEqual(await p.evaluate(() => window.__seen), [null]);
-      await until(() => p.evaluate(() => /^Live/.test(document.querySelector("#glorp-pbar .g-text").textContent) && /s behind/.test(document.querySelector("#glorp-pbar .g-text").textContent)), 20000, "the delay shows");
-      // Fallen behind: half speed for 12 s, about 6 s more delay, all of it buffered.
+      await until(() => p.evaluate(() => !!document.getElementById("glorp-player")), 5000, "the controls");
+      assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector("main .z-controls")).display), "none", "Kick's own controls are hidden");
+      await until(async () => /^Live\s+\u00b7\s+[\d.]+ s behind/.test(await status(p)), 20000, "the delay shows");
+      await until(() => p.evaluate(() => document.querySelector("#glorp-player .gp-channel").textContent.length > 0 && document.querySelector("#glorp-player .gp-title").textContent.length > 0), 15000, "the channel and the stream's title");
+      // The bars: shown by moving the mouse, gone 3 s after it stops.
+      await wake(p);
+      assert.strictEqual(await p.evaluate(() => document.getElementById("glorp-player").classList.contains("gp-hidden")), false, "shown while the mouse moves");
+      await sleep(3600);
+      assert.strictEqual(await p.evaluate(() => document.getElementById("glorp-player").classList.contains("gp-hidden")), true, "hidden once it stops");
+      // Keys: M mutes and unmutes, Space pauses and plays.
+      const muted = await p.evaluate(() => document.querySelector("video").muted);
+      await p.keyboard.press("m");
+      await until(() => p.evaluate((m) => document.querySelector("video").muted !== m, muted), 3000, "M");
+      await p.keyboard.press("m");
+      await p.keyboard.press(" ");
+      await until(() => p.evaluate(() => document.querySelector("video").paused), 3000, "Space pauses");
+      await p.keyboard.press(" ");
+      await until(() => p.evaluate(() => !document.querySelector("video").paused), 5000, "Space plays");
+      // Fallen behind: half speed until Glorp takes over, which it does once the delay is
+      // past the setting's (Kick's player takes a new speed a moment after it's set).
       await p.evaluate(() => { document.querySelector("video").playbackRate = 0.5; });
-      await sleep(12000);
-      await p.evaluate(() => { document.querySelector("video").playbackRate = 1; });
-      // Kick's player takes a new speed a moment after it's set.
-      await until(() => p.evaluate(() => /catching up/.test(document.querySelector("#glorp-pbar .g-text").textContent) && document.querySelector("video").playbackRate > 1), 20000, "catching up, faster");
-      await until(() => p.evaluate(() => !/catching up/.test(document.querySelector("#glorp-pbar .g-text").textContent) && document.querySelector("video").playbackRate === 1), 30000, "caught up, normal speed");
-      // The recording: its timeline shows once it's found.
-      await until(() => p.evaluate(() => !document.querySelector("#glorp-pbar input[type=range]").hidden), 30000, "the timeline shows");
-      const before = await p.evaluate(() => {
-        const r = document.querySelector("#glorp-pbar input[type=range]");
-        r.value = String(Number(r.max) - 180);
-        r.dispatchEvent(new Event("change"));
-        return Number(r.max);
+      await until(async () => /catching up/.test(await status(p)) && await p.evaluate(() => document.querySelector("video").playbackRate > 1), 30000, "catching up, faster");
+      await until(async () => !/catching up/.test(await status(p)) && await p.evaluate(() => document.querySelector("video").playbackRate === 1), 30000, "caught up, normal speed");
+      // The recording: its timeline shows once it's found. Pressed 3 minutes from its end.
+      await until(() => p.evaluate(() => !document.querySelector("#glorp-player .gp-line").hidden), 30000, "the timeline shows");
+      await wake(p);
+      const box = await p.evaluate(() => {
+        const r = document.querySelector("#glorp-player .gp-line").getBoundingClientRect();
+        return { x: r.x, y: r.y + r.height / 2, w: r.width };
       });
-      await until(() => p.evaluate(() => /behind$/.test(document.querySelector("#glorp-pbar .g-text").textContent) && !document.querySelector("#glorp-pbar button[title='Back to live']").hidden), 20000, "rewound");
-      const t1 = await p.evaluate(() => document.querySelector("#glorp-pbar .g-text").textContent);
-      assert(/^−(2|3):\d\d behind$/.test(t1), "about 3 minutes behind: " + t1 + " (timeline " + before + " s)");
+      const end = await p.evaluate(() => {
+        const t = /(\d+:\d\d(?::\d\d)?)$/.exec(document.querySelector("#glorp-player .gp-facts").textContent);
+        return t ? t[1].split(":").reduce((a, b) => a * 60 + Number(b), 0) - 10 : 0;
+      });
+      assert(end > 300, "the broadcast is long enough to rewind 3 minutes");
+      const x = box.x + box.w * (end - 180) / end;
+      await p.mouse.move(x, box.y);
+      await p.mouse.down();
+      await p.mouse.up();
+      await until(async () => /behind$/.test(await status(p)) && await p.evaluate(() => !document.querySelector("#glorp-player button[title='Back to live']").hidden), 20000, "rewound");
+      const t1 = await status(p);
+      assert(/\u00b7\s+(2|3):\d\d behind$/.test(t1), "about 3 minutes behind: " + t1);
       // Faster: Catch up goes to 1.25x, then 1.5x.
-      await p.evaluate(() => { const s = [...document.querySelectorAll("#glorp-pbar button")].find((x) => /Catch up/.test(x.textContent)); s.click(); s.click(); });
+      await wake(p);
+      await p.click("#glorp-player .gp-speed");
+      await p.click("#glorp-player .gp-speed");
       await until(() => p.evaluate(() => document.querySelector("video").playbackRate === 1.5), 10000, "rewound at 1.5x");
-      assert(/1\.5×/.test(await p.evaluate(() => document.getElementById("glorp-pchip").textContent)));
-      await p.evaluate(() => document.querySelector("#glorp-pbar button[title='Back to live']").click());
-      await until(() => p.evaluate(() => /^Live/.test(document.querySelector("#glorp-pbar .g-text").textContent) && document.querySelector("#glorp-pbar button[title='Back to live']").hidden), 15000, "back to live");
+      assert(/1\.5\u00d7/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-chip").textContent)));
+      await wake(p);
+      await p.click("#glorp-player button[title='Back to live']");
+      await until(async () => /^Live/.test(await status(p)) && await p.evaluate(() => document.querySelector("#glorp-player button[title='Back to live']").hidden), 15000, "back to live");
       await until(() => p.evaluate(() => { const v = document.querySelector("video"); return !v.paused && v.readyState >= 3; }), 15000, "playing live again");
       assert.strictEqual(p.url(), kickUrl, "no reload");
+      // Quality: picked in the settings menu, and kept.
+      await wake(p);
+      await p.click("#glorp-player button[aria-label=Settings]");
+      const q = await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu button")].map((b) => b.textContent).filter((t) => /^\d+p/.test(t)).pop());
+      await p.click("#glorp-player .gp-menu button:text-is('" + q + "')");
+      assert.strictEqual(await p.evaluate(() => localStorage.getItem("glorp-kick-quality")), q);
+      await p.evaluate(() => localStorage.removeItem("glorp-kick-quality"));
       await p.close();
     });
 
@@ -91,7 +130,7 @@ async function until(fn, ms, what) {
       await until(() => p.evaluate(() => window.__seen.length > 0), 30000, "Glorp decided");
       assert.deepStrictEqual(await p.evaluate(() => window.__seen), ["kickstiny"]);
       await sleep(2000);
-      assert.strictEqual(await p.evaluate(() => !!document.getElementById("glorp-pbar")), false);
+      assert.strictEqual(await p.evaluate(() => !!document.getElementById("glorp-player")), false);
       await p.close();
     });
 
@@ -111,22 +150,36 @@ async function until(fn, ms, what) {
       const servedFrom = (p) => p.evaluate(() => performance.getEntriesByType("resource").map((e) => e.name)
         .filter((n) => /\/hls\/.*\.(m4s|ts)(\?|$)/.test(n)).slice(-3).map((n) => new URL(n).hostname));
 
-      await check("AngelThump (" + at + "): bar, a server picked by hand, Fastest", async () => {
+      await check("AngelThump (" + at + "): Glorp's controls, title, a server picked by hand, Fastest", async () => {
         const p = await context.newPage();
         await p.addInitScript(init("at"));
         await p.goto(atUrl);
         await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
         assert.deepStrictEqual(await p.evaluate(() => window.__seen), [null]);
         await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
-        await until(() => p.evaluate(() => / s behind · [A-Z0-9]+/.test(document.querySelector("#glorp-pbar .g-text").textContent)), 30000, "the delay and server show");
+        await until(async () => / s behind\s+\u00b7\s+[A-Z0-9]+/.test(await status(p)), 30000, "the delay and server show");
+        assert.strictEqual(await p.evaluate(() => getComputedStyle(document.querySelector("video~.MuiBox-root")).display), "none", "AngelThump's own controls are hidden");
+        await until(() => p.evaluate(() => document.querySelector("#glorp-player .gp-channel").textContent.length > 0), 15000, "the channel");
         const site = (await servedFrom(p)).pop();
         const other = site === "nyc1.angelthump.com" ? "ams1.angelthump.com" : "nyc1.angelthump.com";
-        await p.selectOption("#glorp-pbar select", other);
-        await until(async () => (await servedFrom(p)).slice(-2).every((h) => h === other), 20000, "pieces from " + other);
         const label = other.split(".")[0].toUpperCase();
-        await until(() => p.evaluate((l) => document.querySelector("#glorp-pbar .g-text").textContent.indexOf(l) >= 0, label), 5000, "the bar names " + label);
-        await p.selectOption("#glorp-pbar select", "fastest");
-        await until(() => p.evaluate(() => /Fastest \([A-Z0-9]+\)/.test([...document.querySelectorAll("#glorp-pbar option")].map((o) => o.textContent).join("|"))), 15000, "Fastest found one");
+        const pickServer = async (text) => {
+          await wake(p);
+          await p.click("#glorp-player button[aria-label=Settings]");
+          await p.click("#glorp-player .gp-menu button:text-matches('^" + text + "')");
+        };
+        await pickServer(label);
+        await until(async () => (await servedFrom(p)).slice(-2).every((h) => h === other), 20000, "pieces from " + other);
+        await until(async () => (await status(p)).indexOf(label) >= 0, 5000, "the bar names " + label);
+        await pickServer("Fastest");
+        await until(async () => {
+          await wake(p);
+          const open = await p.evaluate(() => !document.querySelector("#glorp-player .gp-menu").hidden);
+          if (!open) await p.click("#glorp-player button[aria-label=Settings]");
+          const found = await p.evaluate(() => /Fastest \([A-Z0-9]+\)/.test([...document.querySelectorAll("#glorp-player .gp-menu button")].map((o) => o.textContent).join("|")));
+          await p.keyboard.press("Escape");
+          return found;
+        }, 15000, "Fastest found one");
         await p.evaluate(() => localStorage.removeItem("glorp-at-server"));
         await p.close();
       });
@@ -142,7 +195,7 @@ async function until(fn, ms, what) {
         await until(async () => (await servedFrom(p)).length > 0, 20000, "the stream plays");
         // (Unless AngelThump itself picked Singapore for this machine.)
         assert(!(await servedFrom(p)).includes("sgp1.angelthump.com"), "not moved to the kept pick");
-        assert.strictEqual(await p.evaluate(() => !!document.getElementById("glorp-pbar")), false);
+        assert.strictEqual(await p.evaluate(() => !!document.getElementById("glorp-player")), false);
         await p.evaluate(() => localStorage.removeItem("glorp-at-server"));
         await p.close();
       });
