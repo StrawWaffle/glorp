@@ -2,9 +2,11 @@
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
 // @version      4.17
-// @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
+// @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
+// @match        https://player.kick.com/*
+// @match        https://player.angelthump.com/*
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.xmlHttpRequest
@@ -209,6 +211,625 @@
     apply();
     syncSoon();
   }
+
+  // ---- Stream players: Glorp inside Kick's and AngelThump's own players
+  // Bigscreen plays Kick and AngelThump in frames of their own sites (player.kick.com,
+  // player.angelthump.com), and the script runs there too. Kick: catching up with live, rewinding
+  // to the broadcast's start and a quality that stays picked. AngelThump: catching up, how far
+  // behind live it is, and which of its servers the stream comes from. Both are page script
+  // (the players' objects aren't reachable from a userscript's own world; neither page has a
+  // CSP), handed the settings by a `glorp-player-config` event.
+  // Kickstiny (Kick) and AngelThump Edge Picker do the same jobs; when either is installed,
+  // Glorp leaves that player to it entirely and says so in chat (`glorp-players-seen`).
+  var PLAYER_SEEN_KEY = "glorp-players-seen";
+  // How far behind live a stream may fall before catching up, in seconds (the app's live delays).
+  var PLAYER_BEHIND = { close: 3.5, steadier: 8, steadiest: 15 };
+  var PLAYER_CATCH_UP = [1, 1.25, 1.5, 2];
+  /** The players' settings, from this browser's local settings. */
+  function playerConfig(local) {
+    local = local || {};
+    var cap = PLAYER_CATCH_UP.indexOf(local.playerCatchUp) >= 0 ? local.playerCatchUp : 1.5;
+    return { kick: local.playerKick !== false, at: local.playerAt !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close };
+  }
+
+  // ---- Stream players: page
+  // These functions are copied into the player's page as text, so they use nothing outside
+  // themselves but each other.
+  /**
+   * The speed to play a live stream at: [latency] seconds behind live, [target] the most it
+   * may be, [ahead] seconds buffered, [cap] the fastest (1: off), [current] the speed now.
+   * As the app's player: the full speed from 5 s past the target, less as the gap closes,
+   * normal within 0.75 s of it. It only speeds up while enough is buffered (1.5 s to
+   * start, 1 s to go on), so it doesn't run the buffer dry chasing the newest piece.
+   * Rounded to 0.05, so it isn't set again for every small change.
+   */
+  function catchUpRate(latency, target, ahead, cap, current) {
+    if (!(cap > 1) || !isFinite(latency) || !isFinite(ahead) || !isFinite(target)) return 1;
+    var past = latency - target;
+    if (past < 0.75) return 1;
+    if (ahead < (current > 1 ? 1 : 1.5)) return 1;
+    var speed = 1 + (cap - 1) * Math.min(1, past / 5);
+    return Math.max(1.05, Math.min(cap, Math.round(speed * 20) / 20));
+  }
+  /** Kick's "2026-12-15 21:30:03" (UTC) in ms, or NaN. */
+  function parseKickTime(text) {
+    var m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(String(text || ""));
+    return m ? Date.parse(m[1] + "T" + m[2] + "Z") : NaN;
+  }
+  /** Seconds as "1:02:03" or "4:05". */
+  function clockText(seconds) {
+    var s = Math.max(0, Math.floor(seconds)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (h ? h + ":" + two(m) : m) + ":" + two(s % 60);
+  }
+  /** The AngelThump server [url] goes to ("fra1.angelthump.com"), for its stream pieces only (/hls/); null otherwise. */
+  function edgeOf(url) {
+    var m = /^https:\/\/([a-z0-9][a-z0-9-]{0,61}[a-z0-9])\.angelthump\.com(?::\d+)?\/hls\//i.exec(String(url));
+    if (!m) return null;
+    // vigor sends the player on to a server; the others aren't stream servers.
+    var name = m[1].toLowerCase();
+    return /^(vigor|player|api|www|static|uws|ingest|sso|auth|thumbnail)$/.test(name) ? null : name + ".angelthump.com";
+  }
+  /** [url] on server [host] instead. */
+  function edgeRewrite(url, host) {
+    return String(url).replace(/^https:\/\/[^/]+/i, "https://" + host);
+  }
+  /** Glorp's part of the player page; [kind] is "kick" or "at". */
+  function glorpPlayerPage(kind) {
+    if (window.__glorpPlayer) return;
+    window.__glorpPlayer = true;
+    var CFG_KEY = "glorp-player-config";
+    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5 };
+    try { var kept = JSON.parse(localStorage.getItem(CFG_KEY)); if (kept && typeof kept === "object") cfg = kept; } catch (e) { /* the defaults */ }
+    var changed = function () {};
+    document.addEventListener("glorp-player-config", function (e) {
+      try { cfg = JSON.parse(e.detail); localStorage.setItem(CFG_KEY, e.detail); } catch (x) { return; }
+      changed();
+    });
+    function tell(other) {
+      document.dispatchEvent(new CustomEvent("glorp-player-seen", { detail: JSON.stringify({ other: other }) }));
+    }
+    function store(key, value) { try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* not kept */ } }
+    function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+    function fiberOf(node) {
+      for (var k in node) if (k.indexOf("__reactFiber$") === 0) return node[k];
+      return null;
+    }
+    function make(tag, attrs, text) {
+      var n = document.createElement(tag);
+      for (var a in attrs || {}) { if (a.indexOf("on") === 0) n.addEventListener(a.slice(2), attrs[a]); else n.setAttribute(a, attrs[a]); }
+      if (text != null) n.textContent = text;
+      return n;
+    }
+
+    // The bar: over the top of the player while the mouse moves on it, plain, like the
+    // player's own controls. A line of its own stays while rewound or catching up.
+    var bar = null, chip = null, hideTimer = null, holding = false;
+    function mountBar() {
+      if (bar) return;
+      var style = make("style", {}, "#glorp-pbar{position:fixed;left:0;right:0;top:0;z-index:2147483000;display:flex;align-items:center;gap:8px;padding:6px 10px;" +
+        "background:rgba(0,0,0,.75);color:#fff;font:500 12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;opacity:0;pointer-events:none;transition:opacity .15s}" +
+        "#glorp-pbar.on{opacity:1;pointer-events:auto}#glorp-pbar .g-name{color:#b7fa44;font-weight:600}" +
+        "#glorp-pbar button,#glorp-pbar select{font:inherit;color:#fff;background:#1d1d1d;border:1px solid #555;border-radius:3px;padding:1px 7px;cursor:pointer;flex:none}" +
+        "#glorp-pbar button:hover,#glorp-pbar select:hover{border-color:#aaa}#glorp-pbar [hidden]{display:none}" +
+        "#glorp-pbar input[type=range]{flex:1;min-width:60px;margin:0;accent-color:#b7fa44;cursor:pointer}" +
+        "#glorp-pbar .g-gap{flex:1}#glorp-pbar .g-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+        "#glorp-pchip{position:fixed;left:8px;top:8px;z-index:2147482999;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;" +
+        "font:600 12px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;pointer-events:none}#glorp-pchip[hidden]{display:none}");
+      document.head.appendChild(style);
+      bar = make("div", { id: "glorp-pbar" });
+      bar.appendChild(make("span", { "class": "g-name", title: "Glorp's controls (settings: Glorp in chat, Bigscreen's stream)" }, "Glorp"));
+      chip = make("div", { id: "glorp-pchip", hidden: "" });
+      document.body.appendChild(bar);
+      document.body.appendChild(chip);
+      bar.addEventListener("pointerenter", function () { holding = true; });
+      bar.addEventListener("pointerleave", function () { holding = false; nudge(); });
+      document.addEventListener("pointermove", nudge, { passive: true });
+      document.addEventListener("pointerdown", nudge, { passive: true });
+    }
+    function nudge() {
+      if (!bar) return;
+      bar.classList.add("on");
+      clearTimeout(hideTimer);
+      hideTimer = setTimeout(function () {
+        if (holding || bar.contains(document.activeElement) && document.activeElement.tagName === "SELECT") return nudge();
+        bar.classList.remove("on");
+      }, 2500);
+    }
+    function unmountBar() {
+      if (bar) bar.remove();
+      if (chip) chip.remove();
+      bar = chip = null;
+      document.removeEventListener("pointermove", nudge);
+      document.removeEventListener("pointerdown", nudge);
+    }
+    function showChip(text) {
+      if (!chip) return;
+      chip.hidden = !text;
+      if (text && chip.textContent !== text) chip.textContent = text;
+    }
+
+    if (kind === "kick") kick();
+    else if (kind === "at") angelthump();
+
+    // ---- Kick: its player is Amazon IVS, found as Kickstiny finds it.
+    function kick() {
+      var slug = (location.pathname.split("/")[1] || "").toLowerCase();
+      if (!/^[\w-]{1,40}$/.test(slug)) return;
+      var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null;
+      window.addEventListener("load", function () { loadedAt = Date.now(); });
+      if (document.readyState === "complete") loadedAt = Date.now();
+      (function find() {
+        // Kickstiny starts once the page has loaded and marks itself straight away, so look
+        // a moment after that: Glorp decides only once it could have seen it.
+        if (++tries > 160) return;
+        if (!loadedAt || Date.now() - loadedAt < 1500) return setTimeout(find, 250);
+        core = core || findCore();
+        if (!core) return setTimeout(find, 250);
+        other = kickstiny() ? "kickstiny" : null;
+        tell(other);
+        changed = decide;
+        decide();
+      })();
+      function kickstiny() { return !!(window.__kickQualityExtensionInjected || document.getElementById("kickstiny")); }
+      function findCore() {
+        var video = document.querySelector("video"), f = video && fiberOf(video);
+        for (var i = 0; f && i < 300; i++, f = f.return) {
+          if (f.tag !== 0 && f.tag !== 1) continue;
+          for (var h = f.memoizedState; h; h = h.next) {
+            var ref = h.memoizedState && typeof h.memoizedState === "object" && "current" in h.memoizedState ? h.memoizedState.current : null;
+            if (!ref || typeof ref !== "object") continue;
+            var t = ref.core && typeof ref.core === "object" ? ref.core : ref;
+            if (["setQuality", "setAutoQualityMode", "getLiveLatency", "getBufferDuration", "setPlaybackRate", "getState"].every(function (n) { return typeof t[n] === "function"; })) return t;
+          }
+        }
+        return null;
+      }
+      function decide() {
+        var on = cfg.kick !== false && !other;
+        if (on && !running) start();
+        else if (!on && running) stop();
+      }
+
+      var emitter = null, canRewind = false;
+      var rec = null, recAt = 0, recRetry = 60000, recTimer = null;
+      var rewound = false, livePath = null, held = [], pending = null, rewindRate = 1;
+      var liveRate = 1, extra = 0, buffering = false, dragging = false;
+      var ui = {};
+      function start() {
+        running = true;
+        emitter = core.emitter && core.emitter.emitter;
+        canRewind = ["load", "seekTo", "getPosition", "getDuration", "getPath", "play", "isPaused", "isSeeking", "addEventListener", "removeEventListener"].every(function (n) { return typeof core[n] === "function"; }) &&
+          !!emitter && ["rawListeners", "on", "removeListener"].every(function (n) { return typeof emitter[n] === "function"; });
+        mountBar();
+        ui.range = make("input", { type: "range", min: "0", max: "1", step: "1", value: "1", "aria-label": "Rewind", hidden: "" });
+        ui.range.addEventListener("input", function () { dragging = true; ui.text.textContent = "−" + clockText(Number(ui.range.max) - Number(ui.range.value)); });
+        ui.range.addEventListener("change", function () { dragging = false; seek(Number(ui.range.value)); });
+        ui.back = make("button", { type: "button", title: "Back 30 seconds", hidden: "", onclick: function () { seek(position() - 30); } }, "−30 s");
+        ui.gap = make("span", { "class": "g-gap" });
+        ui.text = make("span", { "class": "g-text" });
+        ui.speed = make("button", { type: "button", hidden: "", onclick: function () {
+          var speeds = [1, 1.25, 1.5, 2, 3];
+          rewindRate = speeds[(speeds.indexOf(rewindRate) + 1) % speeds.length];
+          if (rewound) core.setPlaybackRate(rewindRate);
+          render();
+        } });
+        ui.live = make("button", { type: "button", title: "Back to live", hidden: "", onclick: goLive }, "Live");
+        ui.quality = make("select", { title: "Quality (kept for Kick's player in this browser)", onchange: function () { pickQuality(ui.quality.value); } });
+        [ui.range, ui.back, ui.gap, ui.text, ui.speed, ui.live, ui.quality].forEach(function (n) { bar.appendChild(n); });
+        if (canRewind) discover();
+        timer = setInterval(tick, 500);
+        tick();
+      }
+      function stop() {
+        running = false;
+        if (rewound) goLive();
+        clearInterval(timer);
+        clearTimeout(recTimer);
+        if (liveRate !== 1) { liveRate = 1; try { core.setPlaybackRate(1); } catch (e) { /* gone */ } }
+        unmountBar();
+        ui = {};
+      }
+
+      // The broadcast's recording, as Kick's own site asks for it: the channel's current
+      // broadcast names its vod_id, and the playback API answers with its "dvr" playlist.
+      function discover() {
+        clearTimeout(recTimer);
+        fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(slug) + "/info", { cache: "no-store" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (info) {
+          var ls = info && info.livestream;
+          if (!ls || !ls.vod_id) return null;
+          return fetch("https://web.kick.com/api/v1/stream/" + encodeURIComponent(ls.vod_id) + "/playback", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ video_player: { player: {} }, video_session: {}, user_session: {} }),
+          }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+            var dvr = j && j.playback_url && j.playback_url.dvr;
+            var startedAt = parseKickTime(ls.start_time);
+            return dvr && isFinite(startedAt) ? { source: dvr, start: startedAt, id: ls.id } : null;
+          });
+        }).then(function (found) {
+          if (!running) return;
+          if (found) { if (!rewound || !rec) rec = found; recAt = Date.now(); recRetry = 60000; }
+          else again();
+          render();
+        }, function () { if (running) again(); });
+      }
+      // Backs off to 15 minutes for a channel whose recording doesn't show up.
+      function again() {
+        recTimer = setTimeout(discover, recRetry);
+        recRetry = Math.min(recRetry * 2, 15 * 60000);
+      }
+      // A recording reports a huge length while it isn't known yet.
+      function recDuration() {
+        var d = core.getDuration();
+        return typeof d === "number" && isFinite(d) && d > 0 && d < Math.pow(2, 30) ? d : null;
+      }
+      // The recording ends about 10 s short of the time since the broadcast started.
+      function timelineEnd() {
+        var d = rewound ? recDuration() : null;
+        return d != null ? d : rec ? Math.max(0, (Date.now() - rec.start) / 1000 - 10) : 0;
+      }
+      function position() {
+        var end = timelineEnd();
+        return rewound ? Math.min(core.getPosition(), end) : end;
+      }
+      // Kick takes the recording's end as the channel going offline, so its Ended listeners
+      // wait while the recording plays.
+      function holdEnded() {
+        emitter.rawListeners("Ended").forEach(function (l) {
+          if (l === goLive) return;
+          emitter.removeListener("Ended", l);
+          if (held.indexOf(l) < 0) held.push(l);
+        });
+      }
+      function recError() { goLive(); }
+      function seek(t) {
+        if (!rec || !canRewind) return;
+        var d = rewound ? recDuration() : null, end = timelineEnd(), last = d != null ? d : end;
+        t = Math.max(0.1, Math.min(t, last));
+        if (!isFinite(t)) return;
+        // To the end is back to live.
+        if (t >= last - 2) { if (rewound) goLive(); return; }
+        if (!rewound) {
+          livePath = core.getPath();
+          holdEnded();
+          emitter.on("Ended", goLive);
+          core.addEventListener("PlayerError", recError);
+          rewound = true;
+          liveRate = 1;
+          core.setPlaybackRate(1);
+          core.load(rec.source);
+          d = null;
+        }
+        // Picked before the recording's length was known: checked again once it is.
+        pending = d == null ? t : null;
+        core.seekTo(t);
+        core.play();
+        render();
+      }
+      // Back to live: the live playlist again in the same player, no reload (the page is
+      // loaded again only if that fails).
+      function goLive() {
+        if (!rewound) return;
+        rewound = false;
+        pending = null;
+        try { core.setPlaybackRate(1); } catch (e) { /* as below */ }
+        emitter.removeListener("Ended", goLive);
+        core.removeEventListener("PlayerError", recError);
+        var now = emitter.rawListeners("Ended");
+        held.forEach(function (l) { if (now.indexOf(l) < 0) emitter.on("Ended", l); });
+        held = [];
+        var path = livePath;
+        livePath = null;
+        if (!path) { location.reload(); return; }
+        var failed = function () { location.reload(); };
+        core.addEventListener("PlayerError", failed);
+        setTimeout(function () { core.removeEventListener("PlayerError", failed); }, 15000);
+        core.load(path);
+        core.play();
+        discover();
+        render();
+      }
+
+      var QUALITY_KEY = "glorp-kick-quality";
+      function qualities() { try { return (core.getQualities() || []).slice().sort(function (a, b) { return b.bitrate - a.bitrate; }); } catch (e) { return []; } }
+      function pickQuality(name) {
+        store(QUALITY_KEY, name === "auto" ? null : name);
+        applyQuality(true);
+      }
+      // Kick's player drops back to automatic now and then; the picked one is set again.
+      function applyQuality(now) {
+        var want = stored(QUALITY_KEY);
+        if (!want) { if (now && !core.isAutoQualityMode()) core.setAutoQualityMode(true); return; }
+        var list = qualities(), q = want === "best" ? list[0] : list.filter(function (x) { return x.name === want; })[0];
+        if (!q) return;
+        var cur = core.getQuality();
+        if (!now && !core.isAutoQualityMode() && cur && cur.name === q.name) return;
+        core.setAutoQualityMode(false);
+        core.setQuality(q);
+      }
+
+      function tick() {
+        if (!running) return;
+        // Kickstiny installed after all (it can start late): it has the player.
+        if (kickstiny()) { other = "kickstiny"; tell(other); stop(); return; }
+        var state = core.getState();
+        if (rewound) {
+          holdEnded();
+          var d = recDuration();
+          if (pending != null && d != null) {
+            var t = pending;
+            pending = null;
+            // The estimate ran past the recording: step back from its end.
+            if (t >= d - 2) core.seekTo(Math.max(0.1, d - 5));
+          }
+          if (state === "Playing" && core.getPlaybackRate() !== rewindRate) core.setPlaybackRate(rewindRate);
+          // Caught up with the end of the recording: live from here.
+          if (state === "Playing" && d != null && core.getPosition() >= d - 2) goLive();
+        } else {
+          // Each stall while catching up holds it 2 s further back (up to 8 s more), rather
+          // than racing to the same spot to stall again.
+          if (state === "Buffering" && !buffering && liveRate > 1) extra = Math.min(8, extra + 2);
+          buffering = state === "Buffering";
+          var want = state === "Playing" && !core.isPaused() ? catchUpRate(core.getLiveLatency(), cfg.behind + extra, core.getBufferDuration(), cfg.catchUp, liveRate) : 1;
+          if (want !== liveRate) { liveRate = want; core.setPlaybackRate(want); }
+          applyQuality(false);
+          if (rec && Date.now() - recAt > 15 * 60000) { recAt = Date.now(); discover(); }
+        }
+        render();
+      }
+      function render() {
+        if (!running || !bar) return;
+        var end = timelineEnd(), pos = position(), has = !!rec && canRewind && end > 5;
+        ui.range.hidden = !has;
+        ui.back.hidden = !has;
+        ui.gap.hidden = has;
+        if (has && !dragging) { ui.range.max = String(Math.floor(end)); ui.range.value = String(Math.floor(pos)); }
+        ui.live.hidden = !rewound;
+        ui.speed.hidden = !rewound;
+        ui.speed.textContent = rewindRate > 1 ? rewindRate + "×" : "Catch up";
+        ui.speed.title = rewindRate > 1 ? "Catching up at " + rewindRate + "×; click for faster or normal" : "Play faster until it reaches live";
+        var lat = core.getLiveLatency();
+        if (!dragging) ui.text.textContent = rewound ? "−" + clockText(end - pos) + " behind" :
+          "Live" + (isFinite(lat) && lat > 0 ? " · " + lat.toFixed(1) + " s behind" : "") + (liveRate > 1 ? " · catching up " + liveRate + "×" : "");
+        showChip(rewound ? "−" + clockText(end - pos) + (rewindRate > 1 ? " · " + rewindRate + "×" : "") : liveRate > 1 ? "Catching up " + liveRate + "×" : "");
+        var list = qualities(), want = stored(QUALITY_KEY) || "auto", cur = core.getQuality();
+        var opts = [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best"]].concat(list.map(function (q) { return [q.name, q.name]; }));
+        var sig = opts.map(function (o) { return o.join("="); }).join("|");
+        if (ui.quality.dataset.sig !== sig) {
+          ui.quality.textContent = "";
+          ui.quality.dataset.sig = sig;
+          opts.forEach(function (o) { ui.quality.appendChild(make("option", { value: o[0] }, o[1])); });
+        }
+        if (ui.quality.value !== want) ui.quality.value = opts.some(function (o) { return o[0] === want; }) ? want : "auto";
+      }
+    }
+
+    // ---- AngelThump: hls.js, given to its controls (found as Edge Picker finds it).
+    function angelthump() {
+      // Not ?linkers=: that page shows a linkers.ooo stream.
+      if (new URL(location.href).searchParams.has("linkers")) return;
+      var SERVERS = ["nyc1", "sfo1", "ams1", "fra1", "sgp1"];
+      var SERVER_KEY = "glorp-at-server";
+      var other = null, decided = false, running = false, timer = null;
+      var pick = stored(SERVER_KEY) || "site";
+      var fastest = null, probing = false, bad = {}, playlist = null, siteServer = null, serving = null;
+      var stalls = [], liveRate = 1, extra = 0, video = null, waitingAt = 0, ui = {}, hls = null, hlsButton = null;
+      function edgePicker() { return !!window.__angelthumpEdgePicker; }
+      function on() { return cfg.at !== false && !other && !edgePicker(); }
+      // The server picked, while Glorp has the player; null for AngelThump's own choice.
+      function wanted() {
+        if (!on() || pick === "site") return null;
+        var h = pick === "fastest" ? fastest : pick;
+        return h && !(bad[h] > Date.now()) ? h : null;
+      }
+      // Requests for stream pieces go to the picked server. Installed at once, before the
+      // player asks for anything, but doing nothing while Edge Picker has the player.
+      function route(url) {
+        var host = edgeOf(url);
+        if (!host) return null;
+        var to = wanted();
+        if (/\.m3u8(\?|$)/.test(url)) { playlist = url; if (!to) siteServer = host; }
+        serving = to || host;
+        return to && to !== host ? { url: edgeRewrite(url, to), to: to } : null;
+      }
+      function failed(host) {
+        bad[host] = Date.now() + 60000;
+        if (fastest === host) fastest = null;
+      }
+      var open = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        var args = arguments, r = null;
+        try { r = route(String(url)); } catch (e) { r = null; }
+        if (r) {
+          args = Array.prototype.slice.call(arguments);
+          args[1] = r.url;
+          var xhr = this;
+          // A failed answer or no answer; not an abort, which the player does on its own.
+          this.addEventListener("load", function () { if (xhr.status >= 400) failed(r.to); });
+          this.addEventListener("error", function () { failed(r.to); });
+          this.addEventListener("timeout", function () { failed(r.to); });
+        }
+        return open.apply(this, args);
+      };
+      var pageFetch = window.fetch;
+      window.fetch = function (input, init) {
+        var url = input instanceof Request ? input.url : String(input), r = null;
+        try { r = route(url); } catch (e) { r = null; }
+        if (!r) return pageFetch.apply(this, arguments);
+        var req = input instanceof Request ? new Request(r.url, input) : r.url;
+        return pageFetch.call(this, req, init).then(function (res) { if (!res.ok) failed(r.to); return res; }, function (e) { if (!(e && e.name === "AbortError")) failed(r.to); throw e; });
+      };
+
+      // The fastest server: each one's copy of the playlist, asked for once, the quickest
+      // full answer wins. Asked again after 3 stalls in a minute, or when it fails.
+      function probe() {
+        if (probing || !playlist) return;
+        probing = true;
+        Promise.all(SERVERS.map(function (s) {
+          var host = s + ".angelthump.com", t0 = performance.now(), ctl = new AbortController();
+          var stop = setTimeout(function () { ctl.abort(); }, 4000);
+          return pageFetch.call(window, edgeRewrite(playlist, host), { cache: "no-store", credentials: "omit", signal: ctl.signal }).then(function (r) {
+            return r.ok ? r.text() : "";
+          }).then(function (text) {
+            clearTimeout(stop);
+            return text.indexOf("#EXTM3U") === 0 && !/#EXT-X-ENDLIST/.test(text) && !(bad[host] > Date.now()) ? { host: host, ms: performance.now() - t0 } : null;
+          }, function () { clearTimeout(stop); return null; });
+        })).then(function (all) {
+          probing = false;
+          var best = all.filter(Boolean).sort(function (a, b) { return a.ms - b.ms; })[0];
+          fastest = best ? best.host : null;
+          render();
+        });
+      }
+      function setPick(v) {
+        pick = v;
+        store(SERVER_KEY, v === "site" ? null : v);
+        fastest = null;
+        if (v === "fastest") probe();
+        render();
+      }
+      function findHls() {
+        var button = document.querySelector('button[aria-label="Settings"]');
+        if (hls && button === hlsButton && hls.media && hls.media === video) return hls;
+        var f = button && fiberOf(button);
+        for (var i = 0; f && i < 40; i++, f = f.return) {
+          var h = f.memoizedProps && f.memoizedProps.hls;
+          if (h && typeof h === "object" && "latency" in h) { hls = h; hlsButton = button; return h; }
+        }
+        return null;
+      }
+      function ahead(v) {
+        for (var i = 0; v && i < v.buffered.length; i++) {
+          if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) >= v.currentTime) return v.buffered.end(i) - v.currentTime;
+        }
+        return 0;
+      }
+      function decide() {
+        if (!decided) return;
+        var want = on();
+        if (want && !running) start();
+        else if (!want && running) stop();
+      }
+      changed = decide;
+      // Edge Picker marks itself as the page starts, before the page's own scripts; by the
+      // time the page has its document, it would have.
+      function settle() {
+        other = edgePicker() ? "edgePicker" : null;
+        decided = true;
+        tell(other);
+        decide();
+      }
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", settle, { once: true });
+      else settle();
+
+      function start() {
+        running = true;
+        mountBar();
+        ui.text = make("span", { "class": "g-text" });
+        ui.gap = make("span", { "class": "g-gap" });
+        ui.live = make("button", { type: "button", title: "Jump to live", hidden: "", onclick: function () {
+          var h = findHls(), t = h && h.liveSyncPosition;
+          if (video && isFinite(t)) video.currentTime = t;
+        } }, "Live");
+        ui.server = make("select", { title: "The AngelThump server the stream comes from (this browser)", onchange: function () { setPick(ui.server.value); } });
+        [ui.text, ui.gap, ui.live, ui.server].forEach(function (n) { bar.appendChild(n); });
+        if (pick === "fastest") probe();
+        timer = setInterval(tick, 500);
+        tick();
+      }
+      function stop() {
+        running = false;
+        clearInterval(timer);
+        if (video && liveRate !== 1) video.playbackRate = 1;
+        liveRate = 1;
+        unmountBar();
+        ui = {};
+      }
+      function onWaiting() {
+        if (!video || video.seeking || video.paused) return;
+        var now = Date.now();
+        if (now - waitingAt < 2000) return;
+        waitingAt = now;
+        if (liveRate > 1) extra = Math.min(8, extra + 2);
+        stalls = stalls.filter(function (t) { return now - t < 60000; }).concat([now]);
+        if (stalls.length >= 3 && pick === "fastest") { stalls = []; fastest = null; probe(); }
+      }
+      function tick() {
+        if (!running) return;
+        var v = document.querySelector("video");
+        if (v !== video) {
+          if (video) video.removeEventListener("waiting", onWaiting);
+          video = v;
+          liveRate = 1;
+          if (video) video.addEventListener("waiting", onWaiting);
+        }
+        if (pick === "fastest" && !fastest) probe();
+        var h = findHls(), lat = h ? h.latency : NaN;
+        if (video && h && h.latestLevelDetails && h.latestLevelDetails.live !== false) {
+          var want = !video.paused && !video.seeking ? catchUpRate(lat, cfg.behind + extra, ahead(video), cfg.catchUp, liveRate) : 1;
+          if (want !== liveRate || (want > 1 && video.playbackRate !== want)) { liveRate = want; video.playbackRate = want; }
+        }
+        render(lat);
+      }
+      function render(lat) {
+        if (!running || !bar) return;
+        var behind = isFinite(lat) && lat > 0;
+        ui.text.textContent = (behind ? lat.toFixed(1) + " s behind" : "Live") + (serving ? " · " + serving.split(".")[0].toUpperCase() : "") + (liveRate > 1 ? " · catching up " + liveRate + "×" : "");
+        ui.live.hidden = !(behind && lat > cfg.behind + 3);
+        showChip(liveRate > 1 ? "Catching up " + liveRate + "×" : "");
+        var opts = [["site", "AngelThump's pick" + (siteServer ? " (" + siteServer.split(".")[0].toUpperCase() + ")" : "")],
+          ["fastest", "Fastest" + (fastest ? " (" + fastest.split(".")[0].toUpperCase() + ")" : probing ? " (testing…)" : "")]]
+          .concat(SERVERS.map(function (s) { return [s + ".angelthump.com", s.toUpperCase() + (bad[s + ".angelthump.com"] > Date.now() ? " (failing)" : "")]; }));
+        var sig = opts.map(function (o) { return o.join("="); }).join("|");
+        if (ui.server.dataset.sig !== sig) {
+          ui.server.textContent = "";
+          ui.server.dataset.sig = sig;
+          opts.forEach(function (o) { ui.server.appendChild(make("option", { value: o[0] }, o[1])); });
+        }
+        if (ui.server.value !== pick) ui.server.value = pick;
+      }
+    }
+  }
+  // ---- end of Stream players: page
+  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, glorpPlayerPage];
+
+  /** In a player's frame: puts the page part in, hands it the settings, and keeps what it found. */
+  function playerFrame(kind) {
+    var local = {};
+    document.addEventListener("glorp-player-seen", function (e) {
+      var other;
+      try { other = JSON.parse(e.detail).other || null; } catch (x) { return; }
+      var key = kind === "kick" ? "kickstiny" : "edgePicker";
+      diag("player", (kind === "kick" ? "Kick" : "AngelThump") + "'s player: " + (other ? "left to " + other : "Glorp's"));
+      Promise.resolve(GM.getValue(PLAYER_SEEN_KEY, {})).then(function (seen) {
+        seen = seen && typeof seen === "object" ? Object.assign({}, seen) : {};
+        if (seen[key] === !!other) return;
+        seen[key] = !!other;
+        return GM.setValue(PLAYER_SEEN_KEY, seen);
+      }).catch(function () {});
+    });
+    var script = document.createElement("script");
+    script.textContent = PLAYER_PAGE.map(String).join("\n") + "\nglorpPlayerPage(" + JSON.stringify(kind) + ");";
+    (document.head || document.documentElement).appendChild(script);
+    script.remove();
+    function send() {
+      document.dispatchEvent(new CustomEvent("glorp-player-config", { detail: JSON.stringify(playerConfig(local)) }));
+    }
+    Promise.resolve(GM.getValue("glorp", null)).then(function (saved) {
+      local = (saved && saved.local) || {};
+      send();
+    }).catch(function () {});
+    if (typeof GM_addValueChangeListener !== "undefined") {
+      GM_addValueChangeListener("glorp", function (name, before, after) {
+        local = (after && after.local) || {};
+        send();
+      });
+    }
+  }
+  var PLAYER_KIND = { "player.kick.com": "kick", "player.angelthump.com": "at" }[location.hostname];
+  if (PLAYER_KIND) { playerFrame(PLAYER_KIND); return; }
 
   // ---- Sync ---------------------------------------------------------------
   // Settings sync through the Glorp API (server/README.md), tied to a destiny.gg
@@ -3252,6 +3873,37 @@
   function keepCheckingNotices() {
     checkNotices();
     setInterval(function () { if (!document.hidden) checkNotices(); }, NOTICES_EVERY);
+  }
+
+  // Kickstiny or AngelThump Edge Picker found in a player's frame (playerFrame): Glorp
+  // leaves that player to it, and says so once per page in chat until hidden.
+  var PLAYER_OTHERS = [["kickstiny", "Kickstiny", "Kick's player"], ["edgePicker", "AngelThump Edge Picker", "AngelThump's player"]];
+  var playersSeen = {}, playersTold = {};
+  function playerWarnHidden(key) { return !!(state.local.playerWarnHidden && state.local.playerWarnHidden[key]); }
+  function hidePlayerWarn(key, hide) {
+    var h = Object.assign({}, state.local.playerWarnHidden);
+    if (hide) h[key] = true; else delete h[key];
+    state.local.playerWarnHidden = h;
+    save();
+    apply();
+  }
+  function tellPlayers(seen) {
+    playersSeen = seen && typeof seen === "object" ? seen : {};
+    PLAYER_OTHERS.forEach(function (o) {
+      if (playersSeen[o[0]] !== true || playersTold[o[0]] || playerWarnHidden(o[0])) return;
+      playersTold[o[0]] = true;
+      var hide = el("a", { href: "#", text: "Don't show again", onclick: function (e) {
+        e.preventDefault();
+        hidePlayerWarn(o[0], true);
+        hide.replaceWith("Hidden (Bigscreen's stream, in Glorp's settings, shows it again).");
+      } });
+      chatLine([o[1] + " is installed, so Glorp leaves " + o[2] + " to it: no catch-up, rewind or picks of Glorp's there. To use Glorp's, turn " +
+        o[1] + " off in your userscript manager. ", hide]);
+    });
+  }
+  function watchPlayers() {
+    Promise.resolve(GM.getValue(PLAYER_SEEN_KEY, {})).then(tellPlayers).catch(function () {});
+    if (typeof GM_addValueChangeListener !== "undefined") GM_addValueChangeListener(PLAYER_SEEN_KEY, function (name, before, after) { tellPlayers(after); });
   }
 
 
@@ -9574,7 +10226,7 @@
     chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons",
     hiding: "hide hidden phrases words flairs filter",
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
-    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound",
+    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound angelthump player catch up live rewind quality server edge kickstiny",
     overlay: "cinema bigscreen overlay shade glow blur float floating move alt passthrough",
     radio: "music dgg radio song",
     upload: "paste drop img.fish imgfish put.icu nuuls catbox litterbox controlc upload host where time expire expiry delete deleted undo progress size limit",
@@ -9959,6 +10611,7 @@
     form.appendChild(checkRow("Destiny on Kick when he's live there", state.local.preferKick === true, setPreferKick,
       { title: "Bigscreen picks YouTube when Destiny is live on both, unless you press its switch button. Kick runs ahead of YouTube's delay." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Bigscreen otherwise switches to YouTube once it goes live, even after Kick has started. Its switch button still changes it until the page is loaded again. This browser only." }));
+    fillPlayers(form);
     var keys = autoOpenList();
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams that open by themselves" }),
       el("p", { "class": "glorp-note glorp-under", text: keys.length ?
@@ -9973,6 +10626,31 @@
       ]));
     });
     fillMulti(form);
+  }
+  function fillPlayers(form) {
+    var cfg = playerConfig(state.local);
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
+      el("p", { "class": "glorp-note glorp-under", text: "Controls of Glorp's along the top of Kick's and AngelThump's players, on bigscreen and wherever they're embedded. They show while the mouse moves over the player. This browser only." })]));
+    form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
+      { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
+    form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
+      { title: "Fastest asks each of AngelThump's servers for the stream once and takes the quickest; one that fails is left for a minute" }));
+    var choose = function (id, label, value, options, change) {
+      var sel = el("select", { "class": "form-control", id: id, onchange: function () { change(sel.value); } });
+      options.forEach(function (o) { var opt = el("option", { value: String(o[0]), text: o[1] }); if (String(value) === String(o[0])) opt.selected = true; sel.appendChild(opt); });
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
+    };
+    choose("glorp-player-catchup", "Catching up with live", cfg.catchUp, [[1, "Off"], [1.25, "Up to 1.25×"], [1.5, "Up to 1.5×"], [2, "Up to 2×"]],
+      function (v) { state.local.playerCatchUp = Number(v); save(); apply(); });
+    var delay = Object.keys(PLAYER_BEHIND).filter(function (k) { return PLAYER_BEHIND[k] === cfg.behind; })[0] || "close";
+    choose("glorp-player-delay", "Catch up once it's further behind than", delay, [["close", "About 3.5 s"], ["steadier", "About 8 s"], ["steadiest", "About 15 s"]],
+      function (v) { state.local.playerDelay = v; save(); apply(); });
+    form.appendChild(el("p", { "class": "glorp-note", text: "Faster the further behind, easing off as it gets close, and only while enough is buffered. A stall holds it 2 s further back." }));
+    PLAYER_OTHERS.forEach(function (o) {
+      if (playersSeen[o[0]] !== true) return;
+      form.appendChild(el("p", { "class": "glorp-note", text: o[1] + " is installed, so Glorp leaves " + o[2] + " to it." }));
+      form.appendChild(checkRow("Say so in chat", !playerWarnHidden(o[0]), function (v) { hidePlayerWarn(o[0], !v); }, { sub: true }));
+    });
   }
   function fillMulti(form) {
     var keys = multiList();
@@ -10634,6 +11312,7 @@
     keepCheckingUpdates();
     tellCountOnce();
     keepCheckingNotices();
+    watchPlayers();
     return true;
   }
 

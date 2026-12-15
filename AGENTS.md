@@ -193,6 +193,30 @@
   other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
+- Glorp in the stream players (the userscript's "Stream players" blocks): it
+  also matches `player.kick.com` and `player.angelthump.com`, the frames
+  bigscreen plays Kick and AngelThump in, and there returns early after
+  putting page script in (the players' objects aren't reachable from the
+  userscript's world; neither page had a CSP on 15 Dec). Settings come from
+  `state.local` (`playerKick`, `playerAt`, `playerCatchUp` 1/1.25/1.5/2,
+  `playerDelay` as the app's live delays), this browser only, in a
+  `glorp-player-config` event; picks made in a player (Kick's quality,
+  AngelThump's server) stay in that site's localStorage. Catching up is the
+  app's rule (`catchUpRate`). Kick: IVS found through React as Kickstiny
+  finds it, the delay from `getLiveLatency`, speed by `setPlaybackRate`;
+  rewinding loads the broadcast's recording (`web.kick.com/api/v1/stream/<vod_id>/playback`,
+  as `Resolver.kt`) into the same player with Kick's `Ended` listeners held,
+  and going live loads the live playlist again, no reload. AngelThump:
+  hls.js from the Settings button's props, as Edge Picker finds it; the
+  server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
+  starts) to `<server>.angelthump.com`, a failing one is left for a minute.
+  Kickstiny (`window.__kickQualityExtensionInjected`, `#kickstiny`, looked
+  for 1.5 s after load and on every tick) and AngelThump Edge Picker
+  (`window.__angelthumpEdgePicker`, looked for at DOMContentLoaded) win:
+  Glorp leaves that player alone and writes GM `glorp-players-seen`, and
+  chat says so once per page until "Don't show again"
+  (`state.local.playerWarnHidden`). `players.test.cjs` checks the helpers;
+  `players-check.cjs` runs the page part on live players in headless Chrome.
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
   only): moved by `#chat-controls`, sized from every edge and corner, kept as
   `chatFloatPos` (shares of the room below the header); the site's Swap button
