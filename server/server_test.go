@@ -123,8 +123,9 @@ func TestConvoHandsBackACursorOverAQuietStretch(t *testing.T) {
 }
 
 func TestEndpoints(t *testing.T) {
+	// Half a second ago: /convo reads up to now, which excludes a line said this very millisecond.
 	now := time.Now().UnixMilli()
-	a, _ := fakeArchive(t, []archiveRow{row("Friend", "hi Glorp", now)})
+	a, _ := fakeArchive(t, []archiveRow{row("Friend", "hi Glorp", now-500)})
 	chat := &Chat{}
 	h := routes(a, chat, NewVotes(func(Vote) string { return "" }), nil, NewLatest(LatestConfig{}, nil), nil, newLimiter(4, time.Minute))
 
