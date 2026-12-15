@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.18-test.6
+// @version      4.18-test.7
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1156,28 +1156,46 @@
       function nameAt(t) { return "kick-" + slug + "-" + day() + "-" + clockText(t).replace(/:/g, "."); }
       function playingAt() { return livePause && !rewound ? livePause.at : position(); }
 
-      // Save, or Post in chat: the file goes to bigscreen's page, where Glorp's chat (the userscript
-      // there) opens its upload with it; nothing is uploaded until it's confirmed there.
+      // Save; Copy (a picture: the player's frame may not write the clipboard on bigscreen, so
+      // bigscreen's page does it, asked from here, within the same click); Upload..., which opens
+      // Glorp's upload on bigscreen with it: there the host is picked and the upload confirmed,
+      // and the link goes into the message box to send or not. Nothing is sent from here.
+      var UPLOAD_NOTE = "Upload\u2026 opens Glorp's upload on bigscreen: nothing is sent until you confirm there, and the link goes into your message box for you to send.";
       function fileActions(blob, name) {
         var url = URL.createObjectURL(blob), says = make("span", { "class": "gp-says" });
-        var save = make("button", { type: "button" }, "Save");
+        var framed = window.top !== window, picture = /^image\//.test(blob.type);
+        function tellUser(ok, text) { says.textContent = text; says.classList.toggle("gp-bad", !ok); }
+        var save = make("button", { type: "button", title: "Download it as " + name }, "Save");
         save.addEventListener("click", function () {
           var a = make("a", { href: url, download: name });
           document.body.appendChild(a); a.click(); a.remove();
-          says.textContent = "Saved as " + name;
+          tellUser(true, "Saved as " + name);
         });
-        var post = make("button", { type: "button", "class": "gp-go" }, "Post in chat");
-        post.hidden = window.top === window;
+        var copy = make("button", { type: "button", title: "Copy the picture, to paste anywhere" }, "Copy");
+        copy.hidden = !picture;
+        copy.addEventListener("click", function () {
+          tellUser(true, "Copying\u2026");
+          var done = function (ok, why) { tellUser(ok, ok ? "Copied: paste it anywhere." : why); };
+          if (!framed) {
+            navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]).then(function () { done(true); }, function (e) { done(false, "Couldn't copy: " + ((e && e.message) || e)); });
+            return;
+          }
+          sendToChat(blob, name, "copy", done);
+        });
+        var post = make("button", { type: "button", "class": "gp-go", title: UPLOAD_NOTE }, "Upload\u2026");
+        post.hidden = !framed;
         post.addEventListener("click", function () {
-          says.textContent = "Opening Glorp's upload…";
-          postToChat(blob, name, function (ok, why) { says.textContent = ok ? "In Glorp's upload on bigscreen: pick where it goes there." : why; says.classList.toggle("gp-bad", !ok); });
+          tellUser(true, "Opening Glorp's upload\u2026");
+          sendToChat(blob, name, "upload", function (ok, why) { tellUser(ok, ok ? "Glorp's upload is open on bigscreen: pick where it goes and confirm there; the link then goes into your message box." : why); });
         });
+        if (framed) tellUser(true, UPLOAD_NOTE);
         var box = make("div", { "class": "gp-buttons" });
-        box.append(save, post, says);
+        box.append(save, copy, post, says);
         box.release = function () { URL.revokeObjectURL(url); };
         return box;
       }
-      function postToChat(blob, name, done) {
+      // To Glorp's chat on bigscreen's page, by postMessage: [intent] "upload" or "copy".
+      function sendToChat(blob, name, intent, done) {
         var settled = false, timer = null;
         function onAck(e) {
           // The answer comes from chat's frame (it sends it), not bigscreen's page: told by the site.
@@ -1191,11 +1209,11 @@
         timer = setTimeout(function () {
           if (settled) return;
           window.removeEventListener("message", onAck);
-          done(false, "No Glorp chat on this page: Post in chat works on destiny.gg's bigscreen with the Glorp userscript. Save it instead.");
+          done(false, "No Glorp chat on this page: this works on destiny.gg's bigscreen with the Glorp userscript. Save it instead.");
         }, 4000);
         blob.arrayBuffer().then(function (bytes) {
           ["https://www.destiny.gg", "https://www.omniliberal.dev"].forEach(function (origin) {
-            try { window.top.postMessage({ glorpFile: 1, name: name, type: blob.type, bytes: bytes }, origin); } catch (e) { /* not that site */ }
+            try { window.top.postMessage({ glorpFile: 1, intent: intent, name: name, type: blob.type, bytes: bytes }, origin); } catch (e) { /* not that site */ }
           });
         });
       }
@@ -4884,7 +4902,7 @@
         o[1] + " off in your userscript manager. ", hide]);
     });
   }
-  // A screenshot or clip from Glorp in Kick's player ("Post in chat"): bigscreen's page gets
+  // A screenshot or clip from Glorp in Kick's player (its Upload... and Copy): bigscreen's page gets
   // it by postMessage from player.kick.com, and chat's frame (the same site, so it can listen
   // there) offers it as a paste would be, in Glorp's upload. Nothing is uploaded until that's
   // confirmed. Only PNG pictures and MP4 videos, up to the upload's own limit. A reloaded chat
@@ -4902,6 +4920,18 @@
       if (!d || d.glorpFile !== 1 || Object.prototype.toString.call(d.bytes) !== "[object ArrayBuffer]") return;
       function reply(ok, why) { try { e.source.postMessage({ glorpFileAck: 1, ok: ok, why: why || "" }, e.origin); } catch (x) { /* the player went away */ } }
       var ext = PLAYER_FILE_TYPES[d.type], input = document.getElementById("chat-input-control");
+      // Copy: a picture onto the clipboard, written by bigscreen's page (the player's frame may
+      // not), within the click that asked for it.
+      if (d.intent === "copy") {
+        if (d.type !== "image/png") return reply(false, "Only pictures can be copied.");
+        try {
+          topWin.navigator.clipboard.write([new topWin.ClipboardItem({ "image/png": new topWin.Blob([d.bytes], { type: "image/png" }) })]).then(function () {
+            diag("player", "a picture from Kick's player copied");
+            reply(true);
+          }, function (x) { reply(false, "The browser didn't let Glorp copy it (" + ((x && x.name) || "refused") + "). Save it instead."); });
+        } catch (x) { reply(false, "This browser can't copy pictures. Save it instead."); }
+        return;
+      }
       if (!ext) return reply(false, "Glorp's upload takes PNG pictures and MP4 videos from the player.");
       if (d.bytes.byteLength > 300 * 1048576) return reply(false, "Too big for Glorp's upload (300 MB at most).");
       if (!input) return reply(false, "Glorp's chat isn't ready yet.");
@@ -11642,7 +11672,7 @@
   function fillPlayers(form) {
     var cfg = playerConfig(state.local);
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
-      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from DGG DVR), and the camera and scissors make a screenshot or a clip (S, C) to save or post in chat. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
+      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from DGG DVR), and the camera and scissors make a screenshot or a clip (S, C) to save, copy (a screenshot) or upload through Glorp's upload, which leaves the link in your message box. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
     form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
       { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
     form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
