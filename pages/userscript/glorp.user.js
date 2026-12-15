@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.16
+// @version      4.17
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -7766,7 +7766,7 @@
         runSearch(nick, "");
         openFinder("search");
       } }),
-      el("button", { type: "button", "class": "btn btn-dark", text: "Mentions", tip: "Messages naming them, from polecat.me", onclick: function () {
+      el("button", { type: "button", "class": "btn btn-dark", text: "Mentions", tip: "Messages naming them, from the last 35 days", onclick: function () {
         mentionsPanel._name.value = nick;
         showMentionsOf(nick);
         openFinder("mentions");
@@ -7791,12 +7791,14 @@
   }
 
   // ---- Mentions ---------------------------------------------------------------------
-  // What polecat.me's chat logger has of messages naming you, newest first,
-  // in a menu of its own beside the whisper button. polecat allows 60
-  // requests a minute; past that, or on a 429, it isn't asked until it says.
+  // Messages naming you, newest first, in a menu of its own beside the whisper
+  // button. They come from StrawWaffle's chat archive through the Glorp API (the
+  // last ~35 days), or polecat.me's chat logger when the API doesn't answer.
+  // polecat allows 60 requests a minute; past that, or on a 429, it isn't asked
+  // until it says. A list keeps whichever answered its first page.
   var POLECAT = "https://polecat.me";
   var polecatRest = 0;
-  var mentions = { nick: null, lines: [], loading: false, ended: false, failed: false };
+  var mentions = { nick: null, lines: [], loading: false, ended: false, failed: false, source: null, windowFrom: null };
   var emoteNames = null;
   function loadEmoteNames() {
     if (emoteNames) return Promise.resolve(emoteNames);
@@ -7812,6 +7814,33 @@
     return m ? m[1] : null;
   }
   function polecatPage(nick, offset) { return polecatGet("/api/mentions/" + encodeURIComponent(nick) + "?size=50&offset=" + offset); }
+  /** One request to the Glorp API's chat logs (StrawWaffle's archive): the parsed JSON, or a rejection. */
+  function archiveGet(path) {
+    return request("GET", API + path).then(function (r) {
+      if (r.status !== 200) throw new Error(String(r.status));
+      return JSON.parse(r.text);
+    });
+  }
+  /** An archive line in polecat's shape, which the drawing code reads: date in ms, flairs comma-joined. */
+  function fromArchive(l) { return { id: l.id, date: l.at, nick: l.nick, flairs: (l.flairs || []).join(","), text: l.text }; }
+  /** A mentions page from [source] ("archive" or "polecat"): { lines (newest first), ended, windowFrom }. */
+  function mentionsPage(source, m) {
+    if (source === "polecat") return polecatPage(m.nick, m.lines.length).then(function (page) {
+      return { lines: page.sort(function (a, b) { return b.date - a.date; }), ended: page.length < 50 };
+    });
+    var oldest = m.lines[m.lines.length - 1];
+    return archiveGet("/mentions?nick=" + encodeURIComponent(m.nick) + "&before=" + (oldest ? oldest.date : Date.now() + 60000)).then(function (body) {
+      var lines = (body.mentions || []).map(fromArchive).reverse();
+      return { lines: lines, ended: lines.length < 50, windowFrom: body.windowFrom || null };
+    });
+  }
+  /** [ask](source) from the source already chosen, else the archive, else polecat: resolves [source, answer]. */
+  function fromSources(chosen, ask) {
+    if (chosen) return ask(chosen).then(function (a) { return [chosen, a]; });
+    return ask("archive").then(function (a) { return ["archive", a]; }, function () {
+      return ask("polecat").then(function (a) { return ["polecat", a]; });
+    });
+  }
   /** One request to polecat.me, kept within its limit (60 a minute; after a 429, nothing until it says). */
   function polecatGet(path) {
     if (Date.now() < polecatRest) return Promise.reject(new Error("resting"));
@@ -7837,19 +7866,21 @@
     var m = mentions;
     if (!m.nick || m.loading || m.ended) return;
     m.loading = true; m.failed = false; renderMentions();
-    Promise.all([polecatPage(m.nick, m.lines.length), loadEmoteNames()]).then(function (got) {
+    Promise.all([fromSources(m.source, function (source) { return mentionsPage(source, m); }), loadEmoteNames()]).then(function (got) {
       if (m !== mentions) return;
-      var page = got[0].sort(function (a, b) { return b.date - a.date; });
+      m.source = got[0][0];
+      var page = got[0][1];
+      if (page.windowFrom) m.windowFrom = page.windowFrom;
       var known = new Set(m.lines.map(function (l) { return l.id; }));
-      page.forEach(function (l) { if (!known.has(l.id)) m.lines.push(l); });
-      if (page.length < 50) m.ended = true;
+      page.lines.forEach(function (l) { if (!known.has(l.id)) m.lines.push(l); });
+      if (page.ended) m.ended = true;
     }).catch(function () { if (m === mentions) m.failed = true; }).then(function () {
       if (m !== mentions) return;
       m.loading = false; renderMentions();
     });
   }
   function showMentionsOf(nick) {
-    mentions = { nick: nick, lines: [], loading: false, ended: false, failed: false };
+    mentions = { nick: nick, lines: [], loading: false, ended: false, failed: false, source: null, windowFrom: null };
     renderMentions();
     moreMentions();
   }
@@ -7946,13 +7977,16 @@
     }, 0);
   }
 
-  // ---- Conversation: polecat.me's convo, chat between two times
-  // For everyone, or a few names (only to each other, if asked), oldest first, 200
+  // ---- Conversation: chat between two times
+  // From StrawWaffle's chat archive through the Glorp API (back to 2013), or
+  // polecat.me's convo (from December 2025) when the API doesn't answer; a
+  // conversation keeps whichever answered its first page, since their cursors
+  // differ. For everyone, or a few names (only to each other, if asked), oldest first, 200
   // lines a page. A line clicked in Mentions, Log search or Links opens here, 10
   // minutes either side, marked. Asked only when shown or scrolled to the end; what
   // was loaded is kept for the page, so going back to it asks nothing.
   var CONVO_AROUND = 10 * 60000, CONVO_PAGE = 200, CONVO_USERS = 10, CONVO_STEP = 10 * 60000, CONVO_PAIR = 60 * 60000, CONVO_SEEK = 2000;
-  var convo = { users: [], from: null, to: null, mutual: false, mark: null, lines: [], next: null, loading: false, ended: false, failed: false };
+  var convo = { users: [], from: null, to: null, mutual: false, mark: null, lines: [], next: null, loading: false, ended: false, failed: false, source: null };
   var convoKept = new Map();
   var convoPanel = null;
   function utcParam(ms) {
@@ -7961,17 +7995,42 @@
       (d.getUTCSeconds() ? ":" + z(d.getUTCSeconds()) : "") + "Z";
   }
   function convoKey(c) { return c.users.join(",").toLowerCase() + "|" + c.from + "|" + c.to; }
+  /** A page of chat from [source] between [from] and [to] after [after] (that source's cursor): { lines, next }. */
+  function convoPage(source, users, from, to, after) {
+    if (source === "polecat") {
+      return polecatGet("/api/convo_range?from=" + utcParam(from) + (to != null ? "&to=" + utcParam(to) : "") + "&size=" + CONVO_PAGE +
+        (users.length ? "&users=" + users.map(encodeURIComponent).join(",") : "") + (after != null ? "&after_id=" + after : "")).then(function (body) {
+        return { lines: body.messages || [], next: body.next_after_id == null ? null : body.next_after_id };
+      });
+    }
+    return archiveGet("/convo?from=" + from + (to != null ? "&to=" + to : "") + (users.length ? "&users=" + users.map(encodeURIComponent).join(",") : "") +
+      (after != null ? "&after=" + after : "")).then(function (body) {
+      return { lines: (body.messages || []).map(fromArchive), next: body.next == null ? null : body.next };
+    });
+  }
+  /** The "From …" line under a list: the archive, or polecat.me's logs with [extra] (e.g. a link to the same view there). */
+  function showCredit(id, source, polecatPage, extra) {
+    var p = document.getElementById(id);
+    if (!p) return;
+    p.textContent = "";
+    if (source === "archive") p.appendChild(document.createTextNode("From StrawWaffle's chat archive"));
+    else if (source === "polecat") {
+      [document.createTextNode("From "), el("a", { href: polecatPage, target: "_blank", rel: "noopener", text: "polecat.me" }),
+        document.createTextNode("'s chat logs")].concat(extra || []).forEach(function (n) { p.appendChild(n); });
+    }
+  }
+  /** The cursor that carries on after [line]: polecat's is its id, the archive's its time. */
+  function convoAfter(source, line) { return source === "polecat" ? line.id : line.date; }
   function moreConvo() {
     var c = convo;
     if (c.loading || c.ended || c.from == null) return;
     c.loading = true; c.failed = false; renderConvo();
-    var q = "/api/convo_range?from=" + utcParam(c.from) + (c.to != null ? "&to=" + utcParam(c.to) : "") + "&size=" + CONVO_PAGE +
-      (c.users.length ? "&users=" + c.users.map(encodeURIComponent).join(",") : "") + (c.next != null ? "&after_id=" + c.next : "");
-    Promise.all([polecatGet(q), loadEmoteNames()]).then(function (got) {
+    Promise.all([fromSources(c.source, function (source) { return convoPage(source, c.users, c.from, c.to, c.next); }), loadEmoteNames()]).then(function (got) {
       if (c !== convo) return;
-      var body = got[0] || {};
-      (body.messages || []).forEach(function (m) { c.lines.push(m); });
-      c.next = body.next_after_id == null ? null : body.next_after_id;
+      c.source = got[0][0];
+      var page = got[0][1];
+      page.lines.forEach(function (m) { c.lines.push(m); });
+      c.next = page.next;
       if (c.next == null) c.ended = true;
     }).catch(function () { if (c === convo) c.failed = true; }).then(function () {
       if (c !== convo) return;
@@ -7988,12 +8047,13 @@
     var c = convo;
     if (c.extending || c.from == null) return;
     c.extending = true; c.extendFailed = false; renderConvo();
-    var from = c.from - CONVO_STEP, got = [], pages = 0;
+    var from = c.from - CONVO_STEP, got = [], pages = 0, source = c.source;
+    // The same source as what's loaded, so the lines join up.
     function page(after) {
-      return polecatGet("/api/convo_range?from=" + utcParam(from) + "&to=" + utcParam(c.from) + "&size=" + CONVO_PAGE +
-        (c.users.length ? "&users=" + c.users.map(encodeURIComponent).join(",") : "") + (after != null ? "&after_id=" + after : "")).then(function (body) {
-        (body.messages || []).forEach(function (m) { got.push(m); });
-        if (body.next_after_id != null && ++pages < 5) return page(body.next_after_id);
+      return fromSources(source, function (s) { return convoPage(s, c.users, from, c.from, after); }).then(function (answer) {
+        source = answer[0];
+        answer[1].lines.forEach(function (m) { got.push(m); });
+        if (answer[1].next != null && ++pages < 5) return page(answer[1].next);
       });
     }
     page(null).then(function () {
@@ -8001,7 +8061,7 @@
       if (c !== convo) return;
       var known = new Set(c.lines.map(function (m) { return m.id; }));
       var wider = { users: c.users, from: from, to: c.to, mutual: c.mutual, mark: c.mark, lines: got.filter(function (m) { return !known.has(m.id); }).concat(c.lines),
-        next: c.next, loading: false, ended: c.ended, failed: false };
+        next: c.next, loading: false, ended: c.ended, failed: false, source: source };
       keepConvo(wider);
       convo = wider;
       fillConvoForm();
@@ -8017,7 +8077,7 @@
     var key = convoKey({ users: c.users, from: c.from, to: to });
     var last = c.lines[c.lines.length - 1];
     var wider = convoKept.get(key) || { users: c.users, from: c.from, to: to, mutual: c.mutual, mark: c.mark, lines: c.lines.slice(),
-      next: last ? last.id : null, loading: false, ended: false, failed: false };
+      next: last && c.source ? convoAfter(c.source, last) : null, loading: false, ended: false, failed: false, source: c.source };
     keepConvo(wider);
     convo = wider;
     fillConvoForm();
@@ -8048,7 +8108,7 @@
   /** Shows the conversation [q] (users, from, to, mark), from what's kept if it was loaded before. */
   function showConvo(q) {
     var key = convoKey(q);
-    convo = convoKept.get(key) || { users: q.users, from: q.from, to: q.to, mutual: false, lines: [], next: null, loading: false, ended: false, failed: false };
+    convo = convoKept.get(key) || { users: q.users, from: q.from, to: q.to, mutual: false, lines: [], next: null, loading: false, ended: false, failed: false, source: null };
     convo.mark = q.mark || null;
     if (q.mutual != null) convo.mutual = q.mutual && q.users.length > 1;
     convo.scrollToMark = true;
@@ -8076,13 +8136,19 @@
     var box = convoPanel && convoPanel.querySelector("#glorp-convo-list");
     if (!box) return;
     var c = convo;
+    showCredit("glorp-convo-credit", c.source, POLECAT + "/convo", [document.createTextNode(" · "), el("a", { href: "#", text: "Open there", onclick: function (e) {
+      e.preventDefault();
+      if (convo.from == null) return;
+      window.open(POLECAT + "/convo?from=" + utcParam(convo.from) + (convo.to != null ? "&to=" + utcParam(convo.to) : "") +
+        (convo.users.length ? "&users=" + convo.users.map(encodeURIComponent).join(",") : "") + (convo.mutual ? "&mutual=true" : ""), "_blank", "noopener");
+    } })]);
     var scroller = convoPanel.querySelector(".scrollable");
     var fromBottom = scroller.scrollHeight - scroller.scrollTop;
     renderConvoSummary();
     box.textContent = "";
     if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Pick a start time (and names, if you like), or click a line in Mentions, Log search or Links to see the chat around it." })); return; }
     if (c.lines.length || c.ended) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [c.extending ? "Loading\u2026" :
-      el("a", { href: "#", text: c.extendFailed ? "polecat.me didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]));
+      el("a", { href: "#", text: c.extendFailed ? "Chat logs didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]));
     var names = c.users.map(function (u) { return u.toLowerCase(); });
     var mutual = c.mutual && names.length > 1;
     var day = null, marked = null, shown = 0;
@@ -8100,11 +8166,11 @@
       box.appendChild(line);
       shown++;
     });
-    var end = c.loading ? "Loading\u2026" : c.failed ? "polecat.me isn't answering, or asked to wait a minute. Scroll again to retry." : "";
+    var end = c.loading ? "Loading\u2026" : c.failed ? "Chat logs aren't answering right now. Scroll again to retry." : "";
     if (end) box.appendChild(el("p", { "class": "glorp-note", text: end }));
     else if (c.ended && !shown) {
-      // polecat doesn't log that far back (or that moment): rustlesearch.dev might.
-      box.appendChild(el("p", { "class": "glorp-note" }, [c.lines.length ? "No lines to each other here. " : "polecat.me has no chat logged then. ",
+      // Nothing logged then (polecat starts in December 2025): rustlesearch.dev might have it.
+      box.appendChild(el("p", { "class": "glorp-note" }, [c.lines.length ? "No lines to each other here. " : "No chat logged then. ",
         c.mark ? el("a", { href: rustleDay(c.mark), target: "_blank", rel: "noopener", text: "Look on rustlesearch.dev" }) : null]));
     } else if (c.ended && c.to != null && c.to < Date.now()) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [
       el("a", { href: "#", text: "10 minutes later", onclick: function (e) { e.preventDefault(); laterConvo(); } })]));
@@ -8175,13 +8241,7 @@
             el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })])]),
         el("div", { "class": "glorp-convo-summary", hidden: "" }),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-convo-list", "class": "chat-lines" })]),
-        el("p", { "class": "glorp-note glorp-credit" }, ["From ", el("a", { href: POLECAT + "/convo", target: "_blank", rel: "noopener", text: "polecat.me" }), "'s chat logs \u00b7 ",
-          el("a", { href: "#", text: "Open there", onclick: function (e) {
-            e.preventDefault();
-            if (convo.from == null) return;
-            window.open(POLECAT + "/convo?from=" + utcParam(convo.from) + (convo.to != null ? "&to=" + utcParam(convo.to) : "") +
-              (convo.users.length ? "&users=" + convo.users.map(encodeURIComponent).join(",") : "") + (convo.mutual ? "&mutual=true" : ""), "_blank", "noopener");
-          } })]),
+        el("p", { id: "glorp-convo-credit", "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     convoPanel._fields = { users: users, from: from, to: to, mutual: mutual };
@@ -8240,9 +8300,12 @@
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
       box.appendChild(mentionLine(l, hit, { names: true, to: m.nick }));
     });
-    var end = m.loading ? "Loading…" : m.failed ? "polecat.me isn't answering, or asked to wait a minute. Scroll again to retry."
-      : m.ended ? (m.lines.length ? "No older mentions." : "No mentions of " + m.nick + ".") : "";
-    if (end) box.appendChild(el("p", { "class": "glorp-note", text: end }));
+    var end = m.loading ? "Loading…" : m.failed ? "Chat logs aren't answering right now. Scroll again to retry."
+      : m.ended ? (m.lines.length ? "" : "No mentions of " + m.nick + ". ") +
+        (m.source === "archive" && m.windowFrom ? "Mentions here go back to " + new Date(m.windowFrom).toLocaleString() + "." : m.lines.length ? "No older mentions." : "") : "";
+    if (end) box.appendChild(el("p", { "class": "glorp-note" }, [end].concat(m.ended && m.source === "archive" ? [" ",
+      el("a", { href: POLECAT + "/mentions?usernames=" + encodeURIComponent(m.nick), target: "_blank", rel: "noopener", text: "Older ones on polecat.me" })] : [])));
+    showCredit("glorp-mentions-credit", m.source, POLECAT + "/mentions");
   }
   var mentionsPanel = null;
   function buildMentions() {
@@ -8253,7 +8316,7 @@
         el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs("mentions"), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
         el("form", { "class": "glorp-mentions-name", onsubmit: function (e) { e.preventDefault(); var n = nameIn.value.trim(); if (n) showMentionsOf(n); } }, [nameIn, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [list]),
-        el("p", { "class": "glorp-note glorp-credit" }, ["From ", el("a", { href: POLECAT + "/mentions", target: "_blank", rel: "noopener", text: "polecat.me" }), "'s chat logs"]),
+        el("p", { id: "glorp-mentions-credit", "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var scroller = mentionsPanel.querySelector(".scrollable");
