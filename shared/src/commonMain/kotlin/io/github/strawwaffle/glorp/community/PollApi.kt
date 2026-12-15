@@ -9,13 +9,14 @@ import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlin.time.Instant
 
-/** A destiny.gg chat poll as mitchdev.net archives it. */
+/** A destiny.gg chat poll, as StrawWaffle's chat archive and mitchdev.net both shape it. */
 @Serializable
 data class Poll(
     val id: Long,
@@ -60,10 +61,13 @@ data class PollMaker(val name: String, val count: Int)
 data class YeePepe(val yee: Int, val pepe: Int)
 
 /**
- * The poll archive at api.mitchdev.net, used with its maintainer's
- * permission. Anonymous GETs, one per page the reader asks for.
+ * destiny.gg chat's polls: StrawWaffle's chat archive through the Glorp API
+ * ([api], server/) first, the archive at api.mitchdev.net (used with its
+ * maintainer's permission) when that doesn't answer. Both give the same
+ * shape and the same poll ids (the second a poll stopped), so a list can go
+ * on from either. Anonymous GETs, one per page the reader asks for.
  */
-class PollApi(private val http: HttpClient) {
+class PollApi(private val http: HttpClient, private val api: String? = null) {
     suspend fun page(cursor: PollCursor?, search: String, startedBy: String?, oldestFirst: Boolean): PollPage =
         parsePage(get("polls") {
             cursor?.let { parameter(it.key, it.value) }
@@ -79,12 +83,22 @@ class PollApi(private val http: HttpClient) {
     suspend fun yeePepe(): YeePepe = parseYeePepe(get("polls/yeevpepe"))
 
     private suspend fun get(path: String, params: HttpRequestBuilder.() -> Unit = {}): String {
-        val response = http.get("$BASE/$path") {
-            header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
-            params()
+        var failure: Exception? = null
+        for (base in listOfNotNull(api?.trimEnd('/'), BASE)) {
+            try {
+                val response = http.get("$base/$path") {
+                    header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT)
+                    params()
+                }
+                if (response.status.isSuccess()) return response.bodyAsText()
+                failure = IllegalStateException("${if (base == BASE) "mitchdev.net" else "The chat archive"} answered ${response.status.value}")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failure = e
+            }
         }
-        if (!response.status.isSuccess()) error("mitchdev.net answered ${response.status.value}")
-        return response.bodyAsText()
+        throw failure ?: IllegalStateException("No poll archive answered")
     }
 
     companion object {

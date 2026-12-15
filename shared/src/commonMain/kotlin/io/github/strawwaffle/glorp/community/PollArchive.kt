@@ -74,15 +74,16 @@ import kotlin.math.round
 import kotlin.time.Clock
 
 /**
- * destiny.gg chat's polls, from Mitch's archive at mitchdev.net: newest
- * first, searchable, filtered by who started them. Fetches only while open.
- * Opened with a numeric argument it shows that poll; with a name, that
+ * destiny.gg chat's polls, from StrawWaffle's chat archive (which has
+ * Mitch's mitchdev.net archive for the polls before its own start), or
+ * mitchdev.net itself when the archive doesn't answer: newest first,
+ * searchable, filtered by who started them. Fetches only while open. Opened with a numeric argument it shows that poll; with a name, that
  * person's polls.
  */
 @Composable
 fun PollArchiveScreen(env: CommunityEnv) {
     val scope = rememberCoroutineScope()
-    val api = remember(env.http) { PollApi(env.http) }
+    val api = remember(env.http, env.api) { PollApi(env.http, env.api) }
     val feed = remember(api) { PollFeed(scope) { cursor, q -> api.page(cursor, q.search, q.startedBy, q.oldestFirst) } }
     val listState = rememberLazyListState()
     var detail by remember { mutableStateOf<Poll?>(null) }
@@ -176,7 +177,7 @@ private fun Header(env: CommunityEnv, total: Int?) {
         Text(
             buildAnnotatedString {
                 total?.let { append(if (it == 1) "1 poll · " else "${grouped(it)} polls · ") }
-                append("Poll archive by ")
+                append("From StrawWaffle's chat archive and ")
                 withLink(LinkAnnotation.Url(PollApi.SITE, linkStyle)) { append("mitchdev.net") }
             },
             color = Palette.TextDim,
@@ -373,7 +374,7 @@ private fun PollDetail(poll: Poll, env: CommunityEnv, onBack: () -> Unit, onStar
             Spacer(Modifier.height(16.dp))
             Text(
                 buildAnnotatedString {
-                    append("Poll archive by ")
+                    append("From StrawWaffle's chat archive and ")
                     withLink(LinkAnnotation.Url(PollApi.SITE, linkStyle)) { append("mitchdev.net") }
                 },
                 color = Palette.TextDim,

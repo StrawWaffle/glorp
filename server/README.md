@@ -34,6 +34,22 @@ Each caller may ask 60 times a minute, across all endpoints. `/health`
 answers 503 while chat isn't connected (it's needed for votes), which is
 also Docker's health check.
 
+## Polls, nukes and mutelinks
+
+    GET /polls?before|after=<id>&search=&startedBy=&sort=asc   mitchdev.net's /dgg/polls shape, 50 a page
+    GET /poll/<id>          {"data":{…poll}}
+    GET /polls/makers       [{"name":"…","count":n}]
+    GET /polls/yeevpepe     {"totalYee":n,"totalPepe":n,"points":[…]}
+    GET /modstate           {"nukes":[{"word","type","duration","by","at","until"}],"mutelinks":{"status","duration","user","at"}|null,"updatedAt":ms,"stale":false}
+
+Passed through from the chat archive (`ARCHIVE_URL`) and its relay
+(`MODSTATE_URL`, http://dgg-archive-relay:8000/modstate), and kept 30 s to
+10 min (5 s for `/modstate`). Polls are every chat poll since 2026-11-09 and,
+before that, a copy of mitchdev.net's archive; a poll's id is the second it
+stopped, as at mitchdev.net, so the app can fall back to mitchdev.net midway
+through a list. Nukes and mutelinks are read from the chat bot's own answers,
+in place of vyneer.me; banned phrases still come from vyneer.me.
+
 ## Movie-night votes
 
 It also watches chat's broadcasts for dinkdonk.mov's movie-night votes

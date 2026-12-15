@@ -27,6 +27,8 @@ type Line struct {
 type Archive struct {
 	URL    string
 	Client *http.Client
+	// ModstateURL is the relay's nukes and mutelinks (community.go).
+	ModstateURL string
 }
 
 type archiveRow struct {

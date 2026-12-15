@@ -168,6 +168,7 @@ fun GlorpApp(
         // that crashes the player would otherwise crash every start, before the
         // crash could be reported.
         val chat = viewModel { ChatViewModel(origin, sessions, prefs, restoreReplay = diagnostics?.lastCrash() == null).also { vm ->
+            vm.modApi = syncServer
             initialEmbed?.let(Embed::parse)?.let(vm::watch)
             if (devFrames.isNotEmpty()) vm.play(devFrames)
         } }

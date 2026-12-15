@@ -1,5 +1,12 @@
 package io.github.strawwaffle.glorp.community
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -74,5 +81,32 @@ class PollApiTest {
         assertEquals("6 h ago", whenText(now - 6 * 3_600_000L - 60_000, now))
         assertEquals("3 days ago", whenText(now - 3 * 86_400_000L, now))
         assertEquals("10 Dec 2018", whenText(1544472830000L, now))
+    }
+
+    /** The Glorp API answering with [api] (null: a 502), mitchdev.net with one poll. */
+    private fun client(api: Boolean, asked: MutableList<String>) = HttpClient(MockEngine { request ->
+        asked += request.url.toString()
+        val json = headersOf(HttpHeaders.ContentType, "application/json")
+        val one = """{"nextCursor":null,"totalCount":1,"data":[{"id":%d,"question":"q","options":["a"],"votes":[1]}]}"""
+        when {
+            request.url.host == "api.mitchdev.net" -> respond(one.replace("%d", "2"), HttpStatusCode.OK, json)
+            api -> respond(one.replace("%d", "1"), HttpStatusCode.OK, json)
+            else -> respond("{}", HttpStatusCode.BadGateway, json)
+        }
+    })
+
+    @Test
+    fun theArchiveFirstThenMitchdev() = runTest {
+        val asked = mutableListOf<String>()
+        val fromArchive = PollApi(client(true, asked), "https://api.test/").page(PollCursor("before", "99"), "yee", "Bing", false)
+        assertEquals(listOf(1L), fromArchive.polls.map { it.id })
+        assertEquals(listOf("https://api.test/polls?before=99&search=yee&startedBy=Bing"), asked)
+        asked.clear()
+        val fallback = PollApi(client(false, asked), "https://api.test").page(null, "", null, true)
+        assertEquals(listOf(2L), fallback.polls.map { it.id })
+        assertEquals(listOf("https://api.test/polls?sort=asc", "${PollApi.BASE}/polls?sort=asc"), asked)
+        asked.clear()
+        PollApi(client(false, asked)).page(null, "", null, false)
+        assertEquals(listOf("${PollApi.BASE}/polls"), asked)
     }
 }

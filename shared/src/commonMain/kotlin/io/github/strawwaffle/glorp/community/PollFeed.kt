@@ -89,7 +89,7 @@ internal class PollFeed(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (gen == generation) error = e.message ?: "Couldn't reach mitchdev.net"
+                if (gen == generation) error = e.message ?: "Couldn't reach the poll archive"
             } finally {
                 if (gen == generation) loading = false
             }

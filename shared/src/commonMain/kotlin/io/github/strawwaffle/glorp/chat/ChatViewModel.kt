@@ -507,6 +507,11 @@ class ChatViewModel(
 
     private val tools = VyneerTools(client)
 
+    /** The Glorp API (server/), for nukes and mutelinks from StrawWaffle's chat archive; null asks vyneer.me. */
+    var modApi: String?
+        get() = tools.api
+        set(value) { tools.api = value }
+
     // Only someone who can type is warned; nobody is, with chat in the background.
     private fun watchMods() {
         if (!warnings || inBackground || _account.value == null || watching?.isActive == true) return

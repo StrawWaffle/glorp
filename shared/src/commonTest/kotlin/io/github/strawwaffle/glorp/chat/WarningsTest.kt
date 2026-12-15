@@ -1,5 +1,6 @@
 package io.github.strawwaffle.glorp.chat
 
+import io.github.strawwaffle.glorp.site.readModstate
 import io.github.strawwaffle.glorp.site.readMutelinks
 import io.github.strawwaffle.glorp.site.readNukes
 import io.github.strawwaffle.glorp.site.readPhrases
@@ -73,5 +74,21 @@ class WarningsTest {
             readMutelinks(chatJson.parseToJsonElement("""{"data":[{"duration":"10m","status":"off","time":"x","user":"RiN_LuX"}],"updatedAt":1}""")),
         )
         assertEquals(Mutelinks("off", null, ""), readMutelinks(chatJson.parseToJsonElement("""{"data":[],"updatedAt":1}""")))
+    }
+
+    @Test
+    fun readsTheArchivesModstate() {
+        val body = """{"nukes":[{"word":"omgBruh","type":"mute","duration":"10m","by":"Fajosu","at":1,"until":2},
+            {"word":"/gr+ug/","type":"ban","duration":"1h"},{"word":""}],
+            "mutelinks":{"status":"all","duration":"1m","user":"RiN_LuX","at":1},"updatedAt":1,"stale":false}"""
+        val (nukes, mutelinks) = readModstate(chatJson.parseToJsonElement(body))!!
+        assertEquals(listOf(Nuke("omgBruh", "mute", "10m"), Nuke("/gr+ug/", "ban", "1h")), nukes)
+        assertEquals(Mutelinks("all", "RiN_LuX", "1m"), mutelinks)
+        assertTrue(mutelinks.active)
+        // Nothing said about mutelinks for a week: off.
+        assertEquals(Mutelinks("off", null, ""), readModstate(chatJson.parseToJsonElement("""{"nukes":[],"mutelinks":null}"""))!!.second)
+        // The archive's chat is stale: vyneer.me is asked instead.
+        assertNull(readModstate(chatJson.parseToJsonElement("""{"nukes":[],"mutelinks":null,"stale":true}""")))
+        assertNull(readModstate(chatJson.parseToJsonElement("""{"error":"x"}""")))
     }
 }
