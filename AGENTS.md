@@ -233,11 +233,14 @@
   `players.test.cjs` checks they match) copies them into an MP4 in a blob:
   worker, encoding only if a copy can't be made. The newest ~10 s wait until
   the recording has them (up to a minute). Close goes on from the pause.
-  Save downloads it; Post in chat sends it by postMessage to bigscreen's page
+  Save downloads it; Copy (pictures) and Upload... send it by postMessage
+  (`intent` copy or upload) to bigscreen's page
   (`https://www.destiny.gg` or the test site), where chat's frame
   (`watchPlayerFiles`, listening on the top page, origin player.kick.com
-  only, PNG and MP4 up to 300 MB) opens Glorp's upload with it and answers
-  `glorpFileAck`. AngelThump:
+  only, PNG and MP4 up to 300 MB) opens Glorp's upload with it, or for Copy
+  writes the picture to the clipboard through the top page (the player's
+  frame has no clipboard-write on bigscreen; the click's activation reaches
+  the top page, checked in Chrome), and answers `glorpFileAck`. AngelThump:
   hls.js from the Settings button's props, as Edge Picker finds it; the
   server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.
