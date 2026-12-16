@@ -486,7 +486,7 @@ class ChatViewModel(
         prefs.put(AUTO_PLAY, mode.key)
     }
 
-    /** Whether nukes, mutelinks and banned phrases are fetched to warn the input (on unless turned off). */
+    /** Whether nukes and mutelinks are fetched to warn the input (on unless turned off). */
     var warnings by mutableStateOf(prefs.get(WARNINGS) != "false")
         private set
 
@@ -500,7 +500,6 @@ class ChatViewModel(
             watching?.cancel()
             watching = null
             input.watch.nukes = emptyList()
-            input.watch.phrases = emptyList()
             input.watch.mutelinks = null
         }
     }

@@ -405,8 +405,8 @@ fun SettingsScreen(
         }
         item {
             SwitchRow(
-                "Warn about nukes, mutelinks and banned phrases",
-                "Before a message would get you muted or banned. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open",
+                "Warn about nukes and mutelinks",
+                "Before a message would get you muted or banned. Glorp reads them from the chat bot's answers in chat, every 30 seconds while chat is open. Banned phrases can't be warned about: destiny.gg's chat tells only moderators about them",
                 warnings,
                 onWarnings,
             )

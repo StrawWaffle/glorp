@@ -168,7 +168,7 @@ fun ChatInput(
     // and the first Send only arms it; a second sends it anyway.
     val watch = state.watch
     val alertWords = state.options.alertWords
-    val warning = remember(draft.text, watch.nukes, watch.phrases, watch.mutelinks, alertWords) { watch.check(draft.text, alertWords) }
+    val warning = remember(draft.text, watch.nukes, watch.mutelinks, alertWords) { watch.check(draft.text, alertWords) }
     val holdToSend = LocalHoldToSend.current
     val showSent = LocalShowSent.current
     // How far a held Send has got: shown across the message box too, which the thumb doesn't cover.

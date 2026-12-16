@@ -1,6 +1,5 @@
 package io.github.strawwaffle.glorp.site
 
-import io.github.strawwaffle.glorp.chat.BannedPhrase
 import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.chat.ModWatch
 import io.github.strawwaffle.glorp.chat.Mutelinks
@@ -21,21 +20,21 @@ import kotlinx.serialization.json.contentOrNull
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Nukes, mutelinks and banned phrases. Nukes and mutelinks come from
- * StrawWaffle's chat archive through the Glorp API ([api], server/), which
- * reads the chat bot's own answers: one small request every 30 seconds while
- * chat is open. Banned phrases, and nukes and mutelinks whenever the Glorp
- * API doesn't answer, come from vyneer.me, the service behind the d.gg
- * utilities userscript: a request for its lists' timestamps, and a list again
- * only when its timestamp moves. With the Glorp API answering, vyneer.me is
- * asked every 5 minutes, for phrases only.
+ * Nukes and mutelinks. They come from StrawWaffle's chat archive through the
+ * Glorp API ([api], server/), which reads the chat bot's own answers: one
+ * small request every 30 seconds while chat is open. When the Glorp API
+ * doesn't answer, or says its chat is stale, vyneer.me is asked instead, the
+ * service behind the d.gg utilities userscript: a request for its lists'
+ * timestamps, and a list again only when its timestamp moves.
+ *
+ * Banned phrases aren't fetched: destiny.gg's chat server keeps them and
+ * tells only moderators, and vyneer.me's list stopped changing in June 2026.
  */
 class VyneerTools(private val client: HttpClient) {
     /** The Glorp API; null asks vyneer.me for everything. */
     var api: String? = null
 
     private var stamps = emptyMap<String, Long>()
-    private var vyneerAt = 0L
 
     /** Keeps [watch] up to date until cancelled. */
     suspend fun run(watch: ModWatch) {
@@ -49,20 +48,14 @@ class VyneerTools(private val client: HttpClient) {
             if (archive != null) {
                 watch.nukes = archive.first
                 watch.mutelinks = archive.second
-            }
-            val now = kotlin.time.Clock.System.now().toEpochMilliseconds()
-            if (archive == null || now - vyneerAt >= 5 * 60_000) {
-                vyneerAt = now
+                // A fallback later fetches vyneer's lists afresh.
+                stamps = emptyMap()
+            } else {
                 val moved = fetch("$VYNEER/nmptimestamps")?.let(::readStamps)
                 if (moved != null) {
-                    if (archive == null) {
-                        if (moved["nukes"] != stamps["nukes"]) fetch("$VYNEER/nukes?ts=1")?.let(::readNukes)?.let { watch.nukes = it }
-                        if (moved["mutelinks"] != stamps["mutelinks"]) fetch("$VYNEER/mutelinks?ts=1")?.let(::readMutelinks)?.let { watch.mutelinks = it }
-                    }
-                    if (moved["phrases"] != stamps["phrases"]) fetch("$VYNEER/phrases?ts=1")?.let(::readPhrases)?.let { watch.phrases = it }
-                    // With the archive answering, vyneer's nuke and mutelinks stamps aren't kept, so a
-                    // fallback later fetches those lists afresh.
-                    stamps = if (archive == null) moved else mapOf("phrases" to (moved["phrases"] ?: 0L))
+                    if (moved["nukes"] != stamps["nukes"]) fetch("$VYNEER/nukes?ts=1")?.let(::readNukes)?.let { watch.nukes = it }
+                    if (moved["mutelinks"] != stamps["mutelinks"]) fetch("$VYNEER/mutelinks?ts=1")?.let(::readMutelinks)?.let { watch.mutelinks = it }
+                    stamps = moved
                 }
             }
             delay(30.seconds)
@@ -94,11 +87,6 @@ internal fun readStamps(body: JsonElement): Map<String, Long>? =
 internal fun readNukes(body: JsonElement): List<Nuke>? = entries(body)?.mapNotNull { e ->
     val word = e["word"].str() ?: return@mapNotNull null
     Nuke(word, e["type"].str() ?: "mute", e["duration"].str() ?: "")
-}
-
-internal fun readPhrases(body: JsonElement): List<BannedPhrase>? = entries(body)?.mapNotNull { e ->
-    val phrase = e["phrase"].str()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-    BannedPhrase(phrase, e["type"].str() ?: "mute", e["duration"].str() ?: "")
 }
 
 /** The newest entry says how mutelinks stands; none means off. */

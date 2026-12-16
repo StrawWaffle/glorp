@@ -82,7 +82,7 @@ internal val SETTINGS_INDEX: List<Findable> = listOf(
     chat("Preview pictures from any site", "Tapping a picture's link shows it first, from any site", "images photos"),
     chat("Picture sites you allowed", "Upload sites Glorp loads pictures from without asking first", "images photos always allow ip address img.fish litterbox privacy"),
     chat("Messages kept", "How far back you can scroll in chat. The site calls it maxlines", "maxlines history memory scrollback lines"),
-    chat("Warn about nukes, mutelinks and banned phrases", "Before a message would get you muted or banned", "warnings mute ban vyneer"),
+    chat("Warn about nukes and mutelinks", "Before a message would get you muted or banned", "warnings mute ban nuke mutelinks banned phrases"),
     chat("My alert words", "Words to be warned about before sending", "warnings"),
 
     hiding("Hide messages that mention people I ignore", null, "ignore ignored block"),

@@ -3,7 +3,6 @@ package io.github.strawwaffle.glorp.chat
 import io.github.strawwaffle.glorp.site.readModstate
 import io.github.strawwaffle.glorp.site.readMutelinks
 import io.github.strawwaffle.glorp.site.readNukes
-import io.github.strawwaffle.glorp.site.readPhrases
 import io.github.strawwaffle.glorp.site.readStamps
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -12,7 +11,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WarningsTest {
-    private val phrases = listOf(BannedPhrase("yky pepe", "mute", "10m"), BannedPhrase("/f[o0]+bar/", "ban", "1d"))
     private val nukes = listOf(Nuke("Glorp", "mute", "10m"))
     private val on = Mutelinks("on", "RiN_LuX", "10m")
 
@@ -33,26 +31,25 @@ class WarningsTest {
     }
 
     @Test
-    fun phrasesComeFirstThenLinksThenNukes() {
-        assertEquals(Warning.Kind.Phrase, checkDraft("yky pepe glorp", phrases, on, nukes)?.kind)
-        assertEquals(Warning.Kind.Links, checkDraft("glorp https://x.com/a", phrases, on, nukes)?.kind)
-        assertEquals(Warning.Kind.Nuke, checkDraft("GLORP", phrases, on, nukes)?.kind)
-        assertEquals("1d", checkDraft("foobar", phrases, null, nukes)?.duration)
-        assertNull(checkDraft("hello", phrases, on, nukes))
+    fun linksComeBeforeNukes() {
+        assertEquals(Warning.Kind.Links, checkDraft("glorp https://x.com/a", on, nukes)?.kind)
+        assertEquals(Warning.Kind.Nuke, checkDraft("GLORP", on, nukes)?.kind)
+        assertEquals("10m", checkDraft("glorp", null, nukes)?.duration)
+        assertNull(checkDraft("hello", on, nukes))
     }
 
     @Test
     fun linksOnlyWhileMutelinksIsOn() {
-        assertEquals(Warning.Kind.Links, checkDraft("see example.com", emptyList(), on, emptyList())?.kind)
-        assertNull(checkDraft("see example.com", emptyList(), Mutelinks("off", null, "10m"), emptyList()))
-        assertNull(checkDraft("no link here.", emptyList(), on, emptyList()))
+        assertEquals(Warning.Kind.Links, checkDraft("see example.com", on, emptyList())?.kind)
+        assertNull(checkDraft("see example.com", Mutelinks("off", null, "10m"), emptyList()))
+        assertNull(checkDraft("no link here.", on, emptyList()))
     }
 
     @Test
     fun whispersAndCommandsArentChecked() {
-        assertNull(checkDraft("/w bob glorp", phrases, on, nukes))
-        assertNull(checkDraft("/ignore glorp", phrases, on, nukes))
-        assertEquals(Warning.Kind.Nuke, checkDraft("/me says glorp", phrases, on, nukes)?.kind)
+        assertNull(checkDraft("/w bob glorp", on, nukes))
+        assertNull(checkDraft("/ignore glorp", on, nukes))
+        assertEquals(Warning.Kind.Nuke, checkDraft("/me says glorp", on, nukes)?.kind)
     }
 
     @Test
@@ -64,10 +61,6 @@ class WarningsTest {
         assertEquals(
             listOf(Nuke("test", "meganuke", "10m")),
             readNukes(chatJson.parseToJsonElement("""{"data":[{"time":"2020-03-20T14:28:23","type":"meganuke","duration":"10m","word":"test"}],"updatedAt":1}""")),
-        )
-        assertEquals(
-            listOf(BannedPhrase("yky pepe", "mute", "10m")),
-            readPhrases(chatJson.parseToJsonElement("""{"data":[{"time":"x","username":"MrMouton","phrase":"yky pepe","duration":"10m","type":"mute"}],"updatedAt":1}""")),
         )
         assertEquals(
             Mutelinks("off", "RiN_LuX", "10m"),

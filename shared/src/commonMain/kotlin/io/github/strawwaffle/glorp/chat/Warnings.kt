@@ -25,11 +25,6 @@ data class Nuke(val word: String, val type: String, val duration: String) {
     internal val trap by lazy { Trap(word) }
 }
 
-/** A banned phrase: saying it is a [type] for [duration]. */
-data class BannedPhrase(val phrase: String, val type: String, val duration: String) {
-    internal val trap by lazy { Trap(phrase) }
-}
-
 /** Mutelinks: [status] "on" or "all" mutes links for [duration]; "off" doesn't. [by] turned it on. */
 data class Mutelinks(val status: String, val by: String?, val duration: String) {
     val active get() = status == "on" || status == "all"
@@ -37,14 +32,13 @@ data class Mutelinks(val status: String, val by: String?, val duration: String) 
 
 /** Why a draft would get its sender in trouble. */
 data class Warning(val kind: Kind, val what: String, val type: String, val duration: String) {
-    enum class Kind { Phrase, Nuke, Links, Alert }
+    enum class Kind { Nuke, Links, Alert }
 
     /** One line, for over the input. */
     val text: String
         get() {
             val penalty = if (type.startsWith("ban", ignoreCase = true)) "a $duration ban" else "a $duration mute"
             return when (kind) {
-                Kind.Phrase -> "\"$what\" is a banned phrase: $penalty."
                 Kind.Nuke -> "\"$what\" is nuked: $penalty."
                 Kind.Links -> "Mutelinks is on. Posting a link gets you $penalty."
                 Kind.Alert -> "\"$what\" is one of your alert words."
@@ -53,17 +47,17 @@ data class Warning(val kind: Kind, val what: String, val type: String, val durat
 }
 
 /**
- * Nukes, mutelinks and banned phrases as they stand (filled from vyneer.me,
- * see `VyneerTools`), and the check of a draft against them.
+ * Nukes and mutelinks as they stand (filled by `VyneerTools`), and the check
+ * of a draft against them. No banned phrases: destiny.gg's chat sends those
+ * only to moderators, so nothing outside can follow them.
  */
 class ModWatch {
     var nukes by mutableStateOf(emptyList<Nuke>())
-    var phrases by mutableStateOf(emptyList<BannedPhrase>())
     var mutelinks by mutableStateOf<Mutelinks?>(null)
 
-    /** What the draft would set off, the userscript's order: phrases, links, nukes, your own words. Null when nothing. */
+    /** What the draft would set off, the userscript's order: links, nukes, your own words. Null when nothing. */
     fun check(draft: String, alertWords: List<String> = emptyList()): Warning? =
-        checkDraft(draft, phrases, mutelinks, nukes, alertWords)
+        checkDraft(draft, mutelinks, nukes, alertWords)
 }
 
 private val whisperCommands = listOf("/w ", "/whisper ", "/msg ", "/message ", "/notify ", "/tell ", "/t ", "/r ", "/reply ")
@@ -73,7 +67,6 @@ private val link = Regex("""(?:https?://|www\.)\S|\b[\w-]+\.(?:com|org|ru|net|uk
 
 internal fun checkDraft(
     draft: String,
-    phrases: List<BannedPhrase>,
     mutelinks: Mutelinks?,
     nukes: List<Nuke>,
     alertWords: List<String> = emptyList(),
@@ -84,7 +77,6 @@ internal fun checkDraft(
     // Whispers and the app's own commands don't go to chat; `/me` does.
     if (whisperCommands.any { lower.startsWith(it) }) return null
     if (lower.startsWith("/") && !lower.startsWith("/me ")) return null
-    phrases.firstOrNull { it.trap.catches(text) }?.let { return Warning(Warning.Kind.Phrase, it.phrase, it.type, it.duration) }
     if (mutelinks?.active == true && link.containsMatchIn(text)) {
         return Warning(Warning.Kind.Links, "links", "mute", mutelinks.duration)
     }

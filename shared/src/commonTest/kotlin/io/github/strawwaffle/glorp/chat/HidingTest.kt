@@ -39,8 +39,8 @@ class HidingTest {
 
     @Test
     fun alertWordsWarnLast() {
-        assertEquals(Warning.Kind.Alert, checkDraft("my secret plan", emptyList(), null, emptyList(), listOf("secret"))?.kind)
-        assertEquals(Warning.Kind.Nuke, checkDraft("secret glorp", emptyList(), null, listOf(Nuke("glorp", "mute", "1m")), listOf("secret"))?.kind)
+        assertEquals(Warning.Kind.Alert, checkDraft("my secret plan", null, emptyList(), listOf("secret"))?.kind)
+        assertEquals(Warning.Kind.Nuke, checkDraft("secret glorp", null, listOf(Nuke("glorp", "mute", "1m")), listOf("secret"))?.kind)
     }
 
     @Test
