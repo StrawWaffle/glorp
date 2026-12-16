@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.18-test.11
+// @version      4.19-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -4166,13 +4166,14 @@
     return words.filter(function (w) { return w.trim() !== ""; }).map(function (w) { return { word: w, catches: trap(w) }; });
   }
 
-  // Nukes, mutelinks and banned phrases (Warnings.kt and VyneerTools.kt in the app).
+  // Nukes and mutelinks (Warnings.kt and VyneerTools.kt in the app). No banned phrases:
+  // destiny.gg's chat tells only moderators about them, so nothing outside can follow them.
   // The app's link test: an address, or a word ending in a common top-level domain.
   var MOD_LINK = /(?:https?:\/\/|www\.)\S|\b[\w-]+\.(?:com|org|ru|net|uk|au|in|de|ir|ca|gov|be|tv|it|gg|io|ly|co|me)\b/i;
   /**
-   * Why a draft would get its sender in trouble, in the app's order: banned
-   * phrases, links while mutelinks is on, nukes, then your own alert words.
-   * watch: { phrases, nukes, mutelinks } as vyneer.me's lists are read below.
+   * Why a draft would get its sender in trouble, in the app's order: links
+   * while mutelinks is on, nukes, then your own alert words.
+   * watch: { nukes, mutelinks } as they are read below.
    * Null when nothing, and for whispers and commands (but /me), which don't go to chat.
    */
   function draftWarning(draft, watch, alertTraps) {
@@ -4181,9 +4182,7 @@
     var lower = text.toLowerCase();
     if (WHISPER_COMMANDS.some(function (c) { return lower.indexOf(c) === 0; })) return null;
     if (lower.charAt(0) === "/" && lower.indexOf("/me ") !== 0) return null;
-    var k, list = (watch && watch.phrases) || [];
-    for (k = 0; k < list.length; k++) if (list[k].catches(text)) return { kind: "phrase", what: list[k].phrase, type: list[k].type, duration: list[k].duration };
-    var links = watch && watch.mutelinks;
+    var k, list, links = watch && watch.mutelinks;
     if (links && (links.status === "on" || links.status === "all") && MOD_LINK.test(text)) return { kind: "links", what: "links", type: "mute", duration: links.duration };
     list = (watch && watch.nukes) || [];
     for (k = 0; k < list.length; k++) if (list[k].catches(text)) return { kind: "nuke", what: list[k].word, type: list[k].type, duration: list[k].duration };
@@ -4193,7 +4192,6 @@
   /** One line, for over the message box: the app's words (Warning.text). */
   function warningText(w) {
     var penalty = "a " + (w.duration ? w.duration + " " : "") + (/^ban/i.test(w.type || "") ? "ban" : "mute");
-    if (w.kind === "phrase") return "\u201c" + w.what + "\u201d is a banned phrase: " + penalty + ".";
     if (w.kind === "nuke") return "\u201c" + w.what + "\u201d is nuked: " + penalty + ".";
     if (w.kind === "links") return "Mutelinks is on. Posting a link gets you " + penalty + ".";
     return "\u201c" + w.what + "\u201d is one of your alert words.";
@@ -4211,12 +4209,6 @@
     var list = vyneerEntries(body);
     return list && list.filter(function (e) { return vyneerStr(e.word) !== null; }).map(function (e) {
       return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.word)) };
-    });
-  }
-  function readPhrases(body) {
-    var list = vyneerEntries(body);
-    return list && list.filter(function (e) { var p = vyneerStr(e.phrase); return p !== null && p.trim() !== ""; }).map(function (e) {
-      return { phrase: vyneerStr(e.phrase), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.phrase)) };
     });
   }
   /**
@@ -4478,18 +4470,17 @@
   }
 
   // Nukes and mutelinks from Glorp's chat archive (glorp-api /modstate, read from
-  // the chat bot's own answers), banned phrases from vyneer.me, the service behind
-  // the d.gg utilities userscript, as the app gets them (VyneerTools.kt): the
-  // archive every 30 seconds while chat is open, on screen and signed in; vyneer.me
-  // every 5 minutes for phrases, or for all three when the archive doesn't answer
-  // or says it's stale. vyneer.me is asked for its lists' timestamps first, and a
-  // list again only when its timestamp moves. On unless turned off; the switch is
+  // the chat bot's own answers), as the app gets them (VyneerTools.kt): every 30
+  // seconds while chat is open, on screen and signed in. When the archive doesn't
+  // answer or says it's stale, vyneer.me (the service behind the d.gg utilities
+  // userscript) instead: its lists' timestamps first, and a list again only when
+  // its timestamp moves. No banned phrases: destiny.gg's chat server tells only
+  // moderators, and vyneer.me's list stopped changing in June 2026. On unless turned off; the switch is
   // this browser's, as the app keeps it on the phone.
   var VYNEER = "https://vyneer.me/tools/";
   var MOD_EVERY = 30000;
-  var VYNEER_EVERY = 5 * 60000;
-  var modWatch = { nukes: [], phrases: [], mutelinks: null };
-  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null, vyneerAt = 0;
+  var modWatch = { nukes: [], mutelinks: null };
+  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null;
   function archiveModstate() {
     return request("GET", API + "/modstate").then(function (r) {
       if (r.status !== 200) return null;
@@ -4512,10 +4503,10 @@
     modBusy = true;
     modLast = Date.now();
     archiveModstate().then(function (archive) {
-      if (archive) { modWatch.nukes = archive.nukes; modWatch.mutelinks = archive.mutelinks; }
-      if (archive && Date.now() - vyneerAt < VYNEER_EVERY) return;
-      vyneerAt = Date.now();
-      var lists = archive ? [["phrases", readPhrases]] : [["nukes", readNukes], ["mutelinks", readMutelinks], ["phrases", readPhrases]];
+      // With the archive answering, vyneer.me's stamps are forgotten, so a fallback
+      // later fetches its lists afresh.
+      if (archive) { modWatch.nukes = archive.nukes; modWatch.mutelinks = archive.mutelinks; modStamps = {}; return; }
+      var lists = [["nukes", readNukes], ["mutelinks", readMutelinks]];
       return vyneer("nmptimestamps").then(function (body) {
         var now = readStamps(body);
         if (!now) return;
@@ -4528,11 +4519,7 @@
               if (v !== null && v !== undefined) modWatch[l[0]] = v;
             });
           });
-        }, Promise.resolve()).then(function () {
-          // With the archive answering, vyneer.me's nuke and mutelinks stamps aren't kept,
-          // so a fallback later fetches those lists afresh.
-          modStamps = archive ? { phrases: now.phrases } : now;
-        });
+        }, Promise.resolve()).then(function () { modStamps = now; });
       });
     }).catch(function () {}).then(function () {
       modBusy = false;
@@ -4540,7 +4527,7 @@
       checkDraft();
     });
   }
-  function clearMods() { modWatch = { nukes: [], phrases: [], mutelinks: null }; modStamps = {}; modLast = 0; vyneerAt = 0; }
+  function clearMods() { modWatch = { nukes: [], mutelinks: null }; modStamps = {}; modLast = 0; }
   /** Starts or stops the watch with the setting. */
   function applyMods() {
     if (!warningsOn()) {
@@ -4555,7 +4542,7 @@
     checkMods();
   }
 
-  // Alert words, nukes, mutelinks and banned phrases: what's typed is checked as
+  // Alert words, nukes and mutelinks: what's typed is checked as
   // it changes. chat-gui sends on Enter's keypress; a message that would set one
   // off is held back once.
   var alertBar = null;
@@ -11491,9 +11478,9 @@
     form.appendChild(checkRow("Links show their title", titlesOn(), function (v) { set("linkTitles", v); },
       { key: "linkTitles", title: "Links in chat read as their title: YouTube, Reddit posts, X posts, SoundCloud, Spotify, Vimeo, TikTok, Rumble and Kick VODs. " +
         "Off unless you turn it on: turning it on asks those sites (api.fxtwitter.com for X) for the titles of links other people post, so they see your IP address. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
-    // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
-    form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
-      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. Banned phrases come from vyneer.me, as they did for the d.gg utilities userscript. Glorp checks every 30 seconds while chat is open" }));
+    // The app's "Warn about nukes and mutelinks", kept on the phone; here in this browser.
+    form.appendChild(checkRow("Warn about nukes and mutelinks", warningsOn(), function (v) { set("warnings", v); },
+      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. Glorp reads them from the chat bot's answers in chat, every 30 seconds while chat is open. Banned phrases can't be warned about: destiny.gg's chat tells only moderators about them" }));
     form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
       { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
         "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));
@@ -12027,7 +12014,7 @@
     ["polecat.me", "Mentions and conversations when Glorp's own archive doesn't answer", "https://polecat.me/"],
     ["rustlesearch.dev", "Chat log search", "https://rustlesearch.dev/"],
     ["linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"],
-    ["vyneer.me, by vyneer", "Banned phrase warnings, and nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"],
+    ["vyneer.me, by vyneer", "Nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"],
     ["Last Week on Destiny", "The chapters on Destiny's timeline on Kick, written stream by stream by its volunteers", null],
   ["Kickstiny", "How Glorp finds Kick's player, and steps aside for it when it's installed", null],
     ["Mediabunny, by Vanilagy", "Clips from Kick's recording, copied into MP4 (MPL-2.0)", "https://mediabunny.dev/"],
