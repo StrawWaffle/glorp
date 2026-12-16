@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.18-test.10
+// @version      4.18-test.11
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -800,7 +800,7 @@
           var ci = make("i");
           ci.style.background = cur.color;
           chap.append(ci, cur.label);
-          chap.title = "LWOD chapter, from DGG DVR (still being written)";
+          chap.title = "LWOD chapter, from the Last Week on Destiny sheet (still being written)";
         }
         var paused = p.paused();
         setIcon(play, paused ? "play" : "pause");
@@ -903,7 +903,7 @@
       var liveRate = 1, extra = 0, buffering = false;
       var VOLUME_KEY = "glorp-kick-volume", QUALITY_KEY = "glorp-kick-quality";
       var chapters = [], chapterTimer = null, chapterNow = null;
-      // Destiny's stream: the LWOD chapters written so far, from DGG DVR (it reads the sheet
+      // Destiny's stream: the LWOD chapters written so far in the Last Week on Destiny sheet, through DGG DVR (it reads the sheet
       // every 5 minutes while he's live), asked every 2 minutes.
       function loadChapters() {
         clearTimeout(chapterTimer);
@@ -999,7 +999,7 @@
               if (c.at <= at + 0.5) here = i;
               opts.push(["c" + i, c.label, c.color, clockText(c.at)]);
             });
-            return opts.length ? { title: "LWOD chapters (from DGG DVR, still being written)", value: "c" + here, options: opts,
+            return opts.length ? { title: "LWOD chapters (from the Last Week on Destiny sheet, still being written)", value: "c" + here, options: opts,
               pick: function (v) { var c = chapters[Number(v.slice(1))]; if (c) seek(c.at); } } : null;
           },
         });
@@ -11772,7 +11772,7 @@
   function fillPlayers(form) {
     var cfg = playerConfig(state.local);
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
-      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from DGG DVR), and the camera and scissors make a screenshot or a clip (S, C) to save, copy (a screenshot) or upload through Glorp's upload, which leaves the link in your message box. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
+      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from the Last Week on Destiny sheet), and the camera and scissors make a screenshot or a clip (S, C) to save, copy (a screenshot) or upload through Glorp's upload, which leaves the link in your message box. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
     form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
       { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
     form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
@@ -12028,7 +12028,8 @@
     ["rustlesearch.dev", "Chat log search", "https://rustlesearch.dev/"],
     ["linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"],
     ["vyneer.me, by vyneer", "Banned phrase warnings, and nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"],
-    ["Kickstiny", "How Glorp finds Kick's player, and steps aside for it when it's installed", null],
+    ["Last Week on Destiny", "The chapters on Destiny's timeline on Kick, written stream by stream by its volunteers", null],
+  ["Kickstiny", "How Glorp finds Kick's player, and steps aside for it when it's installed", null],
     ["Mediabunny, by Vanilagy", "Clips from Kick's recording, copied into MP4 (MPL-2.0)", "https://mediabunny.dev/"],
     ["NSFW JS, by Infinite Red", "ControlC's nudity check, its model and code (MIT)", "https://github.com/infinitered/nsfwjs"],
     ["TensorFlow.js, by Google", "Runs that check, inside NSFW JS (Apache 2.0)", "https://www.tensorflow.org/js"],
