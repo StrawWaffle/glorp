@@ -8587,6 +8587,14 @@
     return box;
   }
   /** The preview for a link, or null. */
+  /** What a link previews, for telling two links to the same thing apart from two things. */
+  function previewKey(href) {
+    var yt = youtubeId(href);
+    if (yt) return "youtube:" + yt;
+    var x = xPostId(href);
+    if (x) return "x:" + x;
+    return String(href).replace(/#.*$/, "");
+  }
   function linkPreview(href) {
     if (youtubeCardsOn() && youtubeId(href) && !/#youtube\//.test(href)) return youtubeCard(href);
     if (redditCardsOn()) { var rc = redditCard(href); if (rc) return rc; }
@@ -9373,9 +9381,14 @@
     if (old.length && old[0].dataset.glorpKey === key) return;
     old.forEach(function (n) { n.remove(); });
     var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
-    var made = [];
+    var made = [], seen = {};
     links.forEach(function (a) {
       if (made.length >= INLINE_MAX) return;
+      // The same thing linked twice in a message (a YouTube video at any time, an X post, a
+      // picture) gets one preview.
+      var same = previewKey(a.href);
+      if (seen[same]) return;
+      seen[same] = true;
       var p = linkPreview(a.href);
       if (p) { p._glorpLink = a; made.push(p); }
     });
