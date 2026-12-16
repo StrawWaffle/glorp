@@ -858,18 +858,22 @@
       var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null, ui = null;
       window.addEventListener("load", function () { loadedAt = Date.now(); });
       if (document.readyState === "complete") loadedAt = Date.now();
-      (function find() {
+      // Kick's player, looked for every quarter second for the first 40 s, then every 3 s for
+      // as long as the page is open: a channel that goes live later gets its player then (an
+      // offline channel's page has none), and one whose stream ends loses it (see tick).
+      function find() {
         // Kickstiny starts once the page has loaded and marks itself straight away, so look
         // a moment after that: Glorp decides only once it could have seen it.
-        if (++tries > 160) return;
-        if (!loadedAt || Date.now() - loadedAt < 1500) return setTimeout(find, 250);
+        var later = ++tries > 160 ? 3000 : 250;
+        if (!loadedAt || Date.now() - loadedAt < 1500) return setTimeout(find, later);
         core = core || findCore();
-        if (!core) return setTimeout(find, 250);
+        if (!core) return setTimeout(find, later);
         other = kickstiny() ? "kickstiny" : null;
         tell(other);
         changed = decide;
         decide();
-      })();
+      }
+      find();
       function kickstiny() { return !!(window.__kickQualityExtensionInjected || document.getElementById("kickstiny")); }
       function findCore() {
         var video = document.querySelector("video"), f = video && fiberOf(video);
@@ -1543,6 +1547,17 @@
         if (!running) return;
         // Kickstiny installed after all (it can start late): it has the player.
         if (kickstiny()) { other = "kickstiny"; tell(other); stop(); return; }
+        // The player's video gone (the stream ended: Kick shows its offline page): Glorp steps
+        // down and looks for a player again, for when the channel is back.
+        var v = document.querySelector("video");
+        if (!v || (typeof core.getHTMLVideoElement === "function" && core.getHTMLVideoElement() !== v)) {
+          rewound = false; livePause = null; held = []; rec = null; info = null; chapters = [];
+          stop();
+          core = null;
+          changed = function () {};
+          setTimeout(find, 3000);
+          return;
+        }
         var state = core.getState();
         // Played by something else (Kick's player itself): live it is.
         if (livePause && !rewound && !core.isPaused()) livePause = null;

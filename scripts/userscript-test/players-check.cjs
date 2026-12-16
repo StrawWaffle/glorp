@@ -163,6 +163,9 @@ async function until(fn, ms, what) {
       await p.click("#glorp-player .gp-menu .gp-opt:text-is('" + q + "')");
       assert.strictEqual(await p.evaluate(() => localStorage.getItem("glorp-kick-quality")), q);
       await p.evaluate(() => localStorage.removeItem("glorp-kick-quality"));
+      // The stream ending (Kick's offline page has no video): Glorp's controls go, Kick's page stays.
+      await p.evaluate(() => document.querySelector("video").remove());
+      await until(() => p.evaluate(() => !document.getElementById("glorp-player")), 5000, "Glorp steps down when the video goes");
       await p.close();
     });
 
