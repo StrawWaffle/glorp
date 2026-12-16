@@ -509,7 +509,15 @@
       "#glorp-player .gp-file-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}#glorp-player .gp-file-text span{color:#aaa}" +
       "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
       "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
-      "#glorp-player:not(.gp-hidden) .gp-chip{display:none}";
+      "#glorp-player:not(.gp-hidden) .gp-chip{display:none}" +
+      // In one of Watch alongside's players (its frame named glorp-tile): no title bar (the tile's
+      // own bar names it, over where it would be), the bar clear of the tile's resize corner.
+      "#glorp-player.gp-tile .gp-top{display:none!important}#glorp-player.gp-tile .gp-bottom{padding-right:20px}#glorp-player.gp-tile .gp-chip{top:30px}" +
+      // Small players (those tiles, a narrow window): the timeline, play, sound, how far behind
+      // and fullscreen; volume, speed, the tools, chapters and settings only with room for them.
+      "@media (max-width:479px){#glorp-player :is(.gp-vol,.gp-tool,.gp-gear,.gp-chaps,.gp-speed){display:none!important}" +
+      "#glorp-player .gp-row{height:30px;gap:2px}#glorp-player .gp-row button{height:28px;min-width:28px;padding:0 4px}#glorp-player .gp-bottom{padding:2px 4px 3px}" +
+      "#glorp-player.gp-tile .gp-bottom{padding-right:18px}#glorp-player .gp-status{padding:0 4px}#glorp-player svg{width:18px;height:18px}}";
 
     /**
      * Draws the controls for [p], which says what the player has:
@@ -528,7 +536,7 @@
     function shell(p) {
       var style = make("style", {}, CSS + p.native);
       document.head.appendChild(style);
-      var root = make("div", { id: "glorp-player", "class": "gp-hidden" });
+      var root = make("div", { id: "glorp-player", "class": "gp-hidden" + (window.name === "glorp-tile" ? " gp-tile" : "") });
       var hit = make("div", { "class": "gp-hit" });
       var top = make("div", { "class": "gp-top" });
       var channel = make("span", { "class": "gp-channel" }), title = make("span", { "class": "gp-title" }), facts = make("span", { "class": "gp-facts" });
@@ -548,15 +556,15 @@
       var live = make("button", { type: "button", hidden: "", title: "Back to live" }, "Live");
       var gap = make("span", { "class": "gp-gap" });
       var speed = make("button", { type: "button", "class": "gp-speed", hidden: "" });
-      var chapBtn = make("button", { type: "button", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
+      var chapBtn = make("button", { type: "button", "class": "gp-chaps", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
       setIcon(chapBtn, "chapters");
-      var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
+      var gear = make("button", { type: "button", "class": "gp-gear", "aria-label": "Settings", title: "Settings", "aria-haspopup": "true" });
       var full = make("button", { type: "button" });
       setIcon(gear, "gear");
       var tools = {};
       row.append(play, mute, vol, status, live, gap, speed);
       p.tools().forEach(function (t) {
-        var b = make("button", { type: "button", "aria-label": t.label, title: t.label });
+        var b = make("button", { type: "button", "class": "gp-tool", "aria-label": t.label, title: t.label });
         setIcon(b, t.icon);
         b.addEventListener("click", function (e) { e.stopPropagation(); closeMenu(); t.run(); });
         tools[t.id] = { button: b, tool: t };
@@ -2297,8 +2305,7 @@
     floatButton.innerHTML = FLOAT_ICON;
     overlayButton.parentNode.insertBefore(floatButton, overlayButton.nextSibling);
     layoutButton = el("button", { type: "button", id: "glorp-multi-layout-btn", onclick: function () {
-      var order = ["strip", "grid", "float"];
-      state.local.multiLayout = order[(order.indexOf(multiLayout()) + 1) % order.length];
+      state.local.multiLayout = LAYOUT_ORDER[(LAYOUT_ORDER.indexOf(multiLayout()) + 1) % LAYOUT_ORDER.length];
       save();
       diag("multi", "layout " + state.local.multiLayout);
       apply();
@@ -2321,10 +2328,12 @@
   var FLOAT_ICON = LUCIDE_SVG + '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg>';
   var LAYOUT_ICONS = {
     strip: LUCIDE_SVG + '<rect width="18" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/></svg>',
+    side: LUCIDE_SVG + '<rect width="12" height="18" x="3" y="3" rx="1"/><rect width="5" height="8" x="16" y="3" rx="1"/><rect width="5" height="8" x="16" y="13" rx="1"/></svg>',
     grid: LUCIDE_SVG + '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
     float: LUCIDE_SVG + '<rect width="20" height="14" x="2" y="5" rx="2"/><rect width="8" height="5" x="12" y="12" rx="1"/></svg>',
   };
-  var LAYOUT_NAMES = { strip: "the main stream big, the others under it", grid: "all the same size", float: "floating over the main stream" };
+  var LAYOUT_NAMES = { strip: "the main stream big, the others under it", side: "the main stream big, the others beside it", grid: "all the same size", float: "floating over the main stream" };
+  var LAYOUT_ORDER = ["strip", "side", "grid", "float"];
   var floatButton = null, layoutButton = null, shadeInput = null;
   function markOverlayButton() {
     if (!overlayButton) return;
@@ -2343,7 +2352,7 @@
       floatButton.title = floating ? "Chat along the stream's side" : "Floating chat: move it by this bar, size it from its edges";
     }
     if (layoutButton) {
-      var wrap = document.getElementById("stream-wrap"), now = multiLayout(), next = { strip: "grid", grid: "float", float: "strip" }[now];
+      var wrap = document.getElementById("stream-wrap"), now = multiLayout(), next = LAYOUT_ORDER[(LAYOUT_ORDER.indexOf(now) + 1) % LAYOUT_ORDER.length];
       layoutButton.hidden = !(wrap && wrap.querySelector(":scope>.glorp-tile"));
       if (layoutButton.dataset.layout !== now) { layoutButton.dataset.layout = now; layoutButton.innerHTML = LAYOUT_ICONS[now]; }
       layoutButton.title = "Streams: " + LAYOUT_NAMES[now] + ". Click for " + LAYOUT_NAMES[next];
@@ -3509,13 +3518,17 @@
   // (same addresses, same iframe), on bigscreen's top page, in #stream-wrap next to #embed,
   // and never touches the site's player or the address's hash for them. This browser only:
   //   state.local.multiEmbeds  ["platform/id", ...], MULTI_MAX at most, kept across reloads;
-  //   state.local.multiLayout  "strip" (the main one big, the others in a row under it),
+  //   state.local.multiLayout  "strip" (the main one big, the others in a row under it), "side"
+  //                            (the others in a column to its right),
   //                            "grid" (all the same size) or "float" (moved and sized by hand);
   //   state.local.multiSound   "one": only the main stream has sound, the others start muted
   //                            (by their address) and the speaker on one makes it the main one;
   //                            "all": every player has its own sound;
   //   state.local.multiPos     { key: { x, y, w } } for "float": where (0-1 of the room left
-  //                            over) and how wide (0-1 of the room).
+  //                            over) and how wide (0-1 of the room); its size button steps
+  //                            through MULTI_SIZES, and let go near the window's edge, it goes to it;
+  //   state.local.multiSplit   { strip, side }: how much room the others take (multiShare),
+  //                            set by dragging the line between them and the main one.
   // Each is a whole player decoding its stream, so they're few; while the page is stacked
   // (narrow or upright) they're taken out, not hidden, so none plays unseen. A player isn't
   // moved in the page once made (that would load it again): layouts are CSS on #stream-wrap,
@@ -3550,7 +3563,15 @@
     var v = state.local.multiOpacity && state.local.multiOpacity[key];
     return typeof v === "number" && isFinite(v) ? Math.min(1, Math.max(0.2, v)) : 1;
   }
-  function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
+  function multiLayout() { var v = state.local.multiLayout; return v === "side" || v === "grid" || v === "float" ? v : "strip"; }
+  /** How much of the room the others take in "strip" (the row's height) or "side" (the column's width): 0.12 to 0.5, 0.24 unless dragged. */
+  function multiShare(layout) {
+    var v = state.local.multiSplit && state.local.multiSplit[layout];
+    return typeof v === "number" && isFinite(v) ? Math.min(MULTI_SHARE_MAX, Math.max(MULTI_SHARE_MIN, v)) : 0.24;
+  }
+  var MULTI_SHARE_MIN = 0.12, MULTI_SHARE_MAX = 0.5;
+  /** Floating players' sizes, as a share of the window's width, for the size button. */
+  var MULTI_SIZES = [["S", "small", 0.2], ["M", "medium", 0.3], ["L", "large", 0.45]];
   function multiOneSound() { return state.local.multiSound !== "all"; }
   /** DGG Radio's stream beside the main one plays with sound though only the main one should (on unless turned off). */
   function multiRadioLoud() { return state.local.multiRadioLoud !== false; }
@@ -3692,11 +3713,19 @@
     return !!wrap && !!wrap.querySelector(":scope>.glorp-tile");
   }
   var MULTI_CSS =
-    "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
+    "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
     "#stream-wrap.glorp-multi-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}" +
-    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,24%)}" +
+    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,var(--glorp-share,24%))}" +
     "#stream-wrap.glorp-multi-strip>#embed{grid-column:1/-1}" +
-    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
+    "#stream-wrap.glorp-multi-side{grid-template-columns:minmax(0,1fr) minmax(0,var(--glorp-share,24%));grid-template-rows:repeat(var(--glorp-n),minmax(0,1fr))}" +
+    "#stream-wrap.glorp-multi-side>#embed{grid-column:1;grid-row:1/-1}#stream-wrap.glorp-multi-side>.glorp-tile{grid-column:2}" +
+    // The line between the main one and the others, dragged to share the room (out of the grid's flow).
+    ".glorp-split{display:none;position:absolute;z-index:4;touch-action:none;background:transparent;transition:background .15s}" +
+    ".glorp-split:hover,html.glorp-moving .glorp-split{background:rgba(255,255,255,.3)}" +
+    "#stream-wrap.glorp-multi-strip>.glorp-split{display:block;left:0;right:0;height:8px;bottom:calc(var(--glorp-share,24%) - 2px);cursor:ns-resize}" +
+    "#stream-wrap.glorp-multi-side>.glorp-split{display:block;top:0;bottom:0;width:8px;right:calc(var(--glorp-share,24%) - 2px);cursor:ew-resize}" +
+    ".stream-panel:not(.stream-panel--theater) #stream-wrap:is(.glorp-multi-strip,.glorp-multi-side){position:relative}" +
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
       "max-width:none !important;max-height:none !important;aspect-ratio:auto !important;order:0}" +
     ".glorp-tile{position:relative;z-index:3;min-width:0;min-height:0;background:#000}" +
     ".glorp-tile>iframe{position:absolute;inset:0;width:100%;height:100%;border:0}" +
@@ -3725,6 +3754,7 @@
     ".glorp-tile-bar button{flex:none;width:22px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:14px/20px system-ui,sans-serif;cursor:pointer}" +
     ".glorp-tile-bar button:hover{background:#333;color:#fff}" +
     ".glorp-tile-fade{display:none;flex:none;width:64px;margin:0 4px;cursor:pointer}#stream-wrap.glorp-multi-float .glorp-tile-fade{display:block}" +
+    ".glorp-tile-bar .glorp-tile-size{display:none;font:600 11px/20px system-ui,sans-serif}#stream-wrap.glorp-multi-float .glorp-tile-size{display:block}" +
     ".glorp-tile-grip{display:none;position:absolute;right:0;bottom:0;z-index:1;width:16px;height:16px;cursor:nwse-resize;touch-action:none;opacity:0}" +
     ".glorp-tile-grip::after{content:'';position:absolute;inset:4px;border:solid rgba(255,255,255,.8);border-width:0 2px 2px 0}" +
     "#stream-wrap.glorp-multi-float .glorp-tile-grip{display:block}.glorp-tile:hover>.glorp-tile-grip{opacity:1}" +
@@ -3778,12 +3808,55 @@
     });
     var layout = multiLayout(), any = keys.length > 0;
     wrap.classList.toggle("glorp-multi-strip", any && layout === "strip");
+    wrap.classList.toggle("glorp-multi-side", any && layout === "side");
+    if (layout === "strip" || layout === "side") wrap.style.setProperty("--glorp-share", (multiShare(layout) * 100).toFixed(1) + "%");
+    multiSplitLine(wrap);
     wrap.classList.toggle("glorp-multi-grid", any && layout === "grid");
     wrap.classList.toggle("glorp-multi-float", any && layout === "float");
     wrap.style.setProperty("--glorp-n", String(Math.max(1, keys.length)));
     markOverlayButton();
     placeMultiFloat();
     placeGlow();
+  }
+  /** Once: the line between the main stream and the others ("strip", "side"), dragged to share the room; a double-click puts it back. */
+  function multiSplitLine(wrap) {
+    if (wrap.querySelector(":scope>.glorp-split")) return;
+    var line = el("div", { "class": "glorp-split", "aria-hidden": "true", title: "Drag to size; double-click to put back" });
+    var layout = null, box = null;
+    var share = function (dx, dy) {
+      var v = layout === "side" ? (box.right - (box.from + dx)) / box.width : (box.bottom - (box.from + dy)) / box.height;
+      return Math.min(MULTI_SHARE_MAX, Math.max(MULTI_SHARE_MIN, v));
+    };
+    dragFrom(line, null, function () {
+      layout = multiLayout();
+      if (layout !== "strip" && layout !== "side") return false;
+      var r = wrap.getBoundingClientRect(), l = line.getBoundingClientRect();
+      box = { right: r.right, bottom: r.bottom, width: r.width, height: r.height, from: layout === "side" ? l.left + l.width / 2 : l.top + l.height / 2 };
+    }, function (dx, dy) {
+      wrap.style.setProperty("--glorp-share", (share(dx, dy) * 100).toFixed(1) + "%");
+    }, function (gone) {
+      if (!gone) return;
+      var all = Object.assign({}, state.local.multiSplit);
+      all[layout] = Math.round(share(gone.dx, gone.dy) * 1000) / 1000;
+      state.local.multiSplit = all;
+      save();
+      diag("multi", layout + " share " + all[layout]);
+      applyMulti();
+    });
+    line.addEventListener("dblclick", function () {
+      var all = Object.assign({}, state.local.multiSplit);
+      delete all[multiLayout()];
+      state.local.multiSplit = all;
+      save();
+      applyMulti();
+    });
+    wrap.appendChild(line);
+  }
+  /** Which of MULTI_SIZES floating player [key] is nearest (by its kept width, else the default 0.28). */
+  function multiSizeAt(key) {
+    var p = state.local.multiPos && state.local.multiPos[key], w = p && typeof p.w === "number" ? p.w : 0.28, best = 0;
+    MULTI_SIZES.forEach(function (z, i) { if (Math.abs(z[2] - w) < Math.abs(MULTI_SIZES[best][2] - w)) best = i; });
+    return best;
   }
   function multiTile(key, src) {
     var swap = el("button", { type: "button", "class": "glorp-tile-swap", onclick: function (e) { e.stopPropagation(); multiSwap(key); } });
@@ -3799,11 +3872,32 @@
         tile.style.setProperty("--glorp-to", String(o[key]));
         save();
       } });
-    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), fade, swap, close]);
+    // Floating: small, medium, large in turn, keeping its place.
+    var size = el("button", { type: "button", "class": "glorp-tile-size", onclick: function (e) {
+      e.stopPropagation();
+      var next = MULTI_SIZES[(multiSizeAt(key) + 1) % MULTI_SIZES.length];
+      var pos = Object.assign({}, state.local.multiPos), b = tile.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+      var p = pos[key] || radioFraction(b.left, b.top, b.width, b.height, W, H);
+      pos[key] = { x: p.x, y: p.y, w: next[2] };
+      state.local.multiPos = pos;
+      save();
+      placeMultiFloat();
+      sizeLabel();
+    } });
+    var sizeLabel = function () {
+      var now = MULTI_SIZES[multiSizeAt(key)], next = MULTI_SIZES[(multiSizeAt(key) + 1) % MULTI_SIZES.length];
+      size.textContent = now[0];
+      size.setAttribute("aria-label", "Size: " + now[1] + ". Click for " + next[1]);
+      size.title = "Size: " + now[1] + ". Click for " + next[1];
+    };
+    sizeLabel();
+    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), fade, size, swap, close]);
     var frame;
     if (src) {
       frame = document.createElement("iframe");
       frame.className = "embed-frame";
+      // Glorp's player in it (Kick, AngelThump) knows it's a small one beside the main stream.
+      frame.name = "glorp-tile";
       frame.setAttribute("allow", MULTI_ALLOW);
       frame.setAttribute("allowfullscreen", "");
       frame.src = src;
@@ -3832,12 +3926,17 @@
     var done = function (gone) {
       if (!gone) return;
       var x = parseFloat(tile.style.getPropertyValue("--glorp-tx")), y = parseFloat(tile.style.getPropertyValue("--glorp-ty")), w = parseFloat(tile.style.getPropertyValue("--glorp-tw"));
-      var at = radioFraction(x, y, w, w * 9 / 16, room.width, room.height);
+      // Let go within 24 px of the window's edge, it goes to the edge (two edges: the corner).
+      var h = w * 9 / 16, SNAP = 24;
+      if (x < SNAP) x = 0; else if (room.width - (x + w) < SNAP) x = room.width - w;
+      if (y < SNAP) y = 0; else if (room.height - (y + h) < SNAP) y = room.height - h;
+      var at = radioFraction(x, y, w, h, room.width, room.height);
       var pos = Object.assign({}, state.local.multiPos);
       pos[key] = { x: at.x, y: at.y, w: Math.min(1, w / room.width) };
       state.local.multiPos = pos;
       save();
       placeMultiFloat();
+      sizeLabel();
     };
     var clamp = function (v, lo, hi) { return Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi))); };
     dragFrom(bar, "button,input", begin, function (dx, dy) {
@@ -11957,6 +12056,7 @@
     };
     pick("glorp-multi-layout", "How they're laid out", "multiLayout", multiLayout(), [
       ["strip", "The main stream big, the others in a row under it"],
+      ["side", "The main stream big, the others in a column beside it"],
       ["grid", "All the same size"],
       ["float", "Floating over the main stream, moved by their bar and sized from their corner"]]);
     pick("glorp-multi-sound", "Sound", "multiSound", multiOneSound() ? "one" : "all", [

@@ -7,6 +7,8 @@
 // Checks:
 // 1. Two streams added: two players, muted by their addresses, Twitch's told bigscreen's hosts.
 // 2. "strip": the main player across the top, the others in a row under it.
+// 2b. "strip": the line between the main one and the row sizes the row, kept; a double-click puts it back.
+// 2c. "side": the others in a column to the main one's right; the line sizes the column.
 // 3. "grid": all four the same size.
 // 4. "float": over the main one, moved by the bar and sized from the corner, kept.
 // 5. The main stream picked from the list: its own player beside it goes (no double).
@@ -16,7 +18,8 @@
 // 9. The main stream on the list too (picked from it): it isn't counted among the 3 beside it.
 // 10. The speaker with no stream in the hash (the site's own pick): what its player plays takes
 //     the speaker's place, the third stays.
-// 11. The bar above chat: the layout button goes round the three, the floating chat button
+// 4b. "float": the size button goes small, medium, large; let go near the window's edge, it goes to it.
+// 11. The bar above chat: the layout button goes round the four, the floating chat button
 //     turns it on and off, the slider sets the background behind chat; each shows only where
 //     it means something. Floating players' own sliders: how see-through each is, kept.
 // 12. Alt held: the players' bars step aside, floating ones let clicks through to the main one.
@@ -148,6 +151,35 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     t.forEach((x) => assert(x.y >= m.y + m.h, "under the main one: " + JSON.stringify(x)));
     assert(Math.abs(t[0].y - t[1].y) < 2 && t[1].x > t[0].x, "side by side");
   });
+  await check("strip: the line between them sizes the row, kept; a double-click puts it back", async () => {
+    const before = (await tiles())[0];
+    const line = await page.evaluate(() => { const r = document.querySelector("#stream-wrap>.glorp-split").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    assert(Math.abs(line.y - (before.y - 2)) < 4, "the line between them: " + JSON.stringify([line, before]));
+    await page.mouse.move(line.x, line.y);
+    await page.mouse.down(); await page.mouse.move(line.x, line.y - 100, { steps: 5 }); await page.mouse.up();
+    const after = (await tiles())[0];
+    assert(Math.abs(after.h - (before.h + 100)) < 4 && Math.abs(after.y - (before.y - 100)) < 4, "the row taller: " + JSON.stringify([before, after]));
+    await page.reload();
+    assert(Math.abs((await tiles())[0].h - after.h) < 3, "kept");
+    const again = await page.evaluate(() => { const r = document.querySelector("#stream-wrap>.glorp-split").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    await page.mouse.dblclick(again.x, again.y);
+    assert(Math.abs((await tiles())[0].h - before.h) < 3, "put back");
+  });
+  await check("side: the main one big, the others in a column to its right; the line sizes the column", async () => {
+    await local({ multiLayout: "side" });
+    const m = await main(), t = await tiles();
+    t.forEach((x) => assert(x.x >= m.x + m.w, "right of the main one: " + JSON.stringify([m, x])));
+    assert(t[1].y > t[0].y && Math.abs(t[0].x - t[1].x) < 2, "one above the other");
+    assert(m.w > t[0].w * 2.5, "the main one big");
+    const line = await page.evaluate(() => { const r = document.querySelector("#stream-wrap>.glorp-split").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    assert(Math.abs(line.x - (t[0].x - 2)) < 4, "the line between them");
+    await page.mouse.move(line.x, line.y);
+    await page.mouse.down(); await page.mouse.move(line.x - 100, line.y, { steps: 5 }); await page.mouse.up();
+    const after = (await tiles())[0];
+    assert(Math.abs(after.w - (t[0].w + 100)) < 4, "the column wider: " + JSON.stringify([t[0], after]));
+    assert(await page.evaluate(() => glorpTest.state().local.multiSplit.side > 0.24));
+    await local({ multiLayout: "strip", multiSplit: {} });
+  });
   await check("grid: all the same size", async () => {
     await page.evaluate(() => glorpTest.setMulti("youtube/AAAAAAAAAAA", true));
     await local({ multiLayout: "grid" });
@@ -212,6 +244,26 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     // Back where they start, off chat's buttons, for the checks after this one.
     await local({ multiPos: {} });
   });
+  await check("float: the size button goes small, medium, large; let go near an edge, it goes to it", async () => {
+    const one = '.glorp-tile[data-key="twitch/somebody"]';
+    const size = () => page.evaluate((s) => { const b = document.querySelector(s + " .glorp-tile-size"); return { text: b.textContent, shown: getComputedStyle(b).display !== "none" }; }, one);
+    const width = async () => (await tiles()).find((x) => x.key === "twitch/somebody").w;
+    assert((await size()).shown, "the size button, floating");
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      await page.evaluate((s) => document.querySelector(s + " .glorp-tile-size").click(), one);
+      seen.push((await size()).text + " " + await width());
+    }
+    const w = seen.map((x) => Number(x.split(" ")[1]));
+    assert.deepStrictEqual(seen.map((x) => x[0]), ["L", "S", "M"], seen.join());
+    assert(Math.abs(w[0] - 1280 * 0.45) < 3 && Math.abs(w[1] - 1280 * 0.2) < 3 && Math.abs(w[2] - 1280 * 0.3) < 3, seen.join());
+    const t = (await tiles()).find((x) => x.key === "twitch/somebody");
+    await page.mouse.move(t.x + t.w / 2, t.y + t.h / 2);
+    await page.mouse.move(t.x + 40, t.y + 8);
+    await page.mouse.down(); await page.mouse.move(40 + 15, 8 + 12, { steps: 6 }); await page.mouse.up();
+    const snapped = (await tiles()).find((x) => x.key === "twitch/somebody");
+    assert(snapped.x === 0 && snapped.y === 0, "in the corner: " + JSON.stringify(snapped));
+  });
   await check("the main stream picked from the list: no second player of it", async () => {
     await page.evaluate(() => { location.hash = "kick/another"; });
     await page.waitForTimeout(100);
@@ -251,11 +303,11 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert.strictEqual(await shown("glorp-multi-layout-btn"), true, "layout: shown with streams beside the main one");
     assert.strictEqual(await shown("glorp-chat-float"), false, "floating chat: hidden while chat isn't over the stream");
     const layouts = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 4; i++) {
       await page.click("#glorp-multi-layout-btn");
-      layouts.push(await page.evaluate(() => glorpTest.state().local.multiLayout + " " + ["strip", "grid", "float"].filter((c) => document.getElementById("stream-wrap").classList.contains("glorp-multi-" + c)).join()));
+      layouts.push(await page.evaluate(() => glorpTest.state().local.multiLayout + " " + ["strip", "side", "grid", "float"].filter((c) => document.getElementById("stream-wrap").classList.contains("glorp-multi-" + c)).join()));
     }
-    assert.deepStrictEqual(layouts, ["strip strip", "grid grid", "float float"]);
+    assert.deepStrictEqual(layouts, ["strip strip", "side side", "grid grid", "float float"]);
     await page.evaluate(() => { glorpTest.state().local.overlay = true; glorpTest.applyMulti(); });
     assert.strictEqual(await shown("glorp-chat-float"), true);
     await page.click("#glorp-chat-float");
