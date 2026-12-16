@@ -49,7 +49,7 @@
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
 // @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.meta.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
@@ -166,10 +166,44 @@
   // settings: what syncs, each as { v: value, t: when it was last changed }.
   // local: this browser only (settings sync's token and nick in local.sync).
   var state = { settings: {}, local: {} };
+  // Every page of the site, and chat's frame inside bigscreen's, has its own copy of the state.
+  // A save writes only what this page changed since it last read or wrote it (`savedBase`), on
+  // top of what's stored now, so a page that hasn't heard of another's change yet doesn't undo
+  // it (Watch alongside's streams went missing, or came back, that way).
+  var savedBase = { settings: {}, local: {} }, saving = Promise.resolve();
+  function stateCopy(s) { return JSON.parse(JSON.stringify({ settings: (s && s.settings) || {}, local: (s && s.local) || {} })); }
+  /** What [now] has that [base] hadn't, per setting and local key: { settings: {k: v}, local: {k: v} }, undefined for a key gone. */
+  function stateChanges(base, now) {
+    var out = { settings: {}, local: {} };
+    ["settings", "local"].forEach(function (part) {
+      var b = base[part] || {}, n = now[part] || {};
+      Object.keys(b).concat(Object.keys(n)).forEach(function (k) {
+        if (k in out[part]) return;
+        var was = JSON.stringify(b[k]), is = JSON.stringify(n[k]);
+        if (was !== is) out[part][k] = n[k] === undefined ? undefined : JSON.parse(is);
+      });
+    });
+    return out;
+  }
+  /** [stored] with [changes] written over it. */
+  function stateWith(stored, changes) {
+    var out = { settings: Object.assign({}, stored && stored.settings), local: Object.assign({}, stored && stored.local) };
+    ["settings", "local"].forEach(function (part) {
+      Object.keys(changes[part]).forEach(function (k) {
+        if (changes[part][k] === undefined) delete out[part][k]; else out[part][k] = changes[part][k];
+      });
+    });
+    return out;
+  }
+  /** [saved] (read from storage) as this page's state. */
+  function adoptState(saved) {
+    state = { settings: (saved && saved.settings) || {}, local: (saved && saved.local) || {} };
+    savedBase = stateCopy(state);
+  }
 
   function load() {
     return GM.getValue("glorp", null).then(function (saved) {
-      if (saved && typeof saved === "object") state = { settings: saved.settings || {}, local: saved.local || {} };
+      if (saved && typeof saved === "object") adoptState(saved);
       // Left by older versions: the sync code and its server, and the YouTube titles switch (now the synced linkTitles).
       delete state.local.code; delete state.local.server; delete state.local.ytTitles;
       // Settings that were this browser's only and now follow the account. Moved once, with
@@ -187,7 +221,15 @@
   }
   var MOVED = { inline: "pictures", inlineNsfw: "picturesNsfw", inlineNsfl: "picturesNsfl", lightbox: "previewsLarge", warnings: "warnings",
     upload: "uploads", uploadHost: "uploadHost", uploadExpiry: "uploadExpiry" };
-  function save() { return GM.setValue("glorp", state); }
+  function save() {
+    var changes = stateChanges(savedBase, state);
+    savedBase = stateCopy(state);
+    if (!Object.keys(changes.settings).length && !Object.keys(changes.local).length) return saving;
+    saving = saving.then(function () { return GM.getValue("glorp", null); }).then(function (stored) {
+      return GM.setValue("glorp", stateWith(stored && typeof stored === "object" ? stored : null, changes));
+    }).catch(function (e) { diag("error", "save: " + diagError(e)); });
+    return saving;
+  }
 
   // A setting can be kept "only on this device" (state.local.deviceOnly): read and changed
   // here, while the account's value passes through sync untouched for the other devices.
@@ -467,7 +509,15 @@
       "#glorp-player .gp-file-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}#glorp-player .gp-file-text span{color:#aaa}" +
       "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
       "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
-      "#glorp-player:not(.gp-hidden) .gp-chip{display:none}";
+      "#glorp-player:not(.gp-hidden) .gp-chip{display:none}" +
+      // In one of Watch alongside's players (its frame named glorp-tile): no title bar (the tile's
+      // own bar names it, over where it would be), the bar clear of the tile's resize corner.
+      "#glorp-player.gp-tile .gp-top{display:none!important}#glorp-player.gp-tile .gp-bottom{padding-right:20px}#glorp-player.gp-tile .gp-chip{top:30px}" +
+      // Small players (those tiles, a narrow window): the timeline, play, sound, how far behind
+      // and fullscreen; volume, speed, the tools, chapters and settings only with room for them.
+      "@media (max-width:479px){#glorp-player :is(.gp-vol,.gp-tool,.gp-gear,.gp-chaps,.gp-speed){display:none!important}" +
+      "#glorp-player .gp-row{height:30px;gap:2px}#glorp-player .gp-row button{height:28px;min-width:28px;padding:0 4px}#glorp-player .gp-bottom{padding:2px 4px 3px}" +
+      "#glorp-player.gp-tile .gp-bottom{padding-right:18px}#glorp-player .gp-status{padding:0 4px}#glorp-player svg{width:18px;height:18px}}";
 
     /**
      * Draws the controls for [p], which says what the player has:
@@ -476,7 +526,7 @@
      * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
      * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
      * chapters() ([{ at, label, color }] on the timeline's clock, or []),
-     * tools() ([{ id, icon, label, key, shown(), run() }]), panelKey(key) (whether the open
+     * tools() ([{ id, icon, label, shown(), run() }]), panelKey(key) (whether the open
      * panel took a key), chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
      * picture's address for the timeline's hover, or null),
      * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
@@ -486,7 +536,7 @@
     function shell(p) {
       var style = make("style", {}, CSS + p.native);
       document.head.appendChild(style);
-      var root = make("div", { id: "glorp-player", "class": "gp-hidden" });
+      var root = make("div", { id: "glorp-player", "class": "gp-hidden" + (window.name === "glorp-tile" ? " gp-tile" : "") });
       var hit = make("div", { "class": "gp-hit" });
       var top = make("div", { "class": "gp-top" });
       var channel = make("span", { "class": "gp-channel" }), title = make("span", { "class": "gp-title" }), facts = make("span", { "class": "gp-facts" });
@@ -499,22 +549,22 @@
       track.append(segs, fill, shade);
       line.append(track, thumb, bubble);
       var row = make("div", { "class": "gp-row" });
-      var play = make("button", { type: "button", "aria-label": "Play (Space)" });
-      var mute = make("button", { type: "button", "aria-label": "Mute (M)" });
+      var play = make("button", { type: "button" });
+      var mute = make("button", { type: "button" });
       var vol = make("input", { type: "range", "class": "gp-vol", min: "0", max: "1", step: "0.02", "aria-label": "Volume" });
       var status = make("span", { "class": "gp-status" });
       var live = make("button", { type: "button", hidden: "", title: "Back to live" }, "Live");
       var gap = make("span", { "class": "gp-gap" });
       var speed = make("button", { type: "button", "class": "gp-speed", hidden: "" });
-      var chapBtn = make("button", { type: "button", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
+      var chapBtn = make("button", { type: "button", "class": "gp-chaps", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
       setIcon(chapBtn, "chapters");
-      var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
-      var full = make("button", { type: "button", "aria-label": "Fullscreen (F)" });
+      var gear = make("button", { type: "button", "class": "gp-gear", "aria-label": "Settings", title: "Settings", "aria-haspopup": "true" });
+      var full = make("button", { type: "button" });
       setIcon(gear, "gear");
       var tools = {};
       row.append(play, mute, vol, status, live, gap, speed);
       p.tools().forEach(function (t) {
-        var b = make("button", { type: "button", "aria-label": t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : ""), title: t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : "") });
+        var b = make("button", { type: "button", "class": "gp-tool", "aria-label": t.label, title: t.label });
         setIcon(b, t.icon);
         b.addEventListener("click", function (e) { e.stopPropagation(); closeMenu(); t.run(); });
         tools[t.id] = { button: b, tool: t };
@@ -723,25 +773,60 @@
         seekBy(e.shiftKey ? d * 6 : d);
       });
 
-      // Keys, anywhere in the player: Space or K, M, F, and the arrows to go back or on.
+      // Keys. The player is a frame beside chat, and a click on it keeps the keys there with
+      // nothing to show it, so outside fullscreen it has no keys of its own: what's typed goes
+      // to chat (Glorp's chat frame on bigscreen takes it, `watchPlayerKeys`), and its controls
+      // work as any page's do (Tab, Enter, the arrows on the timeline). In fullscreen, with no
+      // chat to type into: Space or K, M, F, the arrows back or on 5 s (Shift: 30 s), and up or
+      // down for the volume. An open panel's own keys (the clip maker's I, O and Esc) and Esc
+      // for the menu work either way, since they were opened on purpose.
+      var sentKeys = false;
+      function toChat(message) {
+        ["https://www.destiny.gg", "https://www.omniliberal.dev"].forEach(function (origin) {
+          try { window.top.postMessage(message, origin); } catch (x) { /* not that site */ }
+        });
+      }
+      // Chat took the keys: it may put what was typed there since after what came from here.
+      function keysGone() { if (sentKeys) { sentKeys = false; toChat({ glorpKeysDone: 1 }); } }
+      window.addEventListener("blur", keysGone);
+      // Whether the focus came by Tab (a click's focus turns :focus-visible after any key).
+      var viaTab = false;
+      function pointed() { viaTab = false; }
+      document.addEventListener("pointerdown", pointed, true);
       function onKey(e) {
+        if (e.key === "Tab") viaTab = true;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         var tag = e.target && e.target.tagName;
         if (tag === "INPUT" && e.target !== vol || tag === "TEXTAREA" || tag === "SELECT") return;
         var k = e.key.toLowerCase();
-        // An open panel's own keys first (the clip maker's I and O), then the tools' keys.
-        if (!panel.hidden && p.panelKey(k)) { e.preventDefault(); show(); return; }
-        for (var id in tools) {
-          var t = tools[id];
-          if (t.tool.key === k && !t.button.hidden) { e.preventDefault(); t.tool.run(); show(); return; }
+        if (!panel.hidden && !e.repeat && p.panelKey(k)) { e.preventDefault(); show(); return; }
+        if (k === "escape" && !menu.hidden) { closeMenu(); show(); return; }
+        // A control reached by Tab keeps its own keys (Space and Enter press it); one that was
+        // clicked lets go, or the Space's release would press it.
+        var tabbed = tag === "BUTTON" && viaTab;
+        if (tag === "BUTTON" && !tabbed && e.key.length <= 2) e.target.blur();
+        if (!document.fullscreenElement) {
+          if (e.key.length > 2 || tabbed || window.top === window) return;
+          e.preventDefault();
+          e.stopPropagation();
+          toChat({ glorpKey: 1, text: e.key });
+          sentKeys = true;
+          return;
         }
-        if (k === " " || k === "k") { if (tag === "BUTTON" && k === " ") return; e.preventDefault(); togglePlay(); }
-        else if (k === "m") { e.preventDefault(); toggleMute(); }
-        else if (k === "f") { e.preventDefault(); toggleFull(); }
-        else if ((k === "arrowleft" || k === "arrowright") && e.target !== vol) {
-          if (seekBy((k === "arrowleft" ? -5 : 5) * (e.shiftKey ? 6 : 1))) e.preventDefault();
-        } else if (k === "escape" && !menu.hidden) closeMenu();
-        else return;
+        var arrows = { arrowleft: -5, arrowright: 5 }, steps = { arrowup: 0.05, arrowdown: -0.05 };
+        if (e.repeat && !(k in arrows) && !(k in steps)) { if (k === " " || k === "k" || k === "m" || k === "f") e.preventDefault(); return; }
+        if (k === " " || k === "k") { if (tabbed && k === " ") return; togglePlay(); }
+        else if (k === "m") toggleMute();
+        else if (k === "f") toggleFull();
+        else if (k in arrows && e.target !== vol) { if (!seekBy(arrows[k] * (e.shiftKey ? 6 : 1))) return; }
+        else if (k in steps) {
+          p.setVolume(Math.max(0, Math.min(1, p.volume() + steps[k])));
+          if (p.muted()) p.setMuted(false);
+          say(Math.round(p.volume() * 100) + "%");
+          render();
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
         show();
       }
       document.addEventListener("keydown", onKey, true);
@@ -751,6 +836,12 @@
         var list = p.chapters(), found = null;
         for (var i = 0; i < list.length && list[i].at <= time + 0.5; i++) found = list[i];
         return found;
+      }
+      /** A button's name, read out and shown on hover; keys are named only where they work (fullscreen). */
+      function label(button, text) {
+        if (button.getAttribute("aria-label") === text) return;
+        button.setAttribute("aria-label", text);
+        button.title = text;
       }
       function render() {
         if (!root.isConnected) return;
@@ -804,10 +895,11 @@
         }
         var paused = p.paused();
         setIcon(play, paused ? "play" : "pause");
-        play.setAttribute("aria-label", (paused ? "Play" : "Pause") + " (Space)");
+        var fs = !!document.fullscreenElement;
+        label(play, (paused ? "Play" : "Pause") + (fs ? " (Space)" : ""));
         var m = p.muted();
         setIcon(mute, m ? "muted" : "sound");
-        mute.setAttribute("aria-label", (m ? "Sound on" : "Mute") + " (M)");
+        label(mute, (m ? "Sound on" : "Mute") + (fs ? " (M)" : ""));
         if (document.activeElement !== vol) vol.value = String(m ? 0 : p.volume());
         var s = p.status();
         status.textContent = "";
@@ -819,8 +911,8 @@
         if (sp) { speed.textContent = sp.label; speed.title = sp.title; speed.classList.toggle("gp-on", !!sp.on); }
         for (var id in tools) tools[id].button.hidden = !tools[id].tool.shown();
         if (!panel.hidden) panel.style.bottom = bottom.offsetHeight + "px";
-        setIcon(full, document.fullscreenElement ? "unfull" : "full");
-        full.setAttribute("aria-label", (document.fullscreenElement ? "Leave fullscreen" : "Fullscreen") + " (F)");
+        setIcon(full, fs ? "unfull" : "full");
+        label(full, fs ? "Leave fullscreen (F)" : "Fullscreen");
         gear.hidden = !p.menu().length;
         chapBtn.hidden = !p.chapterMenu();
         chip.hidden = !s.chip;
@@ -840,6 +932,8 @@
         destroy: function () {
           document.removeEventListener("pointermove", moved);
           document.removeEventListener("keydown", onKey, true);
+          window.removeEventListener("blur", keysGone);
+          document.removeEventListener("pointerdown", pointed, true);
           clearTimeout(idleTimer);
           document.documentElement.classList.remove("glorp-player-idle");
           root.remove();
@@ -973,8 +1067,8 @@
             return sections;
           },
           tools: function () {
-            return [{ id: "shot", icon: "shot", label: "Screenshot", key: "s", shown: function () { return true; }, run: screenshot },
-              { id: "clip", icon: "clip", label: "Clip", key: "c", shown: function () { return !!rec && canRewind; }, run: startClip }];
+            return [{ id: "shot", icon: "shot", label: "Screenshot", shown: function () { return true; }, run: screenshot },
+              { id: "clip", icon: "clip", label: "Clip", shown: function () { return !!rec && canRewind; }, run: startClip }];
           },
           panelKey: function (k) {
             if (!clip) return false;
@@ -2211,8 +2305,7 @@
     floatButton.innerHTML = FLOAT_ICON;
     overlayButton.parentNode.insertBefore(floatButton, overlayButton.nextSibling);
     layoutButton = el("button", { type: "button", id: "glorp-multi-layout-btn", onclick: function () {
-      var order = ["strip", "grid", "float"];
-      state.local.multiLayout = order[(order.indexOf(multiLayout()) + 1) % order.length];
+      state.local.multiLayout = LAYOUT_ORDER[(LAYOUT_ORDER.indexOf(multiLayout()) + 1) % LAYOUT_ORDER.length];
       save();
       diag("multi", "layout " + state.local.multiLayout);
       apply();
@@ -2235,10 +2328,12 @@
   var FLOAT_ICON = LUCIDE_SVG + '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg>';
   var LAYOUT_ICONS = {
     strip: LUCIDE_SVG + '<rect width="18" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/></svg>',
+    side: LUCIDE_SVG + '<rect width="12" height="18" x="3" y="3" rx="1"/><rect width="5" height="8" x="16" y="3" rx="1"/><rect width="5" height="8" x="16" y="13" rx="1"/></svg>',
     grid: LUCIDE_SVG + '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
     float: LUCIDE_SVG + '<rect width="20" height="14" x="2" y="5" rx="2"/><rect width="8" height="5" x="12" y="12" rx="1"/></svg>',
   };
-  var LAYOUT_NAMES = { strip: "the main stream big, the others under it", grid: "all the same size", float: "floating over the main stream" };
+  var LAYOUT_NAMES = { strip: "the main stream big, the others under it", side: "the main stream big, the others beside it", grid: "all the same size", float: "floating over the main stream" };
+  var LAYOUT_ORDER = ["strip", "side", "grid", "float"];
   var floatButton = null, layoutButton = null, shadeInput = null;
   function markOverlayButton() {
     if (!overlayButton) return;
@@ -2257,7 +2352,7 @@
       floatButton.title = floating ? "Chat along the stream's side" : "Floating chat: move it by this bar, size it from its edges";
     }
     if (layoutButton) {
-      var wrap = document.getElementById("stream-wrap"), now = multiLayout(), next = { strip: "grid", grid: "float", float: "strip" }[now];
+      var wrap = document.getElementById("stream-wrap"), now = multiLayout(), next = LAYOUT_ORDER[(LAYOUT_ORDER.indexOf(now) + 1) % LAYOUT_ORDER.length];
       layoutButton.hidden = !(wrap && wrap.querySelector(":scope>.glorp-tile"));
       if (layoutButton.dataset.layout !== now) { layoutButton.dataset.layout = now; layoutButton.innerHTML = LAYOUT_ICONS[now]; }
       layoutButton.title = "Streams: " + LAYOUT_NAMES[now] + ". Click for " + LAYOUT_NAMES[next];
@@ -3383,7 +3478,7 @@
     autoNote.textContent = a.getAttribute("data-platform") === "youtube" ? "While Destiny is offline. YouTube streams are matched by the channel name shown." : "While Destiny is offline, ahead of what the site hosts.";
     menu.appendChild(autoNote);
     // Several streams at once: on bigscreen's page, beside its own player.
-    var multiKey = a.getAttribute("data-platform") + "/" + a.getAttribute("data-id");
+    var multiKey = multiNorm(a.getAttribute("data-platform") + "/" + a.getAttribute("data-id"));
     if (multiUrl(a.getAttribute("data-platform"), a.getAttribute("data-id"), multiOneSound(), [])) {
       var inMulti = multiList().indexOf(multiKey) >= 0, full = !inMulti && multiBeside().length >= MULTI_MAX;
       menu.appendChild(doc.createElement("hr"));
@@ -3423,13 +3518,17 @@
   // (same addresses, same iframe), on bigscreen's top page, in #stream-wrap next to #embed,
   // and never touches the site's player or the address's hash for them. This browser only:
   //   state.local.multiEmbeds  ["platform/id", ...], MULTI_MAX at most, kept across reloads;
-  //   state.local.multiLayout  "strip" (the main one big, the others in a row under it),
+  //   state.local.multiLayout  "strip" (the main one big, the others in a row under it), "side"
+  //                            (the others in a column to its right),
   //                            "grid" (all the same size) or "float" (moved and sized by hand);
   //   state.local.multiSound   "one": only the main stream has sound, the others start muted
   //                            (by their address) and the speaker on one makes it the main one;
   //                            "all": every player has its own sound;
   //   state.local.multiPos     { key: { x, y, w } } for "float": where (0-1 of the room left
-  //                            over) and how wide (0-1 of the room).
+  //                            over) and how wide (0-1 of the room); its size button steps
+  //                            through MULTI_SIZES, and let go near the window's edge, it goes to it;
+  //   state.local.multiSplit   { strip, side }: how much room the others take (multiShare),
+  //                            set by dragging the line between them and the main one.
   // Each is a whole player decoding its stream, so they're few; while the page is stacked
   // (narrow or upright) they're taken out, not hidden, so none plays unseen. A player isn't
   // moved in the page once made (that would load it again): layouts are CSS on #stream-wrap,
@@ -3437,11 +3536,23 @@
   var MULTI_MAX = 3;
   var MULTI_ALLOW = "fullscreen; autoplay; encrypted-media; picture-in-picture; web-share";
   var MULTI_PLATFORMS = { rumble: "Rumble", angelthump: "AngelThump", linkers: "Linkers" };
+  // Channel names on these are the same whatever their case (chat writes kick/Destiny as often
+  // as kick/destiny); the others' ids aren't.
+  var MULTI_ANY_CASE = { twitch: 1, kick: 1, angelthump: 1 };
+  /** [key] ("platform/id") as the list keeps it: the platform in small letters, and the id where case doesn't matter. */
+  function multiNorm(key) {
+    if (typeof key !== "string") return key;
+    var i = key.indexOf("/");
+    if (i < 0) return key;
+    var platform = key.slice(0, i).toLowerCase(), id = key.slice(i + 1);
+    return platform + "/" + (MULTI_ANY_CASE[platform] ? id.toLowerCase() : id);
+  }
   function multiList() {
-    var l = state.local.multiEmbeds;
+    var l = state.local.multiEmbeds, seen = {};
     // One more than are shown: the main stream may be one of them (picked from the list), and
     // goes back beside it when another is picked.
-    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); }).slice(0, MULTI_MAX + 1) : [];
+    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); })
+      .map(multiNorm).filter(function (k) { return seen[k] ? false : (seen[k] = true); }).slice(0, MULTI_MAX + 1) : [];
   }
   /** Those beside the main stream, not counting it. */
   function multiBeside() { var main = multiMain(); return multiList().filter(function (k) { return k !== main; }).slice(0, MULTI_MAX); }
@@ -3452,7 +3563,15 @@
     var v = state.local.multiOpacity && state.local.multiOpacity[key];
     return typeof v === "number" && isFinite(v) ? Math.min(1, Math.max(0.2, v)) : 1;
   }
-  function multiLayout() { var v = state.local.multiLayout; return v === "grid" || v === "float" ? v : "strip"; }
+  function multiLayout() { var v = state.local.multiLayout; return v === "side" || v === "grid" || v === "float" ? v : "strip"; }
+  /** How much of the room the others take in "strip" (the row's height) or "side" (the column's width): 0.12 to 0.5, 0.24 unless dragged. */
+  function multiShare(layout) {
+    var v = state.local.multiSplit && state.local.multiSplit[layout];
+    return typeof v === "number" && isFinite(v) ? Math.min(MULTI_SHARE_MAX, Math.max(MULTI_SHARE_MIN, v)) : 0.24;
+  }
+  var MULTI_SHARE_MIN = 0.12, MULTI_SHARE_MAX = 0.5;
+  /** Floating players' sizes, as a share of the window's width, for the size button. */
+  var MULTI_SIZES = [["S", "small", 0.2], ["M", "medium", 0.3], ["L", "large", 0.45]];
   function multiOneSound() { return state.local.multiSound !== "all"; }
   /** DGG Radio's stream beside the main one plays with sound though only the main one should (on unless turned off). */
   function multiRadioLoud() { return state.local.multiRadioLoud !== false; }
@@ -3497,9 +3616,9 @@
     var top = document;
     try { top = window.top.document; } catch (e) { /* another site's page: this one */ }
     var m = /^#([a-z-]+)\/(.+)$/i.exec(top.location.hash);
-    if (m) { try { return m[1].toLowerCase() + "/" + decodeURIComponent(m[2]); } catch (e) { return m[1].toLowerCase() + "/" + m[2]; } }
+    if (m) { try { return multiNorm(m[1] + "/" + decodeURIComponent(m[2])); } catch (e) { return multiNorm(m[1] + "/" + m[2]); } }
     var f = top.querySelector("#embed iframe");
-    return f ? multiKeyOf(f.src) : null;
+    return f ? multiNorm(multiKeyOf(f.src)) : null;
   }
   /** The "platform/id" a player's address [src] plays, as multiUrl makes them; null for others. */
   function multiKeyOf(src) {
@@ -3528,6 +3647,7 @@
     return t || k.id;
   }
   function setMulti(key, on) {
+    key = multiNorm(key);
     var l = multiList().filter(function (k) { return k !== key; });
     if (on) {
       var main = multiMain();
@@ -3550,6 +3670,7 @@
    * another is picked.
    */
   function multiSwap(key) {
+    key = multiNorm(key);
     if (multiList().indexOf(key) < 0) return;
     multiMainChanges(key);
     location.hash = key;
@@ -3562,6 +3683,7 @@
    * closes). [key] stays on the list, to go back beside the main one later.
    */
   function multiMainChanges(key) {
+    key = multiNorm(key);
     var main = multiMain(), l = multiList(), i = l.indexOf(key);
     if (!main || main === key) return;
     var beside = multiBeside();
@@ -3591,11 +3713,27 @@
     return !!wrap && !!wrap.querySelector(":scope>.glorp-tile");
   }
   var MULTI_CSS =
-    "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
+    "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
     "#stream-wrap.glorp-multi-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}" +
-    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,24%)}" +
+    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,var(--glorp-share,24%)) auto}" +
     "#stream-wrap.glorp-multi-strip>#embed{grid-column:1/-1}" +
-    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
+    "#stream-wrap.glorp-multi-side{grid-template-columns:minmax(0,1fr) minmax(0,var(--glorp-share,24%));grid-template-rows:repeat(var(--glorp-n),minmax(0,1fr)) auto}" +
+    "#stream-wrap.glorp-multi-side>#embed{grid-column:1;grid-row:1/span var(--glorp-n)}#stream-wrap.glorp-multi-side>.glorp-tile{grid-column:2}" +
+    "#stream-wrap.glorp-multi-grid{grid-template-rows:repeat(var(--glorp-rows,2),minmax(0,1fr)) auto}" +
+    // Bigscreen's own bar under its player (the title, Subscribe, Donate; outside cinema mode) across
+    // the bottom, not in a player's place.
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#stream-controls{grid-column:1/-1;order:99}" +
+    // The line between the main one and the others, dragged to share the room: out of the grid's
+    // flow, put in the gap by multiSplitPlace from where the players are; a grip shows it's there.
+    ".glorp-split{display:none;position:absolute;z-index:4;touch-action:none}" +
+    "#stream-wrap.glorp-multi-strip>.glorp-split{display:block;cursor:ns-resize}#stream-wrap.glorp-multi-side>.glorp-split{display:block;cursor:ew-resize}" +
+    ".glorp-split::before,.glorp-split::after{content:'';position:absolute;transition:background .12s}" +
+    ".glorp-split::before{background:transparent}.glorp-split:is(:hover,.glorp-split-on)::before{background:rgba(255,255,255,.35)}" +
+    ".glorp-split::after{border-radius:3px;background:rgba(255,255,255,.45);box-shadow:0 0 0 1px rgba(0,0,0,.5)}.glorp-split:is(:hover,.glorp-split-on)::after{background:#fff}" +
+    "#stream-wrap.glorp-multi-strip>.glorp-split::before{left:0;right:0;top:4px;height:4px}#stream-wrap.glorp-multi-strip>.glorp-split::after{left:50%;top:3px;width:40px;height:6px;margin-left:-20px}" +
+    "#stream-wrap.glorp-multi-side>.glorp-split::before{top:0;bottom:0;left:4px;width:4px}#stream-wrap.glorp-multi-side>.glorp-split::after{top:50%;left:3px;width:6px;height:40px;margin-top:-20px}" +
+    ".stream-panel:not(.stream-panel--theater) #stream-wrap:is(.glorp-multi-strip,.glorp-multi-side){position:relative}" +
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
       "max-width:none !important;max-height:none !important;aspect-ratio:auto !important;order:0}" +
     ".glorp-tile{position:relative;z-index:3;min-width:0;min-height:0;background:#000}" +
     ".glorp-tile>iframe{position:absolute;inset:0;width:100%;height:100%;border:0}" +
@@ -3624,6 +3762,7 @@
     ".glorp-tile-bar button{flex:none;width:22px;height:20px;padding:0;border:0;border-radius:4px;background:none;color:inherit;font:14px/20px system-ui,sans-serif;cursor:pointer}" +
     ".glorp-tile-bar button:hover{background:#333;color:#fff}" +
     ".glorp-tile-fade{display:none;flex:none;width:64px;margin:0 4px;cursor:pointer}#stream-wrap.glorp-multi-float .glorp-tile-fade{display:block}" +
+    ".glorp-tile-bar .glorp-tile-size{display:none;font:600 11px/20px system-ui,sans-serif}#stream-wrap.glorp-multi-float .glorp-tile-size{display:block}" +
     ".glorp-tile-grip{display:none;position:absolute;right:0;bottom:0;z-index:1;width:16px;height:16px;cursor:nwse-resize;touch-action:none;opacity:0}" +
     ".glorp-tile-grip::after{content:'';position:absolute;inset:4px;border:solid rgba(255,255,255,.8);border-width:0 2px 2px 0}" +
     "#stream-wrap.glorp-multi-float .glorp-tile-grip{display:block}.glorp-tile:hover>.glorp-tile-grip{opacity:1}" +
@@ -3677,12 +3816,88 @@
     });
     var layout = multiLayout(), any = keys.length > 0;
     wrap.classList.toggle("glorp-multi-strip", any && layout === "strip");
+    wrap.classList.toggle("glorp-multi-side", any && layout === "side");
+    // Not while the line is being dragged (something else redrawing the players mustn't put it back).
+    var dragging = wrap.querySelector(":scope>.glorp-split.glorp-split-on");
+    if ((layout === "strip" || layout === "side") && !dragging) wrap.style.setProperty("--glorp-share", (multiShare(layout) * 100).toFixed(1) + "%");
+    wrap.style.setProperty("--glorp-rows", String(Math.max(1, Math.ceil((keys.length + 1) / 2))));
+    multiSplitLine(wrap);
+    multiSplitPlace(wrap);
     wrap.classList.toggle("glorp-multi-grid", any && layout === "grid");
     wrap.classList.toggle("glorp-multi-float", any && layout === "float");
     wrap.style.setProperty("--glorp-n", String(Math.max(1, keys.length)));
     markOverlayButton();
     placeMultiFloat();
     placeGlow();
+  }
+  /**
+   * The line between the main stream and the others ("strip", "side") in the gap between them,
+   * from where they are (bigscreen's own padding and bar around them included).
+   */
+  function multiSplitPlace(wrap) {
+    var line = wrap.querySelector(":scope>.glorp-split"), embed = document.getElementById("embed"), tile = wrap.querySelector(":scope>.glorp-tile");
+    if (!line || !embed || !tile) return;
+    var layout = multiLayout(), w = wrap.getBoundingClientRect(), e = embed.getBoundingClientRect(), t = tile.getBoundingClientRect();
+    var ox = w.left + wrap.clientLeft, oy = w.top + wrap.clientTop, st = line.style;
+    if (layout === "strip") {
+      st.left = (e.left - ox) + "px"; st.width = e.width + "px"; st.height = "12px"; st.top = ((e.bottom + t.top) / 2 - 6 - oy) + "px";
+    } else if (layout === "side") {
+      st.top = (e.top - oy) + "px"; st.height = e.height + "px"; st.width = "12px"; st.left = ((e.right + t.left) / 2 - 6 - ox) + "px";
+    }
+  }
+  /** Once: that line, dragged to share the room (it follows the pointer: the row's or column's size in pixels); a double-click puts it back. */
+  function multiSplitLine(wrap) {
+    if (wrap.querySelector(":scope>.glorp-split")) return;
+    var line = el("div", { "class": "glorp-split", "aria-hidden": "true", title: "Drag to size; double-click to put back" });
+    var layout = null, from = null, frame = 0;
+    var share = function (dx, dy) {
+      var v = (from.size - (layout === "side" ? dx : dy)) / from.room;
+      return Math.min(MULTI_SHARE_MAX, Math.max(MULTI_SHARE_MIN, v));
+    };
+    dragFrom(line, null, function () {
+      layout = multiLayout();
+      var tile = wrap.querySelector(":scope>.glorp-tile");
+      if ((layout !== "strip" && layout !== "side") || !tile) return false;
+      var cs = getComputedStyle(wrap), t = tile.getBoundingClientRect();
+      // Shares are of the grid's own box (inside bigscreen's padding).
+      from = layout === "side" ? { size: t.width, room: wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }
+        : { size: t.height, room: wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
+      if (!(from.room > 0)) return false;
+      line.classList.add("glorp-split-on");
+    }, function (dx, dy) {
+      wrap.style.setProperty("--glorp-share", (share(dx, dy) * 100).toFixed(2) + "%");
+      if (!frame) frame = requestAnimationFrame(function () { frame = 0; multiSplitPlace(wrap); });
+    }, function (gone) {
+      line.classList.remove("glorp-split-on");
+      if (!gone) return;
+      var all = Object.assign({}, state.local.multiSplit);
+      all[layout] = Math.round(share(gone.dx, gone.dy) * 1000) / 1000;
+      state.local.multiSplit = all;
+      save();
+      diag("multi", layout + " share " + all[layout]);
+      applyMulti();
+    });
+    line.addEventListener("dblclick", function () {
+      var all = Object.assign({}, state.local.multiSplit);
+      delete all[multiLayout()];
+      state.local.multiSplit = all;
+      save();
+      applyMulti();
+    });
+    wrap.appendChild(line);
+    // Kept in the gap as the page or bigscreen's player changes size.
+    if (typeof ResizeObserver !== "undefined") {
+      var ro = new ResizeObserver(function () { multiSplitPlace(wrap); });
+      ro.observe(wrap);
+      var embed = document.getElementById("embed");
+      if (embed) ro.observe(embed);
+    }
+  }
+  /** Which of MULTI_SIZES floating player [key] is nearest (by its kept width, else the default 0.28). */
+  function multiSizeAt(key) {
+    var p = state.local.multiPos && state.local.multiPos[key], w = p && typeof p.w === "number" ? p.w : 0.28, best = 0;
+    MULTI_SIZES.forEach(function (z, i) { if (Math.abs(z[2] - w) < Math.abs(MULTI_SIZES[best][2] - w)) best = i; });
+    return best;
   }
   function multiTile(key, src) {
     var swap = el("button", { type: "button", "class": "glorp-tile-swap", onclick: function (e) { e.stopPropagation(); multiSwap(key); } });
@@ -3698,11 +3913,32 @@
         tile.style.setProperty("--glorp-to", String(o[key]));
         save();
       } });
-    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), fade, swap, close]);
+    // Floating: small, medium, large in turn, keeping its place.
+    var size = el("button", { type: "button", "class": "glorp-tile-size", onclick: function (e) {
+      e.stopPropagation();
+      var next = MULTI_SIZES[(multiSizeAt(key) + 1) % MULTI_SIZES.length];
+      var pos = Object.assign({}, state.local.multiPos), b = tile.getBoundingClientRect(), W = window.innerWidth, H = window.innerHeight;
+      var p = pos[key] || radioFraction(b.left, b.top, b.width, b.height, W, H);
+      pos[key] = { x: p.x, y: p.y, w: next[2] };
+      state.local.multiPos = pos;
+      save();
+      placeMultiFloat();
+      sizeLabel();
+    } });
+    var sizeLabel = function () {
+      var now = MULTI_SIZES[multiSizeAt(key)], next = MULTI_SIZES[(multiSizeAt(key) + 1) % MULTI_SIZES.length];
+      size.textContent = now[0];
+      size.setAttribute("aria-label", "Size: " + now[1] + ". Click for " + next[1]);
+      size.title = "Size: " + now[1] + ". Click for " + next[1];
+    };
+    sizeLabel();
+    var bar = el("div", { "class": "glorp-tile-bar" }, [el("span", { "class": "glorp-tile-name" }), fade, size, swap, close]);
     var frame;
     if (src) {
       frame = document.createElement("iframe");
       frame.className = "embed-frame";
+      // Glorp's player in it (Kick, AngelThump) knows it's a small one beside the main stream.
+      frame.name = "glorp-tile";
       frame.setAttribute("allow", MULTI_ALLOW);
       frame.setAttribute("allowfullscreen", "");
       frame.src = src;
@@ -3731,12 +3967,17 @@
     var done = function (gone) {
       if (!gone) return;
       var x = parseFloat(tile.style.getPropertyValue("--glorp-tx")), y = parseFloat(tile.style.getPropertyValue("--glorp-ty")), w = parseFloat(tile.style.getPropertyValue("--glorp-tw"));
-      var at = radioFraction(x, y, w, w * 9 / 16, room.width, room.height);
+      // Let go within 24 px of the window's edge, it goes to the edge (two edges: the corner).
+      var h = w * 9 / 16, SNAP = 24;
+      if (x < SNAP) x = 0; else if (room.width - (x + w) < SNAP) x = room.width - w;
+      if (y < SNAP) y = 0; else if (room.height - (y + h) < SNAP) y = room.height - h;
+      var at = radioFraction(x, y, w, h, room.width, room.height);
       var pos = Object.assign({}, state.local.multiPos);
       pos[key] = { x: at.x, y: at.y, w: Math.min(1, w / room.width) };
       state.local.multiPos = pos;
       save();
       placeMultiFloat();
+      sizeLabel();
     };
     var clamp = function (v, lo, hi) { return Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi))); };
     dragFrom(bar, "button,input", begin, function (dx, dy) {
@@ -4974,6 +5215,59 @@
       diag("player", "a " + ext.slice(1) + " from Kick's player, " + d.bytes.byteLength + " bytes, to the upload");
       askToUpload(new File([d.bytes], name, { type: d.type }), input);
       reply(true);
+    });
+  }
+  // What's typed while Kick's or AngelThump's player has the keys (after a click on it, outside
+  // fullscreen): the player sends each key to bigscreen's page, and chat's frame puts it in the
+  // message box and takes the keys back, so the rest goes there by itself. Keys sent before
+  // the player let go can arrive after ones typed here since, so until the player says it has
+  // let go (or 500 ms), what's typed here waits behind them; an Enter then is dropped rather
+  // than send half a message. A reloaded chat frame takes over from the one before.
+  var PLAYER_ORIGINS = { "https://player.kick.com": 1, "https://player.angelthump.com": 1 };
+  function watchPlayerKeys() {
+    var topWin;
+    try { topWin = window.top; if (topWin === window || !topWin.document) return; } catch (e) { return; }
+    var me = {}, handover = null;
+    topWin._glorpPlayerKeys = me;
+    function input() {
+      var n = document.getElementById("chat-input-control");
+      return n && !n.disabled && !n.readOnly ? n : null;
+    }
+    function put(n, text) {
+      var at = n.selectionStart == null ? n.value.length : n.selectionStart;
+      var to = n.selectionEnd == null ? at : n.selectionEnd;
+      if (text === "\b") { if (at === to && at > 0) at--; text = ""; }
+      n.setRangeText(text, at, to, "end");
+      n.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    function letGo() {
+      if (!handover) return;
+      var waiting = handover.waiting, n = input();
+      clearTimeout(handover.timer);
+      handover = null;
+      if (n) waiting.forEach(function (t) { put(n, t); });
+    }
+    document.addEventListener("keydown", function (e) {
+      if (!handover || e.target !== input() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (e.key.length > 2 && e.key !== "Backspace") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      handover.waiting.push(e.key === "Backspace" ? "\b" : e.key);
+    }, true);
+    topWin.addEventListener("message", function (e) {
+      if (topWin._glorpPlayerKeys !== me || !PLAYER_ORIGINS[e.origin] || !e.data) return;
+      var d = e.data;
+      if (d.glorpKeysDone === 1) { letGo(); return; }
+      if (d.glorpKey !== 1 || typeof d.text !== "string" || !d.text || d.text.length > 2) return;
+      var n = input();
+      if (!n) return;
+      if (!handover) {
+        handover = { waiting: [], timer: setTimeout(letGo, 500) };
+        try { window.focus(); } catch (x) { /* focus() alone does */ }
+        n.focus();
+      }
+      put(n, d.text);
     });
   }
   function watchPlayers() {
@@ -11803,6 +12097,7 @@
     };
     pick("glorp-multi-layout", "How they're laid out", "multiLayout", multiLayout(), [
       ["strip", "The main stream big, the others in a row under it"],
+      ["side", "The main stream big, the others in a column beside it"],
       ["grid", "All the same size"],
       ["float", "Floating over the main stream, moved by their bar and sized from their corner"]]);
     pick("glorp-multi-sound", "Sound", "multiSound", multiOneSound() ? "one" : "all", [
@@ -12463,6 +12758,7 @@
     keepCheckingNotices();
     watchPlayers();
     watchPlayerFiles();
+    watchPlayerKeys();
     return true;
   }
 
@@ -12484,10 +12780,14 @@
     applyOverlay();
     // A change made in chat's Glorp panel (another frame) or another tab shows here at once.
     if (typeof GM_addValueChangeListener !== "undefined") {
+      // What's stored now, not [after]: a write of this page's may have come since.
       GM_addValueChangeListener("glorp", guard("settings from another page", function (name, before, after, remote) {
-        if (!remote || !after || typeof after !== "object") return;
-        state = { settings: after.settings || {}, local: after.local || {} };
-        apply();
+        if (!remote) return;
+        saving.then(function () { return GM.getValue("glorp", null); }).then(guard("settings from another page", function (saved) {
+          if (!saved || typeof saved !== "object") return;
+          adoptState(saved);
+          apply();
+        }));
       }));
     }
     if (typeof GM_registerMenuCommand !== "undefined") {

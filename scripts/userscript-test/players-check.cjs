@@ -3,10 +3,11 @@
 // can't play Kick's H.264). The page part goes in as the page starts, as the userscript puts it.
 //   node scripts/userscript-test/players-check.cjs <path to playwright> <live Kick channel> [live AngelThump channel]
 // A live AngelThump channel is looked up when none is given. Checks:
-// 1. Kick: Glorp's controls in place of Kick's, the title, hiding when the mouse stops, keys,
+// 1. Kick: Glorp's controls in place of Kick's, the title, hiding when the mouse stops, keys in fullscreen,
 //    the delay, catching up, rewinding into the recording, faster, back to live, a pause that
 //    plays on from where it was, quality.
-// 2. Kick in a frame of a stand-in bigscreen page: a screenshot and a 30 s clip, saved and
+// 2. Kick in a frame of a stand-in bigscreen page: typing after a click on the player goes to chat's
+//    frame (watchPlayerKeys); a screenshot and a 30 s clip, saved and
 //    sent to chat, whose frame (the userscript's watchPlayerFiles) offers them for upload or
 //    copies the screenshot on a click in the player;
 //    closing goes on from the pause.
@@ -80,7 +81,10 @@ async function until(fn, ms, what) {
       assert.strictEqual(await p.evaluate(() => document.getElementById("glorp-player").classList.contains("gp-hidden")), false, "shown while the mouse moves");
       await sleep(3600);
       assert.strictEqual(await p.evaluate(() => document.getElementById("glorp-player").classList.contains("gp-hidden")), true, "hidden once it stops");
-      // Keys: M mutes and unmutes, Space pauses and plays.
+      // Keys, only in fullscreen: M mutes and unmutes, Space pauses and plays, F leaves.
+      await wake(p);
+      await p.click("#glorp-player button[aria-label='Fullscreen']");
+      await until(() => p.evaluate(() => !!document.fullscreenElement && !!document.querySelector("#glorp-player button[title='Leave fullscreen (F)']")), 3000, "fullscreen, its keys named");
       const muted = await p.evaluate(() => document.querySelector("video").muted);
       await p.keyboard.press("m");
       await until(() => p.evaluate((m) => document.querySelector("video").muted !== m, muted), 3000, "M");
@@ -89,6 +93,8 @@ async function until(fn, ms, what) {
       await until(() => p.evaluate(() => document.querySelector("video").paused), 3000, "Space pauses");
       await p.keyboard.press(" ");
       await until(() => p.evaluate(() => !document.querySelector("video").paused), 5000, "Space plays");
+      await p.keyboard.press("f");
+      await until(() => p.evaluate(() => !document.fullscreenElement && !!document.querySelector("#glorp-player button[title='Fullscreen']")), 3000, "F leaves fullscreen, no keys named");
       // Fallen behind: half speed until Glorp takes over, which it does once the delay is
       // past the setting's (Kick's player takes a new speed a moment after it's set).
       await p.evaluate(() => { document.querySelector("video").playbackRate = 0.5; });
@@ -137,12 +143,13 @@ async function until(fn, ms, what) {
       await until(() => p.evaluate(() => { const v = document.querySelector("video"); return !v.paused && v.readyState >= 3; }), 15000, "playing live again");
       assert.strictEqual(p.url(), kickUrl, "no reload");
       // Paused while live for 25 s: play goes on from there in the recording, not from live.
-      await p.keyboard.press(" ");
+      const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+      await playButton();
       await until(() => p.evaluate(() => document.querySelector("video").paused), 3000, "paused");
       await sleep(25000);
       const paused = await status(p);
       assert(/^Paused\s+·\s+0:(2\d|3\d) behind live$/.test(paused), "paused, about 25 s behind: " + paused);
-      await p.keyboard.press(" ");
+      await playButton();
       await until(async () => /behind$/.test(await status(p)) && await p.evaluate(() => { const v = document.querySelector("video"); return !v.paused && v.readyState >= 3; }), 20000, "playing on from the pause");
       const resumed = await status(p);
       const behind = /·\s+(\d+):(\d\d) behind$/.exec(resumed);
@@ -176,10 +183,11 @@ async function until(fn, ms, what) {
       // where chat's frame listens on the top page and the bytes come from another frame.
       const STAND_IN = "https://www.destiny.gg/glorp-players-check", CHAT = STAND_IN + "-chat";
       const fa = src.indexOf("  var PLAYER_FILE_TYPES"), fb = src.indexOf("  function watchPlayers() {");
+      assert(src.slice(fa, fb).indexOf("function watchPlayerKeys()") > 0, "watchPlayerKeys is in the userscript");
       assert(fa > 0 && fb > fa, "watchPlayerFiles is in the userscript");
       const chatCode = "(function () {\nvar state = { local: {} };\nfunction uploadsOn() { return true; }\nfunction openSettings() {}\nfunction diag() {}\n" +
         "function askToUpload(file, input) { file.slice(0, 12).arrayBuffer().then(function (b) { window.top.got.push({ name: file.name, type: file.type, size: file.size, head: Array.from(new Uint8Array(b)), input: input.id }); }); }\n" +
-        src.slice(fa, fb) + "\nwatchPlayerFiles();\n})();";
+        src.slice(fa, fb) + "\nwatchPlayerFiles();\nwatchPlayerKeys();\n})();";
       await context.route(STAND_IN, (route) => route.fulfill({ contentType: "text/html", body:
         "<!doctype html><body style='margin:0;background:#000'><iframe src='" + kickUrl + "' allow='fullscreen; autoplay' style='border:0;width:960px;height:540px'></iframe>" +
         "<iframe src='" + CHAT + "' style='border:0;width:300px;height:100px'></iframe><script>window.got = [];</script></body>" }));
@@ -193,8 +201,17 @@ async function until(fn, ms, what) {
       await until(() => f.evaluate(() => !!document.getElementById("glorp-player")), 40000, "Glorp's controls in the frame");
       const click = (sel) => f.evaluate((s) => document.querySelector(s).click(), sel);
       const says = () => f.evaluate(() => { const s = document.querySelector("#glorp-player .gp-panel .gp-says"); return s ? s.textContent : ""; });
-      // Screenshot: a PNG to save or post.
+      // Typing after a click on the player goes to chat, not to the player (S isn't a screenshot).
       await until(() => f.evaluate(() => { const v = document.querySelector("video"); return v && v.videoWidth > 0; }), 20000, "a picture");
+      await p.mouse.move(400, 200); await p.mouse.move(420, 210);
+      await f.locator("#glorp-player .gp-status").click();
+      await p.keyboard.type("so cool");
+      const chatFrame = p.frames().find((x) => x.url() === CHAT);
+      await until(() => chatFrame.evaluate(() => document.getElementById("chat-input-control").value === "so cool"), 5000, "typed into chat: " + await chatFrame.evaluate(() => document.getElementById("chat-input-control").value));
+      assert.strictEqual(await f.evaluate(() => document.querySelector("#glorp-player .gp-panel").hidden), true, "no screenshot or clip from the letters");
+      assert.strictEqual(await f.evaluate(() => document.querySelector("video").paused), false, "still playing");
+      await chatFrame.evaluate(() => { document.getElementById("chat-input-control").value = ""; });
+      // Screenshot: a PNG to save or post.
       await click("#glorp-player button[aria-label^='Screenshot']");
       await until(() => f.evaluate(() => !!document.querySelector("#glorp-player .gp-panel .gp-file-pic")), 10000, "the screenshot's panel");
       if (process.env.CLIP_OUT) await p.screenshot({ path: path.join(process.env.CLIP_OUT, "shot-panel.png"), clip: { x: 0, y: 300, width: 960, height: 240 } });
