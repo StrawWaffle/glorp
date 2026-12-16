@@ -88,10 +88,11 @@ the way it does in a browser.
 - If you want them, notifications for bigscreen (Destiny hosting someone, a
   channel you follow on chat's embeds list, chat piling onto something) and
   for dinkdonk.mov's movie-night votes.
-- Before you send, Glorp warns you if the message would hit a nuke, mutelinks
-  or a banned phrase. While a nuke or mutelinks is on, a warning triangle
-  sits at the top left of chat; tap it to see what. The lists come from
-  vyneer.me, as they did for the d.gg utilities userscript.
+- Before you send, Glorp warns you if the message would hit a nuke or
+  mutelinks. While one is on, a warning triangle sits at the top left of
+  chat; tap it to see what. Glorp reads them from the chat bot's answers in
+  chat, with vyneer.me as the fallback. Banned phrases aren't covered:
+  destiny.gg's chat tells only moderators about them.
 - Chat log search from rustlesearch.dev, every message that ever mentioned
   you from polecat.me, the poll archive and movie nights are built in.
   So are the links and pictures posted in chat, from linkers.ooo: newest or

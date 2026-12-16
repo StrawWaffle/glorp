@@ -6,7 +6,7 @@
 // 1. Links ask the archive first; replies come from the archive; the line under the list
 //    credits only linkers.ooo's pictures.
 // 2. With the archive down, the list comes from linkers.ooo, replies too, credited as before.
-// 3. A nuke from /modstate warns on a draft; vyneer.me is asked for banned phrases only.
+// 3. A nuke from /modstate warns on a draft; vyneer.me isn't asked at all.
 // 4. With /modstate stale, nukes come from vyneer.me.
 "use strict";
 const fs = require("fs");
@@ -42,7 +42,6 @@ const GM_STUB = `(function () {
       if (/vyneer\\.me\\/tools\\/nmptimestamps/.test(u)) { status = 200; body = JSON.stringify({ nukes: 1, mutelinks: 1, phrases: 1 }); }
       if (/vyneer\\.me\\/tools\\/nukes/.test(u)) { status = 200; body = JSON.stringify({ data: [{ word: "Kettle", type: "mute", duration: "5m" }] }); }
       if (/vyneer\\.me\\/tools\\/mutelinks/.test(u)) { status = 200; body = JSON.stringify({ data: [] }); }
-      if (/vyneer\\.me\\/tools\\/phrases/.test(u)) { status = 200; body = JSON.stringify({ data: [{ phrase: "yky pepe", type: "mute", duration: "10m" }] }); }
       if (/emotes\\.json/.test(u)) { status = 200; body = "[]"; }
       setTimeout(function () { if (o.onload) o.onload({ status: status, responseText: body, responseHeaders: "" }); }, 10);
       return { abort: function () {} };
@@ -118,23 +117,24 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.strictEqual(s.credit, "From Pizza's linkers.ooo · Open on site");
       await page.close();
     });
-    const warn = async (page, text) => {
-      await page.waitForFunction(() => (window.__glorpAsked || []).some((u) => /vyneer\.me\/tools\/phrases/.test(u)), null, { timeout: 15000 });
+    // Once the list the page needs has been asked for: the archive's, or vyneer.me's nukes.
+    const warn = async (page, text, from = "glorp-api\\.strawwaffle\\.dev/modstate") => {
+      await page.waitForFunction((f) => (window.__glorpAsked || []).some((u) => new RegExp(f).test(u)), from, { timeout: 15000 });
+      await page.waitForTimeout(100);
       await page.fill("#chat-input-control", text);
       await page.dispatchEvent("#chat-input-control", "input");
       return page.evaluate(() => { const b = document.getElementById("glorp-alert"); return b && !b.hidden ? b.textContent : null; });
     };
-    await test("a nuke from the archive warns; vyneer.me is asked for banned phrases only", async () => {
+    await test("a nuke from the archive warns; vyneer.me isn't asked", async () => {
       const page = await open("/archive");
       assert(/“Glorp” is nuked: a 10m mute/.test(await warn(page, "glorp")), "nuke warning");
-      assert(/banned phrase/.test(await warn(page, "yky pepe")), "phrase warning");
       const a = await asked(page);
-      assert(!a.some((u) => /vyneer\.me\/tools\/(nukes|mutelinks)/.test(u)), JSON.stringify(a));
+      assert(!a.some((u) => /vyneer\.me/.test(u)), JSON.stringify(a));
       await page.close();
     });
     await test("with /modstate stale, nukes come from vyneer.me", async () => {
       const page = await open("/stale");
-      assert(/“Kettle” is nuked: a 5m mute/.test(await warn(page, "kettle")), "vyneer nuke warning");
+      assert(/“Kettle” is nuked: a 5m mute/.test(await warn(page, "kettle", "vyneer\\.me/tools/nukes")), "vyneer nuke warning");
       assert.strictEqual(await warn(page, "glorp"), null);
       await page.close();
     });

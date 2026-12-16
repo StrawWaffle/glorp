@@ -26,8 +26,8 @@ import (
 //
 // Polls come from every chat poll since 2026-11-09 and, before that, a copy
 // of mitchdev.net's archive. Nukes and mutelinks are read from the chat bot's
-// own answers by the archive's relay. Banned phrases aren't here: they were
-// set long before the archive's frames start, so the app still asks vyneer.me.
+// own answers by the archive's relay. Banned phrases aren't here: destiny.gg's
+// chat sends them only to moderators, so nothing outside can follow them.
 
 type upstream struct {
 	Client *http.Client
