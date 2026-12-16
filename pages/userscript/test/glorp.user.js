@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.21-test.3
+// @version      4.21-test.4
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -3715,15 +3715,23 @@
   var MULTI_CSS =
     "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
     "#stream-wrap.glorp-multi-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}" +
-    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,var(--glorp-share,24%))}" +
+    "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,var(--glorp-share,24%)) auto}" +
     "#stream-wrap.glorp-multi-strip>#embed{grid-column:1/-1}" +
-    "#stream-wrap.glorp-multi-side{grid-template-columns:minmax(0,1fr) minmax(0,var(--glorp-share,24%));grid-template-rows:repeat(var(--glorp-n),minmax(0,1fr))}" +
-    "#stream-wrap.glorp-multi-side>#embed{grid-column:1;grid-row:1/-1}#stream-wrap.glorp-multi-side>.glorp-tile{grid-column:2}" +
-    // The line between the main one and the others, dragged to share the room (out of the grid's flow).
-    ".glorp-split{display:none;position:absolute;z-index:4;touch-action:none;background:transparent;transition:background .15s}" +
-    ".glorp-split:hover,html.glorp-moving .glorp-split{background:rgba(255,255,255,.3)}" +
-    "#stream-wrap.glorp-multi-strip>.glorp-split{display:block;left:0;right:0;height:8px;bottom:calc(var(--glorp-share,24%) - 2px);cursor:ns-resize}" +
-    "#stream-wrap.glorp-multi-side>.glorp-split{display:block;top:0;bottom:0;width:8px;right:calc(var(--glorp-share,24%) - 2px);cursor:ew-resize}" +
+    "#stream-wrap.glorp-multi-side{grid-template-columns:minmax(0,1fr) minmax(0,var(--glorp-share,24%));grid-template-rows:repeat(var(--glorp-n),minmax(0,1fr)) auto}" +
+    "#stream-wrap.glorp-multi-side>#embed{grid-column:1;grid-row:1/span var(--glorp-n)}#stream-wrap.glorp-multi-side>.glorp-tile{grid-column:2}" +
+    "#stream-wrap.glorp-multi-grid{grid-template-rows:repeat(var(--glorp-rows,2),minmax(0,1fr)) auto}" +
+    // Bigscreen's own bar under its player (the title, Subscribe, Donate; outside cinema mode) across
+    // the bottom, not in a player's place.
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#stream-controls{grid-column:1/-1;order:99}" +
+    // The line between the main one and the others, dragged to share the room: out of the grid's
+    // flow, put in the gap by multiSplitPlace from where the players are; a grip shows it's there.
+    ".glorp-split{display:none;position:absolute;z-index:4;touch-action:none}" +
+    "#stream-wrap.glorp-multi-strip>.glorp-split{display:block;cursor:ns-resize}#stream-wrap.glorp-multi-side>.glorp-split{display:block;cursor:ew-resize}" +
+    ".glorp-split::before,.glorp-split::after{content:'';position:absolute;transition:background .12s}" +
+    ".glorp-split::before{background:transparent}.glorp-split:is(:hover,.glorp-split-on)::before{background:rgba(255,255,255,.35)}" +
+    ".glorp-split::after{border-radius:3px;background:rgba(255,255,255,.45);box-shadow:0 0 0 1px rgba(0,0,0,.5)}.glorp-split:is(:hover,.glorp-split-on)::after{background:#fff}" +
+    "#stream-wrap.glorp-multi-strip>.glorp-split::before{left:0;right:0;top:4px;height:4px}#stream-wrap.glorp-multi-strip>.glorp-split::after{left:50%;top:3px;width:40px;height:6px;margin-left:-20px}" +
+    "#stream-wrap.glorp-multi-side>.glorp-split::before{top:0;bottom:0;left:4px;width:4px}#stream-wrap.glorp-multi-side>.glorp-split::after{top:50%;left:3px;width:6px;height:40px;margin-top:-20px}" +
     ".stream-panel:not(.stream-panel--theater) #stream-wrap:is(.glorp-multi-strip,.glorp-multi-side){position:relative}" +
     ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
       "max-width:none !important;max-height:none !important;aspect-ratio:auto !important;order:0}" +
@@ -3809,8 +3817,12 @@
     var layout = multiLayout(), any = keys.length > 0;
     wrap.classList.toggle("glorp-multi-strip", any && layout === "strip");
     wrap.classList.toggle("glorp-multi-side", any && layout === "side");
-    if (layout === "strip" || layout === "side") wrap.style.setProperty("--glorp-share", (multiShare(layout) * 100).toFixed(1) + "%");
+    // Not while the line is being dragged (something else redrawing the players mustn't put it back).
+    var dragging = wrap.querySelector(":scope>.glorp-split.glorp-split-on");
+    if ((layout === "strip" || layout === "side") && !dragging) wrap.style.setProperty("--glorp-share", (multiShare(layout) * 100).toFixed(1) + "%");
+    wrap.style.setProperty("--glorp-rows", String(Math.max(1, Math.ceil((keys.length + 1) / 2))));
     multiSplitLine(wrap);
+    multiSplitPlace(wrap);
     wrap.classList.toggle("glorp-multi-grid", any && layout === "grid");
     wrap.classList.toggle("glorp-multi-float", any && layout === "float");
     wrap.style.setProperty("--glorp-n", String(Math.max(1, keys.length)));
@@ -3818,23 +3830,45 @@
     placeMultiFloat();
     placeGlow();
   }
-  /** Once: the line between the main stream and the others ("strip", "side"), dragged to share the room; a double-click puts it back. */
+  /**
+   * The line between the main stream and the others ("strip", "side") in the gap between them,
+   * from where they are (bigscreen's own padding and bar around them included).
+   */
+  function multiSplitPlace(wrap) {
+    var line = wrap.querySelector(":scope>.glorp-split"), embed = document.getElementById("embed"), tile = wrap.querySelector(":scope>.glorp-tile");
+    if (!line || !embed || !tile) return;
+    var layout = multiLayout(), w = wrap.getBoundingClientRect(), e = embed.getBoundingClientRect(), t = tile.getBoundingClientRect();
+    var ox = w.left + wrap.clientLeft, oy = w.top + wrap.clientTop, st = line.style;
+    if (layout === "strip") {
+      st.left = (e.left - ox) + "px"; st.width = e.width + "px"; st.height = "12px"; st.top = ((e.bottom + t.top) / 2 - 6 - oy) + "px";
+    } else if (layout === "side") {
+      st.top = (e.top - oy) + "px"; st.height = e.height + "px"; st.width = "12px"; st.left = ((e.right + t.left) / 2 - 6 - ox) + "px";
+    }
+  }
+  /** Once: that line, dragged to share the room (it follows the pointer: the row's or column's size in pixels); a double-click puts it back. */
   function multiSplitLine(wrap) {
     if (wrap.querySelector(":scope>.glorp-split")) return;
     var line = el("div", { "class": "glorp-split", "aria-hidden": "true", title: "Drag to size; double-click to put back" });
-    var layout = null, box = null;
+    var layout = null, from = null, frame = 0;
     var share = function (dx, dy) {
-      var v = layout === "side" ? (box.right - (box.from + dx)) / box.width : (box.bottom - (box.from + dy)) / box.height;
+      var v = (from.size - (layout === "side" ? dx : dy)) / from.room;
       return Math.min(MULTI_SHARE_MAX, Math.max(MULTI_SHARE_MIN, v));
     };
     dragFrom(line, null, function () {
       layout = multiLayout();
-      if (layout !== "strip" && layout !== "side") return false;
-      var r = wrap.getBoundingClientRect(), l = line.getBoundingClientRect();
-      box = { right: r.right, bottom: r.bottom, width: r.width, height: r.height, from: layout === "side" ? l.left + l.width / 2 : l.top + l.height / 2 };
+      var tile = wrap.querySelector(":scope>.glorp-tile");
+      if ((layout !== "strip" && layout !== "side") || !tile) return false;
+      var cs = getComputedStyle(wrap), t = tile.getBoundingClientRect();
+      // Shares are of the grid's own box (inside bigscreen's padding).
+      from = layout === "side" ? { size: t.width, room: wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }
+        : { size: t.height, room: wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
+      if (!(from.room > 0)) return false;
+      line.classList.add("glorp-split-on");
     }, function (dx, dy) {
-      wrap.style.setProperty("--glorp-share", (share(dx, dy) * 100).toFixed(1) + "%");
+      wrap.style.setProperty("--glorp-share", (share(dx, dy) * 100).toFixed(2) + "%");
+      if (!frame) frame = requestAnimationFrame(function () { frame = 0; multiSplitPlace(wrap); });
     }, function (gone) {
+      line.classList.remove("glorp-split-on");
       if (!gone) return;
       var all = Object.assign({}, state.local.multiSplit);
       all[layout] = Math.round(share(gone.dx, gone.dy) * 1000) / 1000;
@@ -3851,6 +3885,13 @@
       applyMulti();
     });
     wrap.appendChild(line);
+    // Kept in the gap as the page or bigscreen's player changes size.
+    if (typeof ResizeObserver !== "undefined") {
+      var ro = new ResizeObserver(function () { multiSplitPlace(wrap); });
+      ro.observe(wrap);
+      var embed = document.getElementById("embed");
+      if (embed) ro.observe(embed);
+    }
   }
   /** Which of MULTI_SIZES floating player [key] is nearest (by its kept width, else the default 0.28). */
   function multiSizeAt(key) {
