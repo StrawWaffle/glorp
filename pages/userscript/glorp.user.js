@@ -4219,6 +4219,18 @@
       return { phrase: vyneerStr(e.phrase), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.phrase)) };
     });
   }
+  /**
+   * Glorp's chat archive (glorp-api /modstate): { nukes: [{ word, type, duration }], mutelinks: { status, user, duration } | null, stale }.
+   * Null when it doesn't read, or when the archive says its chat is stale (then vyneer.me is asked), as the app's readModstate.
+   */
+  function readModstate(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body) || body.stale === true || String(body.stale) === "true" || !Array.isArray(body.nukes)) return null;
+    var nukes = body.nukes.filter(function (e) { return e && typeof e === "object" && vyneerStr(e.word) !== null && vyneerStr(e.word).trim() !== ""; }).map(function (e) {
+      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.word)) };
+    });
+    var m = body.mutelinks && typeof body.mutelinks === "object" ? body.mutelinks : null;
+    return { nukes: nukes, mutelinks: m ? { status: vyneerStr(m.status) || "off", by: vyneerStr(m.user), duration: vyneerStr(m.duration) || "" } : { status: "off", by: null, duration: "" } };
+  }
   /** The newest entry says how mutelinks stands; none means off. */
   function readMutelinks(body) {
     var list = vyneerEntries(body);
@@ -4465,15 +4477,25 @@
     set("hiddenFlairs", list.sort());
   }
 
-  // Nukes, mutelinks and banned phrases from vyneer.me, the service behind the
-  // d.gg utilities userscript, as the app gets them (VyneerTools.kt): a small
-  // request for the lists' timestamps every 30 seconds while chat is open, on
-  // screen and signed in, and a list again only when its timestamp moves. On
-  // unless turned off; the switch is this browser's, as the app keeps it on the phone.
+  // Nukes and mutelinks from Glorp's chat archive (glorp-api /modstate, read from
+  // the chat bot's own answers), banned phrases from vyneer.me, the service behind
+  // the d.gg utilities userscript, as the app gets them (VyneerTools.kt): the
+  // archive every 30 seconds while chat is open, on screen and signed in; vyneer.me
+  // every 5 minutes for phrases, or for all three when the archive doesn't answer
+  // or says it's stale. vyneer.me is asked for its lists' timestamps first, and a
+  // list again only when its timestamp moves. On unless turned off; the switch is
+  // this browser's, as the app keeps it on the phone.
   var VYNEER = "https://vyneer.me/tools/";
   var MOD_EVERY = 30000;
+  var VYNEER_EVERY = 5 * 60000;
   var modWatch = { nukes: [], phrases: [], mutelinks: null };
-  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null;
+  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null, vyneerAt = 0;
+  function archiveModstate() {
+    return request("GET", API + "/modstate").then(function (r) {
+      if (r.status !== 200) return null;
+      try { return readModstate(JSON.parse(r.text)); } catch (e) { return null; }
+    }, function () { return null; });
+  }
   function vyneer(path) {
     return new Promise(function (resolve) {
       GM.xmlHttpRequest({
@@ -4489,27 +4511,36 @@
     if (modBusy || !warningsOn() || document.hidden || !myNick() || Date.now() - modLast < MOD_EVERY - 1000) return;
     modBusy = true;
     modLast = Date.now();
-    var lists = [["nukes", readNukes], ["mutelinks", readMutelinks], ["phrases", readPhrases]];
-    vyneer("nmptimestamps").then(function (body) {
-      var now = readStamps(body);
-      if (!now) return;
-      // One after another, as the app asks them.
-      return lists.reduce(function (p, l) {
-        return p.then(function () {
-          if (now[l[0]] === modStamps[l[0]]) return;
-          return vyneer(l[0] + "?ts=1").then(function (b) {
-            var v = l[1](b);
-            if (v !== null && v !== undefined) modWatch[l[0]] = v;
+    archiveModstate().then(function (archive) {
+      if (archive) { modWatch.nukes = archive.nukes; modWatch.mutelinks = archive.mutelinks; }
+      if (archive && Date.now() - vyneerAt < VYNEER_EVERY) return;
+      vyneerAt = Date.now();
+      var lists = archive ? [["phrases", readPhrases]] : [["nukes", readNukes], ["mutelinks", readMutelinks], ["phrases", readPhrases]];
+      return vyneer("nmptimestamps").then(function (body) {
+        var now = readStamps(body);
+        if (!now) return;
+        // One after another, as the app asks them.
+        return lists.reduce(function (p, l) {
+          return p.then(function () {
+            if (now[l[0]] === modStamps[l[0]]) return;
+            return vyneer(l[0] + "?ts=1").then(function (b) {
+              var v = l[1](b);
+              if (v !== null && v !== undefined) modWatch[l[0]] = v;
+            });
           });
+        }, Promise.resolve()).then(function () {
+          // With the archive answering, vyneer.me's nuke and mutelinks stamps aren't kept,
+          // so a fallback later fetches those lists afresh.
+          modStamps = archive ? { phrases: now.phrases } : now;
         });
-      }, Promise.resolve()).then(function () { modStamps = now; });
+      });
     }).catch(function () {}).then(function () {
       modBusy = false;
       if (!warningsOn()) clearMods();
       checkDraft();
     });
   }
-  function clearMods() { modWatch = { nukes: [], phrases: [], mutelinks: null }; modStamps = {}; modLast = 0; }
+  function clearMods() { modWatch = { nukes: [], phrases: [], mutelinks: null }; modStamps = {}; modLast = 0; vyneerAt = 0; }
   /** Starts or stops the watch with the setting. */
   function applyMods() {
     if (!warningsOn()) {
@@ -4518,7 +4549,7 @@
       return;
     }
     if (modTimer) return;
-    // Checked often and cheaply here; vyneer.me is asked only once 30 s have passed.
+    // Checked often and cheaply here; the lists are asked for only once 30 s have passed.
     modTimer = setInterval(checkMods, 5000);
     document.addEventListener("visibilitychange", checkMods);
     checkMods();
@@ -10162,11 +10193,15 @@
 
 
   // ---- Links -------------------------------------------------------------------------
-  // linkers.ooo, Pizza's log of the links and pictures posted in chat and the
-  // reactions to them, as the app's Links screen: newest or most reactions over a
-  // time, by kind, NSFW too or not, one person's posts, and the chat messages that
-  // reacted. A page of 20 at a time; it allows 60 requests a minute and says when
-  // to wait. Opened again after a couple of minutes, it starts over from the newest.
+  // The links and pictures posted in chat and the reactions to them, as the app's
+  // Links screen: newest or most reactions over a time, by kind, NSFW too or not,
+  // one person's posts, and the chat messages that reacted. From Glorp's chat
+  // archive (glorp-api /links, the last 35 days, in linkers.ooo's shape), or from
+  // linkers.ooo, Pizza's log, when the archive doesn't answer a list's first page.
+  // A list stays with the source that answered its first page: the two number
+  // their links differently. Pictures always come through linkers.ooo's saved
+  // copies. A page of 20 at a time; linkers.ooo allows 60 requests a minute and
+  // says when to wait. Opened again after a couple of minutes, it starts over from the newest.
   var LINKERS = "https://linkers.ooo";
   var LINK_KINDS = [["image", "Pictures"], ["video", "Videos"], ["youtube", "YouTube"], ["twitter", "X"], ["reddit", "Reddit"], ["imgur", "Imgur"], ["audio", "Audio"]];
   var LINK_TIMES = [["6h", "6 hours"], ["12h", "12 hours"], ["1d", "Day"], ["1w", "Week"], ["2w", "2 weeks"], ["1m", "Month"]];
@@ -10175,26 +10210,46 @@
   var links = null;
   var linksWait = 0;
   var linksPanel = null, linksButton = null;
-  function freshLinks() { return { posts: [], offset: 0, more: true, loading: false, failed: null, at: Date.now() }; }
+  function freshLinks() { return { posts: [], offset: 0, more: true, loading: false, failed: null, at: Date.now(), source: null }; }
   function moreLinks() {
     var q = links;
     if (!q || q.loading || !q.more) return;
-    if (Date.now() < linksWait) { q.failed = "linkers.ooo asked to wait a minute."; renderLinks(); return; }
+    if (q.source === "linkers" && Date.now() < linksWait) { q.failed = "linkers.ooo asked to wait a minute."; renderLinks(); return; }
     q.loading = true; q.failed = null; renderLinks();
     var f = linkQuery;
-    var url = LINKERS + "/api/media-links?limit=20&offset=" + q.offset + "&sort=" + f.sort +
+    var query = "?limit=20&offset=" + q.offset + "&sort=" + f.sort +
       (f.sort === "reactions" ? "&timeframe=" + f.timeframe : "") + "&nsfw=" + (f.nsfw ? "include" : "exclude") +
       (f.kinds.length ? "&types=" + f.kinds.slice().sort().join(",") : "") + (f.user ? "&user=" + encodeURIComponent(f.user) : "");
-    Promise.all([request("GET", url), loadEmoteNames()]).then(function (got) {
-      if (q !== links) return;
-      var r = got[0];
-      if (r.status === 429) { linksWait = Date.now() + 60000; q.failed = "linkers.ooo asked to wait a minute."; return; }
-      if (r.status !== 200) { q.failed = "linkers.ooo answered " + r.status + "."; return; }
-      var body = JSON.parse(r.text);
-      (body.links || []).forEach(function (l) { if (l && l.url) q.posts.push(l); });
+    /** A page from one source: the body, or null with q.failed set. */
+    function page(source) {
+      var url = source === "archive" ? API + "/links" + query : LINKERS + "/api/media-links" + query;
+      var name = source === "archive" ? "The chat archive" : "linkers.ooo";
+      return request("GET", url).then(function (r) {
+        if (r.status === 429) { if (source === "linkers") linksWait = Date.now() + 60000; q.failed = name + " asked to wait a minute."; return null; }
+        if (r.status !== 200) { q.failed = name + " answered " + r.status + "."; return null; }
+        try { var body = JSON.parse(r.text); } catch (e) { q.failed = name + " answered something unreadable."; return null; }
+        return body && Array.isArray(body.links) ? body : (q.failed = name + " answered something unreadable.", null);
+      }, function () { q.failed = "Couldn't reach " + (source === "archive" ? "the chat archive" : "linkers.ooo") + "."; return null; });
+    }
+    var got = q.source ? page(q.source).then(function (b) { return b && [q.source, b]; })
+      // The first page: the archive, then linkers.ooo if it doesn't answer.
+      : page("archive").then(function (b) {
+        if (b) return ["archive", b];
+        if (Date.now() < linksWait) { q.failed = "Neither the chat archive nor linkers.ooo is answering right now."; return null; }
+        return page("linkers").then(function (b2) {
+          if (!b2) q.failed = "Neither the chat archive nor linkers.ooo is answering right now.";
+          return b2 && ["linkers", b2];
+        });
+      });
+    Promise.all([got, loadEmoteNames()]).then(function (res) {
+      if (q !== links || !res[0]) return;
+      q.failed = null;
+      q.source = res[0][0];
+      var body = res[0][1];
+      body.links.forEach(function (l) { if (l && l.url) { l._archive = q.source === "archive"; q.posts.push(l); } });
       q.offset = typeof body.offset === "number" ? body.offset : q.offset + 20;
       q.more = body.hasMore === true;
-    }).catch(function () { if (q === links) q.failed = "Couldn't reach linkers.ooo."; }).then(function () {
+    }).catch(function () { if (q === links) q.failed = "Couldn't load links."; }).then(function () {
       if (q !== links) return;
       q.loading = false; renderLinks();
     });
@@ -10279,10 +10334,11 @@
   function toggleReplies(l, box) {
     if (box.childNodes.length) { box.textContent = ""; return; }
     box.appendChild(el("p", { "class": "glorp-note", text: "Loading…" }));
-    request("GET", LINKERS + "/api/media-links/" + encodeURIComponent(l.id) + "/reaction-messages").then(function (r) {
+    var url = l._archive ? API + "/links/" + encodeURIComponent(l.id) + "/reactions" : LINKERS + "/api/media-links/" + encodeURIComponent(l.id) + "/reaction-messages";
+    request("GET", url).then(function (r) {
       box.textContent = "";
-      if (r.status === 429) { linksWait = Date.now() + 60000; }
-      if (r.status !== 200) { box.appendChild(el("p", { "class": "glorp-note", text: "linkers.ooo isn't answering right now, or asked to wait a minute." })); return; }
+      if (r.status === 429 && !l._archive) { linksWait = Date.now() + 60000; }
+      if (r.status !== 200) { box.appendChild(el("p", { "class": "glorp-note", text: l._archive ? "The chat archive isn't answering right now." : "linkers.ooo isn't answering right now, or asked to wait a minute." })); return; }
       var msgs = (JSON.parse(r.text).messages || []).slice().sort(function (a, b) { return Date.parse(a.timestamp) - Date.parse(b.timestamp); });
       if (!msgs.length) { box.appendChild(el("p", { "class": "glorp-note", text: "No messages logged for these reactions." })); return; }
       msgs.forEach(function (m) {
@@ -10290,7 +10346,7 @@
         reply.title = "";
         box.appendChild(reply);
       });
-    }).catch(function () { box.textContent = ""; box.appendChild(el("p", { "class": "glorp-note", text: "Couldn't reach linkers.ooo." })); });
+    }).catch(function () { box.textContent = ""; box.appendChild(el("p", { "class": "glorp-note", text: l._archive ? "Couldn't reach the chat archive." : "Couldn't reach linkers.ooo." })); });
   }
   function chip(label, on, onclick, title) {
     return el("button", { type: "button", "class": "glorp-chip" + (on ? " on" : ""), tip: title || "", onclick: onclick }, [label]);
@@ -10320,6 +10376,7 @@
   function renderLinks() {
     var box = linksPanel && linksPanel.querySelector("#glorp-links-list");
     if (!box || !links) return;
+    linkCredit();
     box.textContent = "";
     var day = null;
     links.posts.forEach(function (l) {
@@ -10333,6 +10390,18 @@
     else if (links.failed) box.appendChild(el("p", { "class": "glorp-note" }, [links.failed + " ", el("a", { href: "#", text: "Try again", onclick: function (e) { e.preventDefault(); links.failed = null; moreLinks(); } })]));
     else if (!links.more) box.appendChild(el("p", { "class": "glorp-note", text: links.posts.length ? "No older links." : "Nothing posted that fits these filters." }));
   }
+  /** Under the list: the archive needs no credit, but its pictures and a linkers.ooo list do. */
+  function linkCredit() {
+    var p = linksPanel && linksPanel.querySelector(".glorp-credit");
+    if (!p) return;
+    var archive = !links || links.source !== "linkers";
+    var key = archive ? "archive" : "linkers";
+    if (p.dataset.source === key) return;
+    p.dataset.source = key;
+    p.textContent = "";
+    var site = function (text) { return el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: text }); };
+    [archive ? "The last 35 days. Pictures from Pizza's " : "From Pizza's ", site("linkers.ooo"), " · ", site("Open on site")].forEach(function (n) { p.appendChild(typeof n === "string" ? document.createTextNode(n) : n); });
+  }
   function buildLinks() {
     linksPanel = el("div", { id: "glorp-links", "class": "chat-menu left glorp-menu glorp-logs" }, [
       el("div", { "class": "chat-menu-inner" }, [
@@ -10343,7 +10412,7 @@
         ])]),
         el("div", { "class": "glorp-link-filters" }),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-links-list", "class": "chat-lines" })]),
-        el("p", { "class": "glorp-note glorp-credit" }, ["From Pizza's ", el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: "linkers.ooo" }), " · ", el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: "Open on site" })]),
+        el("p", { "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var scroller = linksPanel.querySelector(".scrollable");
@@ -10351,6 +10420,7 @@
       if (links && !links.failed && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) moreLinks();
     }, { passive: true });
     document.getElementById("chat").appendChild(linksPanel);
+    linkCredit();
     renderLinkFilters();
   }
   function toggleLinks() {
@@ -11421,7 +11491,7 @@
         "Off unless you turn it on: turning it on asks those sites (api.fxtwitter.com for X) for the titles of links other people post, so they see your IP address. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
-      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
+      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. Banned phrases come from vyneer.me, as they did for the d.gg utilities userscript. Glorp checks every 30 seconds while chat is open" }));
     form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
       { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
         "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));
@@ -12029,7 +12099,7 @@
     if (!any) content.appendChild(el("p", { "class": "glorp-note gs-none", text: "No settings match \u201c" + panelQuery + "\u201d." }));
   }
 
-  var TOOL_BUTTONS = [["finder", "Mentions, log search and conversations", "The @ under chat"], ["links", "Links", "linkers.ooo's links and pictures, under chat"],
+  var TOOL_BUTTONS = [["finder", "Mentions, log search and conversations", "The @ under chat"], ["links", "Links", "Links and pictures posted in chat, under chat"],
     ["upload", "Upload (the paperclip)", "In the message box"], ["radio", "DGG Radio", "The radio tower"],
     ["sitesettings", "destiny.gg's own settings (the cog)", "Everything in it is in Glorp's settings too, under destiny.gg chat"]];
   function toolHidden() { var v = get("toolButtons", []); return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : []; }
@@ -12267,7 +12337,7 @@
     buildSearch();
     buildConvo();
     mentionsButton.addEventListener("click", function (e) { e.stopPropagation(); toggleFinder(); });
-    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", tip: "Links (linkers.ooo)", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
+    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", tip: "Links", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
     groups[0].insertBefore(linksButton, mentionsButton.nextSibling);
     buildLinks();
     linksButton.addEventListener("click", function (e) { e.stopPropagation(); toggleLinks(); });
