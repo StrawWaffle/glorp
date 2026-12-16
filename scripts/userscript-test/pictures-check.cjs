@@ -45,8 +45,10 @@ const LINES = [
   ["QuietMarmot", "https://files.catbox.moe/abc123.png"],
   ["Kettle", "https://img.fish/Def456.png"],
   ["Lumen", "https://img.fish/Vid789.mp4"],
+  // The same video twice in one message (as a clip's title link and its address): one card.
+  ["Pebble", ["https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3345s", "https://youtu.be/dQw4w9WgXcQ"]],
 ];
-const lines = LINES.map(([n, l]) => `<div class="msg-chat msg-user" data-username="${n.toLowerCase()}"><a class="user">${n}</a><span class="text"><a class="externallink" href="${l}" target="_blank">${l}</a></span></div>`).join("");
+const lines = LINES.map(([n, l]) => `<div class="msg-chat msg-user" data-username="${n.toLowerCase()}"><a class="user">${n}</a><span class="text">${[].concat(l).map((u) => `<a class="externallink" href="${u}" target="_blank">${u}</a>`).join(" ")}</span></div>`).join("");
 const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 <style>body{margin:0;background:#111;color:#ddd;font:14px sans-serif}#chat{position:relative;display:flex;flex-direction:column}
 #chat-output-frame{flex:none;overflow:auto}.msg-chat{padding:2px 8px}.user{font-weight:600;margin-right:6px}.chat-tool-btn{display:inline-block;width:24px;height:24px;margin:2px;background:#333;cursor:pointer}.btn-icon{display:block;width:100%;height:100%}</style>
@@ -104,7 +106,8 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
     await test("an img.fish picture waits, with nothing asked of img.fish; catbox loads; the video tile says who sees the address", async () => {
       asked.length = 0;
       page = await open(SEED);
-      await page.waitForFunction(() => document.querySelectorAll(".glorp-inline-row").length === 4);
+      await page.waitForFunction(() => document.querySelectorAll(".glorp-inline-row").length === 5);
+      assert.strictEqual(await page.locator('.msg-chat[data-username="pebble"] .glorp-inline-row > *').count(), 1, "one card for one video linked twice");
       await page.waitForFunction(() => { const i = document.querySelector("img.glorp-inline-img"); return i && i.complete && i.naturalWidth > 0; });
       const asks = await page.$$eval(".glorp-inline-ask", (l) => l.map((b) => b.textContent));
       assert.deepStrictEqual(asks, Array(2).fill("Picture from img.fishLoading it shares your IP address with img.fishLoadAlways from img.fish"));

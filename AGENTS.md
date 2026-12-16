@@ -193,6 +193,64 @@
   other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
+- Glorp in the stream players (the userscript's "Stream players" blocks): it
+  also matches `player.kick.com` and `player.angelthump.com`, the frames
+  bigscreen plays Kick and AngelThump in, and there returns early after
+  putting page script in (the players' objects aren't reachable from the
+  userscript's world; neither page had a CSP on 15 Dec). Settings come from
+  `state.local` (`playerKick`, `playerAt`, `playerCatchUp` 1/1.25/1.5/2,
+  `playerDelay` as the app's live delays), this browser only, in a
+  `glorp-player-config` event; picks made in a player (Kick's quality,
+  AngelThump's server) stay in that site's localStorage. Catching up is the
+  app's rule (`catchUpRate`). Both players get Glorp's own controls
+  (`shell`) in place of theirs, which are hidden by CSS: the channel, the
+  stream's title, viewers and uptime along the top (asked of Kick's channel
+  info and AngelThump's streams API once a minute), play, sound, status,
+  catch-up speed, a settings menu and fullscreen along the bottom, with
+  Kick's timeline above them. They show on mouse moves that change the
+  pointer's place (the browser also sends moves when the page changes under a
+  still mouse) and hide 3 s after, or at once when it leaves. Kick: IVS found through React as Kickstiny
+  finds it, the delay from `getLiveLatency`, speed by `setPlaybackRate`;
+  rewinding loads the broadcast's recording (`web.kick.com/api/v1/stream/<vod_id>/playback`,
+  as `Resolver.kt`) into the same player with Kick's `Ended` listeners held,
+  and going live loads the live playlist again, no reload. Pausing while live
+  keeps the spot (`livePause`) and play goes on from it in the recording (a
+  pause under about 10 s, shorter than the recording trails live, goes back
+  to live). On Destiny's stream the timeline shows the LWOD chapters written
+  so far, from DGG DVR's `/now.json` on dgg-dvr-stremio.strawwaffle.dev every
+  2 minutes (`liveChapters`: YouTube's clock moved to Kick's recording;
+  `chapterColor` is DGG DVR's `src/lib/kinds.ts`, which `players.test.cjs`
+  compares when `../dgg-dvr` is there), listed by their own button. The
+  timeline's hover shows Kick's frame of that minute (`media/thumbnails/thumb<N>.jpg`
+  beside the recording's playlist while live, one a minute, full size; asked
+  for once the mouse rests 120 ms). Screenshots (S) and clips (C), Kick only:
+  a screenshot is the playing picture as a PNG; Clip pauses (live: as a pause
+  does), marks the 30 s before and opens a strip of the minutes around it
+  (IN/OUT dragged, or I/O at the playing moment, Preview plays the part from
+  the recording); Make clip fetches only the recording's pieces that cover
+  it (`hlsVariants`, `hlsPieces`, `clipRequests`: Kick's live recording is
+  byte ranges of larger .ts files) and Mediabunny (the userscript's own pin,
+  `players.test.cjs` checks they match) copies them into an MP4 in a blob:
+  worker, encoding only if a copy can't be made. The newest ~10 s wait until
+  the recording has them (up to a minute). Close goes on from the pause.
+  Save downloads it; Copy (pictures) and Upload... send it by postMessage
+  (`intent` copy or upload) to bigscreen's page
+  (`https://www.destiny.gg` or the test site), where chat's frame
+  (`watchPlayerFiles`, listening on the top page, origin player.kick.com
+  only, PNG and MP4 up to 300 MB) opens Glorp's upload with it, or for Copy
+  writes the picture to the clipboard through the top page (the player's
+  frame has no clipboard-write on bigscreen; the click's activation reaches
+  the top page, checked in Chrome), and answers `glorpFileAck`. AngelThump:
+  hls.js from the Settings button's props, as Edge Picker finds it; the
+  server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
+  starts) to `<server>.angelthump.com`, a failing one is left for a minute.
+  Kickstiny (`window.__kickQualityExtensionInjected`, `#kickstiny`, looked
+  for 1.5 s after load and on every tick) and AngelThump Edge Picker
+  (`window.__angelthumpEdgePicker`, looked for at DOMContentLoaded) win:
+  Glorp leaves that player alone and writes GM `glorp-players-seen`, and
+  chat says so once per page until "Don't show again"
+  (`state.local.playerWarnHidden`). `players.test.cjs` checks the helpers;
+  `players-check.cjs` runs the page part on live players in headless Chrome.
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
   only): moved by `#chat-controls`, sized from every edge and corner, kept as
   `chatFloatPos` (shares of the room below the header); the site's Swap button

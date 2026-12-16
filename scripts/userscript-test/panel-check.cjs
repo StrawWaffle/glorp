@@ -125,7 +125,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
     await test("search finds settings in every section, and whole sections by their words", async () => {
       await page.fill("#glorp-settings-search", "nsfw");
       let s = await state(page);
-      assert.deepStrictEqual(s.found, ["Pictures and posts"], JSON.stringify(s));
+      assert.deepStrictEqual(s.found, ["Pictures and posts", "Credits"], JSON.stringify(s));
       // Only the settings that match, not the whole section.
       assert.strictEqual(await page.locator("#glorp-settings .gs-content label:has-text('YouTube')").count(), 0);
       assert.strictEqual(await page.locator("#glorp-settings .gs-content label:has-text('Show NSFW')").count(), 1);
@@ -246,10 +246,12 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.deepStrictEqual(asked, ["https://polecat.me/api/convo_range?from=2026-12-04T13:51Z&to=2026-12-04T14:11Z&size=200"]);
       await shot(page, "finder-convo");
       // Only to each other, with two names.
+      // An opened conversation folds its form into a summary; Edit opens it again.
+      await page.click("#glorp-convo .glorp-convo-summary button:has-text('Edit')");
       await page.fill("#glorp-convo input[placeholder^='Names']", "Kettle, QuietMarmot");
+      await page.check("#glorp-convo .glorp-convo-row input[type=checkbox]");
       await page.click("#glorp-convo button[type=submit]");
       await page.waitForSelector("#glorp-convo .glorp-convo-line");
-      await page.check("#glorp-convo .glorp-convo-row input[type=checkbox]");
       assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 2);
       await page.keyboard.press("Escape");
     });
@@ -402,7 +404,9 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await top.hover("a[data-id=xqc]");
       await top.click("a[data-id=xqc] .glorp-embed-more");
       await shot(top, "stream-menu");
-      // A click in chat's frame (its own page) closes the menu.
+      // A click in chat's frame (its own page) closes the menu. The menu listens for clicks
+      // from the next turn on, so the click that opened it doesn't close it.
+      await top.waitForTimeout(50);
       await frame.dispatchEvent("#chat-input-control", "mousedown");
       assert.strictEqual(await top.locator("#glorp-embed-menu").count(), 0, "closed by a click in chat");
       // A swatch highlights in its colour.

@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "
 const start = src.indexOf("  // ---- Hiding: matching\n");
 const end = src.indexOf("  // ---- end of Hiding: matching\n");
 assert(start > 0 && end > start, "the Hiding: matching block is in the userscript");
-const { draftWarning, warningText, readStamps, readNukes, readPhrases, readMutelinks, trapList } = new Function(src.slice(start, end) +
-  "\nreturn { draftWarning, warningText, readStamps, readNukes, readPhrases, readMutelinks, trapList };")();
+const { draftWarning, warningText, readStamps, readNukes, readPhrases, readMutelinks, readModstate, trapList } = new Function(src.slice(start, end) +
+  "\nreturn { draftWarning, warningText, readStamps, readNukes, readPhrases, readMutelinks, readModstate, trapList };")();
 
 let tests = 0;
 function test(name, fn) { tests++; fn(); console.log("ok  " + name); }
@@ -84,6 +84,19 @@ test("reads vyneer.me as the app does", () => {
   assert.deepStrictEqual(readMutelinks({ data: [], updatedAt: 1 }), { status: "off", by: null, duration: "" });
   assert.strictEqual(readMutelinks(null), null);
   assert.strictEqual(readNukes({}), null);
+});
+
+test("reads the archive's /modstate as the app does", () => {
+  const m = readModstate({ nukes: [{ word: "Glorp", type: "mute", duration: "10m", by: "SomeMod" }, { word: " " }], mutelinks: { status: "on", user: "SomeMod", duration: "1m" }, updatedAt: 1, stale: false });
+  assert.deepStrictEqual(m.nukes.map((x) => [x.word, x.type, x.duration]), [["Glorp", "mute", "10m"]]);
+  assert.deepStrictEqual(m.mutelinks, { status: "on", by: "SomeMod", duration: "1m" });
+  assert.strictEqual(kind(draftWarning("glorp", { phrases: [], nukes: m.nukes, mutelinks: m.mutelinks })), "nuke");
+  assert.strictEqual(kind(draftWarning("see https://x.com/a", { phrases: [], nukes: [], mutelinks: m.mutelinks })), "links");
+  // Nothing said about mutelinks in a week: off. Stale or unreadable: null, so vyneer.me is asked.
+  assert.deepStrictEqual(readModstate({ nukes: [], mutelinks: null, stale: false }).mutelinks, { status: "off", by: null, duration: "" });
+  assert.strictEqual(readModstate({ nukes: [], mutelinks: null, stale: true }), null);
+  assert.strictEqual(readModstate({ mutelinks: null }), null);
+  assert.strictEqual(readModstate("nope"), null);
 });
 
 console.log(tests + " tests passed");

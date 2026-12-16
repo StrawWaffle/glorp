@@ -2,9 +2,11 @@
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
 // @version      4.17
-// @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app.
+// @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
+// @match        https://player.kick.com/*
+// @match        https://player.angelthump.com/*
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.xmlHttpRequest
@@ -209,6 +211,1641 @@
     apply();
     syncSoon();
   }
+
+  // ---- Stream players: Glorp inside Kick's and AngelThump's own players
+  // Bigscreen plays Kick and AngelThump in frames of their own sites (player.kick.com,
+  // player.angelthump.com), and the script runs there too. Kick: catching up with live, rewinding
+  // to the broadcast's start and a quality that stays picked. AngelThump: catching up, how far
+  // behind live it is, and which of its servers the stream comes from. Both are page script
+  // (the players' objects aren't reachable from a userscript's own world; neither page has a
+  // CSP), handed the settings by a `glorp-player-config` event.
+  // Kickstiny (Kick) and AngelThump Edge Picker do the same jobs; when either is installed,
+  // Glorp leaves that player to it entirely and says so in chat (`glorp-players-seen`).
+  var PLAYER_SEEN_KEY = "glorp-players-seen";
+  // How far behind live a stream may fall before catching up, in seconds (the app's live delays).
+  var PLAYER_BEHIND = { close: 3.5, steadier: 8, steadiest: 15 };
+  var PLAYER_CATCH_UP = [1, 1.25, 1.5, 2];
+  /** The players' settings, from this browser's local settings. */
+  function playerConfig(local) {
+    local = local || {};
+    var cap = PLAYER_CATCH_UP.indexOf(local.playerCatchUp) >= 0 ? local.playerCatchUp : 1.5;
+    return { kick: local.playerKick !== false, at: local.playerAt !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close };
+  }
+
+  // ---- Stream players: page
+  // These functions are copied into the player's page as text, so they use nothing outside
+  // themselves but each other.
+  /**
+   * The speed to play a live stream at: [latency] seconds behind live, [target] the most it
+   * may be, [ahead] seconds buffered, [cap] the fastest (1: off), [current] the speed now.
+   * As the app's player: the full speed from 5 s past the target, less as the gap closes,
+   * normal within 0.75 s of it. It only speeds up while enough is buffered (1.5 s to
+   * start, 1 s to go on), so it doesn't run the buffer dry chasing the newest piece.
+   * Rounded to 0.05, so it isn't set again for every small change.
+   */
+  function catchUpRate(latency, target, ahead, cap, current) {
+    if (!(cap > 1) || !isFinite(latency) || !isFinite(ahead) || !isFinite(target)) return 1;
+    var past = latency - target;
+    if (past < 0.75) return 1;
+    if (ahead < (current > 1 ? 1 : 1.5)) return 1;
+    var speed = 1 + (cap - 1) * Math.min(1, past / 5);
+    return Math.max(1.05, Math.min(cap, Math.round(speed * 20) / 20));
+  }
+  /** Kick's "2026-12-15 21:30:03" (UTC) in ms, or NaN. */
+  function parseKickTime(text) {
+    var m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})/.exec(String(text || ""));
+    return m ? Date.parse(m[1] + "T" + m[2] + "Z") : NaN;
+  }
+  /** Seconds as "1:02:03" or "4:05". */
+  function clockText(seconds) {
+    var s = Math.max(0, Math.floor(seconds)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    var two = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (h ? h + ":" + two(m) : m) + ":" + two(s % 60);
+  }
+  /** The AngelThump server [url] goes to ("fra1.angelthump.com"), for its stream pieces only (/hls/); null otherwise. */
+  function edgeOf(url) {
+    var m = /^https:\/\/([a-z0-9][a-z0-9-]{0,61}[a-z0-9])\.angelthump\.com(?::\d+)?\/hls\//i.exec(String(url));
+    if (!m) return null;
+    // vigor sends the player on to a server; the others aren't stream servers.
+    var name = m[1].toLowerCase();
+    return /^(vigor|player|api|www|static|uws|ingest|sso|auth|thumbnail)$/.test(name) ? null : name + ".angelthump.com";
+  }
+  /** [url] on server [host] instead. */
+  function edgeRewrite(url, host) {
+    return String(url).replace(/^https:\/\/[^/]+/i, "https://" + host);
+  }
+  /**
+   * An LWOD chapter's colour by its kind, the label before its colon ("Watching: ..."),
+   * as DGG DVR colours them (its src/lib/kinds.ts).
+   */
+  function chapterColor(label) {
+    var m = /^([^:]{1,30}):/.exec(String(label || "")), k = m ? m[1].trim() : "";
+    if (!k) return "#2a3330";
+    var kinds = [["#5f9ea0", /^(watching|ipad|meme|media)/i], ["#c8794a", /^(clicking links|links|r\/lsf|reddit)/i],
+      ["#6fbf8e", /^(talking w|convo w|call-ins|call ins)/i], ["#d9b44a", /^(events?|debate)/i], ["#8fb34a", /^"?gaming/i],
+      ["#9a86c8", /^(research|reading)/i], ["#c46a8c", /slop/i], ["#8a9098", /^(chatting|tangent|\?\?\?)/i], ["#4a4e55", /^afk/i], ["#b0a57f", /./]];
+    for (var i = 0; i < kinds.length; i++) if (kinds[i][1].test(k)) return kinds[i][0];
+    return "#2a3330";
+  }
+  /**
+   * DGG DVR's live chapters (its /now.json: seconds on the YouTube stream's clock) on the
+   * clock of Kick's recording, which starts at [kickStart] (Unix seconds); [] when they're
+   * for another broadcast. Sorted, each { at, label, color }.
+   */
+  function liveChapters(now, kickStart) {
+    if (!now || !now.live || !Array.isArray(now.chapters) || !isFinite(kickStart)) return [];
+    if (isFinite(now.kick_start) && Math.abs(now.kick_start - kickStart) > 900) return [];
+    var ytStart = isFinite(now.youtube_start) ? now.youtube_start : isFinite(now.start) ? now.start : kickStart;
+    return now.chapters.filter(function (c) { return Array.isArray(c) && isFinite(c[0]) && typeof c[1] === "string"; })
+      .map(function (c) { return { at: Math.max(0, c[0] + ytStart - kickStart), label: c[1], color: chapterColor(c[1]) }; })
+      .sort(function (a, b) { return a.at - b.at; });
+  }
+  /**
+   * The qualities in an HLS multivariant playlist [text] at [base]: [{ name, height, url }],
+   * as listed (Kick's: highest first). The name is Kick's VIDEO="720p60", else the height.
+   */
+  function hlsVariants(text, base) {
+    var out = [], lines = String(text).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var m = /^#EXT-X-STREAM-INF:(.*)$/.exec(lines[i]), url = lines[i + 1];
+      if (!m || !url || url.charAt(0) === "#") continue;
+      var name = (/VIDEO="([^"]+)"/.exec(m[1]) || [])[1], h = Number((/RESOLUTION=\d+x(\d+)/.exec(m[1]) || [])[1]) || 0;
+      out.push({ name: name || (h ? h + "p" : "?"), height: h, url: new URL(url, base).href });
+    }
+    return out;
+  }
+  /**
+   * The pieces of an HLS media playlist [text] at [base]: [{ start, dur, url, off, len }], start
+   * from the playlist's beginning. off and len are the byte range (EXT-X-BYTERANGE, its offset
+   * following the last range of the same file when it's left out); null for whole files.
+   */
+  function hlsPieces(text, base) {
+    var out = [], t = 0, dur = null, range = null, ends = {}, lines = String(text).split(/\r?\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim(), m;
+      if ((m = /^#EXTINF:([\d.]+)/.exec(line))) { dur = parseFloat(m[1]); continue; }
+      if ((m = /^#EXT-X-BYTERANGE:(\d+)(?:@(\d+))?/.exec(line))) { range = { len: Number(m[1]), off: m[2] != null ? Number(m[2]) : null }; continue; }
+      if (!line || line.charAt(0) === "#" || dur === null) continue;
+      var url = new URL(line, base).href, off = null, len = null;
+      if (range) { len = range.len; off = range.off != null ? range.off : ends[url] || 0; ends[url] = off + len; }
+      out.push({ start: t, dur: dur, url: url, off: off, len: len });
+      t += dur; dur = null; range = null;
+    }
+    return out;
+  }
+  /**
+   * The pieces a clip from [inT] to [outT] needs, one more before IN (a copy starts at the key
+   * frame before it), fetched as few requests as can be: ranges of one file that follow each
+   * other go together. Returns { first, requests: [{ url, off, len }] } or null.
+   */
+  function clipRequests(pieces, inT, outT) {
+    var at = -1, to = -1;
+    for (var i = 0; i < pieces.length; i++) {
+      var pc = pieces[i];
+      if (pc.start + pc.dur > inT && pc.start < outT) { if (at < 0) at = i; to = i; }
+    }
+    if (at < 0) return null;
+    if (at > 0) at--;
+    var reqs = [];
+    for (var j = at; j <= to; j++) {
+      var q = pieces[j], last = reqs[reqs.length - 1];
+      if (last && last.url === q.url && q.off != null && last.off != null && last.off + last.len === q.off) last.len += q.len;
+      else reqs.push({ url: q.url, off: q.off, len: q.len });
+    }
+    return { first: pieces[at].start, requests: reqs };
+  }
+  /** Glorp's part of the player page; [kind] is "kick" or "at". */
+  function glorpPlayerPage(kind) {
+    if (window.__glorpPlayer) return;
+    window.__glorpPlayer = true;
+    var CFG_KEY = "glorp-player-config";
+    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5 };
+    try { var kept = JSON.parse(localStorage.getItem(CFG_KEY)); if (kept && typeof kept === "object") cfg = kept; } catch (e) { /* the defaults */ }
+    var changed = function () {};
+    document.addEventListener("glorp-player-config", function (e) {
+      try { cfg = JSON.parse(e.detail); localStorage.setItem(CFG_KEY, e.detail); } catch (x) { return; }
+      changed();
+    });
+    function tell(other) {
+      document.dispatchEvent(new CustomEvent("glorp-player-seen", { detail: JSON.stringify({ other: other }) }));
+    }
+    function store(key, value) { try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* not kept */ } }
+    function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+    function fiberOf(node) {
+      for (var k in node) if (k.indexOf("__reactFiber$") === 0) return node[k];
+      return null;
+    }
+    function make(tag, attrs, text) {
+      var n = document.createElement(tag);
+      for (var a in attrs || {}) { if (a.indexOf("on") === 0) n.addEventListener(a.slice(2), attrs[a]); else n.setAttribute(a, attrs[a]); }
+      if (text != null) n.textContent = text;
+      return n;
+    }
+    function count(n) { return n >= 10000 ? Math.round(n / 1000) + "K" : n >= 1000 ? (Math.round(n / 100) / 10) + "K" : String(n); }
+
+    // ---- The player's controls, Glorp's in place of its own. The channel and the
+    // stream's title along the top, the controls along the bottom; both while the mouse
+    // moves over the player, gone 3 s after it stops or at once when it leaves.
+    var ICONS = {
+      play: "M7 4.5v15l12.5-7.5z",
+      pause: "M6.5 4.5h4v15h-4zM13.5 4.5h4v15h-4z",
+      sound: "M4 9h3.5L12 5v14l-4.5-4H4zM15.5 8.5a5 5 0 0 1 0 7M18 6a8.5 8.5 0 0 1 0 12",
+      muted: "M4 9h3.5L12 5v14l-4.5-4H4zM16 9.5l5 5M21 9.5l-5 5",
+      gear: "M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM12 2.5l1.6 2.6 3-.5.6 3 2.6 1.6-1.3 2.8 1.3 2.8-2.6 1.6-.6 3-3-.5L12 21.5l-1.6-2.6-3 .5-.6-3-2.6-1.6 1.3-2.8-1.3-2.8 2.6-1.6.6-3 3 .5z",
+      full: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
+      unfull: "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5",
+      chapters: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+      shot: "M4 8h3l2-3h6l2 3h3v11H4zM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
+      clip: "M8.5 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM8.5 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM8 8.5l12 8.5M8 15.5l12-8.5",
+    };
+    function icon(name) {
+      var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), path = document.createElementNS(ns, "path");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      path.setAttribute("d", ICONS[name]);
+      svg.appendChild(path);
+      return svg;
+    }
+    function setIcon(button, name) {
+      if (button.dataset.icon === name) return;
+      button.dataset.icon = name;
+      button.textContent = "";
+      button.appendChild(icon(name));
+    }
+    var CSS = "html.glorp-player-idle,html.glorp-player-idle *{cursor:none!important}" +
+      "#glorp-player{position:fixed;inset:0;z-index:2147483000;pointer-events:none;color:#fff;font:500 13px/1.35 system-ui,-apple-system,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;-webkit-user-select:none;user-select:none}" +
+      "#glorp-player .gp-hit{position:absolute;inset:0;pointer-events:auto}" +
+      "#glorp-player .gp-top,#glorp-player .gp-bottom{position:absolute;left:0;right:0;pointer-events:auto;background:rgba(14,14,16,.86);transition:opacity .12s}" +
+      "#glorp-player.gp-hidden .gp-top,#glorp-player.gp-hidden .gp-bottom,#glorp-player.gp-hidden .gp-menu{opacity:0;pointer-events:none}" +
+      "#glorp-player.gp-hidden .gp-top *,#glorp-player.gp-hidden .gp-bottom *{pointer-events:none}" +
+      "#glorp-player .gp-top{top:0;display:flex;align-items:center;gap:10px;padding:7px 12px;border-bottom:1px solid rgba(255,255,255,.08)}" +
+      "#glorp-player .gp-channel{font-weight:700;flex:none}#glorp-player .gp-title{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#d8d8d8}" +
+      "#glorp-player .gp-facts{flex:none;color:#aaa;display:flex;gap:10px}" +
+      "#glorp-player .gp-bottom{bottom:0;padding:4px 8px 6px;border-top:1px solid rgba(255,255,255,.08)}" +
+      "#glorp-player .gp-line{position:relative;height:20px;margin:0 4px;cursor:pointer;touch-action:none}" +
+      "#glorp-player .gp-track{position:absolute;left:0;right:0;top:7px;height:6px;border-radius:2px;background:rgba(255,255,255,.22)}" +
+      "#glorp-player .gp-line:hover .gp-track,#glorp-player .gp-line.gp-drag .gp-track{top:6px;height:8px}" +
+      "#glorp-player .gp-fill{position:absolute;left:0;top:0;bottom:0;border-radius:2px;background:#b7fa44}" +
+      "#glorp-player .gp-segs{position:absolute;inset:0;border-radius:2px;overflow:hidden}#glorp-player .gp-seg{position:absolute;top:0;bottom:0;border-left:2px solid rgba(14,14,16,.9)}" +
+      "#glorp-player .gp-shade{position:absolute;top:0;bottom:0;right:0;background:rgba(14,14,16,.6)}" +
+      "#glorp-player .gp-chap{flex:0 1 auto;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}" +
+      "#glorp-player .gp-chap i,#glorp-player .gp-bubble i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:0}" +
+      "#glorp-player .gp-thumb{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#b7fa44}" +
+      "#glorp-player .gp-bubble{position:absolute;bottom:22px;transform:translateX(-50%);padding:2px 6px;border-radius:3px;background:#000;white-space:nowrap;pointer-events:none}" +
+      "#glorp-player .gp-row{display:flex;align-items:center;gap:4px;height:36px}" +
+      "#glorp-player button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;min-width:32px;padding:0 6px;border:0;border-radius:3px;background:none;color:inherit;font:inherit;cursor:pointer}" +
+      "#glorp-player button:hover{background:rgba(255,255,255,.12)}#glorp-player button:focus-visible{outline:2px solid #b7fa44;outline-offset:-2px}" +
+      "#glorp-player svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}" +
+      "#glorp-player button[data-icon=play] svg,#glorp-player button[data-icon=pause] svg{fill:currentColor;stroke:none}" +
+      "#glorp-player .gp-vol{width:70px;accent-color:#fff;cursor:pointer}" +
+      "#glorp-player .gp-status{padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}" +
+      "#glorp-player .gp-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#e5484d;margin-right:6px;vertical-align:1px}" +
+      "#glorp-player .gp-dot.gp-behind{background:#888}" +
+      "#glorp-player .gp-gap{flex:1}#glorp-player .gp-speed.gp-on{color:#b7fa44}#glorp-player [hidden]{display:none!important}" +
+      "#glorp-player .gp-menu{position:absolute;right:8px;bottom:52px;min-width:180px;max-width:min(420px,90vw);max-height:70vh;overflow:auto;pointer-events:auto;padding:4px 0;border-radius:4px;background:rgba(14,14,16,.96);border:1px solid rgba(255,255,255,.12)}" +
+      "#glorp-player .gp-menu h6{margin:6px 12px 2px;font-size:11px;font-weight:600;color:#999}" +
+      "#glorp-player .gp-menu button{display:flex;justify-content:space-between;width:100%;height:28px;padding:0 12px;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}" +
+      "#glorp-player .gp-menu button.gp-picked::after{content:'\\2713';color:#b7fa44}" +
+      "#glorp-player .gp-opt{min-width:0;overflow:hidden;text-overflow:ellipsis}#glorp-player .gp-opt b{font-weight:500;color:#999;margin-right:8px}" +
+      "#glorp-player .gp-opt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;vertical-align:0}" +
+      "#glorp-player .gp-pic{display:block;width:192px;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
+      "#glorp-player .gp-bubble{text-align:center}" +
+      "#glorp-player .gp-panel{position:absolute;left:0;right:0;pointer-events:auto;padding:8px 12px;background:rgba(14,14,16,.95);border-top:1px solid rgba(255,255,255,.1)}" +
+      "#glorp-player .gp-panel button{border:1px solid rgba(255,255,255,.22)}#glorp-player .gp-panel button:disabled{opacity:.45;cursor:default}" +
+      "#glorp-player .gp-panel .gp-go{background:#2a74c6;border-color:#2a74c6}#glorp-player .gp-panel .gp-go:hover{background:#3a84d6}" +
+      "#glorp-player .gp-panel select{font:inherit;color:#fff;background:#1d1d1d;border:1px solid #555;border-radius:3px;height:32px;padding:0 4px}" +
+      "#glorp-player .gp-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}#glorp-player .gp-head b{font-weight:700}" +
+      "#glorp-player .gp-says{color:#aaa;flex:1;min-width:10em}#glorp-player .gp-says.gp-bad{color:#ff8f8f}" +
+      "#glorp-player .gp-buttons{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}" +
+      "#glorp-player .gp-cstrip{position:relative;height:30px;margin:10px 5px 2px;border-radius:3px;background:rgba(255,255,255,.12);cursor:pointer;touch-action:none}" +
+      "#glorp-player .gp-cwin{position:absolute;top:0;bottom:0;box-sizing:border-box;border:2px solid #b7fa44;border-radius:3px;background:rgba(183,250,68,.25);cursor:grab}" +
+      "#glorp-player .gp-chandle{position:absolute;top:-4px;bottom:-4px;width:10px;margin-left:-5px;border-radius:2px;background:#b7fa44;cursor:ew-resize}" +
+      "#glorp-player .gp-cnow{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:#fff;pointer-events:none}" +
+      "#glorp-player .gp-cpause{position:absolute;bottom:-9px;margin-left:-5px;border:5px solid transparent;border-bottom-color:#e5484d;pointer-events:none}" +
+      "#glorp-player .gp-cends{display:flex;justify-content:space-between;margin:4px 5px 0;color:#888;font-size:11px}" +
+      "#glorp-player .gp-file{display:flex;align-items:center;gap:12px;margin-top:6px}#glorp-player .gp-file-pic{width:160px;height:90px;object-fit:contain;border-radius:3px;background:#000}" +
+      "#glorp-player .gp-file-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:0}#glorp-player .gp-file-text span{color:#aaa}" +
+      "#glorp-player .gp-note{position:absolute;left:50%;top:22%;transform:translateX(-50%);padding:6px 12px;border-radius:4px;background:rgba(0,0,0,.75);font-weight:600;pointer-events:none}" +
+      "#glorp-player .gp-chip{position:absolute;left:8px;top:8px;padding:2px 7px;border-radius:3px;background:rgba(0,0,0,.7);color:#b7fa44;font-weight:600;pointer-events:none}" +
+      "#glorp-player:not(.gp-hidden) .gp-chip{display:none}";
+
+    /**
+     * Draws the controls for [p], which says what the player has:
+     * video() (the <video>), paused(), toggle(), volume() 0-1, setVolume(v), muted(),
+     * setMuted(m), info() ({ channel, title, viewers, startedAt } or null),
+     * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
+     * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
+     * chapters() ([{ at, label, color }] on the timeline's clock, or []),
+     * tools() ([{ id, icon, label, key, shown(), run() }]), panelKey(key) (whether the open
+     * panel took a key), chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
+     * picture's address for the timeline's hover, or null),
+     * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
+     * { title, value, options: [[value, label]], pick(v) }), and native (CSS that
+     * hides the player's own controls). Returns { render, destroy }.
+     */
+    function shell(p) {
+      var style = make("style", {}, CSS + p.native);
+      document.head.appendChild(style);
+      var root = make("div", { id: "glorp-player", "class": "gp-hidden" });
+      var hit = make("div", { "class": "gp-hit" });
+      var top = make("div", { "class": "gp-top" });
+      var channel = make("span", { "class": "gp-channel" }), title = make("span", { "class": "gp-title" }), facts = make("span", { "class": "gp-facts" });
+      var chap = make("span", { "class": "gp-chap", hidden: "" });
+      top.append(channel, title, chap, facts);
+      var bottom = make("div", { "class": "gp-bottom" });
+      var line = make("div", { "class": "gp-line", role: "slider", tabindex: "0", "aria-label": "Rewind the broadcast" });
+      var track = make("div", { "class": "gp-track" }), fill = make("div", { "class": "gp-fill" }), thumb = make("div", { "class": "gp-thumb" }), bubble = make("div", { "class": "gp-bubble", hidden: "" });
+      var segs = make("div", { "class": "gp-segs" }), shade = make("div", { "class": "gp-shade", hidden: "" });
+      track.append(segs, fill, shade);
+      line.append(track, thumb, bubble);
+      var row = make("div", { "class": "gp-row" });
+      var play = make("button", { type: "button", "aria-label": "Play (Space)" });
+      var mute = make("button", { type: "button", "aria-label": "Mute (M)" });
+      var vol = make("input", { type: "range", "class": "gp-vol", min: "0", max: "1", step: "0.02", "aria-label": "Volume" });
+      var status = make("span", { "class": "gp-status" });
+      var live = make("button", { type: "button", hidden: "", title: "Back to live" }, "Live");
+      var gap = make("span", { "class": "gp-gap" });
+      var speed = make("button", { type: "button", "class": "gp-speed", hidden: "" });
+      var chapBtn = make("button", { type: "button", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
+      setIcon(chapBtn, "chapters");
+      var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
+      var full = make("button", { type: "button", "aria-label": "Fullscreen (F)" });
+      setIcon(gear, "gear");
+      var tools = {};
+      row.append(play, mute, vol, status, live, gap, speed);
+      p.tools().forEach(function (t) {
+        var b = make("button", { type: "button", "aria-label": t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : ""), title: t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : "") });
+        setIcon(b, t.icon);
+        b.addEventListener("click", function (e) { e.stopPropagation(); closeMenu(); t.run(); });
+        tools[t.id] = { button: b, tool: t };
+        row.appendChild(b);
+      });
+      row.append(chapBtn, gear, full);
+      bottom.append(line, row);
+      var menu = make("div", { "class": "gp-menu", hidden: "", role: "menu" });
+      var note = make("div", { "class": "gp-note", hidden: "" }), chip = make("div", { "class": "gp-chip", hidden: "" });
+      // Tool buttons (Kick's screenshot and clip), and a panel above the bar for what they open.
+      var panel = make("div", { "class": "gp-panel", hidden: "" });
+      root.append(hit, top, bottom, menu, panel, note, chip);
+      document.body.appendChild(root);
+
+      // Shown while the mouse moves, kept while it's on the controls or the menu is
+      // open, hidden 3 s after it stops or at once when it leaves the player. The
+      // browser also sends moves when what's under a still mouse changes; only a move
+      // to another spot counts.
+      var idleTimer = null, over = false, inside = false, lastX = -1, lastY = -1, noteTimer = null, dragging = null;
+      function show() {
+        root.classList.remove("gp-hidden");
+        document.documentElement.classList.remove("glorp-player-idle");
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(hide, 3000);
+      }
+      function hide() {
+        clearTimeout(idleTimer);
+        if (over || !menu.hidden || !panel.hidden || dragging || (document.activeElement && root.contains(document.activeElement) && document.activeElement.matches(":focus-visible"))) {
+          idleTimer = setTimeout(hide, 3000);
+          return;
+        }
+        root.classList.add("gp-hidden");
+        document.documentElement.classList.toggle("glorp-player-idle", inside);
+      }
+      function moved(e) {
+        if (e.clientX === lastX && e.clientY === lastY) return;
+        lastX = e.clientX; lastY = e.clientY;
+        inside = true;
+        show();
+      }
+      document.addEventListener("pointermove", moved, { passive: true });
+      document.documentElement.addEventListener("pointerleave", function () {
+        inside = false; over = false; lastX = lastY = -1;
+        if (menu.hidden && !dragging) { root.classList.add("gp-hidden"); document.documentElement.classList.remove("glorp-player-idle"); }
+      });
+      [top, bottom, menu].forEach(function (n) {
+        n.addEventListener("pointerenter", function () { over = true; show(); });
+        n.addEventListener("pointerleave", function () { over = false; show(); });
+      });
+      function say(text) {
+        note.textContent = text;
+        note.hidden = false;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(function () { note.hidden = true; }, 900);
+      }
+
+      function toggleFull() {
+        if (document.fullscreenElement) document.exitFullscreen().catch(function () {});
+        else document.documentElement.requestFullscreen().catch(function () {});
+      }
+      function togglePlay() { var was = p.paused(); p.toggle(); say(was ? "Play" : "Paused"); render(); }
+      function toggleMute() { p.setMuted(!p.muted()); say(p.muted() ? "Muted" : "Sound on"); render(); }
+      function seekBy(d) {
+        var t = p.timeline();
+        if (!t) return false;
+        p.seek(Math.max(0, t.position + d));
+        say((d < 0 ? "−" : "+") + Math.abs(d) + " s");
+        render();
+        return true;
+      }
+      // A click on the picture plays or pauses, after a moment, so a double-click
+      // (fullscreen) doesn't do both.
+      var clickTimer = null;
+      hit.addEventListener("click", function () {
+        if (!menu.hidden) { closeMenu(); return; }
+        clearTimeout(clickTimer);
+        clickTimer = setTimeout(togglePlay, 220);
+      });
+      hit.addEventListener("dblclick", function () { clearTimeout(clickTimer); toggleFull(); });
+      play.addEventListener("click", togglePlay);
+      mute.addEventListener("click", toggleMute);
+      vol.addEventListener("input", function () { p.setVolume(Number(vol.value)); if (p.muted() && Number(vol.value) > 0) p.setMuted(false); render(); });
+      // The wheel over the volume turns it up or down.
+      [mute, vol].forEach(function (n) {
+        n.addEventListener("wheel", function (e) {
+          e.preventDefault();
+          p.setVolume(Math.max(0, Math.min(1, p.volume() + (e.deltaY < 0 ? 0.05 : -0.05))));
+          if (p.muted()) p.setMuted(false);
+          say(Math.round(p.volume() * 100) + "%");
+          render();
+        }, { passive: false });
+      });
+      live.addEventListener("click", function () { p.goLive(); render(); });
+      speed.addEventListener("click", function () { p.speedClick(); render(); });
+      full.addEventListener("click", toggleFull);
+      document.addEventListener("fullscreenchange", function () { render(); });
+
+      // One panel above the bar, for the settings (gear) or the chapters (their own button).
+      // An option is [value, label] or [value, label, colour, time].
+      var menuFor = null;
+      function closeMenu() {
+        menu.hidden = true;
+        menuFor = null;
+        gear.setAttribute("aria-expanded", "false");
+        chapBtn.setAttribute("aria-expanded", "false");
+      }
+      function drawMenu(sections) {
+        menu.textContent = "";
+        sections.forEach(function (s) {
+          menu.appendChild(make("h6", {}, s.title));
+          s.options.forEach(function (o) {
+            var b = make("button", { type: "button", role: "menuitemradio", "class": o[0] === s.value ? "gp-picked" : "" });
+            var text = make("span", { "class": "gp-opt" });
+            if (o[2]) { var dot = make("i"); dot.style.background = o[2]; text.appendChild(dot); }
+            if (o[3]) text.appendChild(make("b", {}, o[3]));
+            text.appendChild(document.createTextNode(o[1]));
+            b.appendChild(text);
+            b.addEventListener("click", function () { s.pick(o[0]); closeMenu(); render(); });
+            menu.appendChild(b);
+          });
+        });
+        if (menuFor === "chapters") {
+          var picked = menu.querySelector(".gp-picked");
+          if (picked) picked.scrollIntoView({ block: "nearest" });
+        }
+      }
+      function openMenu(which, button, sections) {
+        if (!menu.hidden && menuFor === which) { closeMenu(); return; }
+        closeMenu();
+        menuFor = which;
+        drawMenu(sections);
+        menu.hidden = false;
+        button.setAttribute("aria-expanded", "true");
+        show();
+      }
+      gear.addEventListener("click", function (e) { e.stopPropagation(); openMenu("settings", gear, p.menu()); });
+      chapBtn.addEventListener("click", function (e) { e.stopPropagation(); var c = p.chapterMenu(); if (c) openMenu("chapters", chapBtn, [c]); });
+      document.addEventListener("pointerdown", function (e) {
+        if (!menu.hidden && !menu.contains(e.target) && !gear.contains(e.target) && !chapBtn.contains(e.target)) closeMenu();
+      }, true);
+
+      // The timeline: dragging shows the time it would go to, letting go goes there;
+      // hovering shows the time under the mouse.
+      function at(e) {
+        var t = p.timeline(), r = line.getBoundingClientRect();
+        if (!t || r.width <= 0) return null;
+        var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+        return { time: ratio * t.end, x: ratio * r.width, end: t.end };
+      }
+      // The frame of the moment under the mouse, where the player has them (Kick: one a
+      // minute, a full-size picture each), asked for once the mouse rests a moment there.
+      var pic = make("img", { "class": "gp-pic", alt: "" }), picTimer = null;
+      pic.addEventListener("load", function () { pic.classList.add("gp-shown"); });
+      pic.addEventListener("error", function () { pic.classList.remove("gp-shown"); });
+      function bubbleAt(pt) {
+        if (!pt) { bubble.hidden = true; clearTimeout(picTimer); return; }
+        bubble.hidden = false;
+        bubble.textContent = "";
+        var url = p.frameAt(pt.time);
+        if (url) {
+          bubble.appendChild(pic);
+          if (pic.dataset.want !== url) {
+            pic.dataset.want = url;
+            clearTimeout(picTimer);
+            picTimer = setTimeout(function () { if (pic.getAttribute("src") !== url) { pic.classList.remove("gp-shown"); pic.src = url; } }, 120);
+          }
+        }
+        var c = chapterAt(pt.time);
+        if (c) { var dot = make("i"); dot.style.background = c.color; bubble.append(dot, c.label, make("br")); }
+        bubble.appendChild(document.createTextNode(pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time)));
+        var half = bubble.offsetWidth / 2, w = line.getBoundingClientRect().width;
+        bubble.style.left = Math.max(half, Math.min(w - half, pt.x)) + "px";
+      }
+      line.addEventListener("pointermove", function (e) {
+        var pt = at(e);
+        if (dragging) dragging = pt || dragging;
+        bubbleAt(pt);
+        if (dragging) render();
+      });
+      line.addEventListener("pointerleave", function () { if (!dragging) bubble.hidden = true; });
+      line.addEventListener("pointerdown", function (e) {
+        if (e.button !== 0) return;
+        dragging = at(e);
+        if (!dragging) return;
+        line.setPointerCapture(e.pointerId);
+        line.classList.add("gp-drag");
+        bubbleAt(dragging);
+        render();
+      });
+      function endDrag(go) {
+        if (!dragging) return;
+        var d = dragging;
+        dragging = null;
+        line.classList.remove("gp-drag");
+        bubble.hidden = true;
+        if (go) p.seek(d.time);
+        render();
+      }
+      line.addEventListener("pointerup", function () { endDrag(true); });
+      line.addEventListener("pointercancel", function () { endDrag(false); });
+      line.addEventListener("keydown", function (e) {
+        var d = { ArrowLeft: -5, ArrowRight: 5, PageDown: -60, PageUp: 60 }[e.key];
+        if (d == null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        seekBy(e.shiftKey ? d * 6 : d);
+      });
+
+      // Keys, anywhere in the player: Space or K, M, F, and the arrows to go back or on.
+      function onKey(e) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        var tag = e.target && e.target.tagName;
+        if (tag === "INPUT" && e.target !== vol || tag === "TEXTAREA" || tag === "SELECT") return;
+        var k = e.key.toLowerCase();
+        // An open panel's own keys first (the clip maker's I and O), then the tools' keys.
+        if (!panel.hidden && p.panelKey(k)) { e.preventDefault(); show(); return; }
+        for (var id in tools) {
+          var t = tools[id];
+          if (t.tool.key === k && !t.button.hidden) { e.preventDefault(); t.tool.run(); show(); return; }
+        }
+        if (k === " " || k === "k") { if (tag === "BUTTON" && k === " ") return; e.preventDefault(); togglePlay(); }
+        else if (k === "m") { e.preventDefault(); toggleMute(); }
+        else if (k === "f") { e.preventDefault(); toggleFull(); }
+        else if ((k === "arrowleft" || k === "arrowright") && e.target !== vol) {
+          if (seekBy((k === "arrowleft" ? -5 : 5) * (e.shiftKey ? 6 : 1))) e.preventDefault();
+        } else if (k === "escape" && !menu.hidden) closeMenu();
+        else return;
+        show();
+      }
+      document.addEventListener("keydown", onKey, true);
+
+      /** The chapter playing at [time] on the timeline, or null. */
+      function chapterAt(time) {
+        var list = p.chapters(), found = null;
+        for (var i = 0; i < list.length && list[i].at <= time + 0.5; i++) found = list[i];
+        return found;
+      }
+      function render() {
+        if (!root.isConnected) return;
+        var info = p.info() || {};
+        channel.textContent = info.channel || "";
+        title.textContent = info.title || "";
+        title.title = info.title || "";
+        var f = [];
+        if (info.viewers != null) f.push(count(info.viewers) + " watching");
+        if (info.startedAt) f.push(clockText((Date.now() - info.startedAt) / 1000));
+        facts.textContent = f.join("  ·  ");
+        top.hidden = !info.channel && !info.title;
+
+        var t = p.timeline();
+        line.hidden = !t || !(t.end > 5);
+        if (t && !line.hidden) {
+          var pos = dragging ? dragging.time : t.rewound ? t.position : t.end;
+          var ratio = Math.max(0, Math.min(1, pos / t.end));
+          fill.style.width = ratio * 100 + "%";
+          thumb.style.left = ratio * 100 + "%";
+          // LWOD chapters: the timeline in their kinds' colours, what's ahead shaded.
+          var list = p.chapters(), sig = list.length ? list.length + ":" + list[list.length - 1].at + ":" + Math.round(t.end / 10) : "";
+          if (segs.dataset.sig !== sig) {
+            segs.dataset.sig = sig;
+            segs.textContent = "";
+            list.forEach(function (c, i) {
+              var to = i + 1 < list.length ? list[i + 1].at : t.end;
+              if (c.at >= t.end) return;
+              var seg = make("div", { "class": "gp-seg" });
+              seg.style.left = c.at / t.end * 100 + "%";
+              seg.style.width = Math.max(0, Math.min(to, t.end) - c.at) / t.end * 100 + "%";
+              seg.style.background = c.color;
+              segs.appendChild(seg);
+            });
+          }
+          fill.hidden = !!list.length;
+          shade.hidden = !list.length;
+          shade.style.left = ratio * 100 + "%";
+          line.setAttribute("aria-valuetext", t.rewound ? clockText(t.position) + " of " + clockText(t.end) : "Live");
+        }
+        // The chapter playing now, after the title.
+        var cur = t && !line.hidden ? chapterAt(t.rewound ? t.position : t.end) : null;
+        chap.hidden = !cur;
+        if (cur && chap.dataset.label !== cur.label + cur.color) {
+          chap.dataset.label = cur.label + cur.color;
+          chap.textContent = "";
+          var ci = make("i");
+          ci.style.background = cur.color;
+          chap.append(ci, cur.label);
+          chap.title = "LWOD chapter, from the Last Week on Destiny sheet (still being written)";
+        }
+        var paused = p.paused();
+        setIcon(play, paused ? "play" : "pause");
+        play.setAttribute("aria-label", (paused ? "Play" : "Pause") + " (Space)");
+        var m = p.muted();
+        setIcon(mute, m ? "muted" : "sound");
+        mute.setAttribute("aria-label", (m ? "Sound on" : "Mute") + " (M)");
+        if (document.activeElement !== vol) vol.value = String(m ? 0 : p.volume());
+        var s = p.status();
+        status.textContent = "";
+        status.appendChild(make("span", { "class": "gp-dot" + (s.live ? "" : " gp-behind") }));
+        status.appendChild(document.createTextNode(s.text));
+        live.hidden = !p.live();
+        var sp = p.speed();
+        speed.hidden = !sp;
+        if (sp) { speed.textContent = sp.label; speed.title = sp.title; speed.classList.toggle("gp-on", !!sp.on); }
+        for (var id in tools) tools[id].button.hidden = !tools[id].tool.shown();
+        if (!panel.hidden) panel.style.bottom = bottom.offsetHeight + "px";
+        setIcon(full, document.fullscreenElement ? "unfull" : "full");
+        full.setAttribute("aria-label", (document.fullscreenElement ? "Leave fullscreen" : "Fullscreen") + " (F)");
+        gear.hidden = !p.menu().length;
+        chapBtn.hidden = !p.chapterMenu();
+        chip.hidden = !s.chip;
+        if (s.chip) chip.textContent = s.chip;
+      }
+      render();
+      return {
+        render: render,
+        say: say,
+        /** Shows [node] in the panel above the bar (null closes it); the bars stay while it's open. */
+        panel: function (node) {
+          panel.textContent = "";
+          panel.hidden = !node;
+          if (node) { panel.appendChild(node); show(); }
+          render();
+        },
+        destroy: function () {
+          document.removeEventListener("pointermove", moved);
+          document.removeEventListener("keydown", onKey, true);
+          clearTimeout(idleTimer);
+          document.documentElement.classList.remove("glorp-player-idle");
+          root.remove();
+          style.remove();
+        },
+      };
+    }
+
+    if (kind === "kick") kick();
+    else if (kind === "at") angelthump();
+
+    // ---- Kick: its player is Amazon IVS, found as Kickstiny finds it.
+    function kick() {
+      var slug = (location.pathname.split("/")[1] || "").toLowerCase();
+      if (!/^[\w-]{1,40}$/.test(slug)) return;
+      var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null, ui = null;
+      window.addEventListener("load", function () { loadedAt = Date.now(); });
+      if (document.readyState === "complete") loadedAt = Date.now();
+      // Kick's player, looked for every quarter second for the first 40 s, then every 3 s for
+      // as long as the page is open: a channel that goes live later gets its player then (an
+      // offline channel's page has none), and one whose stream ends loses it (see tick).
+      function find() {
+        // Kickstiny starts once the page has loaded and marks itself straight away, so look
+        // a moment after that: Glorp decides only once it could have seen it.
+        var later = ++tries > 160 ? 3000 : 250;
+        if (!loadedAt || Date.now() - loadedAt < 1500) return setTimeout(find, later);
+        core = core || findCore();
+        if (!core) return setTimeout(find, later);
+        other = kickstiny() ? "kickstiny" : null;
+        tell(other);
+        changed = decide;
+        decide();
+      }
+      find();
+      function kickstiny() { return !!(window.__kickQualityExtensionInjected || document.getElementById("kickstiny")); }
+      function findCore() {
+        var video = document.querySelector("video"), f = video && fiberOf(video);
+        for (var i = 0; f && i < 300; i++, f = f.return) {
+          if (f.tag !== 0 && f.tag !== 1) continue;
+          for (var h = f.memoizedState; h; h = h.next) {
+            var ref = h.memoizedState && typeof h.memoizedState === "object" && "current" in h.memoizedState ? h.memoizedState.current : null;
+            if (!ref || typeof ref !== "object") continue;
+            var t = ref.core && typeof ref.core === "object" ? ref.core : ref;
+            if (["setQuality", "setAutoQualityMode", "getLiveLatency", "getBufferDuration", "setPlaybackRate", "getState", "play", "pause", "isPaused", "setVolume", "getVolume", "setMuted", "isMuted"].every(function (n) { return typeof t[n] === "function"; })) return t;
+          }
+        }
+        return null;
+      }
+      function decide() {
+        var on = cfg.kick !== false && !other;
+        if (on && !running) start();
+        else if (!on && running) stop();
+      }
+
+      var emitter = null, canRewind = false;
+      var info = null, rec = null, recAt = 0, infoTimer = null;
+      var rewound = false, livePath = null, held = [], pending = null, rewindRate = 1;
+      // Paused while live: where in the broadcast (seconds from its start, as the recording
+      // counts) and since when, so play carries on from there in the recording.
+      var livePause = null;
+      var liveRate = 1, extra = 0, buffering = false;
+      var VOLUME_KEY = "glorp-kick-volume", QUALITY_KEY = "glorp-kick-quality";
+      var chapters = [], chapterTimer = null, chapterNow = null;
+      // Destiny's stream: the LWOD chapters written so far in the Last Week on Destiny sheet, through DGG DVR (it reads the sheet
+      // every 5 minutes while he's live), asked every 2 minutes.
+      function loadChapters() {
+        clearTimeout(chapterTimer);
+        if (slug !== "destiny") return;
+        fetch("https://dgg-dvr-stremio.strawwaffle.dev/now.json", { cache: "no-store", credentials: "omit" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (j) { if (j) chapterNow = j; placeChapters(); }, function () { /* again in 2 minutes */ }).then(function () {
+          if (running) chapterTimer = setTimeout(loadChapters, 120000);
+        });
+      }
+      function placeChapters() {
+        var start = rec ? rec.start / 1000 : info && info.startedAt ? info.startedAt / 1000 : NaN;
+        chapters = liveChapters(chapterNow, start);
+        if (ui) ui.render();
+      }
+      function start() {
+        running = true;
+        emitter = core.emitter && core.emitter.emitter;
+        canRewind = ["load", "seekTo", "getPosition", "getDuration", "getPath", "addEventListener", "removeEventListener"].every(function (n) { return typeof core[n] === "function"; }) &&
+          !!emitter && ["rawListeners", "on", "removeListener"].every(function (n) { return typeof emitter[n] === "function"; });
+        // The volume last set here; whether it starts muted stays the page's (bigscreen asks).
+        var v = Number(stored(VOLUME_KEY));
+        if (stored(VOLUME_KEY) != null && v >= 0 && v <= 1) core.setVolume(v);
+        ui = shell({
+          native: "main .z-controls,main div.absolute.top-0.right-0.left-0{display:none!important}",
+          paused: function () { return core.isPaused(); },
+          toggle: function () { if (core.isPaused()) resume(); else pauseHere(); },
+          volume: function () { return core.getVolume(); },
+          setVolume: function (x) { core.setVolume(x); store(VOLUME_KEY, String(x)); },
+          muted: function () { return core.isMuted(); },
+          setMuted: function (m) { core.setMuted(m); },
+          info: function () { return info; },
+          timeline: function () {
+            if (!rec || !canRewind) return null;
+            var end = timelineEnd();
+            return end > 5 ? { end: end, position: livePause && !rewound ? Math.min(livePause.at, end) : position(), rewound: rewound || !!livePause } : null;
+          },
+          seek: seek,
+          chapters: function () { return chapters; },
+          status: function () {
+            var end = timelineEnd(), pos = position();
+            if (livePause && !rewound) {
+              var back = rec ? (Date.now() - rec.start) / 1000 - livePause.at : (Date.now() - livePause.since) / 1000;
+              return { live: false, text: "Paused  ·  " + clockText(back) + " behind live", chip: "Paused · −" + clockText(back) };
+            }
+            if (rewound) return { live: false, text: clockText(pos) + " / " + clockText(end) + "  ·  " + clockText(end - pos) + " behind", chip: "−" + clockText(end - pos) + (rewindRate > 1 ? " · " + rewindRate + "×" : "") };
+            var lat = core.getLiveLatency();
+            return { live: true, text: "Live" + (isFinite(lat) && lat > 0 ? "  ·  " + lat.toFixed(1) + " s behind" : "") + (liveRate > 1 ? "  ·  catching up" : ""), chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
+          },
+          live: function () { return rewound || !!livePause; },
+          goLive: goLive,
+          speed: function () {
+            if (rewound) return { label: rewindRate > 1 ? rewindRate + "×" : "Catch up", title: rewindRate > 1 ? "Playing at " + rewindRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: rewindRate > 1 };
+            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null;
+          },
+          speedClick: function () {
+            if (!rewound) return;
+            var speeds = [1, 1.25, 1.5, 2, 3];
+            rewindRate = speeds[(speeds.indexOf(rewindRate) + 1) % speeds.length];
+            core.setPlaybackRate(rewindRate);
+          },
+          menu: function () {
+            var list = qualities(), cur = core.getQuality(), want = stored(QUALITY_KEY) || "auto";
+            var sections = [];
+            if (list.length) sections.push({ title: "Quality", value: want, pick: pickQuality,
+              options: [["auto", "Auto" + (core.isAutoQualityMode() && cur ? " (" + cur.name + ")" : "")], ["best", "Best (" + list[0].name + ")"]].concat(list.map(function (q) { return [q.name, q.name]; })) });
+            return sections;
+          },
+          tools: function () {
+            return [{ id: "shot", icon: "shot", label: "Screenshot", key: "s", shown: function () { return true; }, run: screenshot },
+              { id: "clip", icon: "clip", label: "Clip", key: "c", shown: function () { return !!rec && canRewind; }, run: startClip }];
+          },
+          panelKey: function (k) {
+            if (!clip) return false;
+            if (k === "i") { markClip("in"); return true; }
+            if (k === "o") { markClip("out"); return true; }
+            if (k === "escape") { closeClip(); return true; }
+            return false;
+          },
+          // Kick keeps a frame of the recording a minute (thumb<N>.jpg beside its playlist
+          // while live; DGG DVR reads the sheets it makes of them later).
+          frameAt: function (t) {
+            if (!rec || !/\/media\/hls\//.test(rec.source)) return null;
+            var n = Math.min(Math.floor(t / 60), Math.floor(timelineEnd() / 60) - 1);
+            return n >= 0 ? rec.source.replace(/\/media\/hls\/.*$/, "/media/thumbnails/thumb" + n + ".jpg") : null;
+          },
+          // LWOD chapters from DGG DVR, in order; a pick goes there.
+          chapterMenu: function () {
+            if (!chapters.length || !rec || !canRewind) return null;
+            var end = timelineEnd(), at = livePause && !rewound ? livePause.at : position(), here = -1, opts = [];
+            chapters.forEach(function (c, i) {
+              if (c.at >= end) return;
+              if (c.at <= at + 0.5) here = i;
+              opts.push(["c" + i, c.label, c.color, clockText(c.at)]);
+            });
+            return opts.length ? { title: "LWOD chapters (from the Last Week on Destiny sheet, still being written)", value: "c" + here, options: opts,
+              pick: function (v) { var c = chapters[Number(v.slice(1))]; if (c) seek(c.at); } } : null;
+          },
+        });
+        refresh();
+        loadChapters();
+        timer = setInterval(tick, 500);
+        tick();
+      }
+      function stop() {
+        running = false;
+        clearTimeout(chapterTimer);
+        clearTimeout(clipTimer);
+        clip = null;
+        clipUi = null;
+        if (rewound) goLive();
+        clearInterval(timer);
+        clearTimeout(infoTimer);
+        if (liveRate !== 1) { liveRate = 1; try { core.setPlaybackRate(1); } catch (e) { /* gone */ } }
+        if (ui) ui.destroy();
+        ui = null;
+      }
+
+      // The channel's broadcast (title, viewers, start) every minute, and its recording as
+      // Kick's own site asks for it: the broadcast names its vod_id, and the playback API
+      // answers with its "dvr" playlist. Asked again for a new broadcast, or after 15 minutes.
+      function refresh() {
+        clearTimeout(infoTimer);
+        fetch("https://kick.com/api/v2/channels/" + encodeURIComponent(slug) + "/info", { cache: "no-store" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (j) {
+          if (!running || !j) return;
+          var ls = j.livestream;
+          info = {
+            channel: (j.user && j.user.username) || slug,
+            title: ls && ls.session_title || "",
+            viewers: ls && typeof ls.viewer_count === "number" ? ls.viewer_count : null,
+            startedAt: ls ? parseKickTime(ls.start_time) || null : null,
+          };
+          if (!canRewind || !ls || !ls.vod_id || rewound) return;
+          if (rec && rec.id === ls.id && Date.now() - recAt < 15 * 60000) return;
+          return fetch("https://web.kick.com/api/v1/stream/" + encodeURIComponent(ls.vod_id) + "/playback", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ video_player: { player: {} }, video_session: {}, user_session: {} }),
+          }).then(function (r) { return r.ok ? r.json() : null; }).then(function (pb) {
+            var dvr = pb && pb.playback_url && pb.playback_url.dvr, startedAt = parseKickTime(ls.start_time);
+            if (dvr && isFinite(startedAt) && !rewound) { rec = { source: dvr, start: startedAt, id: ls.id }; recAt = Date.now(); }
+          });
+        }).catch(function () { /* again in a minute */ }).then(function () {
+          if (!running) return;
+          infoTimer = setTimeout(refresh, 60000);
+          if (chapterNow) placeChapters();
+          if (ui) ui.render();
+        });
+      }
+      // A recording reports a huge length while it isn't known yet.
+      function recDuration() {
+        var d = core.getDuration();
+        return typeof d === "number" && isFinite(d) && d > 0 && d < Math.pow(2, 30) ? d : null;
+      }
+      // The recording ends about 10 s short of the time since the broadcast started.
+      function timelineEnd() {
+        var d = rewound ? recDuration() : null;
+        return d != null ? d : rec ? Math.max(0, (Date.now() - rec.start) / 1000 - 10) : 0;
+      }
+      function position() {
+        var end = timelineEnd();
+        return rewound ? Math.min(core.getPosition(), end) : end;
+      }
+      // Kick takes the recording's end as the channel going offline, so its Ended listeners
+      // wait while the recording plays.
+      function holdEnded() {
+        emitter.rawListeners("Ended").forEach(function (l) {
+          if (l === goLive) return;
+          emitter.removeListener("Ended", l);
+          if (held.indexOf(l) < 0) held.push(l);
+        });
+      }
+      function recError() { goLive(); }
+      // Pausing while live keeps the spot (Kick's player would go back to live on play);
+      // play then goes on from it in the recording. The recording trails live by about
+      // 10 s, so after a shorter pause it goes on from live instead.
+      function pauseHere() {
+        if (!rewound && rec && canRewind) {
+          var lat = core.getLiveLatency();
+          livePause = { at: Math.max(0, (Date.now() - rec.start) / 1000 - (isFinite(lat) && lat > 0 ? lat : 0)), since: Date.now() };
+        }
+        core.pause();
+      }
+      function resume() {
+        var lp = livePause;
+        livePause = null;
+        if (lp && !rewound && lp.at < timelineEnd() - 2) seek(lp.at);
+        else core.play();
+      }
+      function seek(t) {
+        livePause = null;
+        if (!rec || !canRewind) return;
+        var d = rewound ? recDuration() : null, end = timelineEnd(), last = d != null ? d : end;
+        t = Math.max(0.1, Math.min(t, last));
+        if (!isFinite(t)) return;
+        // To the end is back to live.
+        if (t >= last - 2) { if (rewound) goLive(); return; }
+        if (!rewound) {
+          livePath = core.getPath();
+          holdEnded();
+          emitter.on("Ended", goLive);
+          core.addEventListener("PlayerError", recError);
+          rewound = true;
+          liveRate = 1;
+          core.setPlaybackRate(1);
+          core.load(rec.source);
+          d = null;
+        }
+        // Picked before the recording's length was known: checked again once it is.
+        pending = d == null ? t : null;
+        core.seekTo(t);
+        core.play();
+      }
+      // Back to live: the live playlist again in the same player, no reload (the page is
+      // loaded again only if that fails).
+      function goLive() {
+        if (livePause && !rewound) { livePause = null; core.play(); return; }
+        if (!rewound) return;
+        rewound = false;
+        pending = null;
+        rewindRate = 1;
+        try { core.setPlaybackRate(1); } catch (e) { /* as below */ }
+        emitter.removeListener("Ended", goLive);
+        core.removeEventListener("PlayerError", recError);
+        var now = emitter.rawListeners("Ended");
+        held.forEach(function (l) { if (now.indexOf(l) < 0) emitter.on("Ended", l); });
+        held = [];
+        var path = livePath;
+        livePath = null;
+        if (!path) { location.reload(); return; }
+        var failed = function () { location.reload(); };
+        core.addEventListener("PlayerError", failed);
+        setTimeout(function () { core.removeEventListener("PlayerError", failed); }, 15000);
+        core.load(path);
+        core.play();
+        refresh();
+      }
+
+      // ---- Screenshots and clips. Kick's pieces on stream.kick.com may be read by any site, and
+      // its player's picture by the page. A screenshot is the picture as it plays. A clip: Clip
+      // pauses (live: where it was, as a pause does), marks the 30 s before, and opens a strip
+      // of the minutes around it with IN and OUT to drag (or I and O at the playing moment);
+      // Preview plays the part from the recording. Make clip fetches just the pieces of the
+      // recording that cover it and Mediabunny (pinned, as the userscript's video editing loads
+      // it) copies them into an MP4, never encoded again. Close carries on from the pause, and
+      // Catch up gets back to live. The newest ~10 s aren't in the recording yet: a clip marked
+      // up to the pause waits (up to a minute) until they are.
+      var MEDIABUNNY = ["https://cdn.jsdelivr.net/npm/mediabunny@1.66.0/dist/bundles/mediabunny.min.cjs", "515308bfb924787acc9247f3f9da759ec78cce93b67a5037ed08f9ae46849ea1"];
+      var CLIP_MAX = 600, CLIP_QUALITY_KEY = "glorp-kick-clip-quality", mbCode = null;
+      var clip = null, clipTimer = null, clipUi = null;
+      function sizeText(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+      function day() { var d = new Date(), two = function (n) { return (n < 10 ? "0" : "") + n; }; return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); }
+      function nameAt(t) { return "kick-" + slug + "-" + day() + "-" + clockText(t).replace(/:/g, "."); }
+      function playingAt() { return livePause && !rewound ? livePause.at : position(); }
+
+      // Save; Copy (a picture: the player's frame may not write the clipboard on bigscreen, so
+      // bigscreen's page does it, asked from here, within the same click); Upload..., which opens
+      // Glorp's upload on bigscreen with it: there the host is picked and the upload confirmed,
+      // and the link goes into the message box to send or not. Nothing is sent from here.
+      var UPLOAD_NOTE = "Upload\u2026 opens Glorp's upload on bigscreen: nothing is sent until you confirm there, and the link goes into your message box for you to send.";
+      function fileActions(blob, name) {
+        var url = URL.createObjectURL(blob), says = make("span", { "class": "gp-says" });
+        var framed = window.top !== window, picture = /^image\//.test(blob.type);
+        function tellUser(ok, text) { says.textContent = text; says.classList.toggle("gp-bad", !ok); }
+        var save = make("button", { type: "button", title: "Download it as " + name }, "Save");
+        save.addEventListener("click", function () {
+          var a = make("a", { href: url, download: name });
+          document.body.appendChild(a); a.click(); a.remove();
+          tellUser(true, "Saved as " + name);
+        });
+        var copy = make("button", { type: "button", title: "Copy the picture, to paste anywhere" }, "Copy");
+        copy.hidden = !picture;
+        copy.addEventListener("click", function () {
+          tellUser(true, "Copying\u2026");
+          var done = function (ok, why) { tellUser(ok, ok ? "Copied: paste it anywhere." : why); };
+          if (!framed) {
+            navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]).then(function () { done(true); }, function (e) { done(false, "Couldn't copy: " + ((e && e.message) || e)); });
+            return;
+          }
+          sendToChat(blob, name, "copy", done);
+        });
+        var post = make("button", { type: "button", "class": "gp-go", title: UPLOAD_NOTE }, "Upload\u2026");
+        post.hidden = !framed;
+        post.addEventListener("click", function () {
+          tellUser(true, "Opening Glorp's upload\u2026");
+          sendToChat(blob, name, "upload", function (ok, why) { tellUser(ok, ok ? "Glorp's upload is open on bigscreen: pick where it goes and confirm there; the link then goes into your message box." : why); });
+        });
+        if (framed) tellUser(true, UPLOAD_NOTE);
+        var box = make("div", { "class": "gp-buttons" });
+        box.append(save, copy, post, says);
+        box.release = function () { URL.revokeObjectURL(url); };
+        return box;
+      }
+      // To Glorp's chat on bigscreen's page, by postMessage: [intent] "upload" or "copy".
+      function sendToChat(blob, name, intent, done) {
+        var settled = false, timer = null;
+        function onAck(e) {
+          // The answer comes from chat's frame (it sends it), not bigscreen's page: told by the site.
+          if ((e.origin !== "https://www.destiny.gg" && e.origin !== "https://www.omniliberal.dev") || !e.data || e.data.glorpFileAck !== 1) return;
+          settled = true;
+          clearTimeout(timer);
+          window.removeEventListener("message", onAck);
+          done(!!e.data.ok, String(e.data.why || "Glorp's chat didn't take it."));
+        }
+        window.addEventListener("message", onAck);
+        timer = setTimeout(function () {
+          if (settled) return;
+          window.removeEventListener("message", onAck);
+          done(false, "No Glorp chat on this page: this works on destiny.gg's bigscreen with the Glorp userscript. Save it instead.");
+        }, 4000);
+        blob.arrayBuffer().then(function (bytes) {
+          ["https://www.destiny.gg", "https://www.omniliberal.dev"].forEach(function (origin) {
+            try { window.top.postMessage({ glorpFile: 1, intent: intent, name: name, type: blob.type, bytes: bytes }, origin); } catch (e) { /* not that site */ }
+          });
+        });
+      }
+
+      function screenshot() {
+        var v = document.querySelector("video");
+        if (!v || !v.videoWidth) { ui.say("No picture yet"); return; }
+        var c = document.createElement("canvas");
+        c.width = v.videoWidth; c.height = v.videoHeight;
+        try { c.getContext("2d").drawImage(v, 0, 0); } catch (e) { ui.say("Kick's player won't give its picture"); return; }
+        var name = nameAt(rec ? playingAt() : 0) + ".png";
+        c.toBlob(function (blob) {
+          if (!blob) { ui.say("Screenshot failed"); return; }
+          ui.say("Screenshot");
+          // The clip maker has the panel: the screenshot goes where its clip would.
+          if (clip) { if (clip.result) clip.result.release(); clip.result = fileActions(blob, name); clipSay("Screenshot ready (" + c.width + "×" + c.height + ")."); return; }
+          var box = make("div"), head = make("div", { "class": "gp-head" }), file = make("div", { "class": "gp-file" }), pic = make("img", { "class": "gp-file-pic", alt: "" });
+          var actions = fileActions(blob, name), text = make("div", { "class": "gp-file-text" }), close = make("button", { type: "button" }, "Close");
+          pic.src = URL.createObjectURL(blob);
+          text.append(make("b", {}, "Screenshot"), make("span", {}, c.width + "×" + c.height + " (the quality playing) · " + sizeText(blob.size)), actions);
+          close.addEventListener("click", function () { actions.release(); URL.revokeObjectURL(pic.src); ui.panel(null); });
+          actions.appendChild(close);
+          file.append(pic, text);
+          head.appendChild(file);
+          box.appendChild(head);
+          ui.panel(box);
+        }, "image/png");
+      }
+
+      function startClip() {
+        if (clip || !rec || !canRewind) return;
+        if (!core.isPaused()) pauseHere();
+        var at = playingAt();
+        clip = { p: at, inT: Math.max(0, at - 30), outT: at, variants: [], quality: stored(CLIP_QUALITY_KEY) || "720p60", pieces: null, end: 0,
+          waitUntil: Date.now() + 60000, waiting: false, previewing: false, busy: false, says: "Reading Kick's recording…", bad: false, result: null, win: null };
+        buildClip();
+        loadClipList();
+      }
+      function clipSay(text, bad) { if (!clip) return; clip.says = text; clip.bad = !!bad; drawClip(); }
+      function loadClipList() {
+        fetch(rec.source, { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("Kick didn't give the recording (" + r.status + ")");
+          return r.text();
+        }).then(function (text) {
+          if (!clip) return;
+          clip.variants = hlsVariants(text, rec.source);
+          if (!clip.variants.length) throw new Error("No qualities in Kick's recording");
+          return loadClipPieces();
+        }).catch(function (e) { clipSay(String(e.message || e), true); });
+      }
+      function clipVariant() {
+        var v = clip.variants.filter(function (x) { return x.name === clip.quality; })[0];
+        return v || clip.variants.filter(function (x) { return x.height && x.height <= 720; })[0] || clip.variants[clip.variants.length - 1];
+      }
+      function loadClipPieces() {
+        clearTimeout(clipTimer);
+        var v = clipVariant();
+        return fetch(v.url, { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw new Error("Kick didn't give the " + v.name + " pieces (" + r.status + ")");
+          return r.text();
+        }).then(function (text) {
+          if (!clip) return;
+          clip.pieces = hlsPieces(text, v.url);
+          var last = clip.pieces[clip.pieces.length - 1];
+          clip.end = last ? last.start + last.dur : 0;
+          // The recording hasn't reached the pause yet: asked again every 4 s, for up to a minute.
+          clip.waiting = clip.end < clip.p - 0.5 && Date.now() < clip.waitUntil;
+          if (clip.waiting) clipTimer = setTimeout(function () { loadClipPieces().catch(function (e) { clipSay(String(e.message || e), true); }); }, 4000);
+          if (!clip.waiting && clip.outT > clip.end) { clip.outT = clip.end; clip.inT = Math.min(clip.inT, Math.max(0, clip.end - 1)); }
+          clipSay(clip.waiting ? "Waiting for Kick's recording to reach the pause (" + Math.ceil(clip.p - clip.end) + " s to go)…" : "Drag IN and OUT, or press I and O at the moment playing.");
+        });
+      }
+      function markClip(which) {
+        if (!clip || clip.busy) return;
+        var t = Math.round((rewound ? core.getPosition() : playingAt()) * 2) / 2;
+        if (which === "in") { clip.inT = Math.max(0, t); if (clip.outT - clip.inT < 1 || clip.outT - clip.inT > CLIP_MAX) clip.outT = Math.min(clipLast(), clip.inT + 30); }
+        else { clip.outT = Math.min(clipLast(), t); if (clip.outT - clip.inT < 1 || clip.outT - clip.inT > CLIP_MAX) clip.inT = Math.max(0, clip.outT - 30); }
+        clip.result = null;
+        clip.win = null;
+        drawClip();
+      }
+      // The furthest OUT can go: the recording's end, or the pause while waiting for it.
+      function clipLast() { return Math.max(clip.end, clip.waiting ? clip.p : 0) || clip.p; }
+      function previewClip() {
+        if (!clip || clip.busy) return;
+        clip.previewing = true;
+        seek(clip.inT);
+        drawClip();
+      }
+      function closeClip() {
+        if (!clip) return;
+        clearTimeout(clipTimer);
+        if (clip.result) clip.result.release();
+        var at = clip.p;
+        clip = null;
+        clipUi = null;
+        ui.panel(null);
+        // Back to where it was paused, playing; Catch up (or Live) gets back to live.
+        if (at < timelineEnd() - 2) seek(at);
+        else if (rewound) goLive();
+        else { livePause = null; core.play(); }
+      }
+      function mediabunny() {
+        if (!mbCode) {
+          mbCode = fetch(MEDIABUNNY[0]).then(function (r) {
+            if (!r.ok) throw new Error("the video tools didn't download");
+            return r.arrayBuffer();
+          }).then(function (buf) {
+            return crypto.subtle.digest("SHA-256", buf).then(function (h) {
+              var hex = Array.prototype.map.call(new Uint8Array(h), function (b) { return (b < 16 ? "0" : "") + b.toString(16); }).join("");
+              if (hex !== MEDIABUNNY[1]) throw new Error("the video tools didn't match their checksum");
+              return new TextDecoder().decode(buf);
+            });
+          }).catch(function (e) { mbCode = null; throw e; });
+        }
+        return mbCode;
+      }
+      // The worker's part, after Mediabunny's own code in a blob: worker (DGG DVR's clip worker).
+      function clipWorker() {
+        var M = self.Mediabunny;
+        self.onmessage = function (e) {
+          var m = e.data;
+          (async function () {
+            var input = new M.Input({ source: new M.BlobSource(m.file), formats: M.ALL_FORMATS });
+            var v = await input.getPrimaryVideoTrack();
+            if (!v) throw new Error("no picture in it");
+            var first = await v.getFirstTimestamp();
+            var output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "in-memory" }), target: new M.BufferTarget() });
+            var video = {};
+            if (m.encode) {
+              var codec = await M.getFirstEncodableVideoCodec(["avc", "vp9", "av1"], { width: v.displayWidth, height: v.displayHeight, quality: M.QUALITY_HIGH });
+              if (!codec) throw new Error("this browser can't encode video");
+              video = { codec: codec, quality: M.QUALITY_HIGH, forceTranscode: true };
+            }
+            var opts = { input: input, output: output, tracks: "primary", trim: { start: first + m.start, end: first + m.end }, video: video };
+            // Copy: keep the key frame before IN and what follows; the edit list hides them.
+            if (!m.encode) opts.copy = { mode: "forced", boundaryPolicy: "expand" };
+            var c = await M.Conversion.init(opts);
+            if (!c.isValid || c.discardedTracks.length) throw new Error(m.encode ? "this browser can't convert it" : "COPY");
+            c.onProgress = function (p) { self.postMessage({ progress: p }); };
+            await c.execute();
+            var bytes = output.target.buffer;
+            self.postMessage({ bytes: bytes }, [bytes]);
+          })().catch(function (err) { self.postMessage({ error: String((err && err.message) || err) }); });
+        };
+      }
+      function cutClip(file, start, end, encode, progress) {
+        return mediabunny().then(function (code) {
+          var url = URL.createObjectURL(new Blob([code, "\n;(", String(clipWorker), ")();"], { type: "text/javascript" }));
+          var w = new Worker(url);
+          return new Promise(function (ok, fail) {
+            w.onerror = function (e) { if (e.preventDefault) e.preventDefault(); fail(new Error("the video tools stopped" + (e.message ? ": " + e.message : ""))); };
+            w.onmessage = function (e) {
+              var r = e.data;
+              if (typeof r.progress === "number") progress(r.progress);
+              else if (r.error) fail(new Error(r.error));
+              else ok(r.bytes);
+            };
+            w.postMessage({ file: file, start: start, end: end, encode: encode });
+          }).then(function (b) { w.terminate(); URL.revokeObjectURL(url); return b; }, function (e) { w.terminate(); URL.revokeObjectURL(url); throw e; });
+        });
+      }
+      function makeClip() {
+        if (!clip || clip.busy || !clip.pieces || clip.waiting) return;
+        var inT = clip.inT, outT = Math.min(clip.outT, clip.end), want = clipRequests(clip.pieces, inT, outT);
+        if (outT - inT < 1 || !want) { clipSay("Mark at least a second of the recording.", true); return; }
+        var c = clip, total = want.requests.reduce(function (a, r) { return a + (r.len || 0); }, 0), got = 0, blobs = [];
+        if (clip.result) { clip.result.release(); clip.result = null; }
+        c.busy = true;
+        clipSay("Fetching the pieces…");
+        var chain = Promise.resolve();
+        want.requests.forEach(function (r) {
+          chain = chain.then(function () {
+            if (clip !== c) throw new Error("closed");
+            var headers = r.off != null ? { Range: "bytes=" + r.off + "-" + (r.off + r.len - 1) } : {};
+            return fetch(r.url, { headers: headers }).then(function (res) {
+              if (!res.ok) throw new Error("Kick didn't give a piece (" + res.status + ")");
+              return res.blob().then(function (b) {
+                // A whole file back for a range (no 206): just the range of it.
+                if (r.off != null && res.status === 200) b = b.slice(r.off, r.off + r.len);
+                blobs.push(b);
+                got += b.size;
+                if (clip === c) clipSay("Fetching the pieces: " + (total ? Math.round(got / total * 100) + " %" : sizeText(got)));
+              });
+            });
+          });
+        });
+        chain.then(function () {
+          var file = new Blob(blobs, { type: "video/mp2t" });
+          var progress = function (p) { if (clip === c) clipSay("Making the clip: " + Math.round(p * 100) + " %"); };
+          return cutClip(file, inT - want.first, outT - want.first, false, progress).catch(function (e) {
+            if (String(e.message) !== "COPY") throw e;
+            return cutClip(file, inT - want.first, outT - want.first, true, progress);
+          });
+        }).then(function (bytes) {
+          if (clip !== c) return;
+          c.busy = false;
+          var blob = new Blob([bytes], { type: "video/mp4" }), len = Math.round(outT - inT);
+          var name = nameAt(inT) + "-" + len + "s.mp4";
+          c.result = fileActions(blob, name);
+          clipSay("Clip ready: " + clipVariant().name + ", " + len + " s, " + sizeText(blob.size) + ".");
+        }).catch(function (e) {
+          if (clip !== c) return;
+          c.busy = false;
+          if (String(e.message) !== "closed") clipSay("Couldn't make the clip: " + String(e.message || e), true);
+        });
+      }
+
+      // The clip maker's panel: a strip of the minutes around the marks.
+      function buildClip() {
+        var box = make("div"), head = make("div", { "class": "gp-head" }), title = make("b", {}, "Clip"), marks = make("span"), quality = make("select", { "aria-label": "Clip quality" });
+        var says = make("span", { "class": "gp-says" }), strip = make("div", { "class": "gp-cstrip" }), win = make("div", { "class": "gp-cwin" });
+        var hin = make("div", { "class": "gp-chandle", title: "IN (I)" }), hout = make("div", { "class": "gp-chandle", title: "OUT (O)" }), now = make("div", { "class": "gp-cnow" }), paused = make("div", { "class": "gp-cpause", title: "Where you paused" });
+        var ends = make("div", { "class": "gp-cends" }), from = make("span"), to = make("span");
+        var buttons = make("div", { "class": "gp-buttons" });
+        var setIn = make("button", { type: "button", title: "IN at the moment playing (I)" }, "IN here"), setOut = make("button", { type: "button", title: "OUT at the moment playing (O)" }, "OUT here");
+        var preview = make("button", { type: "button" }, "Preview"), go = make("button", { type: "button", "class": "gp-go" }, "Make clip"), close = make("button", { type: "button", title: "Back to where you paused (Esc)" }, "Close");
+        var result = make("div");
+        quality.addEventListener("change", function () {
+          clip.quality = quality.value;
+          store(CLIP_QUALITY_KEY, quality.value);
+          clip.result = null;
+          clipSay("Reading Kick's recording…");
+          loadClipPieces().catch(function (e) { clipSay(String(e.message || e), true); });
+        });
+        setIn.addEventListener("click", function () { markClip("in"); });
+        setOut.addEventListener("click", function () { markClip("out"); });
+        preview.addEventListener("click", previewClip);
+        go.addEventListener("click", makeClip);
+        close.addEventListener("click", closeClip);
+        head.append(title, marks, quality, says);
+        strip.append(win, hin, hout, now, paused);
+        ends.append(from, to);
+        buttons.append(setIn, setOut, preview, go, close);
+        box.append(head, strip, ends, buttons, result);
+        // Dragging: a handle moves its mark, the marked part moves both, elsewhere the nearer mark goes there.
+        var drag = null;
+        function timeAt(e) {
+          var r = strip.getBoundingClientRect(), w = clip.win;
+          return w[0] + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (w[1] - w[0]);
+        }
+        strip.addEventListener("pointerdown", function (e) {
+          if (!clip || clip.busy || e.button !== 0) return;
+          var t = timeAt(e);
+          drag = e.target === hin ? { what: "in" } : e.target === hout ? { what: "out" } : e.target === win ? { what: "both", from: t, inT: clip.inT, outT: clip.outT } :
+            { what: Math.abs(t - clip.inT) < Math.abs(t - clip.outT) ? "in" : "out" };
+          strip.setPointerCapture(e.pointerId);
+          move(e);
+        });
+        function move(e) {
+          if (!drag || !clip) return;
+          var t = Math.round(timeAt(e) * 2) / 2, last = clipLast();
+          if (drag.what === "in") clip.inT = Math.max(0, Math.min(t, clip.outT - 1, last - 1));
+          else if (drag.what === "out") clip.outT = Math.min(last, Math.max(t, clip.inT + 1));
+          else {
+            var d = Math.round((t - drag.from) * 2) / 2, len = drag.outT - drag.inT;
+            clip.inT = Math.max(0, Math.min(drag.inT + d, last - len));
+            clip.outT = clip.inT + len;
+          }
+          if (clip.outT - clip.inT > CLIP_MAX) { if (drag.what === "in") clip.outT = clip.inT + CLIP_MAX; else clip.inT = clip.outT - CLIP_MAX; }
+          clip.result = null;
+          drawClip();
+        }
+        strip.addEventListener("pointermove", move);
+        strip.addEventListener("pointerup", function () { drag = null; clip && (clip.win = null); drawClip(); });
+        strip.addEventListener("pointercancel", function () { drag = null; });
+        clipUi = { box: box, marks: marks, quality: quality, says: says, win: win, hin: hin, hout: hout, now: now, paused: paused, from: from, to: to,
+          setIn: setIn, setOut: setOut, preview: preview, go: go, result: result, dragging: function () { return !!drag; } };
+        ui.panel(box);
+        drawClip();
+      }
+      function drawClip() {
+        if (!clip || !clipUi) return;
+        var u = clipUi, last = clipLast();
+        // The strip: three minutes, from a little before IN to a little after OUT or the pause,
+        // kept still while a mark is dragged.
+        if (!clip.win || !u.dragging()) {
+          var w1 = Math.min(last, Math.max(clip.outT, clip.p) + 20), w0 = Math.max(0, Math.min(clip.inT - 20, w1 - 180));
+          if (!clip.win || clip.inT < clip.win[0] || clip.outT > clip.win[1] || !u.dragging()) clip.win = [w0, Math.max(w1, w0 + 10)];
+        }
+        var w = clip.win, span = w[1] - w[0], pct = function (t) { return Math.max(0, Math.min(100, (t - w[0]) / span * 100)) + "%"; };
+        u.win.style.left = pct(clip.inT);
+        u.win.style.width = Math.max(0, (Math.min(clip.outT, w[1]) - Math.max(clip.inT, w[0])) / span * 100) + "%";
+        u.hin.style.left = pct(clip.inT);
+        u.hout.style.left = pct(clip.outT);
+        u.paused.style.left = pct(clip.p);
+        var playing = rewound ? core.getPosition() : playingAt();
+        u.now.hidden = !(playing >= w[0] && playing <= w[1]);
+        u.now.style.left = pct(playing);
+        u.from.textContent = clockText(w[0]);
+        u.to.textContent = clockText(w[1]);
+        u.marks.textContent = clockText(clip.inT) + " → " + clockText(clip.outT) + "  ·  " + Math.round(clip.outT - clip.inT) + " s";
+        var names = clip.variants.map(function (v) { return v.name; }).join("|");
+        if (u.quality.dataset.names !== names) {
+          u.quality.dataset.names = names;
+          u.quality.textContent = "";
+          clip.variants.forEach(function (v) { u.quality.appendChild(make("option", { value: v.name }, v.name)); });
+        }
+        if (clip.variants.length) u.quality.value = clipVariant().name;
+        u.quality.hidden = !clip.variants.length;
+        u.says.textContent = clip.says;
+        u.says.classList.toggle("gp-bad", clip.bad);
+        u.setIn.disabled = u.setOut.disabled = u.preview.disabled = clip.busy;
+        u.go.disabled = clip.busy || !clip.pieces || clip.waiting;
+        if (clip.result && clip.result.parentNode !== u.result) { u.result.textContent = ""; u.result.appendChild(clip.result); }
+        if (!clip.result) u.result.textContent = "";
+      }
+
+      function qualities() { try { return (core.getQualities() || []).slice().sort(function (a, b) { return b.bitrate - a.bitrate; }); } catch (e) { return []; } }
+      function pickQuality(name) {
+        store(QUALITY_KEY, name === "auto" ? null : name);
+        applyQuality(true);
+      }
+      // Kick's player drops back to automatic now and then; the picked one is set again.
+      function applyQuality(now) {
+        var want = stored(QUALITY_KEY);
+        if (!want) { if (now && !core.isAutoQualityMode()) core.setAutoQualityMode(true); return; }
+        var list = qualities(), q = want === "best" ? list[0] : list.filter(function (x) { return x.name === want; })[0];
+        if (!q) return;
+        var cur = core.getQuality();
+        if (!now && !core.isAutoQualityMode() && cur && cur.name === q.name) return;
+        core.setAutoQualityMode(false);
+        core.setQuality(q);
+      }
+
+      function tick() {
+        if (!running) return;
+        // Kickstiny installed after all (it can start late): it has the player.
+        if (kickstiny()) { other = "kickstiny"; tell(other); stop(); return; }
+        // The player's video gone (the stream ended: Kick shows its offline page): Glorp steps
+        // down and looks for a player again, for when the channel is back.
+        var v = document.querySelector("video");
+        if (!v || (typeof core.getHTMLVideoElement === "function" && core.getHTMLVideoElement() !== v)) {
+          rewound = false; livePause = null; held = []; rec = null; info = null; chapters = [];
+          stop();
+          core = null;
+          changed = function () {};
+          setTimeout(find, 3000);
+          return;
+        }
+        var state = core.getState();
+        // Played by something else (Kick's player itself): live it is.
+        if (livePause && !rewound && !core.isPaused()) livePause = null;
+        if (rewound) {
+          holdEnded();
+          var d = recDuration();
+          if (pending != null && d != null) {
+            var t = pending;
+            pending = null;
+            // The estimate ran past the recording: step back from its end.
+            if (t >= d - 2) core.seekTo(Math.max(0.1, d - 5));
+          }
+          if (state === "Playing" && core.getPlaybackRate() !== rewindRate) core.setPlaybackRate(rewindRate);
+          // Caught up with the end of the recording: live from here.
+          // The clip maker's preview stops at OUT.
+          if (clip && clip.previewing && core.getPosition() >= clip.outT) { core.pause(); clip.previewing = false; }
+          if (state === "Playing" && d != null && core.getPosition() >= d - 2 && !clip) goLive();
+        } else {
+          // Each stall while catching up holds it 2 s further back (up to 8 s more), rather
+          // than racing to the same spot to stall again.
+          if (state === "Buffering" && !buffering && liveRate > 1) extra = Math.min(8, extra + 2);
+          buffering = state === "Buffering";
+          var want = state === "Playing" && !core.isPaused() ? catchUpRate(core.getLiveLatency(), cfg.behind + extra, core.getBufferDuration(), cfg.catchUp, liveRate) : 1;
+          if (want !== liveRate) { liveRate = want; core.setPlaybackRate(want); }
+          applyQuality(false);
+        }
+        if (clip) drawClip();
+        if (ui) ui.render();
+      }
+    }
+
+    // ---- AngelThump: hls.js, given to its controls (found as Edge Picker finds it).
+    function angelthump() {
+      // Not ?linkers=: that page shows a linkers.ooo stream.
+      var params = new URL(location.href).searchParams;
+      if (params.has("linkers")) return;
+      var channelName = params.get("channel") || "";
+      var SERVERS = ["nyc1", "sfo1", "ams1", "fra1", "sgp1"];
+      var SERVER_KEY = "glorp-at-server", VOLUME_KEY = "glorp-at-volume";
+      var other = null, decided = false, running = false, timer = null, infoTimer = null, ui = null, info = null;
+      var pick = stored(SERVER_KEY) || "site";
+      var fastest = null, probing = false, bad = {}, playlist = null, siteServer = null, serving = null;
+      var stalls = [], liveRate = 1, extra = 0, video = null, waitingAt = 0, hls = null, hlsButton = null;
+      function edgePicker() { return !!window.__angelthumpEdgePicker; }
+      function on() { return cfg.at !== false && !other && !edgePicker(); }
+      // The server picked, while Glorp has the player; null for AngelThump's own choice.
+      function wanted() {
+        if (!on() || pick === "site") return null;
+        var h = pick === "fastest" ? fastest : pick;
+        return h && !(bad[h] > Date.now()) ? h : null;
+      }
+      // Requests for stream pieces go to the picked server. Installed at once, before the
+      // player asks for anything, but doing nothing while Edge Picker has the player.
+      function route(url) {
+        var host = edgeOf(url);
+        if (!host) return null;
+        var to = wanted();
+        if (/\.m3u8(\?|$)/.test(url)) { playlist = url; if (!to) siteServer = host; }
+        serving = to || host;
+        return to && to !== host ? { url: edgeRewrite(url, to), to: to } : null;
+      }
+      function failed(host) {
+        bad[host] = Date.now() + 60000;
+        if (fastest === host) fastest = null;
+      }
+      var open = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function (method, url) {
+        var args = arguments, r = null;
+        try { r = route(String(url)); } catch (e) { r = null; }
+        if (r) {
+          args = Array.prototype.slice.call(arguments);
+          args[1] = r.url;
+          var xhr = this;
+          // A failed answer or no answer; not an abort, which the player does on its own.
+          this.addEventListener("load", function () { if (xhr.status >= 400) failed(r.to); });
+          this.addEventListener("error", function () { failed(r.to); });
+          this.addEventListener("timeout", function () { failed(r.to); });
+        }
+        return open.apply(this, args);
+      };
+      var pageFetch = window.fetch;
+      window.fetch = function (input, init) {
+        var url = input instanceof Request ? input.url : String(input), r = null;
+        try { r = route(url); } catch (e) { r = null; }
+        if (!r) return pageFetch.apply(this, arguments);
+        var req = input instanceof Request ? new Request(r.url, input) : r.url;
+        return pageFetch.call(this, req, init).then(function (res) { if (!res.ok) failed(r.to); return res; }, function (e) { if (!(e && e.name === "AbortError")) failed(r.to); throw e; });
+      };
+
+      // The fastest server: each one's copy of the playlist, asked for once, the quickest
+      // full answer wins. Asked again after 3 stalls in a minute, or when it fails.
+      function probe() {
+        if (probing || !playlist) return;
+        probing = true;
+        Promise.all(SERVERS.map(function (s) {
+          var host = s + ".angelthump.com", t0 = performance.now(), ctl = new AbortController();
+          var stopper = setTimeout(function () { ctl.abort(); }, 4000);
+          return pageFetch.call(window, edgeRewrite(playlist, host), { cache: "no-store", credentials: "omit", signal: ctl.signal }).then(function (r) {
+            return r.ok ? r.text() : "";
+          }).then(function (text) {
+            clearTimeout(stopper);
+            return text.indexOf("#EXTM3U") === 0 && !/#EXT-X-ENDLIST/.test(text) && !(bad[host] > Date.now()) ? { host: host, ms: performance.now() - t0 } : null;
+          }, function () { clearTimeout(stopper); return null; });
+        })).then(function (all) {
+          probing = false;
+          var best = all.filter(Boolean).sort(function (a, b) { return a.ms - b.ms; })[0];
+          fastest = best ? best.host : null;
+          if (ui) ui.render();
+        });
+      }
+      function setPick(v) {
+        pick = v;
+        store(SERVER_KEY, v === "site" ? null : v);
+        fastest = null;
+        if (v === "fastest") probe();
+      }
+      function findHls() {
+        var button = document.querySelector('button[aria-label="Settings"]');
+        if (hls && button === hlsButton && hls.media && hls.media === video) return hls;
+        var f = button && fiberOf(button);
+        for (var i = 0; f && i < 40; i++, f = f.return) {
+          var h = f.memoizedProps && f.memoizedProps.hls;
+          if (h && typeof h === "object" && "latency" in h) { hls = h; hlsButton = button; return h; }
+        }
+        return null;
+      }
+      function ahead(v) {
+        for (var i = 0; v && i < v.buffered.length; i++) {
+          if (v.buffered.start(i) <= v.currentTime + 0.1 && v.buffered.end(i) >= v.currentTime) return v.buffered.end(i) - v.currentTime;
+        }
+        return 0;
+      }
+      function latency() { var h = findHls(); return h ? h.latency : NaN; }
+      function decide() {
+        if (!decided) return;
+        var want = on();
+        if (want && !running) start();
+        else if (!want && running) stop();
+      }
+      changed = decide;
+      // Edge Picker marks itself as the page starts, before the page's own scripts; by the
+      // time the page has its document, it would have.
+      function settle() {
+        other = edgePicker() ? "edgePicker" : null;
+        decided = true;
+        tell(other);
+        decide();
+      }
+      if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", settle, { once: true });
+      else settle();
+
+      function server(h) { return h ? h.split(".")[0].toUpperCase() : ""; }
+      function start() {
+        running = true;
+        ui = shell({
+          // AngelThump's logo and controls share one box beside the video.
+          native: "video~.MuiBox-root{display:none!important}",
+          paused: function () { return !video || video.paused; },
+          toggle: function () { if (!video) return; if (video.paused) video.play().catch(function () {}); else video.pause(); },
+          volume: function () { return video ? video.volume : 1; },
+          setVolume: function (x) { if (video) video.volume = x; store(VOLUME_KEY, String(x)); },
+          muted: function () { return !video || video.muted; },
+          setMuted: function (m) { if (video) video.muted = m; },
+          info: function () { return info; },
+          timeline: function () { return null; },
+          chapters: function () { return []; },
+          chapterMenu: function () { return null; },
+          frameAt: function () { return null; },
+          tools: function () { return []; },
+          panelKey: function () { return false; },
+          seek: function () {},
+          status: function () {
+            var lat = latency(), behind = isFinite(lat) && lat > 0;
+            return { live: !behind || lat <= cfg.behind + 3, text: (behind ? lat.toFixed(1) + " s behind" : "Live") + (serving ? "  ·  " + server(serving) : "") + (liveRate > 1 ? "  ·  catching up" : ""),
+              chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
+          },
+          live: function () { var lat = latency(); return isFinite(lat) && lat > cfg.behind + 3; },
+          goLive: function () { var h = findHls(), t = h && h.liveSyncPosition; if (video && isFinite(t)) video.currentTime = t; },
+          speed: function () { return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null; },
+          speedClick: function () {},
+          menu: function () {
+            return [{ title: "Server", value: pick, pick: setPick,
+              options: [["site", "AngelThump's pick" + (siteServer ? " (" + server(siteServer) + ")" : "")],
+                ["fastest", "Fastest" + (fastest ? " (" + server(fastest) + ")" : probing ? " (testing…)" : "")]]
+                .concat(SERVERS.map(function (s) { var h = s + ".angelthump.com"; return [h, s.toUpperCase() + (bad[h] > Date.now() ? " (failing)" : "")]; })) }];
+          },
+        });
+        if (pick === "fastest") probe();
+        refresh();
+        timer = setInterval(tick, 500);
+        tick();
+      }
+      function stop() {
+        running = false;
+        clearInterval(timer);
+        clearTimeout(infoTimer);
+        if (video && liveRate !== 1) video.playbackRate = 1;
+        liveRate = 1;
+        if (ui) ui.destroy();
+        ui = null;
+      }
+      // The stream's title, viewers and start, every minute.
+      function refresh() {
+        clearTimeout(infoTimer);
+        if (!channelName) return;
+        fetch("https://api.angelthump.com/v3/streams?username=" + encodeURIComponent(channelName), { cache: "no-store" }).then(function (r) {
+          return r.ok ? r.json() : null;
+        }).then(function (list) {
+          var s = Array.isArray(list) ? list[0] : null, u = s && s.user;
+          info = { channel: (u && (u.display_name || u.username)) || channelName, title: (u && u.title) || "",
+            viewers: s && s.viewer_count != null && isFinite(Number(s.viewer_count)) ? Number(s.viewer_count) : null,
+            startedAt: s && Date.parse(s.createdAt) || null };
+        }).catch(function () {}).then(function () {
+          if (!running) return;
+          infoTimer = setTimeout(refresh, 60000);
+          if (ui) ui.render();
+        });
+      }
+      function onWaiting() {
+        if (!video || video.seeking || video.paused) return;
+        var now = Date.now();
+        if (now - waitingAt < 2000) return;
+        waitingAt = now;
+        if (liveRate > 1) extra = Math.min(8, extra + 2);
+        stalls = stalls.filter(function (t) { return now - t < 60000; }).concat([now]);
+        if (stalls.length >= 3 && pick === "fastest") { stalls = []; fastest = null; probe(); }
+      }
+      function tick() {
+        if (!running) return;
+        var v = document.querySelector("video");
+        if (v !== video) {
+          if (video) video.removeEventListener("waiting", onWaiting);
+          video = v;
+          liveRate = 1;
+          if (video) {
+            video.addEventListener("waiting", onWaiting);
+            var vol = Number(stored(VOLUME_KEY));
+            if (stored(VOLUME_KEY) != null && vol >= 0 && vol <= 1) video.volume = vol;
+          }
+        }
+        if (pick === "fastest" && !fastest) probe();
+        var h = findHls(), lat = h ? h.latency : NaN;
+        if (video && h && h.latestLevelDetails && h.latestLevelDetails.live !== false) {
+          var want = !video.paused && !video.seeking ? catchUpRate(lat, cfg.behind + extra, ahead(video), cfg.catchUp, liveRate) : 1;
+          if (want !== liveRate || (want > 1 && video.playbackRate !== want)) { liveRate = want; video.playbackRate = want; }
+        }
+        if (ui) ui.render();
+      }
+    }
+  }
+  // ---- end of Stream players: page
+  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests, glorpPlayerPage];
+
+  /** In a player's frame: puts the page part in, hands it the settings, and keeps what it found. */
+  function playerFrame(kind) {
+    var local = {};
+    document.addEventListener("glorp-player-seen", function (e) {
+      var other;
+      try { other = JSON.parse(e.detail).other || null; } catch (x) { return; }
+      var key = kind === "kick" ? "kickstiny" : "edgePicker";
+      diag("player", (kind === "kick" ? "Kick" : "AngelThump") + "'s player: " + (other ? "left to " + other : "Glorp's"));
+      Promise.resolve(GM.getValue(PLAYER_SEEN_KEY, {})).then(function (seen) {
+        seen = seen && typeof seen === "object" ? Object.assign({}, seen) : {};
+        if (seen[key] === !!other) return;
+        seen[key] = !!other;
+        return GM.setValue(PLAYER_SEEN_KEY, seen);
+      }).catch(function () {});
+    });
+    var script = document.createElement("script");
+    script.textContent = PLAYER_PAGE.map(String).join("\n") + "\nglorpPlayerPage(" + JSON.stringify(kind) + ");";
+    (document.head || document.documentElement).appendChild(script);
+    script.remove();
+    function send() {
+      document.dispatchEvent(new CustomEvent("glorp-player-config", { detail: JSON.stringify(playerConfig(local)) }));
+    }
+    Promise.resolve(GM.getValue("glorp", null)).then(function (saved) {
+      local = (saved && saved.local) || {};
+      send();
+    }).catch(function () {});
+    if (typeof GM_addValueChangeListener !== "undefined") {
+      GM_addValueChangeListener("glorp", function (name, before, after) {
+        local = (after && after.local) || {};
+        send();
+      });
+    }
+  }
+  var PLAYER_KIND = { "player.kick.com": "kick", "player.angelthump.com": "at" }[location.hostname];
+  if (PLAYER_KIND) { playerFrame(PLAYER_KIND); return; }
 
   // ---- Sync ---------------------------------------------------------------
   // Settings sync through the Glorp API (server/README.md), tied to a destiny.gg
@@ -2582,6 +4219,18 @@
       return { phrase: vyneerStr(e.phrase), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.phrase)) };
     });
   }
+  /**
+   * Glorp's chat archive (glorp-api /modstate): { nukes: [{ word, type, duration }], mutelinks: { status, user, duration } | null, stale }.
+   * Null when it doesn't read, or when the archive says its chat is stale (then vyneer.me is asked), as the app's readModstate.
+   */
+  function readModstate(body) {
+    if (!body || typeof body !== "object" || Array.isArray(body) || body.stale === true || String(body.stale) === "true" || !Array.isArray(body.nukes)) return null;
+    var nukes = body.nukes.filter(function (e) { return e && typeof e === "object" && vyneerStr(e.word) !== null && vyneerStr(e.word).trim() !== ""; }).map(function (e) {
+      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.word)) };
+    });
+    var m = body.mutelinks && typeof body.mutelinks === "object" ? body.mutelinks : null;
+    return { nukes: nukes, mutelinks: m ? { status: vyneerStr(m.status) || "off", by: vyneerStr(m.user), duration: vyneerStr(m.duration) || "" } : { status: "off", by: null, duration: "" } };
+  }
   /** The newest entry says how mutelinks stands; none means off. */
   function readMutelinks(body) {
     var list = vyneerEntries(body);
@@ -2828,15 +4477,25 @@
     set("hiddenFlairs", list.sort());
   }
 
-  // Nukes, mutelinks and banned phrases from vyneer.me, the service behind the
-  // d.gg utilities userscript, as the app gets them (VyneerTools.kt): a small
-  // request for the lists' timestamps every 30 seconds while chat is open, on
-  // screen and signed in, and a list again only when its timestamp moves. On
-  // unless turned off; the switch is this browser's, as the app keeps it on the phone.
+  // Nukes and mutelinks from Glorp's chat archive (glorp-api /modstate, read from
+  // the chat bot's own answers), banned phrases from vyneer.me, the service behind
+  // the d.gg utilities userscript, as the app gets them (VyneerTools.kt): the
+  // archive every 30 seconds while chat is open, on screen and signed in; vyneer.me
+  // every 5 minutes for phrases, or for all three when the archive doesn't answer
+  // or says it's stale. vyneer.me is asked for its lists' timestamps first, and a
+  // list again only when its timestamp moves. On unless turned off; the switch is
+  // this browser's, as the app keeps it on the phone.
   var VYNEER = "https://vyneer.me/tools/";
   var MOD_EVERY = 30000;
+  var VYNEER_EVERY = 5 * 60000;
   var modWatch = { nukes: [], phrases: [], mutelinks: null };
-  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null;
+  var modStamps = {}, modLast = 0, modBusy = false, modTimer = null, vyneerAt = 0;
+  function archiveModstate() {
+    return request("GET", API + "/modstate").then(function (r) {
+      if (r.status !== 200) return null;
+      try { return readModstate(JSON.parse(r.text)); } catch (e) { return null; }
+    }, function () { return null; });
+  }
   function vyneer(path) {
     return new Promise(function (resolve) {
       GM.xmlHttpRequest({
@@ -2852,27 +4511,36 @@
     if (modBusy || !warningsOn() || document.hidden || !myNick() || Date.now() - modLast < MOD_EVERY - 1000) return;
     modBusy = true;
     modLast = Date.now();
-    var lists = [["nukes", readNukes], ["mutelinks", readMutelinks], ["phrases", readPhrases]];
-    vyneer("nmptimestamps").then(function (body) {
-      var now = readStamps(body);
-      if (!now) return;
-      // One after another, as the app asks them.
-      return lists.reduce(function (p, l) {
-        return p.then(function () {
-          if (now[l[0]] === modStamps[l[0]]) return;
-          return vyneer(l[0] + "?ts=1").then(function (b) {
-            var v = l[1](b);
-            if (v !== null && v !== undefined) modWatch[l[0]] = v;
+    archiveModstate().then(function (archive) {
+      if (archive) { modWatch.nukes = archive.nukes; modWatch.mutelinks = archive.mutelinks; }
+      if (archive && Date.now() - vyneerAt < VYNEER_EVERY) return;
+      vyneerAt = Date.now();
+      var lists = archive ? [["phrases", readPhrases]] : [["nukes", readNukes], ["mutelinks", readMutelinks], ["phrases", readPhrases]];
+      return vyneer("nmptimestamps").then(function (body) {
+        var now = readStamps(body);
+        if (!now) return;
+        // One after another, as the app asks them.
+        return lists.reduce(function (p, l) {
+          return p.then(function () {
+            if (now[l[0]] === modStamps[l[0]]) return;
+            return vyneer(l[0] + "?ts=1").then(function (b) {
+              var v = l[1](b);
+              if (v !== null && v !== undefined) modWatch[l[0]] = v;
+            });
           });
+        }, Promise.resolve()).then(function () {
+          // With the archive answering, vyneer.me's nuke and mutelinks stamps aren't kept,
+          // so a fallback later fetches those lists afresh.
+          modStamps = archive ? { phrases: now.phrases } : now;
         });
-      }, Promise.resolve()).then(function () { modStamps = now; });
+      });
     }).catch(function () {}).then(function () {
       modBusy = false;
       if (!warningsOn()) clearMods();
       checkDraft();
     });
   }
-  function clearMods() { modWatch = { nukes: [], phrases: [], mutelinks: null }; modStamps = {}; modLast = 0; }
+  function clearMods() { modWatch = { nukes: [], phrases: [], mutelinks: null }; modStamps = {}; modLast = 0; vyneerAt = 0; }
   /** Starts or stops the watch with the setting. */
   function applyMods() {
     if (!warningsOn()) {
@@ -2881,7 +4549,7 @@
       return;
     }
     if (modTimer) return;
-    // Checked often and cheaply here; vyneer.me is asked only once 30 s have passed.
+    // Checked often and cheaply here; the lists are asked for only once 30 s have passed.
     modTimer = setInterval(checkMods, 5000);
     document.addEventListener("visibilitychange", checkMods);
     checkMods();
@@ -3252,6 +4920,78 @@
   function keepCheckingNotices() {
     checkNotices();
     setInterval(function () { if (!document.hidden) checkNotices(); }, NOTICES_EVERY);
+  }
+
+  // Kickstiny or AngelThump Edge Picker found in a player's frame (playerFrame): Glorp
+  // leaves that player to it, and says so once per page in chat until hidden.
+  var PLAYER_OTHERS = [["kickstiny", "Kickstiny", "Kick's player"], ["edgePicker", "AngelThump Edge Picker", "AngelThump's player"]];
+  var playersSeen = {}, playersTold = {};
+  function playerWarnHidden(key) { return !!(state.local.playerWarnHidden && state.local.playerWarnHidden[key]); }
+  function hidePlayerWarn(key, hide) {
+    var h = Object.assign({}, state.local.playerWarnHidden);
+    if (hide) h[key] = true; else delete h[key];
+    state.local.playerWarnHidden = h;
+    save();
+    apply();
+  }
+  function tellPlayers(seen) {
+    playersSeen = seen && typeof seen === "object" ? seen : {};
+    PLAYER_OTHERS.forEach(function (o) {
+      if (playersSeen[o[0]] !== true || playersTold[o[0]] || playerWarnHidden(o[0])) return;
+      playersTold[o[0]] = true;
+      var hide = el("a", { href: "#", text: "Don't show again", onclick: function (e) {
+        e.preventDefault();
+        hidePlayerWarn(o[0], true);
+        hide.replaceWith("Hidden (Bigscreen's stream, in Glorp's settings, shows it again).");
+      } });
+      chatLine([o[1] + " is installed, so Glorp leaves " + o[2] + " to it: no catch-up, rewind or picks of Glorp's there. To use Glorp's, turn " +
+        o[1] + " off in your userscript manager. ", hide]);
+    });
+  }
+  // A screenshot or clip from Glorp in Kick's player (its Upload... and Copy): bigscreen's page gets
+  // it by postMessage from player.kick.com, and chat's frame (the same site, so it can listen
+  // there) offers it as a paste would be, in Glorp's upload. Nothing is uploaded until that's
+  // confirmed. Only PNG pictures and MP4 videos, up to the upload's own limit. A reloaded chat
+  // frame takes over from the one before.
+  var PLAYER_FILE_TYPES = { "image/png": ".png", "video/mp4": ".mp4" };
+  function watchPlayerFiles() {
+    var topWin;
+    try { topWin = window.top; if (topWin === window || !topWin.document) return; } catch (e) { return; }
+    var me = {};
+    topWin._glorpPlayerFiles = me;
+    topWin.addEventListener("message", function (e) {
+      if (topWin._glorpPlayerFiles !== me || e.origin !== "https://player.kick.com") return;
+      var d = e.data;
+      // The bytes come from another frame, whose ArrayBuffer isn't this one's: no instanceof.
+      if (!d || d.glorpFile !== 1 || Object.prototype.toString.call(d.bytes) !== "[object ArrayBuffer]") return;
+      function reply(ok, why) { try { e.source.postMessage({ glorpFileAck: 1, ok: ok, why: why || "" }, e.origin); } catch (x) { /* the player went away */ } }
+      var ext = PLAYER_FILE_TYPES[d.type], input = document.getElementById("chat-input-control");
+      // Copy: a picture onto the clipboard, written by bigscreen's page (the player's frame may
+      // not), within the click that asked for it.
+      if (d.intent === "copy") {
+        if (d.type !== "image/png") return reply(false, "Only pictures can be copied.");
+        try {
+          topWin.navigator.clipboard.write([new topWin.ClipboardItem({ "image/png": new topWin.Blob([d.bytes], { type: "image/png" }) })]).then(function () {
+            diag("player", "a picture from Kick's player copied");
+            reply(true);
+          }, function (x) { reply(false, "The browser didn't let Glorp copy it (" + ((x && x.name) || "refused") + "). Save it instead."); });
+        } catch (x) { reply(false, "This browser can't copy pictures. Save it instead."); }
+        return;
+      }
+      if (!ext) return reply(false, "Glorp's upload takes PNG pictures and MP4 videos from the player.");
+      if (d.bytes.byteLength > 300 * 1048576) return reply(false, "Too big for Glorp's upload (300 MB at most).");
+      if (!input) return reply(false, "Glorp's chat isn't ready yet.");
+      if (!uploadsOn()) { if (!state.local.uploadExplained) state.local.uploadShowNote = true; openSettings("upload"); return reply(false, "Uploads are off: Glorp's settings opened at Uploads, on bigscreen."); }
+      var name = String(d.name || "").replace(/[^\w.-]+/g, "-").slice(0, 100);
+      if (name.slice(-ext.length) !== ext) name = "kick" + ext;
+      diag("player", "a " + ext.slice(1) + " from Kick's player, " + d.bytes.byteLength + " bytes, to the upload");
+      askToUpload(new File([d.bytes], name, { type: d.type }), input);
+      reply(true);
+    });
+  }
+  function watchPlayers() {
+    Promise.resolve(GM.getValue(PLAYER_SEEN_KEY, {})).then(tellPlayers).catch(function () {});
+    if (typeof GM_addValueChangeListener !== "undefined") GM_addValueChangeListener(PLAYER_SEEN_KEY, function (name, before, after) { tellPlayers(after); });
   }
 
 
@@ -6878,6 +8618,14 @@
     return box;
   }
   /** The preview for a link, or null. */
+  /** What a link previews, for telling two links to the same thing apart from two things. */
+  function previewKey(href) {
+    var yt = youtubeId(href);
+    if (yt) return "youtube:" + yt;
+    var x = xPostId(href);
+    if (x) return "x:" + x;
+    return String(href).replace(/#.*$/, "");
+  }
   function linkPreview(href) {
     if (youtubeCardsOn() && youtubeId(href) && !/#youtube\//.test(href)) return youtubeCard(href);
     if (redditCardsOn()) { var rc = redditCard(href); if (rc) return rc; }
@@ -7664,9 +9412,14 @@
     if (old.length && old[0].dataset.glorpKey === key) return;
     old.forEach(function (n) { n.remove(); });
     var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
-    var made = [];
+    var made = [], seen = {};
     links.forEach(function (a) {
       if (made.length >= INLINE_MAX) return;
+      // The same thing linked twice in a message (a YouTube video at any time, an X post, a
+      // picture) gets one preview.
+      var same = previewKey(a.href);
+      if (seen[same]) return;
+      seen[same] = true;
       var p = linkPreview(a.href);
       if (p) { p._glorpLink = a; made.push(p); }
     });
@@ -8222,7 +9975,8 @@
     f.mutual.disabled = convo.users.length < 2;
   }
   function buildConvo() {
-    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", tip: "Up to " + CONVO_USERS + " names, between commas" });
+    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", tip: "Up to " + CONVO_USERS + " names, between commas",
+      oninput: function () { mutual.disabled = users.value.split(",").filter(function (u) { return u.trim(); }).length < 2; if (mutual.disabled) mutual.checked = false; } });
     var from = el("input", { "class": "form-control", type: "datetime-local", tip: "From" });
     var to = el("input", { "class": "form-control", type: "datetime-local", tip: "To (empty for now)" });
     var mutual = el("input", { type: "checkbox", onchange: function () { convo.mutual = mutual.checked; renderConvo(); } });
@@ -8440,11 +10194,15 @@
 
 
   // ---- Links -------------------------------------------------------------------------
-  // linkers.ooo, Pizza's log of the links and pictures posted in chat and the
-  // reactions to them, as the app's Links screen: newest or most reactions over a
-  // time, by kind, NSFW too or not, one person's posts, and the chat messages that
-  // reacted. A page of 20 at a time; it allows 60 requests a minute and says when
-  // to wait. Opened again after a couple of minutes, it starts over from the newest.
+  // The links and pictures posted in chat and the reactions to them, as the app's
+  // Links screen: newest or most reactions over a time, by kind, NSFW too or not,
+  // one person's posts, and the chat messages that reacted. From Glorp's chat
+  // archive (glorp-api /links, the last 35 days, in linkers.ooo's shape), or from
+  // linkers.ooo, Pizza's log, when the archive doesn't answer a list's first page.
+  // A list stays with the source that answered its first page: the two number
+  // their links differently. Pictures always come through linkers.ooo's saved
+  // copies. A page of 20 at a time; linkers.ooo allows 60 requests a minute and
+  // says when to wait. Opened again after a couple of minutes, it starts over from the newest.
   var LINKERS = "https://linkers.ooo";
   var LINK_KINDS = [["image", "Pictures"], ["video", "Videos"], ["youtube", "YouTube"], ["twitter", "X"], ["reddit", "Reddit"], ["imgur", "Imgur"], ["audio", "Audio"]];
   var LINK_TIMES = [["6h", "6 hours"], ["12h", "12 hours"], ["1d", "Day"], ["1w", "Week"], ["2w", "2 weeks"], ["1m", "Month"]];
@@ -8453,26 +10211,46 @@
   var links = null;
   var linksWait = 0;
   var linksPanel = null, linksButton = null;
-  function freshLinks() { return { posts: [], offset: 0, more: true, loading: false, failed: null, at: Date.now() }; }
+  function freshLinks() { return { posts: [], offset: 0, more: true, loading: false, failed: null, at: Date.now(), source: null }; }
   function moreLinks() {
     var q = links;
     if (!q || q.loading || !q.more) return;
-    if (Date.now() < linksWait) { q.failed = "linkers.ooo asked to wait a minute."; renderLinks(); return; }
+    if (q.source === "linkers" && Date.now() < linksWait) { q.failed = "linkers.ooo asked to wait a minute."; renderLinks(); return; }
     q.loading = true; q.failed = null; renderLinks();
     var f = linkQuery;
-    var url = LINKERS + "/api/media-links?limit=20&offset=" + q.offset + "&sort=" + f.sort +
+    var query = "?limit=20&offset=" + q.offset + "&sort=" + f.sort +
       (f.sort === "reactions" ? "&timeframe=" + f.timeframe : "") + "&nsfw=" + (f.nsfw ? "include" : "exclude") +
       (f.kinds.length ? "&types=" + f.kinds.slice().sort().join(",") : "") + (f.user ? "&user=" + encodeURIComponent(f.user) : "");
-    Promise.all([request("GET", url), loadEmoteNames()]).then(function (got) {
-      if (q !== links) return;
-      var r = got[0];
-      if (r.status === 429) { linksWait = Date.now() + 60000; q.failed = "linkers.ooo asked to wait a minute."; return; }
-      if (r.status !== 200) { q.failed = "linkers.ooo answered " + r.status + "."; return; }
-      var body = JSON.parse(r.text);
-      (body.links || []).forEach(function (l) { if (l && l.url) q.posts.push(l); });
+    /** A page from one source: the body, or null with q.failed set. */
+    function page(source) {
+      var url = source === "archive" ? API + "/links" + query : LINKERS + "/api/media-links" + query;
+      var name = source === "archive" ? "The chat archive" : "linkers.ooo";
+      return request("GET", url).then(function (r) {
+        if (r.status === 429) { if (source === "linkers") linksWait = Date.now() + 60000; q.failed = name + " asked to wait a minute."; return null; }
+        if (r.status !== 200) { q.failed = name + " answered " + r.status + "."; return null; }
+        try { var body = JSON.parse(r.text); } catch (e) { q.failed = name + " answered something unreadable."; return null; }
+        return body && Array.isArray(body.links) ? body : (q.failed = name + " answered something unreadable.", null);
+      }, function () { q.failed = "Couldn't reach " + (source === "archive" ? "the chat archive" : "linkers.ooo") + "."; return null; });
+    }
+    var got = q.source ? page(q.source).then(function (b) { return b && [q.source, b]; })
+      // The first page: the archive, then linkers.ooo if it doesn't answer.
+      : page("archive").then(function (b) {
+        if (b) return ["archive", b];
+        if (Date.now() < linksWait) { q.failed = "Neither the chat archive nor linkers.ooo is answering right now."; return null; }
+        return page("linkers").then(function (b2) {
+          if (!b2) q.failed = "Neither the chat archive nor linkers.ooo is answering right now.";
+          return b2 && ["linkers", b2];
+        });
+      });
+    Promise.all([got, loadEmoteNames()]).then(function (res) {
+      if (q !== links || !res[0]) return;
+      q.failed = null;
+      q.source = res[0][0];
+      var body = res[0][1];
+      body.links.forEach(function (l) { if (l && l.url) { l._archive = q.source === "archive"; q.posts.push(l); } });
       q.offset = typeof body.offset === "number" ? body.offset : q.offset + 20;
       q.more = body.hasMore === true;
-    }).catch(function () { if (q === links) q.failed = "Couldn't reach linkers.ooo."; }).then(function () {
+    }).catch(function () { if (q === links) q.failed = "Couldn't load links."; }).then(function () {
       if (q !== links) return;
       q.loading = false; renderLinks();
     });
@@ -8557,10 +10335,11 @@
   function toggleReplies(l, box) {
     if (box.childNodes.length) { box.textContent = ""; return; }
     box.appendChild(el("p", { "class": "glorp-note", text: "Loading…" }));
-    request("GET", LINKERS + "/api/media-links/" + encodeURIComponent(l.id) + "/reaction-messages").then(function (r) {
+    var url = l._archive ? API + "/links/" + encodeURIComponent(l.id) + "/reactions" : LINKERS + "/api/media-links/" + encodeURIComponent(l.id) + "/reaction-messages";
+    request("GET", url).then(function (r) {
       box.textContent = "";
-      if (r.status === 429) { linksWait = Date.now() + 60000; }
-      if (r.status !== 200) { box.appendChild(el("p", { "class": "glorp-note", text: "linkers.ooo isn't answering right now, or asked to wait a minute." })); return; }
+      if (r.status === 429 && !l._archive) { linksWait = Date.now() + 60000; }
+      if (r.status !== 200) { box.appendChild(el("p", { "class": "glorp-note", text: l._archive ? "The chat archive isn't answering right now." : "linkers.ooo isn't answering right now, or asked to wait a minute." })); return; }
       var msgs = (JSON.parse(r.text).messages || []).slice().sort(function (a, b) { return Date.parse(a.timestamp) - Date.parse(b.timestamp); });
       if (!msgs.length) { box.appendChild(el("p", { "class": "glorp-note", text: "No messages logged for these reactions." })); return; }
       msgs.forEach(function (m) {
@@ -8568,7 +10347,7 @@
         reply.title = "";
         box.appendChild(reply);
       });
-    }).catch(function () { box.textContent = ""; box.appendChild(el("p", { "class": "glorp-note", text: "Couldn't reach linkers.ooo." })); });
+    }).catch(function () { box.textContent = ""; box.appendChild(el("p", { "class": "glorp-note", text: l._archive ? "Couldn't reach the chat archive." : "Couldn't reach linkers.ooo." })); });
   }
   function chip(label, on, onclick, title) {
     return el("button", { type: "button", "class": "glorp-chip" + (on ? " on" : ""), tip: title || "", onclick: onclick }, [label]);
@@ -8598,6 +10377,7 @@
   function renderLinks() {
     var box = linksPanel && linksPanel.querySelector("#glorp-links-list");
     if (!box || !links) return;
+    linkCredit();
     box.textContent = "";
     var day = null;
     links.posts.forEach(function (l) {
@@ -8611,6 +10391,18 @@
     else if (links.failed) box.appendChild(el("p", { "class": "glorp-note" }, [links.failed + " ", el("a", { href: "#", text: "Try again", onclick: function (e) { e.preventDefault(); links.failed = null; moreLinks(); } })]));
     else if (!links.more) box.appendChild(el("p", { "class": "glorp-note", text: links.posts.length ? "No older links." : "Nothing posted that fits these filters." }));
   }
+  /** Under the list: the archive needs no credit, but its pictures and a linkers.ooo list do. */
+  function linkCredit() {
+    var p = linksPanel && linksPanel.querySelector(".glorp-credit");
+    if (!p) return;
+    var archive = !links || links.source !== "linkers";
+    var key = archive ? "archive" : "linkers";
+    if (p.dataset.source === key) return;
+    p.dataset.source = key;
+    p.textContent = "";
+    var site = function (text) { return el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: text }); };
+    [archive ? "The last 35 days. Pictures from Pizza's " : "From Pizza's ", site("linkers.ooo"), " · ", site("Open on site")].forEach(function (n) { p.appendChild(typeof n === "string" ? document.createTextNode(n) : n); });
+  }
   function buildLinks() {
     linksPanel = el("div", { id: "glorp-links", "class": "chat-menu left glorp-menu glorp-logs" }, [
       el("div", { "class": "chat-menu-inner" }, [
@@ -8621,7 +10413,7 @@
         ])]),
         el("div", { "class": "glorp-link-filters" }),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-links-list", "class": "chat-lines" })]),
-        el("p", { "class": "glorp-note glorp-credit" }, ["From Pizza's ", el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: "linkers.ooo" }), " · ", el("a", { href: LINKERS + "/", target: "_blank", rel: "noopener", text: "Open on site" })]),
+        el("p", { "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var scroller = linksPanel.querySelector(".scrollable");
@@ -8629,6 +10421,7 @@
       if (links && !links.failed && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) moreLinks();
     }, { passive: true });
     document.getElementById("chat").appendChild(linksPanel);
+    linkCredit();
     renderLinkFilters();
   }
   function toggleLinks() {
@@ -9567,20 +11360,21 @@
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
   var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["stream", "Bigscreen's stream"], ["overlay", "Chat over the stream"],
-    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"]];
+    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"], ["credits", "Credits"]];
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
     look: "theme colours colors dark light icons",
     chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons",
     hiding: "hide hidden phrases words flairs filter",
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
-    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound",
+    stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound angelthump player catch up live rewind quality server edge kickstiny",
     overlay: "cinema bigscreen overlay shade glow blur float floating move alt passthrough",
     radio: "music dgg radio song",
     upload: "paste drop img.fish imgfish put.icu nuuls catbox litterbox controlc upload host where time expire expiry delete deleted undo progress size limit",
     site: "destiny.gg site chat settings cog ignore ignored timestamps",
     sync: "account app devices destiny.gg",
     about: "update version report problem log diagnostics bug runs names",
+    credits: "credits thanks sources licence license open source",
   };
   function panelSection() {
     var id = state.local.settingsSection;
@@ -9699,7 +11493,7 @@
         "Off unless you turn it on: turning it on asks those sites (api.fxtwitter.com for X) for the titles of links other people post, so they see your IP address. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
     // The app's "Warn about nukes, mutelinks and banned phrases", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes, mutelinks and banned phrases", warningsOn(), function (v) { set("warnings", v); },
-      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. The lists come from vyneer.me, as they did for the d.gg utilities userscript, and Glorp checks them every 30 seconds while chat is open" }));
+      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. Banned phrases come from vyneer.me, as they did for the d.gg utilities userscript. Glorp checks every 30 seconds while chat is open" }));
     form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
       { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
         "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));
@@ -9959,6 +11753,7 @@
     form.appendChild(checkRow("Destiny on Kick when he's live there", state.local.preferKick === true, setPreferKick,
       { title: "Bigscreen picks YouTube when Destiny is live on both, unless you press its switch button. Kick runs ahead of YouTube's delay." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Bigscreen otherwise switches to YouTube once it goes live, even after Kick has started. Its switch button still changes it until the page is loaded again. This browser only." }));
+    fillPlayers(form);
     var keys = autoOpenList();
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams that open by themselves" }),
       el("p", { "class": "glorp-note glorp-under", text: keys.length ?
@@ -9973,6 +11768,31 @@
       ]));
     });
     fillMulti(form);
+  }
+  function fillPlayers(form) {
+    var cfg = playerConfig(state.local);
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
+      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from the Last Week on Destiny sheet), and the camera and scissors make a screenshot or a clip (S, C) to save, copy (a screenshot) or upload through Glorp's upload, which leaves the link in your message box. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
+    form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
+      { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
+    form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
+      { title: "Fastest asks each of AngelThump's servers for the stream once and takes the quickest; one that fails is left for a minute" }));
+    var choose = function (id, label, value, options, change) {
+      var sel = el("select", { "class": "form-control", id: id, onchange: function () { change(sel.value); } });
+      options.forEach(function (o) { var opt = el("option", { value: String(o[0]), text: o[1] }); if (String(value) === String(o[0])) opt.selected = true; sel.appendChild(opt); });
+      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
+    };
+    choose("glorp-player-catchup", "Catching up with live", cfg.catchUp, [[1, "Off"], [1.25, "Up to 1.25×"], [1.5, "Up to 1.5×"], [2, "Up to 2×"]],
+      function (v) { state.local.playerCatchUp = Number(v); save(); apply(); });
+    var delay = Object.keys(PLAYER_BEHIND).filter(function (k) { return PLAYER_BEHIND[k] === cfg.behind; })[0] || "close";
+    choose("glorp-player-delay", "Catch up once it's further behind than", delay, [["close", "About 3.5 s"], ["steadier", "About 8 s"], ["steadiest", "About 15 s"]],
+      function (v) { state.local.playerDelay = v; save(); apply(); });
+    form.appendChild(el("p", { "class": "glorp-note", text: "Faster the further behind, easing off as it gets close, and only while enough is buffered. A stall holds it 2 s further back." }));
+    PLAYER_OTHERS.forEach(function (o) {
+      if (playersSeen[o[0]] !== true) return;
+      form.appendChild(el("p", { "class": "glorp-note", text: o[1] + " is installed, so Glorp leaves " + o[2] + " to it." }));
+      form.appendChild(checkRow("Say so in chat", !playerWarnHidden(o[0]), function (v) { hidePlayerWarn(o[0], !v); }, { sub: true }));
+    });
   }
   function fillMulti(form) {
     var keys = multiList();
@@ -10201,7 +12021,27 @@
       show();
     }));
   }
-  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite };
+  // Who Glorp builds on, what for, and where they are: the app's credits (MainMenu.kt), for what
+  // the userscript uses. Glorp's own services need none.
+  var CREDITS = [
+    ["polecat.me", "Mentions and conversations when Glorp's own archive doesn't answer", "https://polecat.me/"],
+    ["rustlesearch.dev", "Chat log search", "https://rustlesearch.dev/"],
+    ["linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"],
+    ["vyneer.me, by vyneer", "Banned phrase warnings, and nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"],
+    ["Last Week on Destiny", "The chapters on Destiny's timeline on Kick, written stream by stream by its volunteers", null],
+  ["Kickstiny", "How Glorp finds Kick's player, and steps aside for it when it's installed", null],
+    ["Mediabunny, by Vanilagy", "Clips from Kick's recording, copied into MP4 (MPL-2.0)", "https://mediabunny.dev/"],
+    ["NSFW JS, by Infinite Red", "ControlC's nudity check, its model and code (MIT)", "https://github.com/infinitered/nsfwjs"],
+    ["TensorFlow.js, by Google", "Runs that check, inside NSFW JS (Apache 2.0)", "https://www.tensorflow.org/js"],
+    ["Lucide", "The overlay, move, layout and link icons (ISC)", "https://lucide.dev/"],
+  ];
+  function fillCredits(form) {
+    CREDITS.forEach(function (c) {
+      var who = c[2] ? el("a", { href: c[2], target: "_blank", rel: "noopener", text: c[0] }) : el("span", { text: c[0] });
+      form.appendChild(el("div", { "class": "form-group glorp-credit-row" }, [el("strong", {}, [who]), el("p", { "class": "glorp-note", text: c[1] })]));
+    });
+  }
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite, credits: fillCredits };
 
   // Drawn again after a change (apply), but never while a mouse button is down in the
   // panel: replacing the element under a press loses the click (a text box saved on
@@ -10281,7 +12121,7 @@
     if (!any) content.appendChild(el("p", { "class": "glorp-note gs-none", text: "No settings match \u201c" + panelQuery + "\u201d." }));
   }
 
-  var TOOL_BUTTONS = [["finder", "Mentions, log search and conversations", "The @ under chat"], ["links", "Links", "linkers.ooo's links and pictures, under chat"],
+  var TOOL_BUTTONS = [["finder", "Mentions, log search and conversations", "The @ under chat"], ["links", "Links", "Links and pictures posted in chat, under chat"],
     ["upload", "Upload (the paperclip)", "In the message box"], ["radio", "DGG Radio", "The radio tower"],
     ["sitesettings", "destiny.gg's own settings (the cog)", "Everything in it is in Glorp's settings too, under destiny.gg chat"]];
   function toolHidden() { var v = get("toolButtons", []); return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : []; }
@@ -10519,7 +12359,7 @@
     buildSearch();
     buildConvo();
     mentionsButton.addEventListener("click", function (e) { e.stopPropagation(); toggleFinder(); });
-    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", tip: "Links (linkers.ooo)", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
+    linksButton = el("a", { id: "chat-glorp-links-btn", "class": "chat-tool-btn", tip: "Links", "aria-label": "Links" }, [el("i", { "class": "btn-icon" })]);
     groups[0].insertBefore(linksButton, mentionsButton.nextSibling);
     buildLinks();
     linksButton.addEventListener("click", function (e) { e.stopPropagation(); toggleLinks(); });
@@ -10634,6 +12474,8 @@
     keepCheckingUpdates();
     tellCountOnce();
     keepCheckingNotices();
+    watchPlayers();
+    watchPlayerFiles();
     return true;
   }
 
