@@ -9975,7 +9975,8 @@
     f.mutual.disabled = convo.users.length < 2;
   }
   function buildConvo() {
-    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", tip: "Up to " + CONVO_USERS + " names, between commas" });
+    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", tip: "Up to " + CONVO_USERS + " names, between commas",
+      oninput: function () { mutual.disabled = users.value.split(",").filter(function (u) { return u.trim(); }).length < 2; if (mutual.disabled) mutual.checked = false; } });
     var from = el("input", { "class": "form-control", type: "datetime-local", tip: "From" });
     var to = el("input", { "class": "form-control", type: "datetime-local", tip: "To (empty for now)" });
     var mutual = el("input", { type: "checkbox", onchange: function () { convo.mutual = mutual.checked; renderConvo(); } });
@@ -11359,7 +11360,7 @@
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
   var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["stream", "Bigscreen's stream"], ["overlay", "Chat over the stream"],
-    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"]];
+    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"], ["credits", "Credits"]];
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
     look: "theme colours colors dark light icons",
@@ -11373,6 +11374,7 @@
     site: "destiny.gg site chat settings cog ignore ignored timestamps",
     sync: "account app devices destiny.gg",
     about: "update version report problem log diagnostics bug runs names",
+    credits: "credits thanks sources licence license open source",
   };
   function panelSection() {
     var id = state.local.settingsSection;
@@ -12019,7 +12021,26 @@
       show();
     }));
   }
-  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite };
+  // Who Glorp builds on, what for, and where they are: the app's credits (MainMenu.kt), for what
+  // the userscript uses. Glorp's own services need none.
+  var CREDITS = [
+    ["polecat.me", "Mentions and conversations when Glorp's own archive doesn't answer", "https://polecat.me/"],
+    ["rustlesearch.dev", "Chat log search", "https://rustlesearch.dev/"],
+    ["linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"],
+    ["vyneer.me, by vyneer", "Banned phrase warnings, and nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"],
+    ["Kickstiny", "How Glorp finds Kick's player, and steps aside for it when it's installed", null],
+    ["Mediabunny, by Vanilagy", "Clips from Kick's recording, copied into MP4 (MPL-2.0)", "https://mediabunny.dev/"],
+    ["NSFW JS, by Infinite Red", "ControlC's nudity check, its model and code (MIT)", "https://github.com/infinitered/nsfwjs"],
+    ["TensorFlow.js, by Google", "Runs that check, inside NSFW JS (Apache 2.0)", "https://www.tensorflow.org/js"],
+    ["Lucide", "The overlay, move, layout and link icons (ISC)", "https://lucide.dev/"],
+  ];
+  function fillCredits(form) {
+    CREDITS.forEach(function (c) {
+      var who = c[2] ? el("a", { href: c[2], target: "_blank", rel: "noopener", text: c[0] }) : el("span", { text: c[0] });
+      form.appendChild(el("div", { "class": "form-group glorp-credit-row" }, [el("strong", {}, [who]), el("p", { "class": "glorp-note", text: c[1] })]));
+    });
+  }
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite, credits: fillCredits };
 
   // Drawn again after a change (apply), but never while a mouse button is down in the
   // panel: replacing the element under a press loses the click (a text box saved on
