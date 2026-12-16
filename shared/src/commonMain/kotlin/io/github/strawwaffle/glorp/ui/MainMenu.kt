@@ -246,6 +246,7 @@ private val credits = listOf(
     Thanks("linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"),
     Thanks("mitchdev.net, by Mitch", "Poll archive: every poll before November 2026, and the list when Glorp's own archive doesn't answer", "https://mitchdev.net/dgg/"),
     Thanks("dinkdonk.mov, by Mitch", "Movie nights", "https://dinkdonk.mov/"),
+    Thanks("Last Week on Destiny", "The chapters in Stream replays and on the player, written stream by stream by its volunteers", null),
     Thanks("vyneer.me, by vyneer", "Banned phrase warnings, and nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"),
     Thanks("Grayjay, by FUTO", "YouTube playback and DGG Radio's SoundCloud tracks, through its YouTube and SoundCloud plugins (downloaded from FUTO, under their own licence, AGPL-3.0) and code adapted from it (Source First License 1.1)", "https://grayjay.app/"),
     Thanks("Roboto, by Google", "The site's font (Apache 2.0)", null),
