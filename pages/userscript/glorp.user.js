@@ -49,7 +49,7 @@
 // @icon         https://strawwaffle.dev/glorp/userscript/glorp-icon.png
 // @homepageURL  https://github.com/StrawWaffle/glorp/tree/main/pages/userscript
 // @downloadURL  https://strawwaffle.dev/glorp/userscript/glorp.user.js
-// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.user.js
+// @updateURL    https://strawwaffle.dev/glorp/userscript/glorp.meta.js
 // @run-at       document-start
 // ==/UserScript==
 // The namespace keeps the old github.io address on purpose: script managers tell
