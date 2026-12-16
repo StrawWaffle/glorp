@@ -26,6 +26,18 @@ class InlinePreviewsTest {
     }
 
     @Test
+    fun theSameThingLinkedTwiceIsPreviewedOnce() {
+        val a = "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3345s"
+        val b = "https://youtu.be/dQw4w9WgXcQ"
+        val got = previews("REMINDER $a he's a loser $b")
+        assertEquals(1, got.size)
+        assertEquals(a, got.single().link)
+        assertEquals(listOf(InlinePreview.Post(xPost, "2126672756595183753")), previews("$xPost and again $xPost"))
+        // Two different things still get one each.
+        assertEquals(2, previews("$a $gif").size)
+    }
+
+    @Test
     fun nsfwAndNsflOnlyWithTheirOwnSettings() {
         assertEquals(emptyList(), previews("nsfw $gif"))
         assertEquals(1, previews("nsfw $gif", on.copy(nsfw = true)).size)

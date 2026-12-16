@@ -81,18 +81,22 @@ fun inlinePreviews(messageText: String, links: List<String>, options: InlineOpti
         null -> {}
     }
     val out = ArrayList<InlinePreview>(INLINE_MAX)
+    // The same thing linked twice in a message (a YouTube video at any time, a post, a
+    // picture) gets one preview, as in the userscript (its `previewKey`).
+    val seen = HashSet<String>()
+    fun add(key: String, preview: InlinePreview) { if (seen.add(key)) out += preview }
     for (link in links) {
         if (out.size >= INLINE_MAX) break
-        if (options.youtube) youtubeEmbed(link)?.let { out += InlinePreview.Youtube(link, it); continue }
-        if (options.reddit) redditPostId(link)?.let { out += InlinePreview.Reddit(link, it, options.redditText); continue }
-        videoLink(link)?.let { if (options.videos) out += it; continue }
+        if (options.youtube) youtubeEmbed(link)?.let { add("youtube:${it.id}", InlinePreview.Youtube(link, it)); continue }
+        if (options.reddit) redditPostId(link)?.let { add("reddit:$it", InlinePreview.Reddit(link, it, options.redditText)); continue }
+        videoLink(link)?.let { if (options.videos) add("video:${it.url}", it); continue }
         val id = xPostId(link)
         if (id != null) {
-            out += InlinePreview.Post(link, id)
+            add("x:$id", InlinePreview.Post(link, id))
             continue
         }
         val url = picturePreviewUrl(link, options.anyHost) ?: continue
-        out += InlinePreview.Picture(link, url, pictureOriginal(link, url))
+        add("picture:$url", InlinePreview.Picture(link, url, pictureOriginal(link, url)))
     }
     return out
 }
