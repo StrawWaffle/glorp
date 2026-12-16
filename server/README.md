@@ -50,7 +50,8 @@ Passed through from the chat archive (`ARCHIVE_URL`) and its relay
 before that, a copy of mitchdev.net's archive; a poll's id is the second it
 stopped, as at mitchdev.net, so the app can fall back to mitchdev.net midway
 through a list. Nukes and mutelinks are read from the chat bot's own answers,
-in place of vyneer.me; banned phrases still come from vyneer.me. Links cover
+in place of vyneer.me. Banned phrases aren't served: destiny.gg's chat sends
+them only to moderators, so the apps no longer warn about them. Links cover
 the archive's hot store (the last ~35 days); a reaction is a reply naming the
 poster in the 90 s after, as at linkers.ooo. No pictures are copied: the app
 still shows linkers.ooo's saved copy when there is one.
