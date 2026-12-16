@@ -49,6 +49,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
@@ -244,6 +245,7 @@ private fun Filters(feed: PollFeed) {
             )
             LaunchedEffect(Unit) { if (text.isEmpty()) searchFocus.requestFocus() }
         }
+        // Search on the left, who started it in the middle (so it doesn't read as the icon's label), order on the right.
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (!searching) {
                 Icon(
@@ -253,8 +255,7 @@ private fun Filters(feed: PollFeed) {
                     modifier = Modifier.clickable { searching = true }.padding(end = 12.dp, top = 6.dp, bottom = 6.dp).size(20.dp),
                 )
             }
-            StarterPicker(feed)
-            Spacer(Modifier.weight(1f))
+            Box(Modifier.weight(1f).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { StarterPicker(feed) }
             Text(
                 if (feed.query.oldestFirst) "Oldest first" else "Newest first",
                 color = Palette.Blue,
@@ -273,6 +274,8 @@ private fun StarterPicker(feed: PollFeed) {
             "Started by: " + (feed.query.startedBy ?: "anyone"),
             color = Palette.Blue,
             fontSize = 13.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.clickable { open = true }.padding(vertical = 6.dp),
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 420.dp)) {
