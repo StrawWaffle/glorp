@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.18-test.7
+// @version      4.18-test.8
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -858,18 +858,22 @@
       var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null, ui = null;
       window.addEventListener("load", function () { loadedAt = Date.now(); });
       if (document.readyState === "complete") loadedAt = Date.now();
-      (function find() {
+      // Kick's player, looked for every quarter second for the first 40 s, then every 3 s for
+      // as long as the page is open: a channel that goes live later gets its player then (an
+      // offline channel's page has none), and one whose stream ends loses it (see tick).
+      function find() {
         // Kickstiny starts once the page has loaded and marks itself straight away, so look
         // a moment after that: Glorp decides only once it could have seen it.
-        if (++tries > 160) return;
-        if (!loadedAt || Date.now() - loadedAt < 1500) return setTimeout(find, 250);
+        var later = ++tries > 160 ? 3000 : 250;
+        if (!loadedAt || Date.now() - loadedAt < 1500) return setTimeout(find, later);
         core = core || findCore();
-        if (!core) return setTimeout(find, 250);
+        if (!core) return setTimeout(find, later);
         other = kickstiny() ? "kickstiny" : null;
         tell(other);
         changed = decide;
         decide();
-      })();
+      }
+      find();
       function kickstiny() { return !!(window.__kickQualityExtensionInjected || document.getElementById("kickstiny")); }
       function findCore() {
         var video = document.querySelector("video"), f = video && fiberOf(video);
@@ -1543,6 +1547,17 @@
         if (!running) return;
         // Kickstiny installed after all (it can start late): it has the player.
         if (kickstiny()) { other = "kickstiny"; tell(other); stop(); return; }
+        // The player's video gone (the stream ended: Kick shows its offline page): Glorp steps
+        // down and looks for a player again, for when the channel is back.
+        var v = document.querySelector("video");
+        if (!v || (typeof core.getHTMLVideoElement === "function" && core.getHTMLVideoElement() !== v)) {
+          rewound = false; livePause = null; held = []; rec = null; info = null; chapters = [];
+          stop();
+          core = null;
+          changed = function () {};
+          setTimeout(find, 3000);
+          return;
+        }
         var state = core.getState();
         // Played by something else (Kick's player itself): live it is.
         if (livePause && !rewound && !core.isPaused()) livePause = null;
@@ -8572,6 +8587,14 @@
     return box;
   }
   /** The preview for a link, or null. */
+  /** What a link previews, for telling two links to the same thing apart from two things. */
+  function previewKey(href) {
+    var yt = youtubeId(href);
+    if (yt) return "youtube:" + yt;
+    var x = xPostId(href);
+    if (x) return "x:" + x;
+    return String(href).replace(/#.*$/, "");
+  }
   function linkPreview(href) {
     if (youtubeCardsOn() && youtubeId(href) && !/#youtube\//.test(href)) return youtubeCard(href);
     if (redditCardsOn()) { var rc = redditCard(href); if (rc) return rc; }
@@ -9358,9 +9381,14 @@
     if (old.length && old[0].dataset.glorpKey === key) return;
     old.forEach(function (n) { n.remove(); });
     var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
-    var made = [];
+    var made = [], seen = {};
     links.forEach(function (a) {
       if (made.length >= INLINE_MAX) return;
+      // The same thing linked twice in a message (a YouTube video at any time, an X post, a
+      // picture) gets one preview.
+      var same = previewKey(a.href);
+      if (seen[same]) return;
+      seen[same] = true;
       var p = linkPreview(a.href);
       if (p) { p._glorpLink = a; made.push(p); }
     });
