@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.20-test.1
+// @version      4.21-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -476,7 +476,7 @@
      * timeline() (null, or { end, position, rewound } in seconds) with seek(t),
      * status() ({ live, text }), live() (whether a Live button shows) and goLive(),
      * chapters() ([{ at, label, color }] on the timeline's clock, or []),
-     * tools() ([{ id, icon, label, key, shown(), run() }]), panelKey(key) (whether the open
+     * tools() ([{ id, icon, label, shown(), run() }]), panelKey(key) (whether the open
      * panel took a key), chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
      * picture's address for the timeline's hover, or null),
      * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
@@ -499,8 +499,8 @@
       track.append(segs, fill, shade);
       line.append(track, thumb, bubble);
       var row = make("div", { "class": "gp-row" });
-      var play = make("button", { type: "button", "aria-label": "Play (Space)" });
-      var mute = make("button", { type: "button", "aria-label": "Mute (M)" });
+      var play = make("button", { type: "button" });
+      var mute = make("button", { type: "button" });
       var vol = make("input", { type: "range", "class": "gp-vol", min: "0", max: "1", step: "0.02", "aria-label": "Volume" });
       var status = make("span", { "class": "gp-status" });
       var live = make("button", { type: "button", hidden: "", title: "Back to live" }, "Live");
@@ -509,12 +509,12 @@
       var chapBtn = make("button", { type: "button", "aria-label": "LWOD chapters", title: "LWOD chapters", "aria-haspopup": "true", hidden: "" });
       setIcon(chapBtn, "chapters");
       var gear = make("button", { type: "button", "aria-label": "Settings", "aria-haspopup": "true" });
-      var full = make("button", { type: "button", "aria-label": "Fullscreen (F)" });
+      var full = make("button", { type: "button" });
       setIcon(gear, "gear");
       var tools = {};
       row.append(play, mute, vol, status, live, gap, speed);
       p.tools().forEach(function (t) {
-        var b = make("button", { type: "button", "aria-label": t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : ""), title: t.label + (t.key ? " (" + t.key.toUpperCase() + ")" : "") });
+        var b = make("button", { type: "button", "aria-label": t.label, title: t.label });
         setIcon(b, t.icon);
         b.addEventListener("click", function (e) { e.stopPropagation(); closeMenu(); t.run(); });
         tools[t.id] = { button: b, tool: t };
@@ -723,25 +723,60 @@
         seekBy(e.shiftKey ? d * 6 : d);
       });
 
-      // Keys, anywhere in the player: Space or K, M, F, and the arrows to go back or on.
+      // Keys. The player is a frame beside chat, and a click on it keeps the keys there with
+      // nothing to show it, so outside fullscreen it has no keys of its own: what's typed goes
+      // to chat (Glorp's chat frame on bigscreen takes it, `watchPlayerKeys`), and its controls
+      // work as any page's do (Tab, Enter, the arrows on the timeline). In fullscreen, with no
+      // chat to type into: Space or K, M, F, the arrows back or on 5 s (Shift: 30 s), and up or
+      // down for the volume. An open panel's own keys (the clip maker's I, O and Esc) and Esc
+      // for the menu work either way, since they were opened on purpose.
+      var sentKeys = false;
+      function toChat(message) {
+        ["https://www.destiny.gg", "https://www.omniliberal.dev"].forEach(function (origin) {
+          try { window.top.postMessage(message, origin); } catch (x) { /* not that site */ }
+        });
+      }
+      // Chat took the keys: it may put what was typed there since after what came from here.
+      function keysGone() { if (sentKeys) { sentKeys = false; toChat({ glorpKeysDone: 1 }); } }
+      window.addEventListener("blur", keysGone);
+      // Whether the focus came by Tab (a click's focus turns :focus-visible after any key).
+      var viaTab = false;
+      function pointed() { viaTab = false; }
+      document.addEventListener("pointerdown", pointed, true);
       function onKey(e) {
+        if (e.key === "Tab") viaTab = true;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
         var tag = e.target && e.target.tagName;
         if (tag === "INPUT" && e.target !== vol || tag === "TEXTAREA" || tag === "SELECT") return;
         var k = e.key.toLowerCase();
-        // An open panel's own keys first (the clip maker's I and O), then the tools' keys.
-        if (!panel.hidden && p.panelKey(k)) { e.preventDefault(); show(); return; }
-        for (var id in tools) {
-          var t = tools[id];
-          if (t.tool.key === k && !t.button.hidden) { e.preventDefault(); t.tool.run(); show(); return; }
+        if (!panel.hidden && !e.repeat && p.panelKey(k)) { e.preventDefault(); show(); return; }
+        if (k === "escape" && !menu.hidden) { closeMenu(); show(); return; }
+        // A control reached by Tab keeps its own keys (Space and Enter press it); one that was
+        // clicked lets go, or the Space's release would press it.
+        var tabbed = tag === "BUTTON" && viaTab;
+        if (tag === "BUTTON" && !tabbed && e.key.length <= 2) e.target.blur();
+        if (!document.fullscreenElement) {
+          if (e.key.length > 2 || tabbed || window.top === window) return;
+          e.preventDefault();
+          e.stopPropagation();
+          toChat({ glorpKey: 1, text: e.key });
+          sentKeys = true;
+          return;
         }
-        if (k === " " || k === "k") { if (tag === "BUTTON" && k === " ") return; e.preventDefault(); togglePlay(); }
-        else if (k === "m") { e.preventDefault(); toggleMute(); }
-        else if (k === "f") { e.preventDefault(); toggleFull(); }
-        else if ((k === "arrowleft" || k === "arrowright") && e.target !== vol) {
-          if (seekBy((k === "arrowleft" ? -5 : 5) * (e.shiftKey ? 6 : 1))) e.preventDefault();
-        } else if (k === "escape" && !menu.hidden) closeMenu();
-        else return;
+        var arrows = { arrowleft: -5, arrowright: 5 }, steps = { arrowup: 0.05, arrowdown: -0.05 };
+        if (e.repeat && !(k in arrows) && !(k in steps)) { if (k === " " || k === "k" || k === "m" || k === "f") e.preventDefault(); return; }
+        if (k === " " || k === "k") { if (tabbed && k === " ") return; togglePlay(); }
+        else if (k === "m") toggleMute();
+        else if (k === "f") toggleFull();
+        else if (k in arrows && e.target !== vol) { if (!seekBy(arrows[k] * (e.shiftKey ? 6 : 1))) return; }
+        else if (k in steps) {
+          p.setVolume(Math.max(0, Math.min(1, p.volume() + steps[k])));
+          if (p.muted()) p.setMuted(false);
+          say(Math.round(p.volume() * 100) + "%");
+          render();
+        } else return;
+        e.preventDefault();
+        e.stopPropagation();
         show();
       }
       document.addEventListener("keydown", onKey, true);
@@ -751,6 +786,12 @@
         var list = p.chapters(), found = null;
         for (var i = 0; i < list.length && list[i].at <= time + 0.5; i++) found = list[i];
         return found;
+      }
+      /** A button's name, read out and shown on hover; keys are named only where they work (fullscreen). */
+      function label(button, text) {
+        if (button.getAttribute("aria-label") === text) return;
+        button.setAttribute("aria-label", text);
+        button.title = text;
       }
       function render() {
         if (!root.isConnected) return;
@@ -804,10 +845,11 @@
         }
         var paused = p.paused();
         setIcon(play, paused ? "play" : "pause");
-        play.setAttribute("aria-label", (paused ? "Play" : "Pause") + " (Space)");
+        var fs = !!document.fullscreenElement;
+        label(play, (paused ? "Play" : "Pause") + (fs ? " (Space)" : ""));
         var m = p.muted();
         setIcon(mute, m ? "muted" : "sound");
-        mute.setAttribute("aria-label", (m ? "Sound on" : "Mute") + " (M)");
+        label(mute, (m ? "Sound on" : "Mute") + (fs ? " (M)" : ""));
         if (document.activeElement !== vol) vol.value = String(m ? 0 : p.volume());
         var s = p.status();
         status.textContent = "";
@@ -819,8 +861,8 @@
         if (sp) { speed.textContent = sp.label; speed.title = sp.title; speed.classList.toggle("gp-on", !!sp.on); }
         for (var id in tools) tools[id].button.hidden = !tools[id].tool.shown();
         if (!panel.hidden) panel.style.bottom = bottom.offsetHeight + "px";
-        setIcon(full, document.fullscreenElement ? "unfull" : "full");
-        full.setAttribute("aria-label", (document.fullscreenElement ? "Leave fullscreen" : "Fullscreen") + " (F)");
+        setIcon(full, fs ? "unfull" : "full");
+        label(full, fs ? "Leave fullscreen (F)" : "Fullscreen");
         gear.hidden = !p.menu().length;
         chapBtn.hidden = !p.chapterMenu();
         chip.hidden = !s.chip;
@@ -840,6 +882,8 @@
         destroy: function () {
           document.removeEventListener("pointermove", moved);
           document.removeEventListener("keydown", onKey, true);
+          window.removeEventListener("blur", keysGone);
+          document.removeEventListener("pointerdown", pointed, true);
           clearTimeout(idleTimer);
           document.documentElement.classList.remove("glorp-player-idle");
           root.remove();
@@ -973,8 +1017,8 @@
             return sections;
           },
           tools: function () {
-            return [{ id: "shot", icon: "shot", label: "Screenshot", key: "s", shown: function () { return true; }, run: screenshot },
-              { id: "clip", icon: "clip", label: "Clip", key: "c", shown: function () { return !!rec && canRewind; }, run: startClip }];
+            return [{ id: "shot", icon: "shot", label: "Screenshot", shown: function () { return true; }, run: screenshot },
+              { id: "clip", icon: "clip", label: "Clip", shown: function () { return !!rec && canRewind; }, run: startClip }];
           },
           panelKey: function (k) {
             if (!clip) return false;
@@ -4974,6 +5018,59 @@
       diag("player", "a " + ext.slice(1) + " from Kick's player, " + d.bytes.byteLength + " bytes, to the upload");
       askToUpload(new File([d.bytes], name, { type: d.type }), input);
       reply(true);
+    });
+  }
+  // What's typed while Kick's or AngelThump's player has the keys (after a click on it, outside
+  // fullscreen): the player sends each key to bigscreen's page, and chat's frame puts it in the
+  // message box and takes the keys back, so the rest goes there by itself. Keys sent before
+  // the player let go can arrive after ones typed here since, so until the player says it has
+  // let go (or 500 ms), what's typed here waits behind them; an Enter then is dropped rather
+  // than send half a message. A reloaded chat frame takes over from the one before.
+  var PLAYER_ORIGINS = { "https://player.kick.com": 1, "https://player.angelthump.com": 1 };
+  function watchPlayerKeys() {
+    var topWin;
+    try { topWin = window.top; if (topWin === window || !topWin.document) return; } catch (e) { return; }
+    var me = {}, handover = null;
+    topWin._glorpPlayerKeys = me;
+    function input() {
+      var n = document.getElementById("chat-input-control");
+      return n && !n.disabled && !n.readOnly ? n : null;
+    }
+    function put(n, text) {
+      var at = n.selectionStart == null ? n.value.length : n.selectionStart;
+      var to = n.selectionEnd == null ? at : n.selectionEnd;
+      if (text === "\b") { if (at === to && at > 0) at--; text = ""; }
+      n.setRangeText(text, at, to, "end");
+      n.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    function letGo() {
+      if (!handover) return;
+      var waiting = handover.waiting, n = input();
+      clearTimeout(handover.timer);
+      handover = null;
+      if (n) waiting.forEach(function (t) { put(n, t); });
+    }
+    document.addEventListener("keydown", function (e) {
+      if (!handover || e.target !== input() || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      if (e.key === "Enter") { e.preventDefault(); e.stopImmediatePropagation(); return; }
+      if (e.key.length > 2 && e.key !== "Backspace") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      handover.waiting.push(e.key === "Backspace" ? "\b" : e.key);
+    }, true);
+    topWin.addEventListener("message", function (e) {
+      if (topWin._glorpPlayerKeys !== me || !PLAYER_ORIGINS[e.origin] || !e.data) return;
+      var d = e.data;
+      if (d.glorpKeysDone === 1) { letGo(); return; }
+      if (d.glorpKey !== 1 || typeof d.text !== "string" || !d.text || d.text.length > 2) return;
+      var n = input();
+      if (!n) return;
+      if (!handover) {
+        handover = { waiting: [], timer: setTimeout(letGo, 500) };
+        try { window.focus(); } catch (x) { /* focus() alone does */ }
+        n.focus();
+      }
+      put(n, d.text);
     });
   }
   function watchPlayers() {
@@ -12463,6 +12560,7 @@
     keepCheckingNotices();
     watchPlayers();
     watchPlayerFiles();
+    watchPlayerKeys();
     return true;
   }
 
