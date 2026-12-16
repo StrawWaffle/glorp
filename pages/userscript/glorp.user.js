@@ -166,10 +166,44 @@
   // settings: what syncs, each as { v: value, t: when it was last changed }.
   // local: this browser only (settings sync's token and nick in local.sync).
   var state = { settings: {}, local: {} };
+  // Every page of the site, and chat's frame inside bigscreen's, has its own copy of the state.
+  // A save writes only what this page changed since it last read or wrote it (`savedBase`), on
+  // top of what's stored now, so a page that hasn't heard of another's change yet doesn't undo
+  // it (Watch alongside's streams went missing, or came back, that way).
+  var savedBase = { settings: {}, local: {} }, saving = Promise.resolve();
+  function stateCopy(s) { return JSON.parse(JSON.stringify({ settings: (s && s.settings) || {}, local: (s && s.local) || {} })); }
+  /** What [now] has that [base] hadn't, per setting and local key: { settings: {k: v}, local: {k: v} }, undefined for a key gone. */
+  function stateChanges(base, now) {
+    var out = { settings: {}, local: {} };
+    ["settings", "local"].forEach(function (part) {
+      var b = base[part] || {}, n = now[part] || {};
+      Object.keys(b).concat(Object.keys(n)).forEach(function (k) {
+        if (k in out[part]) return;
+        var was = JSON.stringify(b[k]), is = JSON.stringify(n[k]);
+        if (was !== is) out[part][k] = n[k] === undefined ? undefined : JSON.parse(is);
+      });
+    });
+    return out;
+  }
+  /** [stored] with [changes] written over it. */
+  function stateWith(stored, changes) {
+    var out = { settings: Object.assign({}, stored && stored.settings), local: Object.assign({}, stored && stored.local) };
+    ["settings", "local"].forEach(function (part) {
+      Object.keys(changes[part]).forEach(function (k) {
+        if (changes[part][k] === undefined) delete out[part][k]; else out[part][k] = changes[part][k];
+      });
+    });
+    return out;
+  }
+  /** [saved] (read from storage) as this page's state. */
+  function adoptState(saved) {
+    state = { settings: (saved && saved.settings) || {}, local: (saved && saved.local) || {} };
+    savedBase = stateCopy(state);
+  }
 
   function load() {
     return GM.getValue("glorp", null).then(function (saved) {
-      if (saved && typeof saved === "object") state = { settings: saved.settings || {}, local: saved.local || {} };
+      if (saved && typeof saved === "object") adoptState(saved);
       // Left by older versions: the sync code and its server, and the YouTube titles switch (now the synced linkTitles).
       delete state.local.code; delete state.local.server; delete state.local.ytTitles;
       // Settings that were this browser's only and now follow the account. Moved once, with
@@ -187,7 +221,15 @@
   }
   var MOVED = { inline: "pictures", inlineNsfw: "picturesNsfw", inlineNsfl: "picturesNsfl", lightbox: "previewsLarge", warnings: "warnings",
     upload: "uploads", uploadHost: "uploadHost", uploadExpiry: "uploadExpiry" };
-  function save() { return GM.setValue("glorp", state); }
+  function save() {
+    var changes = stateChanges(savedBase, state);
+    savedBase = stateCopy(state);
+    if (!Object.keys(changes.settings).length && !Object.keys(changes.local).length) return saving;
+    saving = saving.then(function () { return GM.getValue("glorp", null); }).then(function (stored) {
+      return GM.setValue("glorp", stateWith(stored && typeof stored === "object" ? stored : null, changes));
+    }).catch(function (e) { diag("error", "save: " + diagError(e)); });
+    return saving;
+  }
 
   // A setting can be kept "only on this device" (state.local.deviceOnly): read and changed
   // here, while the account's value passes through sync untouched for the other devices.
@@ -3427,7 +3469,7 @@
     autoNote.textContent = a.getAttribute("data-platform") === "youtube" ? "While Destiny is offline. YouTube streams are matched by the channel name shown." : "While Destiny is offline, ahead of what the site hosts.";
     menu.appendChild(autoNote);
     // Several streams at once: on bigscreen's page, beside its own player.
-    var multiKey = a.getAttribute("data-platform") + "/" + a.getAttribute("data-id");
+    var multiKey = multiNorm(a.getAttribute("data-platform") + "/" + a.getAttribute("data-id"));
     if (multiUrl(a.getAttribute("data-platform"), a.getAttribute("data-id"), multiOneSound(), [])) {
       var inMulti = multiList().indexOf(multiKey) >= 0, full = !inMulti && multiBeside().length >= MULTI_MAX;
       menu.appendChild(doc.createElement("hr"));
@@ -3481,11 +3523,23 @@
   var MULTI_MAX = 3;
   var MULTI_ALLOW = "fullscreen; autoplay; encrypted-media; picture-in-picture; web-share";
   var MULTI_PLATFORMS = { rumble: "Rumble", angelthump: "AngelThump", linkers: "Linkers" };
+  // Channel names on these are the same whatever their case (chat writes kick/Destiny as often
+  // as kick/destiny); the others' ids aren't.
+  var MULTI_ANY_CASE = { twitch: 1, kick: 1, angelthump: 1 };
+  /** [key] ("platform/id") as the list keeps it: the platform in small letters, and the id where case doesn't matter. */
+  function multiNorm(key) {
+    if (typeof key !== "string") return key;
+    var i = key.indexOf("/");
+    if (i < 0) return key;
+    var platform = key.slice(0, i).toLowerCase(), id = key.slice(i + 1);
+    return platform + "/" + (MULTI_ANY_CASE[platform] ? id.toLowerCase() : id);
+  }
   function multiList() {
-    var l = state.local.multiEmbeds;
+    var l = state.local.multiEmbeds, seen = {};
     // One more than are shown: the main stream may be one of them (picked from the list), and
     // goes back beside it when another is picked.
-    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); }).slice(0, MULTI_MAX + 1) : [];
+    return Array.isArray(l) ? l.filter(function (k) { return typeof k === "string" && /^[a-z-]+\/[\w.:\/-]{1,120}$/i.test(k); })
+      .map(multiNorm).filter(function (k) { return seen[k] ? false : (seen[k] = true); }).slice(0, MULTI_MAX + 1) : [];
   }
   /** Those beside the main stream, not counting it. */
   function multiBeside() { var main = multiMain(); return multiList().filter(function (k) { return k !== main; }).slice(0, MULTI_MAX); }
@@ -3541,9 +3595,9 @@
     var top = document;
     try { top = window.top.document; } catch (e) { /* another site's page: this one */ }
     var m = /^#([a-z-]+)\/(.+)$/i.exec(top.location.hash);
-    if (m) { try { return m[1].toLowerCase() + "/" + decodeURIComponent(m[2]); } catch (e) { return m[1].toLowerCase() + "/" + m[2]; } }
+    if (m) { try { return multiNorm(m[1] + "/" + decodeURIComponent(m[2])); } catch (e) { return multiNorm(m[1] + "/" + m[2]); } }
     var f = top.querySelector("#embed iframe");
-    return f ? multiKeyOf(f.src) : null;
+    return f ? multiNorm(multiKeyOf(f.src)) : null;
   }
   /** The "platform/id" a player's address [src] plays, as multiUrl makes them; null for others. */
   function multiKeyOf(src) {
@@ -3572,6 +3626,7 @@
     return t || k.id;
   }
   function setMulti(key, on) {
+    key = multiNorm(key);
     var l = multiList().filter(function (k) { return k !== key; });
     if (on) {
       var main = multiMain();
@@ -3594,6 +3649,7 @@
    * another is picked.
    */
   function multiSwap(key) {
+    key = multiNorm(key);
     if (multiList().indexOf(key) < 0) return;
     multiMainChanges(key);
     location.hash = key;
@@ -3606,6 +3662,7 @@
    * closes). [key] stays on the list, to go back beside the main one later.
    */
   function multiMainChanges(key) {
+    key = multiNorm(key);
     var main = multiMain(), l = multiList(), i = l.indexOf(key);
     if (!main || main === key) return;
     var beside = multiBeside();
@@ -12582,10 +12639,14 @@
     applyOverlay();
     // A change made in chat's Glorp panel (another frame) or another tab shows here at once.
     if (typeof GM_addValueChangeListener !== "undefined") {
+      // What's stored now, not [after]: a write of this page's may have come since.
       GM_addValueChangeListener("glorp", guard("settings from another page", function (name, before, after, remote) {
-        if (!remote || !after || typeof after !== "object") return;
-        state = { settings: after.settings || {}, local: after.local || {} };
-        apply();
+        if (!remote) return;
+        saving.then(function () { return GM.getValue("glorp", null); }).then(guard("settings from another page", function (saved) {
+          if (!saved || typeof saved !== "object") return;
+          adoptState(saved);
+          apply();
+        }));
       }));
     }
     if (typeof GM_registerMenuCommand !== "undefined") {
