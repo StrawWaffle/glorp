@@ -24,4 +24,9 @@ jobs:
           install -d -m 700 ~/.ssh
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          # Each userscript's header alone, beside it, for userscript managers' update checks
+          # (its @updateURL): a few hundred bytes a day instead of the whole script.
+          for f in pages/userscript/glorp.user.js pages/userscript/test/glorp.user.js; do
+            [ -f "$f" ] && sed -n '1,/^\/\/ ==\/UserScript==/p' "$f" > "${f%.user.js}.meta.js"
+          done
           tar -czf - -C pages . | ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o BatchMode=yes ubuntu@10.99.99.1 deploy glorp
