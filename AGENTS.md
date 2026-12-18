@@ -135,7 +135,11 @@
   `MessageEvent.prototype.data`'s getter, handle each chat frame once as
   chat-gui reads it (MSG, JOIN, NAMES, UPDATEUSER) and hand
   `[nick, "platform/id"]` pairs to the userscript as JSON text in a
-  `glorp-watching` CustomEvent on the document (no message text). Not the
+  `glorp-watching` CustomEvent on the document (no message text). The event says
+  whether the frame was a MSG (`said`), so `chatNames` keeps each name as
+  written and when it last wrote: the name suggestions in Mentions, Log
+  search and Conversation (`suggestNames`, chat-gui's own can't be reached)
+  put recent writers first. Not the
   WebSocket constructor: Violentmonkey can start the script after chat has
   connected. Each step marks `<html data-glorp-ws>` (hooked, frames) and
   Glorp's log says what was heard 30 s in. Each chat line gets its sender's

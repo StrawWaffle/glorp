@@ -276,14 +276,92 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       const asked = (await page.evaluate(() => window.__glorpAsked)).filter((u) => /convo_range/.test(u));
       assert.deepStrictEqual(asked, ["https://polecat.me/api/convo_range?from=2026-12-04T13:51Z&to=2026-12-04T14:11Z&size=200"]);
       await shot(page, "finder-convo");
-      // Only to each other, with two names.
-      // An opened conversation folds its form into a summary; Edit opens it again.
-      await page.click("#glorp-convo .glorp-convo-summary button:has-text('Edit')");
-      await page.fill("#glorp-convo input[placeholder^='Names']", "Kettle, QuietMarmot");
-      await page.check("#glorp-convo .glorp-convo-row input[type=checkbox]");
-      await page.click("#glorp-convo button[type=submit]");
+      // Names as chips: a comma ends one, Enter the last; two names turn on "Only to each other".
+      // The times stay the line's, so it stays marked.
+      await page.fill("#glorp-convo .glorp-names-input", "Kettle, QuietMarmot");
+      await page.press("#glorp-convo .glorp-names-input", "Enter");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 2 && document.querySelectorAll("#glorp-convo .glorp-convo-line").length === 2);
+      assert(await page.isChecked("#glorp-convo .glorp-convo-row input[type=checkbox]"));
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-mark").count(), 1);
+      // Unticked: everything they said in that time.
+      await page.uncheck("#glorp-convo .glorp-convo-row input[type=checkbox]");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 3);
+      // A chip's x takes the name out; a name that can't be one gets a note instead of vanishing.
+      await page.click("#glorp-convo .glorp-name-chip:has-text('QuietMarmot') button");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 1);
+      assert(!(await page.isVisible("#glorp-convo .glorp-convo-row label")), "one name: no Only to each other");
+      await page.fill("#glorp-convo .glorp-names-input", "not-a-name");
+      await page.press("#glorp-convo .glorp-names-input", "Enter");
+      assert.match(await page.textContent("#glorp-convo .glorp-convo-warn"), /not-a-name.*isn't a name/);
+      // A time: a preset shows it straight away, up to now.
+      await page.click("#glorp-convo .glorp-chip:has-text('Last 30 min')");
+      await page.waitForFunction(() => /to now$/.test(document.querySelector("#glorp-convo .glorp-convo-what").textContent));
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-chip.on:has-text('Last 30 min')").count(), 1);
+      assert(!(await page.isVisible("#glorp-convo .glorp-convo-times")));
+      await page.click("#glorp-convo .glorp-chip:has-text('Pick')");
+      assert(await page.isVisible("#glorp-convo .glorp-convo-times"));
+      await page.keyboard.press("Escape");
+    });
+
+    await test("name suggestions: chat's names, those who just wrote first; Tab writes one in, Escape closes the list only", async () => {
+      await page.evaluate(() => {
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["KettleBell", ""], ["Kettle", ""], ["Kestrel", ""], ["Bob", ""]], all: true }) }));
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Kestrel", ""]], all: false, said: true }) }));
+      });
+      await page.click("#chat-glorp-mentions-btn");
+      await page.click("#glorp-mentions .glorp-tab:has-text('Log search')");
+      const name = "#glorp-search input[placeholder=Name]", words = "#glorp-search input[placeholder=Words]";
+      await page.fill(name, "");
+      await page.type(name, "ke");
+      await page.waitForSelector("#glorp-search .glorp-suggest");
+      const listed = await page.$$eval("#glorp-search .glorp-suggest li", (l) => l.map((x) => x.textContent));
+      assert.strictEqual(listed[0], "Kestrel", "the one who just wrote first: " + listed);
+      assert(listed.includes("Kettle") && listed.includes("KettleBell") && !listed.includes("Bob"));
+      await page.press(name, "Tab");
+      assert.strictEqual(await page.inputValue(name), "Kestrel");
+      await page.press(name, "Tab");
+      assert.strictEqual(await page.inputValue(name), listed[1]);
+      await page.press(name, "Escape");
+      assert.strictEqual(await page.locator("#glorp-search .glorp-suggest").count(), 0);
+      assert.strictEqual(await page.locator("#glorp-search.active").count(), 1, "the window stays open");
+      // Words: only after an @ (the @ left out when one is taken), or on Tab.
+      await page.fill(words, "");
+      await page.type(words, "hello ke");
+      assert.strictEqual(await page.locator("#glorp-search .glorp-suggest").count(), 0);
+      await page.type(words, " @Ket");
+      await page.waitForSelector("#glorp-search .glorp-suggest li");
+      await page.press(words, "ArrowDown");
+      await page.press(words, "Enter");
+      assert.strictEqual(await page.inputValue(words), "hello ke Kettle");
+      await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
+      await page.keyboard.press("Escape");
+    });
+
+    await test("Conversation from a name's menu: them in the last 2 hours; Add me makes it the two of you", async () => {
+      await page.dispatchEvent("#chat-output-frame .user", "contextmenu");
+      await page.waitForSelector("#chat-user-info.active #glorp-userinfo");
+      await page.click("#glorp-userinfo button:has-text('Conversation')");
+      await page.waitForSelector("#glorp-convo.active .glorp-name-chip");
+      assert.strictEqual(await page.locator("#chat-user-info.active").count(), 0);
+      assert.deepStrictEqual(await page.$$eval("#glorp-convo .glorp-name-chip", (l) => l.map((x) => x.firstChild.textContent)), ["Kettle"]);
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-chip.on:has-text('Last 2 hours')").count(), 1);
+      // You are Kettle here, already in it: no Add me. Another name from the window's own menu.
+      assert(!(await page.isVisible("#glorp-convo .glorp-chip:has-text('Add me')")));
       await page.waitForSelector("#glorp-convo .glorp-convo-line");
-      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 2);
+      await page.click("#glorp-convo .glorp-convo-line .user:has-text('QuietMarmot')");
+      await page.click(".glorp-nick-menu button:has-text('Add to this conversation')");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 2);
+      assert(await page.isChecked("#glorp-convo .glorp-convo-row input[type=checkbox]"));
+      await page.click("#glorp-convo .glorp-convo-line .user:has-text('QuietMarmot')");
+      await page.click(".glorp-nick-menu button:has-text('Take out of this conversation')");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 1);
+      // Someone else's conversation offers Add me.
+      await page.click("#glorp-convo .glorp-convo-line .user:has-text('QuietMarmot')");
+      await page.click(".glorp-nick-menu button:has-text('Conversation with them')");
+      await page.waitForFunction(() => document.querySelector("#glorp-convo .glorp-name-chip").firstChild.textContent === "QuietMarmot");
+      await page.click("#glorp-convo .glorp-chip:has-text('Add me')");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 2);
+      await shot(page, "finder-convo-pair");
       await page.keyboard.press("Escape");
     });
 

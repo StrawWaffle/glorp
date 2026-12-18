@@ -3163,6 +3163,15 @@
   // carries its sender's stream as it was when they wrote it (data-glorp-on), for the
   // per-stream rules below. Frames of other kinds aren't read; one JSON parse each.
   var watchingOf = new Map(); // nick (lower case) -> "platform/id" or ""
+  // The same names as written, and when each last wrote in chat (0: not since Glorp started), for the
+  // name suggestions in Mentions, Log search and Conversation. Nobody is dropped on a new list of
+  // everyone: someone who left can still be looked up.
+  var chatNames = new Map(); // nick (lower case) -> { nick, spoke }
+  function heardName(nick, spoke) {
+    var key = nick.toLowerCase(), had = chatNames.get(key);
+    if (had) { had.nick = nick; if (spoke) had.spoke = spoke; }
+    else chatNames.set(key, { nick: nick, spoke: spoke || 0 });
+  }
   // How much the page script has passed on, for Glorp's log and the Hiding section.
   var heard = { frames: 0, since: Date.now() };
   function listenToChatSocket() {
@@ -3175,7 +3184,11 @@
       if (!heard.frames) diag("streams", "hearing chat's connection");
       heard.frames++;
       if (msg.all) { watchingOf.clear(); heard.names = true; }
-      d.forEach(function (p) { if (Array.isArray(p) && typeof p[0] === "string") watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : ""); });
+      d.forEach(function (p) {
+        if (!Array.isArray(p) || typeof p[0] !== "string") return;
+        watchingOf.set(p[0].toLowerCase(), typeof p[1] === "string" ? p[1] : "");
+        if (/^\w{1,30}$/.test(p[0])) heardName(p[0], msg.said ? Date.now() : 0);
+      });
       // Someone's stream heard: their lines still without one (shown before Glorp heard, as when it
       // started after chat) take it. One lookup per frame, by name.
       if (!msg.all) d.forEach(function (p) {
@@ -3211,7 +3224,7 @@
         else if (o && o.nick) out.push([o.nick, on(o)]);
         if (!out.length) return;
         mark("frames");
-        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES" }) }));
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES", said: kind === "MSG" }) }));
       }
       // Bigscreen's live socket (wss://live.<host>): where Destiny is live and what's hosted,
       // for Glorp's streams that open by themselves. Only those two kinds, reduced to that.
@@ -9805,6 +9818,9 @@
         showMentionsOf(nick);
         openFinder("mentions");
       } }),
+      el("button", { type: "button", "class": "btn btn-dark", text: "Conversation", tip: "Their chat in the last 2 hours; add others to see them talk", onclick: function () {
+        convoWith(nick);
+      } }),
     ]));
     var info = menu.querySelector(".user-info");
     var messages = info && Array.prototype.find.call(info.querySelectorAll(":scope > h5"), function (h) { return /^Messages/.test(h.textContent.trim()); });
@@ -9931,7 +9947,116 @@
   // Names the window knows: everyone who wrote a line loaded in it (learned before drawing),
   // and everyone in chat now (chat's own list, heard with what they watch).
   var finderNicks = new Set();
-  function learnNicks(lines) { lines.forEach(function (l) { if (l && l.nick) finderNicks.add(String(l.nick).toLowerCase()); }); }
+  function learnNicks(lines) {
+    lines.forEach(function (l) {
+      if (!l || !l.nick) return;
+      finderNicks.add(String(l.nick).toLowerCase());
+      if (/^\w{1,30}$/.test(l.nick) && !chatNames.has(String(l.nick).toLowerCase())) heardName(String(l.nick), 0);
+    });
+  }
+
+  // ---- Name suggestions -------------------------------------------------------------
+  // chat-gui's own suggestions belong to the message box alone (its ChatAutoComplete
+  // isn't reachable from outside), so Glorp's name fields get the same here: from one
+  // letter (an @ first is left out), everyone chat has named (chatNames), those who
+  // wrote most recently first, then names picked here, then A to Z. Tab and Shift+Tab
+  // go through them writing each in, as in chat; the arrows move without writing; Enter
+  // or a click takes one; Escape closes the list (not the window).
+  var namePicks = new Map(); // nick (lower case) -> when it was picked here
+  function nameSuggestions(prefix) {
+    var q = prefix.toLowerCase(), out = [];
+    chatNames.forEach(function (n, key) { if (key.indexOf(q) === 0 && (q || n.spoke || namePicks.has(key))) out.push(n); });
+    function weight(n) { return Math.max(n.spoke, namePicks.get(n.nick.toLowerCase()) || 0); }
+    out.sort(function (a, b) {
+      var ka = a.nick.toLowerCase(), kb = b.nick.toLowerCase();
+      return (kb === q) - (ka === q) || weight(b) - weight(a) || (ka < kb ? -1 : ka > kb ? 1 : 0);
+    });
+    return out.slice(0, 20).map(function (n) { return n.nick; });
+  }
+  /**
+   * Suggestions under [input]. opts.atOnly: only after an @ or on Tab (a field for
+   * words, not names). opts.onPick(nick): a name taken with Enter or a click, after it's
+   * written in; without it, Enter takes the name and submits as usual when nothing changed.
+   */
+  function suggestNames(input, opts) {
+    opts = opts || {};
+    var list = null, items = [], at = -1, span = null;
+    input.setAttribute("autocomplete", "off");
+    function wordAt() {
+      var v = input.value, caret = input.selectionStart == null ? v.length : input.selectionStart, a = caret, b = caret;
+      while (a > 0 && !/[\s,]/.test(v.charAt(a - 1))) a--;
+      while (b < v.length && !/[\s,]/.test(v.charAt(b))) b++;
+      return { start: a, end: b, text: v.slice(a, b) };
+    }
+    function close() { if (list) list.remove(); list = null; items = []; at = -1; span = null; }
+    function draw() {
+      var host = input.closest(".chat-menu-inner") || input.parentNode;
+      if (!list) {
+        list = el("ul", { "class": "glorp-suggest", role: "listbox" });
+        list.addEventListener("mousedown", function (e) {
+          var li = e.target.closest("li");
+          e.preventDefault(); // the field keeps the focus
+          if (li) take(Number(li.getAttribute("data-index")), true);
+        });
+        host.appendChild(list);
+        // The window's own colour, or chat's dark grey where the window's is see-through.
+        var bg = getComputedStyle(host).backgroundColor;
+        if (!bg || bg === "transparent" || /rgba\(.*,\s*0\)$/.test(bg)) list.style.background = "#1b1b1b";
+      }
+      list.textContent = "";
+      items.forEach(function (n, i) { list.appendChild(el("li", { "class": "glorp-suggest-item" + (i === at ? " active" : ""), role: "option", "data-index": String(i), text: n })); });
+      var r = input.getBoundingClientRect(), h = host.getBoundingClientRect();
+      list.style.left = (r.left - h.left) + "px";
+      list.style.top = (r.bottom - h.top + 2) + "px";
+      list.style.minWidth = Math.min(r.width, 260) + "px";
+      var on = list.querySelector(".active");
+      if (on) on.scrollIntoView({ block: "nearest" });
+    }
+    function search(force) {
+      var w = wordAt(), hasAt = w.text.charAt(0) === "@", q = hasAt ? w.text.slice(1) : w.text;
+      if ((opts.atOnly && !hasAt && !force) || (!q && !force) || /\W/.test(q)) { close(); return false; }
+      items = nameSuggestions(q);
+      if (!items.length) { close(); return false; }
+      span = w;
+      at = items[0].toLowerCase() === q.toLowerCase() ? 0 : -1;
+      draw();
+      return true;
+    }
+    function write(i) {
+      var v = input.value, name = items[i];
+      input.value = v.slice(0, span.start) + name + v.slice(span.end);
+      span = { start: span.start, end: span.start + name.length, text: name };
+      input.setSelectionRange(span.end, span.end);
+      namePicks.set(name.toLowerCase(), Date.now());
+    }
+    function take(i, clicked) {
+      var name = items[i], same = span && span.text === name;
+      write(i);
+      close();
+      if (opts.onPick) opts.onPick(name);
+      else if (clicked) input.focus();
+      return !same || !!opts.onPick;
+    }
+    input.addEventListener("input", function () { search(false); });
+    input.addEventListener("blur", function () { setTimeout(function () { if (document.activeElement !== input) close(); }, 150); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Tab" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        var fresh = !list;
+        if (fresh && !search(true)) return; // nothing to suggest: Tab moves on
+        e.preventDefault();
+        at = fresh ? (e.shiftKey ? items.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length;
+        write(at);
+        draw();
+      } else if (!list) return;
+      else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        at = (at + (e.key === "ArrowUp" ? -1 : 1) + items.length) % items.length;
+        draw();
+      } else if (e.key === "Enter" && at >= 0) {
+        if (take(at, false)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    });
+  }
   /** A word that is a known name, as written (an @ before and punctuation after left out), or null. */
   function nameIn(word) {
     var m = /^@?(\w{3,30})[^\w]*$/.exec(word);
@@ -9976,6 +10101,20 @@
   // A name clicked in Mentions, Log search or Conversation: their messages, or what's said to them.
   var nickMenu = null;
   function closeNickMenu() { if (nickMenu) { nickMenu.remove(); nickMenu = null; } }
+  /** In the Conversation tab with names chosen: add [nick] to them, or take them out. */
+  function convoMenuItems(nick) {
+    var c = convo, inConvo = convoPanel && convoPanel.classList.contains("active") && c.from != null && c.users.length;
+    if (!inConvo) return [];
+    var key = nick.toLowerCase(), has = c.users.some(function (u) { return u.toLowerCase() === key; });
+    if (has) return c.users.length > 1 ? [el("button", { type: "button", role: "menuitem", text: "Take out of this conversation", onclick: function (ev) {
+      ev.stopPropagation(); closeNickMenu();
+      changeConvo({ users: c.users.filter(function (u) { return u.toLowerCase() !== key; }) });
+    } })] : [];
+    return c.users.length < CONVO_USERS ? [el("button", { type: "button", role: "menuitem", text: "Add to this conversation", onclick: function (ev) {
+      ev.stopPropagation(); closeNickMenu();
+      addConvoNames(nick);
+    } })] : [];
+  }
   function openNickMenu(e, nick) {
     e.preventDefault();
     e.stopPropagation();
@@ -9998,7 +10137,11 @@
         showMentionsOf(nick);
         openFinder("mentions");
       } }),
-    ]);
+      el("button", { type: "button", role: "menuitem", text: "Conversation with them", tip: "Their chat in the last 2 hours", onclick: function (ev) {
+        ev.stopPropagation(); closeNickMenu();
+        convoWith(nick);
+      } }),
+    ].concat(convoMenuItems(nick)));
     nickMenu.style.left = Math.max(4, Math.min(e.clientX - box.left, box.width - 210)) + "px";
     nickMenu.style.top = (e.clientY - box.top + 6) + "px";
     host.appendChild(nickMenu);
@@ -10098,7 +10241,6 @@
         next: c.next, loading: false, ended: c.ended, failed: false, source: source };
       keepConvo(wider);
       convo = wider;
-      fillConvoForm();
       renderConvo(false, true);
     }).catch(function () { c.extending = false; c.extendFailed = true; if (c === convo) renderConvo(); });
   }
@@ -10114,7 +10256,6 @@
       next: last && c.source ? convoAfter(c.source, last) : null, loading: false, ended: false, failed: false, source: c.source };
     keepConvo(wider);
     convo = wider;
-    fillConvoForm();
     renderConvo();
     if (!wider.ended) moreConvo();
   }
@@ -10145,10 +10286,9 @@
     convo = convoKept.get(key) || { users: q.users, from: q.from, to: q.to, mutual: false, lines: [], next: null, loading: false, ended: false, failed: false, source: null };
     convo.mark = q.mark || null;
     if (q.mutual != null) convo.mutual = q.mutual && q.users.length > 1;
+    convo.preset = q.preset || null;
     convo.scrollToMark = true;
     keepConvo(convo);
-    convoEditing = false;
-    fillConvoForm();
     renderConvo(true);
     if (!convo.lines.length && !convo.ended) moreConvo();
   }
@@ -10178,9 +10318,9 @@
     } })]);
     var scroller = convoPanel.querySelector(".scrollable");
     var fromBottom = scroller.scrollHeight - scroller.scrollTop;
-    renderConvoSummary();
+    renderConvoForm();
     box.textContent = "";
-    if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Pick a start time (and names, if you like), or click a line in Mentions, Log search or Links to see the chat around it." })); return; }
+    if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Add names, or pick a time to see everyone. A line clicked in Mentions, Log search or Links shows the chat around it." })); return; }
     if (c.lines.length || c.ended) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [c.extending ? "Loading\u2026" :
       el("a", { href: "#", text: c.extendFailed ? "Chat logs didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]));
     var names = c.users.map(function (u) { return u.toLowerCase(); });
@@ -10215,29 +10355,97 @@
       scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
     }
   }
-  /** Once a conversation shows, the form folds to one line (who, when, Edit), with the pair or everyone to switch to. */
-  var convoEditing = false;
-  function renderConvoSummary() {
-    if (!convoPanel) return;
-    var c = convo, form = convoPanel.querySelector(".glorp-convo-form"), sum = convoPanel.querySelector(".glorp-convo-summary");
-    var folded = c.from != null && !convoEditing;
-    form.hidden = folded;
-    sum.hidden = !folded;
-    if (!folded) return;
-    sum.textContent = "";
+  // The form over a conversation: names as chips (with suggestions), a time, "Only to each
+  // other", and the pair or everyone around a clicked line. A change shows the new
+  // conversation at once; only picked times wait for Show.
+  var CONVO_PRESETS = [["30m", "Last 30 min"], ["2h", "Last 2 hours"], ["today", "Today"], ["pick", "Pick\u2026"]];
+  var CONVO_DEFAULT = 2 * 3600000; // a conversation started from a name: the last 2 hours, up to now
+  var convoPicking = false, convoNoteTimer = 0;
+  function presetTimes(p) {
+    var now = Date.now();
+    if (p === "30m") return { from: now - 30 * 60000, to: null };
+    if (p === "today") { var d = new Date(now); d.setHours(0, 0, 0, 0); return { from: d.getTime(), to: null }; }
+    return { from: now - CONVO_DEFAULT, to: null };
+  }
+  /** The conversation showing, changed by [change]: users, a preset, or from and to. */
+  function changeConvo(change) {
+    var c = convo, users = change.users || c.users, preset = c.preset, t;
+    if (change.preset) { preset = change.preset; t = presetTimes(preset); }
+    else if (change.from != null) { preset = null; t = { from: change.from, to: change.to }; }
+    else if (c.from != null) t = { from: c.from, to: c.to };
+    else { preset = "2h"; t = presetTimes(preset); }
+    // Two names: what they said to each other, until unticked; fewer: everything.
+    var mutual = users.length < 2 ? false : users.length === 2 && c.users.length !== 2 ? true : c.mutual;
+    convoPicking = false;
+    showConvo({ users: users, from: t.from, to: t.to, preset: preset, mutual: mutual, mark: t.from === c.from && t.to === c.to ? c.mark : null });
+  }
+  /** A conversation with [nick] from a name's menu: the last 2 hours. */
+  function convoWith(nick) {
+    convoPicking = false;
+    showConvo({ users: [nick], from: Date.now() - CONVO_DEFAULT, to: null, preset: "2h", mutual: false });
+    openFinder("convo");
+  }
+  function convoNote(text) {
+    var n = convoPanel && convoPanel._fields.warn;
+    if (!n) return;
+    n.textContent = text; n.hidden = !text;
+    clearTimeout(convoNoteTimer);
+    if (text) convoNoteTimer = setTimeout(function () { n.hidden = true; }, 6000);
+  }
+  /** Names in [text] (between commas or spaces) added; a note for any left out. */
+  function addConvoNames(text) {
+    var users = convo.users.slice(), bad = [], full = false;
+    text.split(/[\s,]+/).forEach(function (w) {
+      w = w.replace(/^@/, "");
+      if (!w) return;
+      if (!/^\w{1,30}$/.test(w)) { bad.push(w); return; }
+      if (users.some(function (u) { return u.toLowerCase() === w.toLowerCase(); })) return;
+      if (users.length >= CONVO_USERS) { full = true; return; }
+      users.push(w);
+    });
+    convoNote(bad.length ? "\u201c" + bad.join("\u201d, \u201c") + "\u201d " + (bad.length > 1 ? "aren't names." : "isn't a name.") : full ? "Up to " + CONVO_USERS + " names." : "");
+    if (users.length !== convo.users.length) changeConvo({ users: users });
+  }
+  function convoWhen(c) {
     var when = function (ms) { return new Date(ms).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }); };
     var sameDay = c.to != null && new Date(c.to).toDateString() === new Date(c.from).toDateString();
-    var who = c.users.length ? c.users.join(", ") + (c.mutual && c.users.length > 1 ? " (to each other)" : "") : "Everyone";
-    sum.appendChild(el("div", { "class": "glorp-convo-what" }, [
-      el("span", { text: who + " \u00b7 " + when(c.from) + " to " + (c.to == null ? "now" : sameDay ? new Date(c.to).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when(c.to)) }),
-      el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Edit", onclick: function () { convoEditing = true; fillConvoForm(); renderConvoSummary(); } }),
-    ]));
+    return (c.users.length ? "" : "Everyone, ") + when(c.from) + " to " + (c.to == null ? "now" : sameDay ? new Date(c.to).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when(c.to));
+  }
+  function renderConvoForm() {
+    if (!convoPanel) return;
+    var c = convo, f = convoPanel._fields;
+    f.chips.textContent = "";
+    c.users.forEach(function (u) {
+      f.chips.appendChild(el("span", { "class": "glorp-name-chip" }, [u, el("button", { type: "button", "aria-label": "Take " + u + " out", tip: "Take " + u + " out", text: "\u00d7",
+        onclick: function () { changeConvo({ users: c.users.filter(function (x) { return x !== u; }) }); } })]));
+    });
+    var full = c.users.length >= CONVO_USERS, me = myNick();
+    f.input.placeholder = full ? "" : c.users.length ? "Add a name" : "Names (none for everyone)";
+    f.input.disabled = full;
+    f.me.hidden = full || !me || c.users.some(function (u) { return u.toLowerCase() === me.toLowerCase(); });
+    f.presets.textContent = "";
+    CONVO_PRESETS.forEach(function (p) {
+      var on = p[0] === "pick" ? convoPicking : !convoPicking && c.from != null && c.preset === p[0];
+      f.presets.appendChild(chip(p[1], on, function () {
+        if (p[0] !== "pick") { changeConvo({ preset: p[0] }); return; }
+        convoPicking = !convoPicking;
+        f.from.value = localInput(c.from != null ? c.from : Date.now() - CONVO_DEFAULT);
+        f.to.value = localInput(c.to);
+        renderConvoForm();
+        if (convoPicking) f.from.focus();
+      }));
+    });
+    f.times.hidden = !convoPicking;
+    f.what.textContent = c.from == null ? "" : convoWhen(c);
+    f.mutualLabel.hidden = c.users.length < 2;
+    f.mutual.checked = !!c.mutual;
+    f.pair.textContent = "";
     if (!c.mark) return;
     var pair = convoPair(c);
-    if (pair) sum.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Just " + pair[0] + " and " + pair[1], onclick: function () {
+    if (pair) f.pair.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Just " + pair[0] + " and " + pair[1], onclick: function () {
       showConvo({ users: pair, from: c.mark.date - CONVO_PAIR, to: c.mark.date + CONVO_PAIR, mark: c.mark, mutual: true });
     } }));
-    else if (c.users.length) sum.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Everyone around it", onclick: function () {
+    else if (c.users.length) f.pair.appendChild(el("button", { type: "button", "class": "btn btn-dark glorp-secondary", text: "Everyone around it", onclick: function () {
       showConvo({ users: [], from: c.mark.date - CONVO_AROUND, to: c.mark.date + CONVO_AROUND, mark: c.mark });
     } }));
   }
@@ -10246,44 +10454,63 @@
     var d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
     return d.toISOString().slice(0, 16);
   }
-  function fillConvoForm() {
-    if (!convoPanel) return;
-    var f = convoPanel._fields;
-    f.users.value = convo.users.join(", ");
-    f.from.value = localInput(convo.from);
-    f.to.value = localInput(convo.to);
-    f.mutual.checked = !!convo.mutual;
-    f.mutual.disabled = convo.users.length < 2;
-  }
   function buildConvo() {
-    var users = el("input", { "class": "form-control", placeholder: "Names (empty for everyone)", spellcheck: "false", tip: "Up to " + CONVO_USERS + " names, between commas",
-      oninput: function () { mutual.disabled = users.value.split(",").filter(function (u) { return u.trim(); }).length < 2; if (mutual.disabled) mutual.checked = false; } });
+    var input = el("input", { "class": "glorp-names-input", spellcheck: "false", "aria-label": "Names" });
+    var chips = el("span", { "class": "glorp-name-chips" });
+    var me = el("button", { type: "button", "class": "glorp-chip", text: "Add me", tip: "Add yourself", onclick: function () { var n = myNick(); if (n) addConvoNames(n); } });
     var from = el("input", { "class": "form-control", type: "datetime-local", tip: "From" });
     var to = el("input", { "class": "form-control", type: "datetime-local", tip: "To (empty for now)" });
     var mutual = el("input", { type: "checkbox", onchange: function () { convo.mutual = mutual.checked; renderConvo(); } });
+    var mutualLabel = el("label", { tip: "Only lines where one of these names mentions another" }, [mutual, " Only to each other"]);
+    var field = el("div", { "class": "glorp-names-field form-control", onclick: function (e) { if (e.target === field) input.focus(); } }, [chips, input]);
     convoPanel = el("div", { id: "glorp-convo", "class": "chat-menu left glorp-menu glorp-logs" }, [
       el("div", { "class": "chat-menu-inner" }, [
         el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs("convo"), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
         el("form", { "class": "glorp-convo-form", onsubmit: function (e) {
           e.preventDefault();
-          var list = users.value.split(",").map(function (u) { return u.trim(); }).filter(function (u) { return /^\w{1,30}$/.test(u); }).slice(0, CONVO_USERS);
+          if (!convoPicking) { if (input.value.trim()) { addConvoNames(input.value); input.value = ""; } return; }
           var a = from.value ? new Date(from.value).getTime() : null, b = to.value ? new Date(to.value).getTime() : null;
           if (a == null || !isFinite(a)) { from.focus(); return; }
-          if (b != null && b <= a) b = null;
-          showConvo({ users: list, from: a, to: b, mutual: mutual.checked });
-        } }, [users, el("div", { "class": "glorp-convo-times" }, [from, to]),
-          el("div", { "class": "glorp-convo-row" }, [el("label", { tip: "Only lines where one of these names mentions another" }, [mutual, " Only to each other"]),
-            el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })])]),
-        el("div", { "class": "glorp-convo-summary", hidden: "" }),
+          if (b != null && (!isFinite(b) || b <= a)) b = null;
+          changeConvo({ from: a, to: b });
+        } }, [
+          el("div", { "class": "glorp-convo-names" }, [field, me]),
+          el("p", { "class": "glorp-note glorp-convo-warn", hidden: "", role: "status" }),
+          el("div", { "class": "glorp-chips glorp-convo-presets" }),
+          el("div", { "class": "glorp-convo-times", hidden: "" }, [from, to, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
+          el("div", { "class": "glorp-convo-row" }, [el("span", { "class": "glorp-convo-what" }), mutualLabel]),
+          el("div", { "class": "glorp-convo-pair" }),
+        ]),
         el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-convo-list", "class": "chat-lines" })]),
         el("p", { id: "glorp-convo-credit", "class": "glorp-note glorp-credit" }),
       ]),
     ]);
-    convoPanel._fields = { users: users, from: from, to: to, mutual: mutual };
-    users.addEventListener("input", function () { mutual.disabled = users.value.split(",").filter(function (u) { return u.trim(); }).length < 2; });
-    var scroller = convoPanel.querySelector(".scrollable");
+    var q = function (sel) { return convoPanel.querySelector(sel); };
+    convoPanel._fields = { input: input, chips: chips, me: me, from: from, to: to, mutual: mutual, mutualLabel: mutualLabel,
+      warn: q(".glorp-convo-warn"), presets: q(".glorp-convo-presets"), times: q(".glorp-convo-times"), what: q(".glorp-convo-what"), pair: q(".glorp-convo-pair") };
+    suggestNames(input, { onPick: function (nick) { input.value = ""; addConvoNames(nick); } });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); addConvoNames(input.value); input.value = ""; }
+      else if (e.key === "Backspace" && !input.value && convo.users.length) { e.preventDefault(); changeConvo({ users: convo.users.slice(0, -1) }); }
+    });
+    // A comma or a space ends a name.
+    input.addEventListener("input", function () {
+      var m = /^(.*)[\s,]+([^\s,]*)$/.exec(input.value);
+      if (!m) return;
+      input.value = m[2];
+      if (m[1].trim()) addConvoNames(m[1]);
+    });
+    var scroller = convoPanel.querySelector(".scrollable"), lastTop = 0;
     scroller.addEventListener("scroll", function () {
-      if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200) { if (convo.failed) convo.failed = false; moreConvo(); }
+      var c = convo, top = scroller.scrollTop, up = top < lastTop;
+      lastTop = top;
+      // Up to the top: 10 minutes earlier, the place kept. Down to the end: more, then 10 minutes later.
+      if (up && top < 80 && c.from != null && (c.lines.length || c.ended) && !c.extending && !c.extendFailed) { earlierConvo(); return; }
+      if (top + scroller.clientHeight > scroller.scrollHeight - 200) {
+        if (c.failed) c.failed = false;
+        if (c.ended && !up && !c.loading && c.to != null && c.to < Date.now()) laterConvo();
+        else moreConvo();
+      }
     }, { passive: true });
     document.getElementById("chat").appendChild(convoPanel);
     renderConvo();
@@ -10363,6 +10590,7 @@
     }, { passive: true });
     document.getElementById("chat").appendChild(mentionsPanel);
     mentionsPanel._name = nameIn;
+    suggestNames(nameIn);
   }
   var mentionsButton = null;
   /** The menus off chat's bar (Mentions, Log search, Links, Name icons), closed. */
@@ -10462,7 +10690,7 @@
   }
   function buildSearch() {
     var nameIn = el("input", { "class": "form-control", placeholder: "Name", spellcheck: "false" });
-    var wordsIn = el("input", { "class": "form-control", placeholder: "Words", spellcheck: "false" });
+    var wordsIn = el("input", { "class": "form-control", placeholder: "Words", spellcheck: "false", tip: "Tab or @ suggests names" });
     searchPanel = el("div", { id: "glorp-search", "class": "chat-menu left glorp-menu glorp-logs" }, [
       el("div", { "class": "chat-menu-inner" }, [
         el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs("search"), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
@@ -10478,6 +10706,8 @@
       if (!search.failed && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200) moreSearch();
     }, { passive: true });
     document.getElementById("chat").appendChild(searchPanel);
+    suggestNames(nameIn);
+    suggestNames(wordsIn, { atOnly: true });
     renderSearch();
   }
 
@@ -12533,8 +12763,18 @@
       "#glorp-convo .glorp-day{text-align:center;font-size:.85em;opacity:.6;margin:.6em 0 .2em}" +
       "#glorp-convo .glorp-note{opacity:.7;font-size:.9em;margin:.6em}#glorp-convo .glorp-credit{margin:.4em .6em}" +
       "#glorp-convo .glorp-convo-more{text-align:center;opacity:1}" +
-      "#glorp-convo .glorp-convo-summary{display:flex;flex-wrap:wrap;gap:.4em;margin:.5em .6em}#glorp-convo .glorp-convo-summary[hidden],#glorp-convo .glorp-convo-form[hidden]{display:none}" +
-      "#glorp-convo .glorp-convo-what{display:flex;align-items:center;gap:.4em;width:100%}#glorp-convo .glorp-convo-what span{flex:1;min-width:0}" +
+      "#glorp-convo .glorp-convo-names{display:flex;align-items:flex-start;gap:.4em}#glorp-convo .glorp-convo-names .glorp-chip{flex:none;margin-top:.3em}" +
+      "#glorp-convo .glorp-names-field{flex:1;min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:.25em;height:auto;min-height:2.1em;border-radius:.25em;padding:.2em .3em;box-sizing:border-box;cursor:text}" +
+      "#glorp-convo .glorp-name-chips{display:contents}" +
+      "#glorp-convo .glorp-names-input{flex:1;min-width:6em;border:0;outline:0;background:transparent;color:inherit;font:inherit;padding:.1em 0}" +
+      ".glorp-name-chip{display:inline-flex;align-items:center;gap:.1em;padding:0 .15em 0 .5em;border-radius:999px;background:rgba(127,127,127,.25);font-size:.9em;line-height:1.6}" +
+      ".glorp-name-chip button{border:0;background:none;color:inherit;font:inherit;line-height:1;padding:0 .3em;cursor:pointer;opacity:.7}.glorp-name-chip button:hover{opacity:1}" +
+      "#glorp-convo .glorp-convo-warn{margin:0}#glorp-convo .glorp-convo-presets{display:flex;flex-wrap:wrap;gap:.3em}" +
+      "#glorp-convo .glorp-convo-times button{flex:none}#glorp-convo [hidden]{display:none !important}" +
+      "#glorp-convo .glorp-convo-what{flex:1;min-width:0;font-size:.9em;opacity:.8}#glorp-convo .glorp-convo-pair{display:flex;flex-wrap:wrap;gap:.4em}#glorp-convo .glorp-convo-pair:empty{display:none}" +
+      // Name suggestions, as chat's own over its message box.
+      ".glorp-suggest{position:absolute;z-index:11;margin:0;padding:.2em 0;list-style:none;max-height:14em;overflow-y:auto;background:inherit;border:1px solid rgba(127,127,127,.4);border-radius:.4em;box-shadow:0 4px 14px rgba(0,0,0,.45)}" +
+      ".glorp-suggest-item{padding:.25em .8em;cursor:pointer;white-space:nowrap}.glorp-suggest-item:hover{background:rgba(127,127,127,.15)}.glorp-suggest-item.active{background:rgba(127,127,127,.3)}" +
       // When each line was said matters here, whatever chat's own timestamp setting.
       "#glorp-mentions .glorp-mention-line .time,#glorp-search .glorp-mention-line .time,#glorp-convo .glorp-mention-line .time{display:inline !important;opacity:.55;font-size:.85em}" +
       "#glorp-mentions .glorp-mention-line .user,#glorp-search .glorp-mention-line .user,#glorp-convo .glorp-mention-line .user{cursor:pointer}" +
