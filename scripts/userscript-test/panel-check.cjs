@@ -34,6 +34,13 @@ const GM_STUB = `(function () {
       (window.__glorpAsked = window.__glorpAsked || []).push(o.url);
       var body = "", status = 404, t = Date.UTC(2026, 11, 4, 14, 0, 0);
       if (/polecat\\.me\\/api\\/mentions\\//.test(o.url)) { status = 200; body = JSON.stringify([{ id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" }]); }
+      // A busy stretch for "Busy": three pages of 200 lines.
+      if (/convo_range.*users=Busy/.test(o.url)) {
+        var pg = Number((/after_id=(\\d+)/.exec(o.url) || [0, 0])[1]), msgs = [];
+        for (var i = 0; i < 200; i++) msgs.push({ id: pg * 200 + i + 1, date: t + (pg * 200 + i) * 1000, nick: "Busy", flairs: "", text: "line " + (pg * 200 + i) });
+        setTimeout(function () { o.onload({ status: 200, responseText: JSON.stringify({ messages: msgs, next_after_id: pg < 2 ? pg + 1 : null }), finalUrl: o.url }); }, 0);
+        return { abort: function () {} };
+      }
       if (/polecat\\.me\\/api\\/convo_range/.test(o.url)) { status = 200; body = JSON.stringify({ messages: [
         { id: 1, date: t, nick: "Kettle", flairs: "", text: "300 pieces of blue sky" },
         { id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" },
@@ -365,6 +372,26 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.keyboard.press("Escape");
     });
 
+    await test("Conversation: More messages below, as chat's; it goes to the bottom and loads up to the end", async () => {
+      await page.click("#chat-glorp-mentions-btn");
+      await page.click(".chat-menu.active .glorp-tab:has-text('Conversation')");
+      for (let i = 0; i < 3 && await page.locator("#glorp-convo .glorp-name-chip").count(); i++) await page.click("#glorp-convo .glorp-name-chip button");
+      await page.fill("#glorp-convo .glorp-names-input", "Busy");
+      await page.press("#glorp-convo .glorp-names-input", "Enter");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-convo-line").length === 200);
+      // As chat's stylesheet sizes its menus (the stand-in has none): a fixed height, the lines scrolling.
+      const sized = await page.addStyleTag({ content: "#glorp-convo{position:fixed;top:0;left:0;right:0;height:500px;z-index:50}#glorp-convo .chat-menu-inner{height:100%;display:flex;flex-direction:column;background:#222}#glorp-convo .scrollable{min-height:0}" });
+      await page.evaluate(() => { const s = document.querySelector("#glorp-convo .scrollable"); s.scrollTop = 0; s.dispatchEvent(new Event("scroll")); });
+      await page.waitForSelector("#glorp-convo .glorp-convo-lines.chat-unpinned");
+      await page.click("#glorp-convo .glorp-convo-newest");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-convo-line").length === 600);
+      const end = await page.evaluate(() => { const s = document.querySelector("#glorp-convo .scrollable"); return s.scrollHeight - s.scrollTop - s.clientHeight; });
+      assert(end < 5, "at the bottom: " + end);
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-lines.chat-unpinned").count(), 0);
+      await sized.evaluate((n) => n.remove());
+      await page.keyboard.press("Escape");
+    });
+
     await test("the paperclip: with uploads off it opens their settings; a button can be hidden from Chat", async () => {
       await page.click("#chat-glorp-upload-btn");
       assert.strictEqual((await state(page)).heading, "Uploads");
@@ -447,6 +474,81 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert((await state(p)).open);
       assert.deepStrictEqual(errs, []);
       await early.close();
+    });
+
+    await test("bigscreen: Mentions, Log search and Conversation open bigger beside chat, in chat with a click, in the middle as set", async () => {
+      const top = await context.newPage();
+      top.on("pageerror", (e) => errors.push(e.message));
+      await top.goto(base + "/bigscreen");
+      const frame = top.frames().find((f) => f.url().endsWith("/embed/chat"));
+      await frame.waitForSelector("#chat-glorp-mentions-btn");
+      await frame.click("#chat-glorp-mentions-btn");
+      // Over the stream, beside chat's frame, as tall as it; chat's own copy is gone from the frame.
+      await top.waitForSelector("#glorp-finder-stage #glorp-mentions.active .glorp-mention-line");
+      assert.strictEqual(await frame.evaluate(() => document.getElementById("glorp-mentions")), null);
+      const box = await top.evaluate(() => {
+        const s = document.getElementById("glorp-finder-stage").getBoundingClientRect(), f = document.querySelector("iframe").getBoundingClientRect();
+        return { right: s.right, left: s.left, width: s.width, height: s.height, frameLeft: f.left };
+      });
+      assert(box.right <= box.frameLeft && box.width > 600 && box.width <= 860 && box.height > 700, JSON.stringify(box));
+      // chat's own styles came along (here the stand-in's), and a line's name opens its menu there.
+      assert(await top.evaluate(() => document.getElementById("glorp-finder-stage").shadowRoot.querySelectorAll("style").length > 2));
+      await top.click("#glorp-finder-stage #glorp-mentions .glorp-mention-line .user");
+      await top.waitForSelector("#glorp-finder-stage .glorp-nick-menu");
+      await top.mouse.click(5, 5);
+      assert.strictEqual(await top.locator("#glorp-finder-stage .glorp-nick-menu").count(), 0, "a click elsewhere closes the name's menu");
+      await shot(top, "finder-big-side");
+      // Log search there: its days always shown; suggestions work on that page too.
+      await top.click("#glorp-finder-stage #glorp-mentions .glorp-tab:has-text('Log search')");
+      assert(await top.isVisible("#glorp-finder-stage .glorp-search-dates"));
+      await frame.evaluate(() => document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: [["Kettle", ""], ["Kestrel", ""]], all: true }) })));
+      await top.click("#glorp-finder-stage #glorp-search input[placeholder=Name]");
+      await top.keyboard.type("Ke");
+      await top.waitForSelector("#glorp-finder-stage .glorp-suggest li");
+      await top.keyboard.press("Escape");
+      assert.strictEqual(await top.locator("#glorp-finder-stage .glorp-suggest").count(), 0);
+      assert(await top.isVisible("#glorp-finder-stage #glorp-search.active"), "Escape closed the list only");
+      await top.click("#glorp-finder-stage #glorp-search .glorp-tab:has-text('Conversation')");
+      await top.click("#glorp-finder-stage #glorp-convo .glorp-chip:has-text('Last 2 hours')");
+      await top.waitForSelector("#glorp-finder-stage #glorp-convo .glorp-convo-line");
+      const cols = await top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot; return [r.querySelector(".glorp-convo-form").getBoundingClientRect().right, r.querySelector(".glorp-convo-lines").getBoundingClientRect().left]; });
+      assert(cols[0] <= cols[1] + 1, "the form beside the lines: " + cols);
+      assert(!(await top.locator("#glorp-finder-stage .glorp-convo-lines.chat-unpinned").count()), "all in view, up to now: no More messages below");
+      await shot(top, "finder-big-convo");
+      await top.click("#glorp-finder-stage #glorp-convo .glorp-tab:has-text('Log search')");
+      // The corner button puts it in chat (days behind "Days…" there), and back.
+      await top.click("#glorp-finder-stage #glorp-search .glorp-place-btn");
+      await frame.waitForSelector("#glorp-search.active");
+      assert(!(await top.isVisible("#glorp-finder-stage")));
+      assert(!(await frame.isVisible("#glorp-search .glorp-search-dates")));
+      await frame.click("#glorp-search .glorp-search-dates-btn");
+      assert(await frame.isVisible("#glorp-search .glorp-search-dates"));
+      await frame.click("#glorp-search .glorp-place-btn");
+      await top.waitForSelector("#glorp-finder-stage #glorp-search.active");
+      // Escape typed in the bigger window closes it.
+      await top.click("#glorp-finder-stage #glorp-search input[placeholder=Words]");
+      await top.keyboard.press("Escape");
+      assert(!(await top.isVisible("#glorp-finder-stage")));
+      // In the middle, as set: the whole page dimmed, the window centred; a click on the dim closes it.
+      await frame.evaluate(() => { document.querySelector("#chat-glorp-btn").click(); });
+      await top.waitForSelector("#glorp-settings.active");
+      await top.click("#glorp-settings .gs-nav-item:has-text('Chat')");
+      await top.selectOption("#glorp-finder-place", "centre");
+      await top.keyboard.press("Escape");
+      await frame.click("#chat-glorp-mentions-btn");
+      await top.waitForSelector("#glorp-finder-stage[data-place=centre] #glorp-search.active");
+      const mid = await top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot.getElementById("chat").getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; });
+      assert.deepStrictEqual(mid, [640, 400]);
+      await shot(top, "finder-big-centre");
+      await top.mouse.click(20, 780);
+      assert(!(await top.isVisible("#glorp-finder-stage")));
+      // Chat under the stream (an upright window): in chat whatever the setting.
+      await top.setViewportSize({ width: 600, height: 900 });
+      await frame.click("#chat-glorp-mentions-btn");
+      await frame.waitForSelector("#glorp-search.active");
+      assert(!(await top.isVisible("#glorp-finder-stage")));
+      assert(!(await frame.isVisible("#glorp-search .glorp-place-btn")), "no bigger where it can't be");
+      await top.close();
     });
 
     await test("bigscreen: the panel from chat's frame covers the whole top page", async () => {

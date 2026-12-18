@@ -274,6 +274,15 @@
   (userscript `browser`, apps `mobile`); deleted profiles' values stay null;
   the userscript no longer writes `theme`. The app's side is `chat/Looks.kt`,
   which keeps `theme` level with the `mobile` profile for older versions.
+- Mentions, Log search and Conversation on bigscreen (`homeFinder`, `stage`):
+  while chat is beside the stream they move out of chat's frame into a shadow
+  root on bigscreen's page (`#glorp-finder-stage`), beside chat over the stream
+  or in the middle (`state.local.finderPlace`: side, centre, chat; this browser
+  only). The shadow root holds copies of chat's stylesheets (cloned from chat's
+  `<head>`, again when it changes), so lines, emotes and flairs look as in chat
+  and nothing reaches bigscreen. Code there must not assume chat's `document`:
+  use the node's `ownerDocument` / `getRootNode()`. Chat under the stream, a
+  player in fullscreen or under 380 px beside chat: back in chat.
 - Userscript test builds: `pages/userscript/test/glorp.user.js`, the branch's
   script with `@version 3.45-test.N` and the test address as its update URL
   (same name, so installing it replaces Glorp and keeps its settings). Published
