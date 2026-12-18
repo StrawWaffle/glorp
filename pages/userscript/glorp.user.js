@@ -10201,16 +10201,22 @@
   var CONVO_FOLLOW = 5000;
   function convoToNewest() {
     var c = convo, sc = convoPanel.querySelector(".scrollable");
-    sc.scrollTop = sc.scrollHeight;
+    sc.scrollTop = convoNewestFirst() ? 0 : sc.scrollHeight;
     if (!c.ended && c.from != null) { c.follow = true; moreConvo(); }
-    markConvoUnpinned();
+    markConvoBars();
   }
-  /** Shown, as chat's own, once you're more than a screen from the bottom or more is still to load. */
-  function markConvoUnpinned() {
+  /**
+   * The bars over the lines: "More messages below" (oldest first), as chat's own, once you're
+   * more than a screen from the bottom or more is still to load; and over the top, once you're
+   * more than a screen down, back to the start, or newest first, back to the newest.
+   */
+  function markConvoBars() {
     if (!convoPanel) return;
-    var c = convo, sc = convoPanel.querySelector(".scrollable"), wrap = convoPanel.querySelector(".glorp-convo-lines");
+    var c = convo, rev = convoNewestFirst(), sc = convoPanel.querySelector(".scrollable"), wrap = convoPanel.querySelector(".glorp-convo-lines");
     var away = sc.scrollHeight - sc.scrollTop - sc.clientHeight;
-    wrap.classList.toggle("chat-unpinned", c.from != null && !c.follow && (away > sc.clientHeight || (away > 40 && !c.ended)));
+    wrap.classList.toggle("chat-unpinned", !rev && c.from != null && !c.follow && (away > sc.clientHeight || (away > 40 && !c.ended)));
+    wrap.classList.toggle("glorp-scrolled", c.from != null && sc.scrollTop > sc.clientHeight);
+    convoPanel._fields.top.textContent = rev ? "Back to the newest" : "Back to the start";
   }
   /** The cursor that carries on after [line]: polecat's is its id, the archive's its time. */
   function convoAfter(source, line) { return source === "polecat" ? line.id : line.date; }
@@ -10232,7 +10238,7 @@
       // Jumping to the newest: pages until the end, kept at the bottom.
       if (c.follow) {
         var sc = convoPanel.querySelector(".scrollable");
-        sc.scrollTop = sc.scrollHeight;
+        sc.scrollTop = convoNewestFirst() ? 0 : sc.scrollHeight;
         if (!c.failed && !c.ended && c.lines.length < CONVO_FOLLOW) { moreConvo(); return; }
         c.follow = false;
       }
@@ -10264,7 +10270,7 @@
         next: c.next, loading: false, ended: c.ended, failed: false, source: source };
       keepConvo(wider);
       convo = wider;
-      renderConvo(false, true);
+      renderConvo(false);
     }).catch(function () { c.extending = false; c.extendFailed = true; if (c === convo) renderConvo(); });
   }
   /** Ten minutes more after (up to now): carries on from the last line loaded. */
@@ -10313,7 +10319,8 @@
     convo.scrollToMark = true;
     keepConvo(convo);
     renderConvo(true);
-    if (!convo.lines.length && !convo.ended) moreConvo();
+    if (convoNewestFirst() && !convo.mark && convo.to == null && !convo.ended) { convo.follow = true; moreConvo(); }
+    else if (!convo.lines.length && !convo.ended) moreConvo();
   }
   /** A line clicked: the chat around it; [to] is whom it names, when known. */
   function openConvoAround(l, to) {
@@ -10329,55 +10336,79 @@
     var day = new Date(mark.date).toISOString().slice(0, 10);
     return "https://rustlesearch.dev/?username=" + encodeURIComponent(mark.nick) + "&start_date=" + day + "&end_date=" + day + "&channel=Destinygg";
   }
-  function renderConvo(scrollToMark, keepPlace) {
+  /** Conversation newest first (state.local.convoNewest, this browser only) instead of as chat reads, oldest first. */
+  /** "Back to the top" over [scroller]'s top (wrapped in a .glorp-lines-wrap), once it's more than a screen down. */
+  function topBar(scroller) {
+    var bar = el("div", { "class": "chat-scroll-notify glorp-to-top", role: "button", tabindex: "0", text: "Back to the top", onclick: function () { scroller.scrollTop = 0; } });
+    bar.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); bar.click(); } });
+    scroller.addEventListener("scroll", function () { if (bar.parentNode) bar.parentNode.classList.toggle("glorp-scrolled", scroller.scrollTop > scroller.clientHeight); }, { passive: true });
+    return bar;
+  }
+  function convoNewestFirst() { return state.local.convoNewest === true; }
+  /** The first line in view and how far it sits from the list's top, to put it back there after drawing. */
+  function lineInView(scroller) {
+    var top = scroller.getBoundingClientRect().top, lines = scroller.querySelectorAll(".glorp-convo-line");
+    for (var i = 0; i < lines.length; i++) {
+      var r = lines[i].getBoundingClientRect();
+      if (r.bottom > top) return { key: lines[i].getAttribute("data-k"), at: r.top - top };
+    }
+    return null;
+  }
+  function convoLineKey(m) { return m.id != null ? String(m.id) : m.date + "|" + m.nick; }
+  function renderConvo(scrollToMark) {
     var box = convoPanel && convoPanel.querySelector("#glorp-convo-list");
     if (!box) return;
-    var c = convo;
-    showCredit("glorp-convo-credit", c.source, POLECAT + "/convo", [document.createTextNode(" · "), el("a", { href: "#", text: "Open there", onclick: function (e) {
+    var c = convo, rev = convoNewestFirst();
+    showCredit("glorp-convo-credit", c.source, POLECAT + "/convo", [document.createTextNode(" \u00b7 "), el("a", { href: "#", text: "Open there", onclick: function (e) {
       e.preventDefault();
       if (convo.from == null) return;
       window.open(POLECAT + "/convo?from=" + utcParam(convo.from) + (convo.to != null ? "&to=" + utcParam(convo.to) : "") +
         (convo.users.length ? "&users=" + convo.users.map(encodeURIComponent).join(",") : "") + (convo.mutual ? "&mutual=true" : ""), "_blank", "noopener");
     } })]);
     var scroller = convoPanel.querySelector(".scrollable");
-    var fromBottom = scroller.scrollHeight - scroller.scrollTop;
+    var held = scroller.scrollTop > 0 ? lineInView(scroller) : null;
     renderConvoForm();
     box.textContent = "";
-    if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Add names, or pick a time to see everyone. A line clicked in Mentions, Log search or Links shows the chat around it." })); return; }
-    if (c.lines.length || c.ended) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [c.extending ? "Loading\u2026" :
-      el("a", { href: "#", text: c.extendFailed ? "Chat logs didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]));
+    if (c.from == null) { box.appendChild(el("p", { "class": "glorp-note", text: "Add names, or pick a time to see everyone. A line clicked in Mentions, Log search or Links shows the chat around it." })); markConvoBars(); return; }
+    // The earlier end (a link 10 minutes back) and the later end (loading, more, or up to now): ends swap with the order.
+    var earlier = c.lines.length || c.ended ? el("p", { "class": "glorp-note glorp-convo-more" }, [c.extending ? "Loading\u2026" :
+      el("a", { href: "#", text: c.extendFailed ? "Chat logs didn't answer. Try again" : "10 minutes earlier", onclick: function (e) { e.preventDefault(); earlierConvo(); } })]) : null;
     var names = c.users.map(function (u) { return u.toLowerCase(); });
     var mutual = c.mutual && names.length > 1;
-    var day = null, marked = null, shown = 0;
     learnNicks(c.lines);
-    c.lines.forEach(function (m) {
-      if (mutual) {
-        var from = String(m.nick).toLowerCase(), words = String(m.text || "").toLowerCase().split(/[^\w]+/);
-        if (!names.some(function (n) { return n !== from && words.indexOf(n) >= 0; })) return;
-      }
+    var shown = c.lines.filter(function (m) {
+      if (!mutual) return true;
+      var from = String(m.nick).toLowerCase(), words = String(m.text || "").toLowerCase().split(/[^\w]+/);
+      return names.some(function (n) { return n !== from && words.indexOf(n) >= 0; });
+    });
+    var later = null;
+    if (c.loading) later = el("p", { "class": "glorp-note", text: "Loading\u2026" });
+    else if (c.failed) later = el("p", { "class": "glorp-note", text: "Chat logs aren't answering right now. Scroll again to retry." });
+    else if (c.ended && !shown.length) {
+      // Nothing logged then (polecat starts in December 2025): rustlesearch.dev might have it.
+      later = el("p", { "class": "glorp-note" }, [c.lines.length ? "No lines to each other here. " : "No chat logged then. ",
+        c.mark ? el("a", { href: rustleDay(c.mark), target: "_blank", rel: "noopener", text: "Look on rustlesearch.dev" }) : null]);
+    } else if (c.ended && c.to != null && c.to < Date.now()) later = el("p", { "class": "glorp-note glorp-convo-more" }, [
+      el("a", { href: "#", text: "10 minutes later", onclick: function (e) { e.preventDefault(); laterConvo(); } })]);
+    else if (c.ended) later = el("p", { "class": "glorp-note", text: "Up to now." });
+    var day = null, marked = null, keep = null;
+    if (rev ? later : earlier) box.appendChild(rev ? later : earlier);
+    (rev ? shown.slice().reverse() : shown).forEach(function (m) {
       var d = new Date(m.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
       var line = mentionLine(m, null, { around: false, names: true });
       line.classList.add("glorp-convo-line");
+      line.setAttribute("data-k", convoLineKey(m));
       if (isMarked(m, c.mark)) { line.classList.add("glorp-convo-mark"); marked = line; }
+      if (held && line.getAttribute("data-k") === held.key) keep = line;
       box.appendChild(line);
-      shown++;
     });
-    var end = c.loading ? "Loading\u2026" : c.failed ? "Chat logs aren't answering right now. Scroll again to retry." : "";
-    if (end) box.appendChild(el("p", { "class": "glorp-note", text: end }));
-    else if (c.ended && !shown) {
-      // Nothing logged then (polecat starts in December 2025): rustlesearch.dev might have it.
-      box.appendChild(el("p", { "class": "glorp-note" }, [c.lines.length ? "No lines to each other here. " : "No chat logged then. ",
-        c.mark ? el("a", { href: rustleDay(c.mark), target: "_blank", rel: "noopener", text: "Look on rustlesearch.dev" }) : null]));
-    } else if (c.ended && c.to != null && c.to < Date.now()) box.appendChild(el("p", { "class": "glorp-note glorp-convo-more" }, [
-      el("a", { href: "#", text: "10 minutes later", onclick: function (e) { e.preventDefault(); laterConvo(); } })]));
-    else if (c.ended) box.appendChild(el("p", { "class": "glorp-note", text: "Up to now." }));
-    if (keepPlace) scroller.scrollTop = scroller.scrollHeight - fromBottom;
-    else if (scrollToMark && marked && c.scrollToMark) {
+    if (rev ? earlier : later) box.appendChild(rev ? earlier : later);
+    if (scrollToMark && marked && c.scrollToMark) {
       c.scrollToMark = false;
       scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
-    }
-    markConvoUnpinned();
+    } else if (keep) scroller.scrollTop += keep.getBoundingClientRect().top - scroller.getBoundingClientRect().top - held.at;
+    markConvoBars();
   }
   // The form over a conversation: names as chips (with suggestions), a time, "Only to each
   // other", and the pair or everyone around a clicked line. A change shows the new
@@ -10462,6 +10493,8 @@
     f.times.hidden = !convoPicking;
     f.what.textContent = c.from == null ? "" : convoWhen(c);
     f.mutualLabel.hidden = c.users.length < 2;
+    f.order.classList.toggle("on", convoNewestFirst());
+    f.order.setAttribute("aria-pressed", String(convoNewestFirst()));
     f.mutual.checked = !!c.mutual;
     f.pair.textContent = "";
     if (!c.mark) return;
@@ -10502,19 +10535,31 @@
           el("p", { "class": "glorp-note glorp-convo-warn", hidden: "", role: "status" }),
           el("div", { "class": "glorp-chips glorp-convo-presets" }),
           el("div", { "class": "glorp-convo-times", hidden: "" }, [from, to, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
-          el("div", { "class": "glorp-convo-row" }, [el("span", { "class": "glorp-convo-what" }), mutualLabel]),
+          el("div", { "class": "glorp-convo-row" }, [el("span", { "class": "glorp-convo-what" }),
+            el("button", { type: "button", "class": "glorp-chip glorp-convo-order", tip: "Newest at the top instead of as chat reads", text: "Newest first", onclick: function () {
+              state.local.convoNewest = !convoNewestFirst(); save();
+              var c = convo, sc = convoPanel.querySelector(".scrollable");
+              c.scrollToMark = true;
+              renderConvo(true);
+              if (!c.mark) { sc.scrollTop = 0; if (convoNewestFirst() && !c.ended && c.from != null) { c.follow = true; moreConvo(); } }
+              markConvoBars();
+            } }), mutualLabel]),
           el("div", { "class": "glorp-convo-pair" }),
         ]),
-        el("div", { "class": "glorp-convo-lines" }, [
+        el("div", { "class": "glorp-convo-lines glorp-lines-wrap" }, [
           el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-convo-list", "class": "chat-lines" })]),
           el("div", { "class": "chat-scroll-notify glorp-convo-newest", role: "button", tabindex: "0", text: "More messages below", onclick: function () { convoToNewest(); } }),
+          el("div", { "class": "chat-scroll-notify glorp-to-top", role: "button", tabindex: "0", onclick: function () {
+            if (convoNewestFirst()) convoToNewest();
+            else { convoPanel.querySelector(".scrollable").scrollTop = 0; markConvoBars(); }
+          } }),
         ]),
         el("p", { id: "glorp-convo-credit", "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var q = function (sel) { return convoPanel.querySelector(sel); };
     convoPanel._fields = { input: input, chips: chips, me: me, from: from, to: to, mutual: mutual, mutualLabel: mutualLabel,
-      warn: q(".glorp-convo-warn"), presets: q(".glorp-convo-presets"), times: q(".glorp-convo-times"), what: q(".glorp-convo-what"), pair: q(".glorp-convo-pair") };
+      warn: q(".glorp-convo-warn"), top: q(".glorp-to-top"), order: q(".glorp-convo-order"), presets: q(".glorp-convo-presets"), times: q(".glorp-convo-times"), what: q(".glorp-convo-what"), pair: q(".glorp-convo-pair") };
     suggestNames(input, { onPick: function (nick) { input.value = ""; addConvoNames(nick); } });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); addConvoNames(input.value); input.value = ""; }
@@ -10529,15 +10574,19 @@
     });
     var scroller = convoPanel.querySelector(".scrollable"), lastTop = 0;
     scroller.addEventListener("scroll", function () {
-      var c = convo, top = scroller.scrollTop, up = top < lastTop;
+      var c = convo, rev = convoNewestFirst(), top = scroller.scrollTop, up = top < lastTop, down = top > lastTop;
       lastTop = top;
-      if (up) c.follow = false;
-      markConvoUnpinned();
-      // Up to the top: 10 minutes earlier, the place kept. Down to the end: more, then 10 minutes later.
-      if (up && top < 80 && c.from != null && (c.lines.length || c.ended) && !c.extending && !c.extendFailed) { earlierConvo(); return; }
-      if (top + scroller.clientHeight > scroller.scrollHeight - 200) {
+      // Scrolling away from the newest stops a jump to it.
+      if (rev ? down : up) c.follow = false;
+      markConvoBars();
+      if (c.from == null) return;
+      var nearTop = top < (rev ? 200 : 80), nearEnd = top + scroller.clientHeight > scroller.scrollHeight - 200;
+      // Towards the earlier end: 10 minutes earlier, the place kept. Towards the later end: more, then 10 minutes later.
+      var toEarlier = rev ? down && nearEnd : up && nearTop, toLater = rev ? nearTop && !down : nearEnd && !up;
+      if (toEarlier && (c.lines.length || c.ended) && !c.extending && !c.extendFailed) { earlierConvo(); return; }
+      if (toLater) {
         if (c.failed) c.failed = false;
-        if (c.ended && !up && !c.loading && c.to != null && c.to < Date.now()) laterConvo();
+        if (c.ended && !c.loading && c.to != null && c.to < Date.now()) laterConvo();
         else moreConvo();
       }
     }, { passive: true });
@@ -10739,11 +10788,12 @@
       el("div", { "class": "chat-menu-inner" }, [
         el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs("mentions"), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
         el("form", { "class": "glorp-mentions-name", onsubmit: function (e) { e.preventDefault(); var n = nameIn.value.trim(); if (n) showMentionsOf(n); } }, [nameIn, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
-        el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [list]),
+        el("div", { "class": "glorp-lines-wrap" }, [el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [list])]),
         el("p", { id: "glorp-mentions-credit", "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var scroller = mentionsPanel.querySelector(".scrollable");
+    scroller.parentNode.appendChild(topBar(scroller));
     scroller.addEventListener("scroll", function () {
       if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200) {
         if (mentions.failed) mentions.failed = false;
@@ -10874,11 +10924,12 @@
         } }, [
           nameIn, wordsIn, datesChip, el("button", { "class": "btn btn-dark", type: "submit", text: "Search" }), dates,
         ]),
-        el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-search-list", "class": "chat-lines" })]),
+        el("div", { "class": "glorp-lines-wrap" }, [el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-search-list", "class": "chat-lines" })])]),
         el("p", { "class": "glorp-note glorp-credit" }, ["Search by ", el("a", { href: "https://rustlesearch.dev/", target: "_blank", rel: "noopener", text: "rustlesearch.dev" })]),
       ]),
     ]);
     var scroller = searchPanel.querySelector(".scrollable");
+    scroller.parentNode.appendChild(topBar(scroller));
     scroller.addEventListener("scroll", function () {
       if (!search.failed && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200) moreSearch();
     }, { passive: true });
@@ -12968,7 +13019,12 @@
       "#glorp-search.glorp-dates-on .glorp-search-dates-btn{opacity:1;background:rgba(127,127,127,.25)}#glorp-search .glorp-search-dates-btn{flex:none}" +
       ".glorp-big #glorp-search .glorp-search-dates{display:flex;flex-basis:auto;flex:1 1 22em}.glorp-big #glorp-search .glorp-search-dates-btn{display:none}" +
       // Conversation's lines and chat's "More messages below" over their bottom.
-      "#glorp-convo .glorp-convo-lines{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}" +
+      // A list in a wrap of its own, for the bars over its top and bottom.
+      ".glorp-lines-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}" +
+      ".glorp-lines-wrap .glorp-to-top{position:absolute;left:.6em;right:.6em;z-index:6;padding:.25em 0;text-align:center;cursor:pointer;border-radius:.25em;background:#222;" +
+        "top:-2.5em !important;bottom:auto !important;opacity:0 !important;pointer-events:none;transition:top 250ms,opacity 250ms}" +
+      ".glorp-lines-wrap.glorp-scrolled .glorp-to-top{top:.3em !important;opacity:1 !important;pointer-events:auto}" +
+      "#glorp-convo .glorp-convo-row .glorp-convo-order{flex:none}" +
       "#glorp-convo .glorp-convo-newest{z-index:5}#glorp-convo .glorp-convo-lines:not(.chat-unpinned) .glorp-convo-newest{opacity:0;pointer-events:none}" +
       // Wide enough, Conversation puts its form beside the lines.
       "@container (min-width: 640px){" +

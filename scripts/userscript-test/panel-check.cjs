@@ -388,6 +388,27 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       const end = await page.evaluate(() => { const s = document.querySelector("#glorp-convo .scrollable"); return s.scrollHeight - s.scrollTop - s.clientHeight; });
       assert(end < 5, "at the bottom: " + end);
       assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-lines.chat-unpinned").count(), 0);
+      // Far down: back to the start, over the top.
+      await page.waitForSelector("#glorp-convo .glorp-convo-lines.glorp-scrolled");
+      assert.strictEqual(await page.textContent("#glorp-convo .glorp-to-top"), "Back to the start");
+      await page.click("#glorp-convo .glorp-to-top");
+      assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-convo .scrollable").scrollTop), 0);
+      // Newest first: the newest line on top, the earlier end's link at the bottom; and back.
+      await page.click("#glorp-convo .glorp-convo-order");
+      assert.match(await page.textContent("#glorp-convo .glorp-convo-line .text"), /line 599/);
+      assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-convo-list").lastElementChild.textContent), "10 minutes earlier");
+      assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-convo .scrollable").scrollTop), 0);
+      // The line in view stays put when the list is drawn again.
+      const held = await page.evaluate(() => {
+        const s = document.querySelector("#glorp-convo .scrollable"); s.scrollTop = 3000;
+        const r = s.getBoundingClientRect(), l = [...s.querySelectorAll(".glorp-convo-line")].find((x) => x.getBoundingClientRect().bottom > r.top);
+        return l.textContent;
+      });
+      await page.click("#glorp-convo .glorp-chip:has-text('Pick')");
+      await page.click("#glorp-convo .glorp-chip:has-text('Pick')");
+      assert.strictEqual(await page.evaluate(() => { const s = document.querySelector("#glorp-convo .scrollable"), r = s.getBoundingClientRect(); return [...s.querySelectorAll(".glorp-convo-line")].find((x) => x.getBoundingClientRect().bottom > r.top).textContent; }), held);
+      await page.click("#glorp-convo .glorp-convo-order");
+      assert.match(await page.textContent("#glorp-convo .glorp-convo-line .text"), /line 0$/);
       await sized.evaluate((n) => n.remove());
       await page.keyboard.press("Escape");
     });
