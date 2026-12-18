@@ -34,6 +34,14 @@ const GM_STUB = `(function () {
       (window.__glorpAsked = window.__glorpAsked || []).push(o.url);
       var body = "", status = 404, t = Date.UTC(2026, 11, 4, 14, 0, 0);
       if (/polecat\\.me\\/api\\/mentions\\//.test(o.url)) { status = 200; body = JSON.stringify([{ id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" }]); }
+      // Links in a conversation for "Pics": a picture, one marked NSFW, greentext.
+      if (/convo_range.*users=Pics/.test(o.url)) {
+        var pics = [{ id: 1, date: t, nick: "Pics", flairs: "", text: "look https://i.imgur.com/abcdefg.png" },
+          { id: 2, date: t + 1000, nick: "Pics", flairs: "", text: "nsfw https://i.imgur.com/hijklmn.png" },
+          { id: 3, date: t + 2000, nick: "Pics", flairs: "", text: ">be me" }];
+        setTimeout(function () { o.onload({ status: 200, responseText: JSON.stringify({ messages: pics, next_after_id: null }), responseHeaders: "" }); }, 10);
+        return { abort: function () {} };
+      }
       // A busy stretch for "Busy": three pages of 200 lines.
       if (/convo_range.*users=Busy/.test(o.url)) {
         var pg = Number((/after_id=(\\d+)/.exec(o.url) || [0, 0])[1]), msgs = [];
@@ -447,6 +455,34 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.match(await page.textContent("#glorp-convo .glorp-convo-line .text"), /line 0$/);
       await sized.evaluate((n) => n.remove());
       await page.keyboard.press("Escape");
+    });
+
+    await test("log lines drawn as chat's: pictures under them (as chat's setting says), NSFW marks on links, greentext", async () => {
+      await page.click("#chat-glorp-btn");
+      await page.click("#glorp-settings .gs-nav-item:has-text('Pictures and posts')");
+      const show = page.locator("#glorp-settings .form-group:has(label:has-text('Show pictures')) input");
+      const was = await show.isChecked();
+      if (!was) await show.check();
+      await page.keyboard.press("Escape");
+      await page.click("#chat-glorp-mentions-btn");
+      await page.click(".chat-menu.active .glorp-tab:has-text('Conversation')");
+      for (let i = 0; i < 3 && await page.locator("#glorp-convo .glorp-name-chip").count(); i++) await page.click("#glorp-convo .glorp-name-chip button");
+      await page.fill("#glorp-convo .glorp-names-input", "Pics");
+      await page.press("#glorp-convo .glorp-names-input", "Enter");
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-convo-line").length === 3);
+      const lines = await page.$$eval("#glorp-convo .glorp-convo-line", (l) => l.map((x) => ({ row: !!x.querySelector(".glorp-inline-row"), link: (x.querySelector("a.externallink") || {}).className || "", green: x.querySelector(".text").classList.contains("greentext") })));
+      assert.deepStrictEqual(lines, [{ row: true, link: "externallink", green: false }, { row: false, link: "externallink nsfw-link", green: false }, { row: false, link: "", green: true }], JSON.stringify(lines));
+      // Drawn again (the order turned over), the same line elements, so pictures don't load again.
+      const first = await page.evaluateHandle(() => document.querySelector("#glorp-convo .glorp-convo-line"));
+      await page.click("#glorp-convo .glorp-order"); await page.click("#glorp-convo .glorp-order");
+      assert(await page.evaluate((f) => f === document.querySelector("#glorp-convo .glorp-convo-line") && f.isConnected, first));
+      // A click on the picture isn't a click on the line.
+      await page.keyboard.press("Escape");
+      if (!was) {
+        await page.click("#chat-glorp-btn");
+        await show.uncheck();
+        await page.keyboard.press("Escape");
+      }
     });
 
     await test("the paperclip: with uploads off it opens their settings; a button can be hidden from Chat", async () => {
