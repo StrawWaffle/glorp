@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.23
+// @version      4.24-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10067,12 +10067,26 @@
     var key = m[1].toLowerCase();
     return finderNicks.has(key) || watchingOf.has(key) ? m[1] : null;
   }
+  // Lines of the logs as chat draws its own: greentext, a message's NSFW / NSFL / spoiler
+  // marks on its links (as chat-gui's UrlFormatter), and with opts.media the pictures, cards
+  // and link titles under it (inline, titleLinks), by the same settings as chat.
+  function linkTags(text) {
+    var t = String(text || "");
+    return (/\bnsfl\b/i.test(t) ? " nsfl-link" : "") + (/\bnsfw\b/i.test(t) ? " nsfw-link" : "") + (/\bspoilers?\b/i.test(t) ? " spoilers-link" : "");
+  }
+  // A log line is drawn once and kept with its message, so drawing a list again keeps its pictures.
+  var drawnLines = new WeakMap();
+  function logLine(l, make) {
+    var line = drawnLines.get(l);
+    if (!line) { line = make(); drawnLines.set(l, line); }
+    return line;
+  }
   function mentionLine(l, hit, opts) {
     opts = opts || {};
-    var text = el("span", { "class": "text" });
+    var text = el("span", { "class": "text" + (/^\s*>/.test(l.text || "") ? " greentext" : "") }), tags = linkTags(l.text);
     (l.text || "").split(/(\s+)/).forEach(function (word) {
       if (emoteNames && emoteNames.has(word)) { text.appendChild(el("div", { "class": "emote " + word, title: word, text: word })); return; }
-      if (/^https?:\/\/\S+$/i.test(word)) { text.appendChild(el("a", { "class": "externallink", href: word, target: "_blank", rel: "nofollow noopener", text: word })); return; }
+      if (/^https?:\/\/\S+$/i.test(word)) { text.appendChild(el("a", { "class": "externallink" + tags, href: word, target: "_blank", rel: "nofollow noopener", text: word })); return; }
       // A name in the message offers the same as the sender's: their messages, or mentions of them.
       var who = opts.names ? nameIn(word) : null;
       if (who) {
@@ -10096,9 +10110,14 @@
       name.addEventListener("click", function (e) { openNickMenu(e, l.nick, opts.extra && opts.extra(l.nick)); });
     }
     if (around) line.addEventListener("click", function (e) {
-      if (e.target.closest("a[href]")) return; // a link in the message opens itself
+      if (e.target.closest("a[href],.glorp-inline-row")) return; // a link in the message, or its picture or card, opens itself
       openConvoAround(l, opts.to);
     });
+    if (opts.media) {
+      inline(line);
+      line._glorpFresh = titlesOn();
+      titleLinks(line);
+    }
     return line;
   }
   // A name clicked in Mentions, Log search or Conversation: their messages, or what's said to them.
@@ -10426,14 +10445,17 @@
     (rev ? shown.slice().reverse() : shown).forEach(function (m) {
       var d = new Date(m.date).toDateString();
       if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      var line = mentionLine(m, null, { around: false, names: true });
+      var line = logLine(m, function () { return mentionLine(m, null, { around: false, names: true, media: true }); });
       line.classList.add("glorp-convo-line");
       line.setAttribute("data-k", convoLineKey(m));
-      if (isMarked(m, c.mark)) { line.classList.add("glorp-convo-mark"); marked = line; }
+      var on = isMarked(m, c.mark);
+      line.classList.toggle("glorp-convo-mark", on);
+      if (on) marked = line;
       if (held && line.getAttribute("data-k") === held.key) keep = line;
       box.appendChild(line);
     });
     if (rev ? earlier : later) box.appendChild(rev ? earlier : later);
+    loadAllowedPictures(box);
     if (scrollToMark && marked && c.scrollToMark) {
       c.scrollToMark = false;
       scroller.scrollTop = Math.max(0, marked.offsetTop - scroller.clientHeight / 3);
@@ -10601,6 +10623,7 @@
       if (m[1].trim()) addConvoNames(m[1]);
     });
     var scroller = convoPanel.querySelector(".scrollable"), lastTop = 0;
+    stickToBottom(scroller, convoPanel.querySelector("#glorp-convo-list"), function () { return !convoNewestFirst(); });
     scroller.addEventListener("scroll", function () {
       var c = convo, rev = convoNewestFirst(), top = scroller.scrollTop, up = top < lastTop, down = top > lastTop;
       lastTop = top;
@@ -10893,6 +10916,20 @@
 
   function mentionsUp() { return state.local.mentionsUp === true; }
   /** A list turned over: drawn again, at its newest end. */
+  /**
+   * A list scrolled to its bottom while the newest is there ([bottom]()) stays at the bottom
+   * as pictures and cards under its lines load. Only for growth with the same lines: new lines
+   * keep the one in view instead (drawNewestFirst, renderConvo).
+   */
+  function stickToBottom(scroller, list, bottom) {
+    var pinned = false, count = -1;
+    scroller.addEventListener("scroll", function () { pinned = scroller.scrollTop > 0 && scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30; }, { passive: true });
+    if (window.ResizeObserver) new ResizeObserver(function () {
+      var n = list.childElementCount;
+      if (n !== count) { count = n; return; }
+      if (pinned && bottom()) scroller.scrollTop = scroller.scrollHeight;
+    }).observe(list);
+  }
   function turnOver(panel, render, up) {
     var sc = panel.querySelector(".scrollable");
     render();
@@ -10924,6 +10961,7 @@
       box.appendChild(x.line);
     });
     if (!up && note) box.appendChild(note);
+    loadAllowedPictures(box);
     if (up && atEnd) scroller.scrollTop = scroller.scrollHeight;
     else if (keep) scroller.scrollTop += keep.getBoundingClientRect().top - scroller.getBoundingClientRect().top - held.at;
   }
@@ -10939,7 +10977,7 @@
     var end = m.loading ? "Loading…" : m.failed ? "Chat logs aren't answering right now. Scroll again to retry."
       : m.ended ? (m.lines.length ? "" : "No mentions of " + m.nick + ". ") +
         (m.source === "archive" && m.windowFrom ? "Mentions here go back to " + new Date(m.windowFrom).toLocaleString() + "." : m.lines.length ? "No older mentions." : "") : "";
-    drawNewestFirst(box, mentionsUp(), m.lines.map(function (l) { return { l: l, line: mentionLine(l, hit, { names: true, to: m.nick }) }; }),
+    drawNewestFirst(box, mentionsUp(), m.lines.map(function (l) { return { l: l, line: logLine(l, function () { return mentionLine(l, hit, { names: true, to: m.nick, media: true }); }) }; }),
       end ? el("p", { "class": "glorp-note" }, [end].concat(m.ended && m.source === "archive" ? [" ",
         el("a", { href: POLECAT + "/mentions?usernames=" + encodeURIComponent(m.nick), target: "_blank", rel: "noopener", text: "Older ones on polecat.me" })] : [])) : null);
     showCredit("glorp-mentions-credit", m.source, POLECAT + "/mentions");
@@ -10960,6 +10998,7 @@
     ]);
     var scroller = mentionsPanel.querySelector(".scrollable");
     scroller.parentNode.appendChild(topBar(scroller, mentionsUp));
+    stickToBottom(scroller, list, mentionsUp);
     scroller.addEventListener("scroll", function () {
       if (atOlderEnd(scroller, mentionsUp())) {
         if (mentions.failed) mentions.failed = false;
@@ -11063,7 +11102,7 @@
     learnNicks(q.lines);
     var end = q.loading ? "Loading…" : q.failed ? q.failed
       : q.ended ? (q.lines.length ? "No older messages." : "No messages found.") : "";
-    drawNewestFirst(box, searchUp(), q.lines.map(function (l) { return { l: l, line: mentionLine(l, null, { names: true }) }; }),
+    drawNewestFirst(box, searchUp(), q.lines.map(function (l) { return { l: l, line: logLine(l, function () { return mentionLine(l, null, { names: true, media: true }); }) }; }),
       end ? el("p", { "class": "glorp-note", text: end }) : null);
   }
   function buildSearch() {
@@ -11092,6 +11131,7 @@
     ]);
     var scroller = searchPanel.querySelector(".scrollable");
     scroller.parentNode.appendChild(topBar(scroller, searchUp));
+    stickToBottom(scroller, searchPanel.querySelector("#glorp-search-list"), searchUp);
     scroller.addEventListener("scroll", function () {
       if (!search.failed && atOlderEnd(scroller, searchUp())) moreSearch();
     }, { passive: true });
@@ -13225,6 +13265,8 @@
         ".glorp-big #glorp-convo .glorp-convo-row{flex-direction:column;align-items:flex-start}" +
       "}" +
       ".glorp-big .glorp-mention-line{white-space:normal}" +
+      // Pictures loading above the line you're reading don't push it away (chat turns this off for its own lines).
+      "#glorp-mentions-list,#glorp-search-list,#glorp-convo-list{overflow-anchor:auto !important}" +
       // Links bigger: a grid of cards, days and notes across it.
       "@container (min-width: 560px){" +
         "#chat.glorp-big #glorp-links-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(17em,1fr));gap:.6em;padding:.6em;align-items:start}" +
