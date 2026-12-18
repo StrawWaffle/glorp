@@ -123,6 +123,17 @@ async function until(fn, ms, what) {
       await wake(p);
       await p.mouse.move(box.x + box.w * 0.5, box.y);
       await until(() => p.evaluate(() => { const i = document.querySelector("#glorp-player .gp-bubble .gp-pic.gp-shown"); return !!i && i.naturalWidth > 0 && /\/media\/thumbnails\/thumb\d+\.jpg$/.test(i.src); }), 10000, "a frame in the hover");
+      // Near either end the frame keeps its size: the bubble isn't squeezed by the room left.
+      for (const at of [0.97, 0.03, 0.97]) {
+        await p.mouse.move(box.x + box.w * at, box.y);
+        await new Promise((r) => setTimeout(r, 50));
+        const s = await p.evaluate(() => {
+          const pic = document.querySelector("#glorp-player .gp-bubble .gp-pic"), b = document.querySelector("#glorp-player .gp-bubble").getBoundingClientRect();
+          const l = document.querySelector("#glorp-player .gp-line").getBoundingClientRect();
+          return { w: pic.getBoundingClientRect().width, left: b.left - l.left, right: l.right - b.right };
+        });
+        assert(Math.round(s.w) === 192 && s.left >= -1 && s.right >= -1, "the hover's frame at " + at + ": " + JSON.stringify(s));
+      }
       if (kickChannel === "destiny") {
         // The chapters' own button lists them; a pick goes there.
         await wake(p);

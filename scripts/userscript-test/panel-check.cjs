@@ -56,6 +56,25 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 <div id="chat-input-frame"><div id="chat-input-wrap" style="position:relative"><textarea id="chat-input-control" placeholder="Write something Kettle ..."></textarea></div></div>
 <div id="chat-tools-wrap"><div class="chat-tools-group"><a id="chat-emoticon-btn" class="chat-tool-btn"></a><a id="chat-whisper-btn" class="chat-tool-btn"></a></div>
 <div class="chat-tools-group"><a id="chat-watching-focus-btn" class="chat-tool-btn"><i class="btn-icon"></i></a><a id="chat-settings-btn" class="chat-tool-btn"></a><a id="chat-users-btn" class="chat-tool-btn"></a></div></div></div>
+<style>#chat-user-info{display:none;position:absolute;top:0;left:0;right:0;background:#222;z-index:10}#chat-user-info.active{display:block}</style>
+<div id="chat-user-info" class="chat-menu"><div class="chat-menu-inner"><div class="toolbar"><h5><span>User Info</span> <i class="chat-menu-close"></i></h5></div>
+<div class="user-identity"><span class="username"></span></div><div class="user-info"><h5>Messages</h5></div></div></div>
+<script>
+// chat-gui's user info menu as far as Glorp meets it: a flag of its own (ChatMenu's visible), shown
+// on a right-click on a name only while that flag says hidden, hidden by its close control.
+(function () {
+  var menu = document.getElementById("chat-user-info"), visible = false;
+  document.getElementById("chat").appendChild(menu);
+  menu.addEventListener("click", function (e) { if (e.target.closest(".chat-menu-close") && visible) { visible = false; menu.classList.remove("active"); } });
+  document.addEventListener("contextmenu", function (e) {
+    var name = e.target.closest(".msg-user .user");
+    if (!name) return;
+    e.preventDefault();
+    menu.querySelector(".username").textContent = name.textContent;
+    if (!visible) { visible = true; menu.classList.add("active"); }
+  });
+})();
+</script>
 <script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
 const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
 <style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
@@ -234,6 +253,18 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.strictEqual(await page.locator(".chat-menu.active").count(), 0);
       await page.click("#chat-glorp-mentions-btn");
       assert.strictEqual(await page.locator("#glorp-search.active").count(), 1);
+      await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
+    });
+
+    await test("a name's menu: Log search opens the search and closes the menu as chat does, so it opens again", async () => {
+      await page.dispatchEvent("#chat-output-frame .user", "contextmenu");
+      await page.waitForSelector("#chat-user-info.active #glorp-userinfo");
+      await page.click("#glorp-userinfo button:has-text('Log search')");
+      assert.strictEqual(await page.locator("#glorp-search.active").count(), 1);
+      assert.strictEqual(await page.locator("#chat-user-info.active").count(), 0);
+      await page.dispatchEvent("#chat-output-frame .user", "contextmenu");
+      assert.strictEqual(await page.locator("#chat-user-info.active").count(), 1, "the menu opens again");
+      await page.dispatchEvent("#chat-user-info .chat-menu-close", "click");
       await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
     });
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.21
+// @version      4.22
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -473,7 +473,7 @@
       "#glorp-player .gp-chap{flex:0 1 auto;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#ddd}" +
       "#glorp-player .gp-chap i,#glorp-player .gp-bubble i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:0}" +
       "#glorp-player .gp-thumb{position:absolute;top:50%;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;background:#b7fa44}" +
-      "#glorp-player .gp-bubble{position:absolute;bottom:22px;transform:translateX(-50%);padding:2px 6px;border-radius:3px;background:#000;white-space:nowrap;pointer-events:none}" +
+      "#glorp-player .gp-bubble{position:absolute;bottom:22px;transform:translateX(-50%);width:max-content;padding:2px 6px;border-radius:3px;background:#000;white-space:nowrap;pointer-events:none}" +
       "#glorp-player .gp-row{display:flex;align-items:center;gap:4px;height:36px}" +
       "#glorp-player button{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;min-width:32px;padding:0 6px;border:0;border-radius:3px;background:none;color:inherit;font:inherit;cursor:pointer}" +
       "#glorp-player button:hover{background:rgba(255,255,255,.12)}#glorp-player button:focus-visible{outline:2px solid #b7fa44;outline-offset:-2px}" +
@@ -490,7 +490,7 @@
       "#glorp-player .gp-menu button.gp-picked::after{content:'\\2713';color:#b7fa44}" +
       "#glorp-player .gp-opt{min-width:0;overflow:hidden;text-overflow:ellipsis}#glorp-player .gp-opt b{font-weight:500;color:#999;margin-right:8px}" +
       "#glorp-player .gp-opt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;vertical-align:0}" +
-      "#glorp-player .gp-pic{display:block;width:192px;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
+      "#glorp-player .gp-pic{display:block;width:192px;max-width:none;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
       "#glorp-player .gp-bubble{text-align:center}" +
       "#glorp-player .gp-panel{position:absolute;left:0;right:0;pointer-events:auto;padding:8px 12px;background:rgba(14,14,16,.95);border-top:1px solid rgba(255,255,255,.1)}" +
       "#glorp-player .gp-panel button{border:1px solid rgba(255,255,255,.22)}#glorp-player .gp-panel button:disabled{opacity:.45;cursor:default}" +
@@ -10371,7 +10371,15 @@
   }
   /** As the site's own menus: one open at a time. Every other menu closes and no other button stays marked. */
   function closeOtherMenus(keep) {
-    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) { if (m !== keep) m.classList.remove("active"); });
+    document.querySelectorAll("#chat .chat-menu.active").forEach(function (m) {
+      if (m === keep) return;
+      // Chat's own menus (the user info a name opens) are closed by their close
+      // control: chat-gui keeps its own `visible` flag, and a menu that lost
+      // its class while that stays true never opens again.
+      var close = !/^glorp-/.test(m.id) && m.querySelector(".chat-menu-close");
+      if (close) close.click();
+      if (m.classList.contains("active")) m.classList.remove("active");
+    });
     [mentionsButton, linksButton, document.getElementById("chat-glorp-btn")].forEach(function (b) { if (b) b.classList.remove("active"); });
   }
   /** Escape closes Glorp's menus as it closes chat's own. */
