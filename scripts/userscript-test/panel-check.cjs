@@ -252,7 +252,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#chat-glorp-mentions-btn");
       await page.waitForSelector("#glorp-mentions.active .glorp-mention-line");
       assert.deepStrictEqual(await page.$$eval("#glorp-mentions .glorp-tab", (l) => l.map((t) => t.textContent + ":" + t.getAttribute("aria-selected"))),
-        ["Mentions:true", "Log search:false", "Conversation:false"]);
+        ["Mentions:true", "Log search:false", "Conversation:false", "Links:false"]);
       await page.click("#glorp-mentions .glorp-tab:has-text('Log search')");
       assert(await page.locator("#glorp-search.active").count() === 1 && await page.locator("#glorp-mentions.active").count() === 0);
       // The @ closes the window, and opens it again on the tab used last.
@@ -261,6 +261,26 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#chat-glorp-mentions-btn");
       assert.strictEqual(await page.locator("#glorp-search.active").count(), 1);
       await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
+    });
+
+    await test("Links is the fourth tab: the link button opens it, the @ goes back to the others; ↻ asks again", async () => {
+      await page.click("#chat-glorp-links-btn");
+      await page.waitForSelector("#glorp-links.active");
+      assert.strictEqual(await page.getAttribute("#glorp-links .glorp-tab:has-text('Links')", "aria-selected"), "true");
+      assert.strictEqual(await page.locator(".chat-menu.active").count(), 1);
+      assert(await page.locator("#chat-glorp-links-btn.active").count() === 1 && await page.locator("#chat-glorp-mentions-btn.active").count() === 0);
+      await page.click("#chat-glorp-mentions-btn");
+      assert.strictEqual(await page.locator("#glorp-links.active").count(), 0);
+      assert.strictEqual(await page.locator("#glorp-mentions.active, #glorp-search.active, #glorp-convo.active").count(), 1);
+      await page.click(".chat-menu.active .glorp-tab:has-text('Mentions')");
+      await page.waitForSelector("#glorp-mentions .glorp-mention-line");
+      const before = (await page.evaluate(() => window.__glorpAsked)).filter((u) => /api\/mentions\//.test(u)).length;
+      await page.click("#glorp-mentions .glorp-refresh");
+      await page.waitForFunction((n) => window.__glorpAsked.filter((u) => /api\/mentions\//.test(u)).length > n, before);
+      // The same layout in each: fields and their button, then chips with the order switch last.
+      for (const id of ["glorp-mentions", "glorp-search"]) {
+        assert.strictEqual(await page.evaluate((i) => { const c = document.querySelector("#" + i + " .glorp-finder-form .glorp-chips"); return c && c.lastElementChild.className; }, id), "glorp-order-slot", id);
+      }
     });
 
     await test("a name's menu: Log search opens the search and closes the menu as chat does, so it opens again", async () => {
@@ -301,15 +321,15 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.fill("#glorp-convo .glorp-names-input", "Kettle, QuietMarmot");
       await page.press("#glorp-convo .glorp-names-input", "Enter");
       await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 2 && document.querySelectorAll("#glorp-convo .glorp-convo-line").length === 2);
-      assert(await page.isChecked("#glorp-convo .glorp-convo-row input[type=checkbox]"));
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-chip.on:has-text('To each other')").count(), 1);
       assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-mark").count(), 1);
       // Unticked: everything they said in that time.
-      await page.uncheck("#glorp-convo .glorp-convo-row input[type=checkbox]");
+      await page.click("#glorp-convo .glorp-chip:has-text('To each other')");
       assert.strictEqual(await page.locator("#glorp-convo .glorp-convo-line").count(), 3);
       // A chip's x takes the name out; a name that can't be one gets a note instead of vanishing.
       await page.click("#glorp-convo .glorp-name-chip:has-text('QuietMarmot') button");
       await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 1);
-      assert(!(await page.isVisible("#glorp-convo .glorp-convo-row label")), "one name: no Only to each other");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-chip:has-text('To each other')").count(), 0, "one name: no To each other");
       await page.fill("#glorp-convo .glorp-names-input", "not-a-name");
       await page.press("#glorp-convo .glorp-names-input", "Enter");
       assert.match(await page.textContent("#glorp-convo .glorp-convo-warn"), /not-a-name.*isn't a name/);
@@ -371,7 +391,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#glorp-convo .glorp-convo-line .user:has-text('QuietMarmot')");
       await page.click(".glorp-nick-menu button:has-text('Add to this conversation')");
       await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 2);
-      assert(await page.isChecked("#glorp-convo .glorp-convo-row input[type=checkbox]"));
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-chip.on:has-text('To each other')").count(), 1);
       await page.click("#glorp-convo .glorp-convo-line .user:has-text('QuietMarmot')");
       await page.click(".glorp-nick-menu button:has-text('Take out of this conversation')");
       await page.waitForFunction(() => document.querySelectorAll("#glorp-convo .glorp-name-chip").length === 1);
@@ -535,6 +555,24 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await top.mouse.click(5, 5);
       assert.strictEqual(await top.locator("#glorp-finder-stage .glorp-nick-menu").count(), 0, "a click elsewhere closes the name's menu");
       await shot(top, "finder-big-side");
+      // Floating: dragged by its bar, sized from a corner, kept there when opened again; a double-click on the bar puts it back.
+      const stageBox = () => top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)]; });
+      const first = await stageBox();
+      const bar = await top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot.querySelector("#glorp-mentions .glorp-tabs").getBoundingClientRect(); return [r.right - 40, r.top + r.height / 2]; });
+      await top.mouse.move(bar[0], bar[1]); await top.mouse.down(); await top.mouse.move(bar[0] - 30, bar[1] - 20, { steps: 5 }); await top.mouse.up();
+      let moved = await stageBox();
+      assert.deepStrictEqual([moved[0] - first[0], moved[1] - first[1], moved[2], moved[3]], [-30, -20, first[2], first[3]], "moved: " + first + " -> " + moved);
+      const corner = await top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-grip-se").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+      await top.mouse.move(corner[0], corner[1]); await top.mouse.down(); await top.mouse.move(corner[0] - 200, corner[1] - 300, { steps: 5 }); await top.mouse.up();
+      const sized = await stageBox();
+      assert.deepStrictEqual([sized[0], sized[1], sized[2], sized[3]], [moved[0], moved[1], moved[2] - 200, moved[3] - 300], "sized: " + sized);
+      await frame.click("#chat-glorp-mentions-btn"); await frame.click("#chat-glorp-mentions-btn");
+      await top.waitForSelector("#glorp-finder-stage #glorp-mentions.active");
+      assert.deepStrictEqual(await stageBox(), sized, "kept");
+      await shot(top, "finder-big-float");
+      const bar2 = await top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot.querySelector("#glorp-mentions .glorp-tabs").getBoundingClientRect(); return [r.right - 10, r.top + r.height / 2]; });
+      await top.mouse.dblclick(bar2[0], bar2[1]);
+      assert.deepStrictEqual(await stageBox(), first, "back beside chat");
       // Log search there: its days always shown; suggestions work on that page too.
       await top.click("#glorp-finder-stage #glorp-mentions .glorp-tab:has-text('Log search')");
       assert(await top.isVisible("#glorp-finder-stage .glorp-search-dates"));

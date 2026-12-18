@@ -278,7 +278,10 @@
   while chat is beside the stream they move out of chat's frame into a shadow
   root on bigscreen's page (`#glorp-finder-stage`), beside chat over the stream
   or in the middle (`state.local.finderPlace`: side, centre, chat; this browser
-  only). The shadow root holds copies of chat's stylesheets (cloned from chat's
+  only). Side floats: dragged by its bar, sized from its edges (`dragStage`,
+  pointer capture so a player underneath doesn't take the moves), kept in
+  `state.local.finderBox`; a double-click on its bar forgets that. Links is the
+  fourth tab of the same window. The shadow root holds copies of chat's stylesheets (cloned from chat's
   `<head>`, again when it changes), so lines, emotes and flairs look as in chat
   and nothing reaches bigscreen. Code there must not assume chat's `document`:
   use the node's `ownerDocument` / `getRootNode()`; a click chat's page handles

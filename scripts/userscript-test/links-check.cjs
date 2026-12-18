@@ -149,6 +149,21 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.strictEqual((await names())[0], "Poster0");
       await page.close();
     });
+    await test("a name in Links opens the same menu as elsewhere, with Only their links; a post opens the chat around it", async () => {
+      const page = await open("/archive");
+      await page.evaluate(() => document.getElementById("chat-glorp-links-btn").click());
+      await page.waitForSelector("#glorp-links-list > .glorp-link-post");
+      assert.strictEqual(await page.textContent("#glorp-links .glorp-chip.on"), "Recent");
+      await page.click("#glorp-links-list > .glorp-link-post > .user");
+      await page.waitForSelector(".glorp-nick-menu");
+      assert.deepStrictEqual(await page.$$eval(".glorp-nick-menu button", (l) => l.map((b) => b.textContent)),
+        ["Their messages (Log search)", "Mentions of them", "Conversation with them", "Only their links"]);
+      await page.click(".glorp-nick-menu button:has-text('Only their links')");
+      await page.waitForSelector("#glorp-links .glorp-chip:has-text('Only Destiny')");
+      assert(/user=Destiny/.test((await asked(page)).filter((u) => /\/links\?/.test(u)).pop()));
+      assert.strictEqual(await page.getAttribute("#glorp-links-list > .glorp-link-post", "title"), "Show the conversation around this");
+      await page.close();
+    });
     // Once the list the page needs has been asked for: the archive's, or vyneer.me's nukes.
     const warn = async (page, text, from = "glorp-api\\.strawwaffle\\.dev/modstate") => {
       await page.waitForFunction((f) => (window.__glorpAsked || []).some((u) => new RegExp(f).test(u)), from, { timeout: 15000 });
