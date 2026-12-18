@@ -275,6 +275,19 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#glorp-search .glorp-tab:has-text('Mentions')");
     });
 
+    await test("Mentions turned over: the arrow points down, the older end's note above the lines; and back", async () => {
+      if (!(await page.locator("#glorp-mentions.active, #glorp-search.active, #glorp-convo.active").count())) await page.click("#chat-glorp-mentions-btn");
+      await page.click(".chat-menu.active .glorp-tab:has-text('Mentions')");
+      await page.waitForSelector("#glorp-mentions .glorp-mention-line");
+      assert.strictEqual(await page.getAttribute("#glorp-mentions .glorp-order", "aria-label"), "Newest at the top");
+      await page.click("#glorp-mentions .glorp-order");
+      assert.strictEqual(await page.getAttribute("#glorp-mentions .glorp-order", "aria-label"), "Newest at the bottom");
+      assert(await page.locator("#glorp-mentions .glorp-order.glorp-order-down").count() === 1);
+      assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-mentions-list").firstElementChild.className), "glorp-note");
+      await page.click("#glorp-mentions .glorp-order");
+      assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-mentions-list").lastElementChild.className), "glorp-note");
+    });
+
     await test("a mention clicked opens its conversation in the third tab, marked, 10 minutes either side", async () => {
       await page.click("#glorp-mentions .glorp-mention-line");
       await page.waitForSelector("#glorp-convo.active .glorp-convo-mark");
@@ -394,7 +407,10 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#glorp-convo .glorp-to-top");
       assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-convo .scrollable").scrollTop), 0);
       // Newest first: the newest line on top, the earlier end's link at the bottom; and back.
-      await page.click("#glorp-convo .glorp-convo-order");
+      assert.strictEqual(await page.getAttribute("#glorp-convo .glorp-order", "aria-label"), "Newest at the bottom");
+      await page.click("#glorp-convo .glorp-order");
+      assert.strictEqual(await page.getAttribute("#glorp-convo .glorp-order", "aria-label"), "Newest at the top");
+      assert.strictEqual(await page.locator("#glorp-convo .glorp-order .glorp-order-icon").count(), 1, "an arrow");
       assert.match(await page.textContent("#glorp-convo .glorp-convo-line .text"), /line 599/);
       assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-convo-list").lastElementChild.textContent), "10 minutes earlier");
       assert.strictEqual(await page.evaluate(() => document.querySelector("#glorp-convo .scrollable").scrollTop), 0);
@@ -407,7 +423,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#glorp-convo .glorp-chip:has-text('Pick')");
       await page.click("#glorp-convo .glorp-chip:has-text('Pick')");
       assert.strictEqual(await page.evaluate(() => { const s = document.querySelector("#glorp-convo .scrollable"), r = s.getBoundingClientRect(); return [...s.querySelectorAll(".glorp-convo-line")].find((x) => x.getBoundingClientRect().bottom > r.top).textContent; }), held);
-      await page.click("#glorp-convo .glorp-convo-order");
+      await page.click("#glorp-convo .glorp-order");
       assert.match(await page.textContent("#glorp-convo .glorp-convo-line .text"), /line 0$/);
       await sized.evaluate((n) => n.remove());
       await page.keyboard.press("Escape");
@@ -537,6 +553,30 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert(!(await top.locator("#glorp-finder-stage .glorp-convo-lines.chat-unpinned").count()), "all in view, up to now: no More messages below");
       await shot(top, "finder-big-convo");
       await top.click("#glorp-finder-stage #glorp-convo .glorp-tab:has-text('Log search')");
+      // A rustlesearch link in a line there opens in Log search, as in chat (chat's page-level clicks reach the window).
+      await top.click("#glorp-finder-stage #glorp-search .glorp-tab:has-text('Mentions')");
+      await top.evaluate(() => {
+        const list = document.getElementById("glorp-finder-stage").shadowRoot.getElementById("glorp-mentions-list");
+        const d = document.createElement("div"); d.className = "msg-chat msg-user"; d.id = "fake-line";
+        d.innerHTML = '<a href="https://rustlesearch.dev/?username=QuietMarmot&channel=Destinygg">search</a>'; list.appendChild(d);
+      });
+      const tabs = top.context().pages().length;
+      await top.click("#glorp-finder-stage #fake-line a");
+      await top.waitForSelector("#glorp-finder-stage #glorp-search.active");
+      assert.strictEqual(await top.inputValue("#glorp-finder-stage #glorp-search input[placeholder=Name]"), "QuietMarmot");
+      await top.waitForTimeout(300);
+      assert.strictEqual(top.context().pages().length, tabs, "no new tab opened");
+      // Links goes there too, as cards in a grid, and the window holds one at a time.
+      await frame.click("#chat-glorp-links-btn");
+      await top.waitForSelector("#glorp-finder-stage #glorp-links.active");
+      assert.strictEqual(await top.locator("#glorp-finder-stage #glorp-search.active").count(), 0);
+      assert.strictEqual(await frame.evaluate(() => document.getElementById("glorp-links")), null);
+      assert.strictEqual(await top.evaluate(() => getComputedStyle(document.getElementById("glorp-finder-stage").shadowRoot.getElementById("glorp-links-list")).display), "grid");
+      assert(await top.isVisible("#glorp-finder-stage #glorp-links .glorp-place-btn"));
+      await frame.click("#chat-glorp-links-btn");
+      assert(!(await top.isVisible("#glorp-finder-stage")));
+      await frame.click("#chat-glorp-mentions-btn");
+      await top.waitForSelector("#glorp-finder-stage #glorp-search.active");
       // The corner button puts it in chat (days behind "Days…" there), and back.
       await top.click("#glorp-finder-stage #glorp-search .glorp-place-btn");
       await frame.waitForSelector("#glorp-search.active");

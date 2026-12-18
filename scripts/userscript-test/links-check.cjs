@@ -130,7 +130,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.addStyleTag({ content: "#glorp-links{position:fixed;top:0;left:0;right:0;height:600px;z-index:50}#glorp-links .chat-menu-inner{height:100%;display:flex;flex-direction:column;background:#222}#glorp-links .scrollable{min-height:0}" });
       await page.evaluate(() => document.getElementById("chat-glorp-links-btn").click());
       await page.waitForSelector("#glorp-links-list > .glorp-link-post");
-      await page.click("#glorp-links .glorp-chip:has-text('Bottom up')");
+      await page.click("#glorp-links .glorp-order");
       const names = () => page.$$eval("#glorp-links-list > .glorp-link-post .user", (l) => l.map((x) => x.textContent));
       const end = () => page.evaluate(() => { const s = document.querySelector("#glorp-links .scrollable"); return s.scrollHeight - s.scrollTop - s.clientHeight; });
       let n = await names();
@@ -145,7 +145,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       const now = await page.evaluate((who) => [...document.querySelectorAll("#glorp-links-list > .glorp-link-post")].find((p) => p.querySelector(".user").textContent === who).getBoundingClientRect().top, was[0]);
       assert(Math.abs(now - was[1]) < 2, "kept in place: " + was[1] + " -> " + now);
       // Off again: the newest on top.
-      await page.click("#glorp-links .glorp-chip:has-text('Bottom up')");
+      await page.click("#glorp-links .glorp-order");
       assert.strictEqual((await names())[0], "Poster0");
       await page.close();
     });

@@ -9310,7 +9310,7 @@
   }
   // A plain click on a picture preview opens it; ctrl-, cmd-, shift- and middle-click open the link as before.
   function watchPreviewClicks() {
-    document.addEventListener("click", function (e) {
+    pageClick(function (e) {
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       if (!lightboxOn()) {
         // A YouTube card isn't a link of its own: without the large view it opens YouTube.
@@ -9325,7 +9325,7 @@
       // A click on a video tile is the yes its text asks for (Picture sites).
       if (item.dataset && item.dataset.glorpVideo) item._glorpAllowed = true;
       openLightbox(item);
-    }, true);
+    });
   }
 
 
@@ -9931,6 +9931,9 @@
   }
   function showMentionsOf(nick) {
     mentions = { nick: nick, lines: [], loading: false, ended: false, failed: false, source: null, windowFrom: null };
+    // A new name starts at its newest end, whichever way up.
+    var old = mentionsPanel && mentionsPanel.querySelector("#glorp-mentions-list");
+    if (old) old.textContent = "";
     renderMentions();
     moreMentions();
   }
@@ -10336,12 +10339,39 @@
     var day = new Date(mark.date).toISOString().slice(0, 10);
     return "https://rustlesearch.dev/?username=" + encodeURIComponent(mark.nick) + "&start_date=" + day + "&end_date=" + day + "&channel=Destinygg";
   }
+  // The order switches (Mentions, Log search, Conversation, Links): an arrow pointing to the
+  // end the newest is at, "Newest"; a click turns the list over. Each list its own, this browser only.
+  var ORDER_ICON = "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 3 4.5 10.5l1.4 1.4L11 6.8V21h2V6.8l5.1 5.1 1.4-1.4z'/%3E%3C/svg%3E\")";
+  /** A switch for a list whose newest end is [up]() ? the bottom : the top; [flip] turns it over. */
+  function orderSlot(up, flip) {
+    var slot = el("span", { "class": "glorp-order-slot" });
+    function draw() {
+      var bottom = up();
+      slot.textContent = "";
+      var b = el("button", { type: "button", "class": "glorp-chip glorp-order" + (bottom ? " glorp-order-down" : ""), "aria-label": bottom ? "Newest at the bottom" : "Newest at the top",
+        tip: bottom ? "The newest at the bottom, as chat reads. Click for the newest at the top" : "The newest at the top. Click for the newest at the bottom, as chat reads",
+        onclick: function () { flip(); draw(); } }, [el("span", { "class": "glorp-order-icon", "aria-hidden": "true" }), "Newest"]);
+      slot.appendChild(b);
+    }
+    draw();
+    return slot;
+  }
   /** Conversation newest first (state.local.convoNewest, this browser only) instead of as chat reads, oldest first. */
   /** "Back to the top" over [scroller]'s top (wrapped in a .glorp-lines-wrap), once it's more than a screen down. */
-  function topBar(scroller) {
-    var bar = el("div", { "class": "chat-scroll-notify glorp-to-top", role: "button", tabindex: "0", text: "Back to the top", onclick: function () { scroller.scrollTop = 0; } });
+  /** With [up]() true (the newest at the bottom), it's "Back to the newest" over the bottom instead. */
+  function topBar(scroller, up) {
+    var bar = el("div", { "class": "chat-scroll-notify glorp-to-top", role: "button", tabindex: "0", text: "Back to the top", onclick: function () {
+      scroller.scrollTop = up && up() ? scroller.scrollHeight : 0;
+    } });
     bar.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); bar.click(); } });
-    scroller.addEventListener("scroll", function () { if (bar.parentNode) bar.parentNode.classList.toggle("glorp-scrolled", scroller.scrollTop > scroller.clientHeight); }, { passive: true });
+    var mark = function () {
+      if (!bar.parentNode) return;
+      var bottom = !!(up && up()), away = bottom ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight : scroller.scrollTop;
+      bar.textContent = bottom ? "Back to the newest" : "Back to the top";
+      bar.classList.toggle("glorp-to-bottom", bottom);
+      bar.parentNode.classList.toggle("glorp-scrolled", away > scroller.clientHeight);
+    };
+    scroller.addEventListener("scroll", mark, { passive: true });
     return bar;
   }
   function convoNewestFirst() { return state.local.convoNewest === true; }
@@ -10493,8 +10523,6 @@
     f.times.hidden = !convoPicking;
     f.what.textContent = c.from == null ? "" : convoWhen(c);
     f.mutualLabel.hidden = c.users.length < 2;
-    f.order.classList.toggle("on", convoNewestFirst());
-    f.order.setAttribute("aria-pressed", String(convoNewestFirst()));
     f.mutual.checked = !!c.mutual;
     f.pair.textContent = "";
     if (!c.mark) return;
@@ -10536,14 +10564,14 @@
           el("div", { "class": "glorp-chips glorp-convo-presets" }),
           el("div", { "class": "glorp-convo-times", hidden: "" }, [from, to, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
           el("div", { "class": "glorp-convo-row" }, [el("span", { "class": "glorp-convo-what" }),
-            el("button", { type: "button", "class": "glorp-chip glorp-convo-order", tip: "The newest at the top; off, the newest at the bottom, as chat reads", text: "Newest first", onclick: function () {
+            orderSlot(function () { return !convoNewestFirst(); }, function () {
               state.local.convoNewest = !convoNewestFirst(); save();
               var c = convo, sc = convoPanel.querySelector(".scrollable");
               c.scrollToMark = true;
               renderConvo(true);
               if (!c.mark) { sc.scrollTop = 0; if (convoNewestFirst() && !c.ended && c.from != null) { c.follow = true; moreConvo(); } }
               markConvoBars();
-            } }), mutualLabel]),
+            }), mutualLabel]),
           el("div", { "class": "glorp-convo-pair" }),
         ]),
         el("div", { "class": "glorp-convo-lines glorp-lines-wrap" }, [
@@ -10559,7 +10587,7 @@
     ]);
     var q = function (sel) { return convoPanel.querySelector(sel); };
     convoPanel._fields = { input: input, chips: chips, me: me, from: from, to: to, mutual: mutual, mutualLabel: mutualLabel,
-      warn: q(".glorp-convo-warn"), top: q(".glorp-to-top"), order: q(".glorp-convo-order"), presets: q(".glorp-convo-presets"), times: q(".glorp-convo-times"), what: q(".glorp-convo-what"), pair: q(".glorp-convo-pair") };
+      warn: q(".glorp-convo-warn"), top: q(".glorp-to-top"), presets: q(".glorp-convo-presets"), times: q(".glorp-convo-times"), what: q(".glorp-convo-what"), pair: q(".glorp-convo-pair") };
     suggestNames(input, { onPick: function (nick) { input.value = ""; addConvoNames(nick); } });
     input.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); addConvoNames(input.value); input.value = ""; }
@@ -10609,7 +10637,8 @@
     if (!p) return;
     homeFinder();
     closeOtherMenus(p);
-    FINDER_TABS.forEach(function (t) { var o = finderPanel(t[0]); if (o && o !== p) o.classList.remove("active"); });
+    stagePanels().forEach(function (o) { if (o !== p) o.classList.remove("active"); });
+    if (linksButton) linksButton.classList.remove("active");
     p.classList.add("active");
     showStage();
     if (mentionsButton) mentionsButton.classList.add("active");
@@ -10638,6 +10667,17 @@
   // Glorp's and its theme), so lines look as in chat and nothing reaches
   // bigscreen's page; the copies follow chat's <head> while the window exists.
   var bigStage = null, stageCopy = 0;
+  // Clicks chat's page handles for its lines (pictures, links that open here): the bigger window
+  // is on another page, so they're listened for there too.
+  var stageClicks = [];
+  function pageClick(fn) {
+    document.addEventListener("click", fn, true);
+    stageClicks.push(fn);
+    if (bigStage) bigStage.root.addEventListener("click", fn, true);
+  }
+  /** The windows that go bigger: Mentions, Log search, Conversation, and Links. */
+  function stagePanels() { return [mentionsPanel, searchPanel, convoPanel, linksPanel].filter(Boolean); }
+  function stageOpen() { return stagePanels().some(function (p) { return p.classList.contains("active"); }); }
   function finderPlace() { var p = state.local.finderPlace; return p === "centre" || p === "chat" ? p : "side"; }
   function chatFrame() { try { return window.frameElement; } catch (e) { return null; } }
   /** Where the window can go bigger now ("side" or "centre", as [want] asks), or null: in chat. */
@@ -10667,7 +10707,7 @@
     host.id = "glorp-finder-stage";
     host.style.cssText = "position:fixed;z-index:2147483000;display:none";
     var root = host.attachShadow({ mode: "open" });
-    var st = { doc: doc, host: host, sheets: doc.createElement("div"), wrap: doc.createElement("div"), dim: doc.createElement("div") };
+    var st = { doc: doc, host: host, root: root, sheets: doc.createElement("div"), wrap: doc.createElement("div"), dim: doc.createElement("div") };
     var own = doc.createElement("style");
     own.textContent = STAGE_CSS;
     st.wrap.id = "chat"; st.wrap.className = "chat glorp-big";
@@ -10676,6 +10716,7 @@
     root.appendChild(st.sheets); root.appendChild(own); root.appendChild(st.dim); root.appendChild(st.wrap);
     doc.body.appendChild(host);
     bigStage = st;
+    stageClicks.forEach(function (fn) { root.addEventListener("click", fn, true); });
     copyChatStyles(st);
     // chat's <head> changes (a theme picked, emotes loaded): copied again, once things settle.
     new MutationObserver(function () {
@@ -10684,11 +10725,11 @@
     }).observe(document.head, { childList: true, subtree: true, characterData: true });
     // Keys typed on bigscreen's page: Escape closes, as in chat.
     doc.addEventListener("keydown", function (e) {
-      if (e.key !== "Escape" || e.defaultPrevented || !finderOpen() || !host.contains(e.target)) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !stageOpen() || !host.contains(e.target)) return;
       e.preventDefault();
       closeMentions();
     });
-    var again = function () { if (finderOpen()) { homeFinder(); showStage(); } };
+    var again = function () { if (stageOpen()) { homeFinder(); showStage(); } };
     doc.defaultView.addEventListener("resize", again);
     doc.addEventListener("fullscreenchange", again);
     if (window.ResizeObserver && chatFrame()) new ResizeObserver(again).observe(chatFrame());
@@ -10699,9 +10740,7 @@
     var place = bigPlace(), chat = document.getElementById("chat");
     var target = place ? stage().wrap : chat;
     if (!target) return;
-    FINDER_TABS.forEach(function (t) {
-      var p = finderPanel(t[0]);
-      if (!p) return;
+    stagePanels().forEach(function (p) {
       if (p.parentNode !== target) target.appendChild(p);
       placeButton(p, place);
     });
@@ -10719,8 +10758,8 @@
         else state.local.finderPlace = state.local.finderBig === "centre" ? "centre" : "side";
         save();
         homeFinder(); showStage();
-        var on = FINDER_TABS.map(function (t) { return finderPanel(t[0]); }).filter(function (x) { return x && x.classList.contains("active"); })[0];
-        var f = on && on.querySelector("input"); if (f && on !== convoPanel) f.focus();
+        var on = stagePanels().filter(function (x) { return x.classList.contains("active"); })[0];
+        var f = on && on.querySelector("input"); if (f && on !== convoPanel && on !== linksPanel) f.focus();
       } });
       h5.insertBefore(b, h5.querySelector(".chat-menu-close"));
     }
@@ -10733,7 +10772,7 @@
   /** The window on bigscreen's page shown or hidden with the tabs, and placed. */
   function showStage() {
     if (!bigStage) return;
-    var st = bigStage, place = st.host.getAttribute("data-place"), open = finderOpen() && !!place;
+    var st = bigStage, place = st.host.getAttribute("data-place"), open = stageOpen() && !!place;
     st.host.style.display = open ? "block" : "none";
     if (!open) return;
     var w = st.doc.defaultView, s = st.host.style;
@@ -10758,26 +10797,57 @@
     // chat's own menu colour (its theme's, where one is on) underneath: never see-through over the stream.
     "#chat.glorp-big>.chat-menu>.chat-menu-inner{background-color:#222}";
 
+  function mentionsUp() { return state.local.mentionsUp === true; }
+  /** A list turned over: drawn again, at its newest end. */
+  function turnOver(panel, render, up) {
+    var sc = panel.querySelector(".scrollable");
+    render();
+    sc.scrollTop = up() ? sc.scrollHeight : 0;
+    sc.dispatchEvent(new Event("scroll"));
+  }
+  /** Scrolled to a newest-first list's older end: the bottom, or bottom up the top. */
+  function atOlderEnd(scroller, up) {
+    return up ? scroller.scrollTop < 200 : scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200;
+  }
+  function searchUp() { return state.local.searchUp === true; }
+  /**
+   * Draws a newest-first list into [box] as [up] says: lines (newest first) and a note for
+   * the older end, which goes at the bottom, or bottom up at the top. The line in view stays
+   * put; bottom up, a list at its bottom stays there.
+   */
+  function drawNewestFirst(box, up, lines, note) {
+    var scroller = box.closest(".scrollable");
+    var held = lineInView(scroller, "#" + box.id + " > .glorp-mention-line");
+    var atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30;
+    box.textContent = "";
+    if (up && note) box.appendChild(note);
+    var day = null, keep = null;
+    (up ? lines.slice().reverse() : lines).forEach(function (x) {
+      var d = new Date(x.l.date).toDateString();
+      if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
+      x.line.setAttribute("data-k", convoLineKey(x.l));
+      if (held && x.line.getAttribute("data-k") === held.key) keep = x.line;
+      box.appendChild(x.line);
+    });
+    if (!up && note) box.appendChild(note);
+    if (up && atEnd) scroller.scrollTop = scroller.scrollHeight;
+    else if (keep) scroller.scrollTop += keep.getBoundingClientRect().top - scroller.getBoundingClientRect().top - held.at;
+  }
   function renderMentions() {
     var box = mentionsPanel && mentionsPanel.querySelector("#glorp-mentions-list");
     if (!box) return;
     var m = mentions;
     box.textContent = "";
     if (!m.nick) { box.appendChild(el("p", { "class": "glorp-note", text: "Type a name above to see the messages naming it." })); return; }
-    var day = null;
     var hit = namePattern(m.nick);
     finderNicks.add(m.nick.toLowerCase());
     learnNicks(m.lines);
-    m.lines.forEach(function (l) {
-      var d = new Date(l.date).toDateString();
-      if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      box.appendChild(mentionLine(l, hit, { names: true, to: m.nick }));
-    });
     var end = m.loading ? "Loading…" : m.failed ? "Chat logs aren't answering right now. Scroll again to retry."
       : m.ended ? (m.lines.length ? "" : "No mentions of " + m.nick + ". ") +
         (m.source === "archive" && m.windowFrom ? "Mentions here go back to " + new Date(m.windowFrom).toLocaleString() + "." : m.lines.length ? "No older mentions." : "") : "";
-    if (end) box.appendChild(el("p", { "class": "glorp-note" }, [end].concat(m.ended && m.source === "archive" ? [" ",
-      el("a", { href: POLECAT + "/mentions?usernames=" + encodeURIComponent(m.nick), target: "_blank", rel: "noopener", text: "Older ones on polecat.me" })] : [])));
+    drawNewestFirst(box, mentionsUp(), m.lines.map(function (l) { return { l: l, line: mentionLine(l, hit, { names: true, to: m.nick }) }; }),
+      end ? el("p", { "class": "glorp-note" }, [end].concat(m.ended && m.source === "archive" ? [" ",
+        el("a", { href: POLECAT + "/mentions?usernames=" + encodeURIComponent(m.nick), target: "_blank", rel: "noopener", text: "Older ones on polecat.me" })] : [])) : null);
     showCredit("glorp-mentions-credit", m.source, POLECAT + "/mentions");
   }
   var mentionsPanel = null;
@@ -10787,15 +10857,16 @@
     mentionsPanel = el("div", { id: "glorp-mentions", "class": "chat-menu left glorp-menu" }, [
       el("div", { "class": "chat-menu-inner" }, [
         el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs("mentions"), el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } })])]),
-        el("form", { "class": "glorp-mentions-name", onsubmit: function (e) { e.preventDefault(); var n = nameIn.value.trim(); if (n) showMentionsOf(n); } }, [nameIn, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
+        el("form", { "class": "glorp-mentions-name", onsubmit: function (e) { e.preventDefault(); var n = nameIn.value.trim(); if (n) showMentionsOf(n); } }, [nameIn, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" }),
+          orderSlot(mentionsUp, function () { state.local.mentionsUp = !mentionsUp(); save(); turnOver(mentionsPanel, renderMentions, mentionsUp); })]),
         el("div", { "class": "glorp-lines-wrap" }, [el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [list])]),
         el("p", { id: "glorp-mentions-credit", "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var scroller = mentionsPanel.querySelector(".scrollable");
-    scroller.parentNode.appendChild(topBar(scroller));
+    scroller.parentNode.appendChild(topBar(scroller, mentionsUp));
     scroller.addEventListener("scroll", function () {
-      if (scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200) {
+      if (atOlderEnd(scroller, mentionsUp())) {
         if (mentions.failed) mentions.failed = false;
         moreMentions();
       }
@@ -10881,7 +10952,7 @@
       if (start || end) searchPanel.classList.add("glorp-dates-on");
     }
     search = { name: name, words: words, start: start || null, end: end || null, lines: [], cursor: null, loading: false, ended: false, failed: null };
-    var box = searchPanel && searchPanel.querySelector(".scrollable"); if (box) box.scrollTop = 0;
+    var box = searchPanel && searchPanel.querySelector(".scrollable"); if (box) box.scrollTop = searchUp() ? box.scrollHeight : 0;
     renderSearch();
     moreSearch();
   }
@@ -10894,16 +10965,11 @@
       box.appendChild(el("p", { "class": "glorp-note", text: "Search chat's logs by name, words or both, newest first. In words: a | b for either, \"a phrase\" for exact words, -word to leave one out. Click a line to see the chat around it." }));
       return;
     }
-    var day = null;
     learnNicks(q.lines);
-    q.lines.forEach(function (l) {
-      var d = new Date(l.date).toDateString();
-      if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
-      box.appendChild(mentionLine(l, null, { names: true }));
-    });
     var end = q.loading ? "Loading…" : q.failed ? q.failed
       : q.ended ? (q.lines.length ? "No older messages." : "No messages found.") : "";
-    if (end) box.appendChild(el("p", { "class": "glorp-note", text: end }));
+    drawNewestFirst(box, searchUp(), q.lines.map(function (l) { return { l: l, line: mentionLine(l, null, { names: true }) }; }),
+      end ? el("p", { "class": "glorp-note", text: end }) : null);
   }
   function buildSearch() {
     var nameIn = el("input", { "class": "form-control", placeholder: "Name", spellcheck: "false" });
@@ -10922,16 +10988,17 @@
           if (a && b && b < a) { var t = a; a = b; b = t; startIn.value = a; endIn.value = b; }
           runSearch(nameIn.value.trim(), wordsIn.value.trim(), a, b);
         } }, [
-          nameIn, wordsIn, datesChip, el("button", { "class": "btn btn-dark", type: "submit", text: "Search" }), dates,
+          nameIn, wordsIn, datesChip, el("button", { "class": "btn btn-dark", type: "submit", text: "Search" }),
+          orderSlot(searchUp, function () { state.local.searchUp = !searchUp(); save(); turnOver(searchPanel, renderSearch, searchUp); }), dates,
         ]),
         el("div", { "class": "glorp-lines-wrap" }, [el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-search-list", "class": "chat-lines" })])]),
         el("p", { "class": "glorp-note glorp-credit" }, ["Search by ", el("a", { href: "https://rustlesearch.dev/", target: "_blank", rel: "noopener", text: "rustlesearch.dev" })]),
       ]),
     ]);
     var scroller = searchPanel.querySelector(".scrollable");
-    scroller.parentNode.appendChild(topBar(scroller));
+    scroller.parentNode.appendChild(topBar(scroller, searchUp));
     scroller.addEventListener("scroll", function () {
-      if (!search.failed && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 200) moreSearch();
+      if (!search.failed && atOlderEnd(scroller, searchUp())) moreSearch();
     }, { passive: true });
     document.getElementById("chat").appendChild(searchPanel);
     searchPanel._dates = [startIn, endIn];
@@ -11109,14 +11176,13 @@
       chip("Newest", f.sort === "newest", function () { setLinkQuery({ sort: "newest" }); }),
       chip("Most reactions", f.sort === "reactions", function () { setLinkQuery({ sort: "reactions" }); }),
       chip("NSFW too", f.nsfw, function () { setLinkQuery({ nsfw: !f.nsfw }); }),
-      chip("Bottom up", linksUp(), function () {
+      orderSlot(linksUp, function () {
         state.local.linksUp = !linksUp(); save();
-        renderLinkFilters();
         var sc = linksPanel.querySelector(".scrollable");
         renderLinks();
         sc.scrollTop = linksUp() ? sc.scrollHeight : 0;
         linksPinned = true;
-      }, "The newest at the bottom, as chat reads; older links load as you scroll up"),
+      }),
     ]);
     if (f.user) first.appendChild(chip("Only " + f.user + " ✕", true, function () { setLinkQuery({ user: null }); }));
     box.appendChild(first);
@@ -11183,11 +11249,12 @@
           el("i", { "class": "chat-menu-close", onclick: function () { closeMentions(); } }),
         ])]),
         el("div", { "class": "glorp-link-filters" }),
-        el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-links-list", "class": "chat-lines" })]),
+        el("div", { "class": "glorp-lines-wrap" }, [el("div", { "class": "scrollable", style: "overflow-y:auto;flex:1" }, [el("div", { id: "glorp-links-list", "class": "chat-lines" })])]),
         el("p", { "class": "glorp-note glorp-credit" }),
       ]),
     ]);
     var scroller = linksPanel.querySelector(".scrollable");
+    scroller.parentNode.appendChild(topBar(scroller, linksUp));
     scroller.addEventListener("scroll", function () {
       var away = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
       linksPinned = away < 30;
@@ -11204,9 +11271,12 @@
   }
   function toggleLinks() {
     var open = !linksPanel.classList.contains("active");
+    homeFinder();
     closeOtherMenus(linksPanel);
+    stagePanels().forEach(function (o) { if (o !== linksPanel) o.classList.remove("active"); });
     linksPanel.classList.toggle("active", open);
     linksButton.classList.toggle("active", open);
+    showStage();
     // Opened for the first time, or again after a while: from the newest.
     if (open && (!links || (!links.loading && Date.now() - links.at > STALE_MS))) reloadLinks();
   }
@@ -11253,12 +11323,12 @@
     return false;
   }
   function watchLinks() {
-    document.addEventListener("click", function (e) {
+    pageClick(function (e) {
       if (e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
       var a = e.target.closest && e.target.closest("a[href]");
       if (!a || !a.closest(".msg-chat")) return;
       if (openHere(a.href)) { e.preventDefault(); e.stopPropagation(); }
-    }, true);
+    });
   }
 
   // ---- Name icons panel ----------------------------------------------------------------
@@ -12271,7 +12341,7 @@
     [["side", "Bigger, beside chat over the stream"], ["centre", "Bigger, in the middle of the page"], ["chat", "In chat, as chat's own menus"]].forEach(function (o) {
       var opt = el("option", { value: o[0], text: o[1] }); if (finderPlace() === o[0]) opt.selected = true; place.appendChild(opt);
     });
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-finder-place", text: "Mentions, Log search and Conversation open" }), place,
+    form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-finder-place", text: "Mentions, Log search, Conversation and Links open" }), place,
       el("p", { "class": "glorp-note", text: "On bigscreen while chat is beside the stream; under it, or with a player in fullscreen, they open in chat. This browser only." })]));
     form.appendChild(checkRow("Keep my latest mention in view", get("stickyMentions", true) !== false, function (v) { set("stickyMentions", v); },
       { key: "stickyMentions", title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }));
@@ -13054,7 +13124,10 @@
       ".glorp-lines-wrap .glorp-to-top{position:absolute;left:.6em;right:.6em;z-index:6;padding:.25em 0;text-align:center;cursor:pointer;border-radius:.25em;background:#222;" +
         "top:-2.5em !important;bottom:auto !important;opacity:0 !important;pointer-events:none;transition:top 250ms,opacity 250ms}" +
       ".glorp-lines-wrap.glorp-scrolled .glorp-to-top{top:.3em !important;opacity:1 !important;pointer-events:auto}" +
-      "#glorp-convo .glorp-convo-row .glorp-convo-order{flex:none}" +
+      ".glorp-lines-wrap .glorp-to-top.glorp-to-bottom{top:auto !important;bottom:-2.5em !important}.glorp-lines-wrap.glorp-scrolled .glorp-to-top.glorp-to-bottom{top:auto !important;bottom:.3em !important}" +
+      ".glorp-order-slot{display:inline-flex;flex:none}.glorp-order{display:inline-flex;align-items:center;gap:.3em;opacity:.9}" +
+      ".glorp-order-icon{display:inline-block;width:1em;height:1em;background:currentColor;-webkit-mask:" + ORDER_ICON + " center/contain no-repeat;mask:" + ORDER_ICON + " center/contain no-repeat}" +
+      ".glorp-order-down .glorp-order-icon{transform:rotate(180deg)}" +
       "#glorp-convo .glorp-convo-newest{z-index:5}#glorp-convo .glorp-convo-lines:not(.chat-unpinned) .glorp-convo-newest{opacity:0;pointer-events:none}" +
       // Wide enough, Conversation puts its form beside the lines.
       "@container (min-width: 640px){" +
@@ -13065,6 +13138,13 @@
         ".glorp-big #glorp-convo .glorp-convo-row{flex-direction:column;align-items:flex-start}" +
       "}" +
       ".glorp-big .glorp-mention-line{white-space:normal}" +
+      // Links bigger: a grid of cards, days and notes across it.
+      "@container (min-width: 560px){" +
+        "#chat.glorp-big #glorp-links-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(17em,1fr));gap:.6em;padding:.6em;align-items:start}" +
+        "#chat.glorp-big #glorp-links-list>:not(.glorp-link-post){grid-column:1/-1}" +
+        "#chat.glorp-big #glorp-links-list>.glorp-link-post{margin:0;padding:.5em .6em;border:1px solid rgba(127,127,127,.25);border-radius:.5em;white-space:normal;min-width:0}" +
+        "#chat.glorp-big #glorp-links-list>.glorp-link-post .glorp-inline-row{max-width:100%}#chat.glorp-big #glorp-links-list>.glorp-link-post :is(img,video,iframe){max-width:100%}" +
+      "}" +
       // Name suggestions, as chat's own over its message box.
       ".glorp-suggest{position:absolute;z-index:11;margin:0;padding:.2em 0;list-style:none;max-height:14em;overflow-y:auto;background:inherit;border:1px solid rgba(127,127,127,.4);border-radius:.4em;box-shadow:0 4px 14px rgba(0,0,0,.45)}" +
       ".glorp-suggest-item{padding:.25em .8em;cursor:pointer;white-space:nowrap}.glorp-suggest-item:hover{background:rgba(127,127,127,.15)}.glorp-suggest-item.active{background:rgba(127,127,127,.3)}" +
