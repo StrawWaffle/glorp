@@ -135,7 +135,11 @@
   `MessageEvent.prototype.data`'s getter, handle each chat frame once as
   chat-gui reads it (MSG, JOIN, NAMES, UPDATEUSER) and hand
   `[nick, "platform/id"]` pairs to the userscript as JSON text in a
-  `glorp-watching` CustomEvent on the document (no message text). Not the
+  `glorp-watching` CustomEvent on the document (no message text). The event says
+  whether the frame was a MSG (`said`), so `chatNames` keeps each name as
+  written and when it last wrote: the name suggestions in Mentions, Log
+  search and Conversation (`suggestNames`, chat-gui's own can't be reached)
+  put recent writers first. Not the
   WebSocket constructor: Violentmonkey can start the script after chat has
   connected. Each step marks `<html data-glorp-ws>` (hooked, frames) and
   Glorp's log says what was heard 30 s in. Each chat line gets its sender's
@@ -270,6 +274,19 @@
   (userscript `browser`, apps `mobile`); deleted profiles' values stay null;
   the userscript no longer writes `theme`. The app's side is `chat/Looks.kt`,
   which keeps `theme` level with the `mobile` profile for older versions.
+- Mentions, Log search, Conversation and Links on bigscreen (`homeFinder`, `stage`):
+  while chat is beside the stream they move out of chat's frame into a shadow
+  root on bigscreen's page (`#glorp-finder-stage`), beside chat over the stream
+  or in the middle (`state.local.finderPlace`: side, centre, chat; this browser
+  only). Side floats: dragged by its bar, sized from its edges (`dragStage`,
+  pointer capture so a player underneath doesn't take the moves), kept in
+  `state.local.finderBox`; a double-click on its bar forgets that. Links is the
+  fourth tab of the same window. The shadow root holds copies of chat's stylesheets (cloned from chat's
+  `<head>`, again when it changes), so lines, emotes and flairs look as in chat
+  and nothing reaches bigscreen. Code there must not assume chat's `document`:
+  use the node's `ownerDocument` / `getRootNode()`; a click chat's page handles
+  for its lines goes through `pageClick`, which listens on the window too. Chat under the stream, a
+  player in fullscreen or under 380 px beside chat: back in chat.
 - Userscript test builds: `pages/userscript/test/glorp.user.js`, the branch's
   script with `@version 3.45-test.N` and the test address as its update URL
   (same name, so installing it replaces Glorp and keeps its settings). Published

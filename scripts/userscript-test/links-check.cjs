@@ -34,6 +34,13 @@ const GM_STUB = `(function () {
     xmlHttpRequest: function (o) {
       (window.__glorpAsked = window.__glorpAsked || []).push(o.url);
       var down = window.__down || {}, body = "", status = 404, u = o.url;
+      // Three pages of 20, newest first, for Bottom up.
+      if (window.__many && /glorp-api\\.strawwaffle\\.dev\\/links\\?/.test(u)) {
+        var off = Number((/offset=(\\d+)/.exec(u) || [0, 0])[1]), many = [];
+        for (var i = 0; i < 20; i++) { var n = off + i, l = link(1000 - n, "Poster" + n, "https://youtu.be/" + String(n).padStart(11, "x")); l.timestamp = new Date(Date.parse(t) - n * 60000).toISOString(); many.push(l); }
+        setTimeout(function () { o.onload({ status: 200, responseText: JSON.stringify({ links: many, offset: off + 20, limit: 20, hasMore: off < 40 }), responseHeaders: "" }); }, 10);
+        return { abort: function () {} };
+      }
       if (/glorp-api\\.strawwaffle\\.dev\\/links\\?/.test(u) && !down.archive) { status = 200; body = JSON.stringify({ links: [link(29971, "Destiny", "https://youtu.be/abcdefghijk")], offset: 1, limit: 20, hasMore: false }); }
       if (/glorp-api\\.strawwaffle\\.dev\\/links\\/29971\\/reactions/.test(u)) { status = 200; body = JSON.stringify({ messages: [{ timestamp: t, user: "Kettle", user_flairs: [], message: "Destiny wow" }] }); }
       if (/linkers\\.ooo\\/api\\/media-links\\?/.test(u)) { status = 200; body = JSON.stringify({ links: [link(555, "Pizza", "https://youtu.be/bcdefghijkl")], offset: 1, limit: 20, hasMore: false }); }
@@ -67,7 +74,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
 (async () => {
   const server = http.createServer((req, res) => {
     const [u, q] = req.url.split("?");
-    const modes = { archive: "", down: "window.__down={archive:true}", stale: "window.__stale=true" };
+    const modes = { archive: "", down: "window.__down={archive:true}", stale: "window.__stale=true", many: "window.__many=true" };
     const body = u === "/embed/chat" ? CHAT(modes[q] || "") : { "/gm.js": GM_STUB, "/radio-card.js": radioCard, "/glorp.user.js": script }[u];
     if (body == null) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { "content-type": /\.js$/.test(u) ? "text/javascript" : "text/html" });
@@ -115,6 +122,46 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.deepStrictEqual(s.posts, ["Pizza"], JSON.stringify(s));
       assert(/Pizza nice/.test(s.replies), s.replies);
       assert.strictEqual(s.credit, "From Pizza's linkers.ooo · Open on site");
+      await page.close();
+    });
+    await test("Bottom up: the newest at the bottom, older links loading above as you scroll up, the place kept", async () => {
+      const page = await open("/many");
+      // As chat's stylesheet sizes its menus (the stand-in has none): a fixed height, the list scrolling.
+      await page.addStyleTag({ content: "#glorp-links{position:fixed;top:0;left:0;right:0;height:600px;z-index:50}#glorp-links .chat-menu-inner{height:100%;display:flex;flex-direction:column;background:#222}#glorp-links .scrollable{min-height:0}" });
+      await page.evaluate(() => document.getElementById("chat-glorp-links-btn").click());
+      await page.waitForSelector("#glorp-links-list > .glorp-link-post");
+      await page.click("#glorp-links .glorp-order");
+      const names = () => page.$$eval("#glorp-links-list > .glorp-link-post .user", (l) => l.map((x) => x.textContent));
+      const end = () => page.evaluate(() => { const s = document.querySelector("#glorp-links .scrollable"); return s.scrollHeight - s.scrollTop - s.clientHeight; });
+      let n = await names();
+      assert.strictEqual(n[n.length - 1], "Poster0", "the newest last: " + n.slice(-3));
+      assert(await end() < 30, "at the bottom");
+      // Up to the top: the next page goes above, and the post that was on top stays where it was.
+      const was = await page.evaluate(() => { const s = document.querySelector("#glorp-links .scrollable"); s.scrollTop = 0; s.dispatchEvent(new Event("scroll"));
+        const p = document.querySelector("#glorp-links-list > .glorp-link-post"); return [p.querySelector(".user").textContent, p.getBoundingClientRect().top]; });
+      await page.waitForFunction(() => document.querySelectorAll("#glorp-links-list > .glorp-link-post").length === 40);
+      n = await names();
+      assert.strictEqual(n[0], "Poster39");
+      const now = await page.evaluate((who) => [...document.querySelectorAll("#glorp-links-list > .glorp-link-post")].find((p) => p.querySelector(".user").textContent === who).getBoundingClientRect().top, was[0]);
+      assert(Math.abs(now - was[1]) < 2, "kept in place: " + was[1] + " -> " + now);
+      // Off again: the newest on top.
+      await page.click("#glorp-links .glorp-order");
+      assert.strictEqual((await names())[0], "Poster0");
+      await page.close();
+    });
+    await test("a name in Links opens the same menu as elsewhere, with Only their links; a post opens the chat around it", async () => {
+      const page = await open("/archive");
+      await page.evaluate(() => document.getElementById("chat-glorp-links-btn").click());
+      await page.waitForSelector("#glorp-links-list > .glorp-link-post");
+      assert.strictEqual(await page.textContent("#glorp-links .glorp-chip.on"), "Recent");
+      await page.click("#glorp-links-list > .glorp-link-post > .user");
+      await page.waitForSelector(".glorp-nick-menu");
+      assert.deepStrictEqual(await page.$$eval(".glorp-nick-menu button", (l) => l.map((b) => b.textContent)),
+        ["Their messages (Log search)", "Mentions of them", "Conversation with them", "Only their links"]);
+      await page.click(".glorp-nick-menu button:has-text('Only their links')");
+      await page.waitForSelector("#glorp-links .glorp-chip:has-text('Only Destiny')");
+      assert(/user=Destiny/.test((await asked(page)).filter((u) => /\/links\?/.test(u)).pop()));
+      assert.strictEqual(await page.getAttribute("#glorp-links-list > .glorp-link-post", "title"), "Show the conversation around this");
       await page.close();
     });
     // Once the list the page needs has been asked for: the archive's, or vyneer.me's nukes.
