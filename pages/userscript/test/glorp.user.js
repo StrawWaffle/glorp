@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.23-test.4
+// @version      4.23-test.5
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -10346,8 +10346,8 @@
   }
   function convoNewestFirst() { return state.local.convoNewest === true; }
   /** The first line in view and how far it sits from the list's top, to put it back there after drawing. */
-  function lineInView(scroller) {
-    var top = scroller.getBoundingClientRect().top, lines = scroller.querySelectorAll(".glorp-convo-line");
+  function lineInView(scroller, sel) {
+    var top = scroller.getBoundingClientRect().top, lines = scroller.querySelectorAll(sel || ".glorp-convo-line");
     for (var i = 0; i < lines.length; i++) {
       var r = lines[i].getBoundingClientRect();
       if (r.bottom > top) return { key: lines[i].getAttribute("data-k"), at: r.top - top };
@@ -10536,7 +10536,7 @@
           el("div", { "class": "glorp-chips glorp-convo-presets" }),
           el("div", { "class": "glorp-convo-times", hidden: "" }, [from, to, el("button", { "class": "btn btn-dark", type: "submit", text: "Show" })]),
           el("div", { "class": "glorp-convo-row" }, [el("span", { "class": "glorp-convo-what" }),
-            el("button", { type: "button", "class": "glorp-chip glorp-convo-order", tip: "Newest at the top instead of as chat reads", text: "Newest first", onclick: function () {
+            el("button", { type: "button", "class": "glorp-chip glorp-convo-order", tip: "The newest at the top; off, the newest at the bottom, as chat reads", text: "Newest first", onclick: function () {
               state.local.convoNewest = !convoNewestFirst(); save();
               var c = convo, sc = convoPanel.querySelector(".scrollable");
               c.scrollToMark = true;
@@ -11109,6 +11109,14 @@
       chip("Newest", f.sort === "newest", function () { setLinkQuery({ sort: "newest" }); }),
       chip("Most reactions", f.sort === "reactions", function () { setLinkQuery({ sort: "reactions" }); }),
       chip("NSFW too", f.nsfw, function () { setLinkQuery({ nsfw: !f.nsfw }); }),
+      chip("Bottom up", linksUp(), function () {
+        state.local.linksUp = !linksUp(); save();
+        renderLinkFilters();
+        var sc = linksPanel.querySelector(".scrollable");
+        renderLinks();
+        sc.scrollTop = linksUp() ? sc.scrollHeight : 0;
+        linksPinned = true;
+      }, "The newest at the bottom, as chat reads; older links load as you scroll up"),
     ]);
     if (f.user) first.appendChild(chip("Only " + f.user + " ✕", true, function () { setLinkQuery({ user: null }); }));
     box.appendChild(first);
@@ -11122,22 +11130,37 @@
       return chip(k[1], on, function () { setLinkQuery({ kinds: on ? f.kinds.filter(function (x) { return x !== k[0]; }) : f.kinds.concat([k[0]]) }); });
     }))));
   }
+  /** Links bottom up (state.local.linksUp, this browser only): the newest at the bottom, as chat reads, older above. */
+  function linksUp() { return state.local.linksUp === true; }
+  var linksPinned = true; // bottom up: at the bottom, kept there as pictures load
   function renderLinks() {
     var box = linksPanel && linksPanel.querySelector("#glorp-links-list");
     if (!box || !links) return;
     linkCredit();
+    var scroller = linksPanel.querySelector(".scrollable"), up = linksUp();
+    var held = lineInView(scroller, "#glorp-links-list > .glorp-link-post");
+    var atEnd = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 30;
     box.textContent = "";
-    var day = null;
-    links.posts.forEach(function (l) {
+    var note = null;
+    if (links.loading) note = el("p", { "class": "glorp-note", text: "Loading\u2026" });
+    else if (links.failed) note = el("p", { "class": "glorp-note" }, [links.failed + " ", el("a", { href: "#", text: "Try again", onclick: function (e) { e.preventDefault(); links.failed = null; moreLinks(); } })]);
+    else if (!links.more) note = el("p", { "class": "glorp-note", text: links.posts.length ? "No older links." : "Nothing posted that fits these filters." });
+    // The older end (loading, or nothing older) is at the bottom, or bottom up at the top.
+    if (up && note) box.appendChild(note);
+    var day = null, keep = null;
+    (up ? links.posts.slice().reverse() : links.posts).forEach(function (l) {
       if (linkQuery.sort === "newest") {
         var d = new Date(l.timestamp).toDateString();
         if (d !== day) { day = d; box.appendChild(el("div", { "class": "glorp-day", text: d })); }
       }
-      box.appendChild(linkPost(l));
+      var post = linkPost(l);
+      post.setAttribute("data-k", String(l.id));
+      if (held && post.getAttribute("data-k") === held.key) keep = post;
+      box.appendChild(post);
     });
-    if (links.loading) box.appendChild(el("p", { "class": "glorp-note", text: "Loading…" }));
-    else if (links.failed) box.appendChild(el("p", { "class": "glorp-note" }, [links.failed + " ", el("a", { href: "#", text: "Try again", onclick: function (e) { e.preventDefault(); links.failed = null; moreLinks(); } })]));
-    else if (!links.more) box.appendChild(el("p", { "class": "glorp-note", text: links.posts.length ? "No older links." : "Nothing posted that fits these filters." }));
+    if (!up && note) box.appendChild(note);
+    if (up && atEnd) { scroller.scrollTop = scroller.scrollHeight; linksPinned = true; }
+    else if (keep) scroller.scrollTop += keep.getBoundingClientRect().top - scroller.getBoundingClientRect().top - held.at;
   }
   /** Under the list: the archive needs no credit, but its pictures and a linkers.ooo list do. */
   function linkCredit() {
@@ -11166,8 +11189,15 @@
     ]);
     var scroller = linksPanel.querySelector(".scrollable");
     scroller.addEventListener("scroll", function () {
-      if (links && !links.failed && scroller.scrollTop + scroller.clientHeight > scroller.scrollHeight - 300) moreLinks();
+      var away = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+      linksPinned = away < 30;
+      // Older links at the far end: the bottom, or bottom up the top.
+      if (links && !links.failed && (linksUp() ? scroller.scrollTop < 300 : away < 300)) moreLinks();
     }, { passive: true });
+    // Bottom up and at the bottom: pictures and cards growing as they load keep it there.
+    if (window.ResizeObserver) new ResizeObserver(function () {
+      if (linksUp() && linksPinned) scroller.scrollTop = scroller.scrollHeight;
+    }).observe(linksPanel.querySelector("#glorp-links-list"));
     document.getElementById("chat").appendChild(linksPanel);
     linkCredit();
     renderLinkFilters();
