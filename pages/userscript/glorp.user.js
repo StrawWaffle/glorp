@@ -12873,6 +12873,8 @@
       "#glorp-userinfo .glorp-swatch{border-radius:.45em;box-shadow:inset 0 0 0 1px rgba(127,127,127,.5)}" +
       "#glorp-userinfo .glorp-tagrow{display:flex;gap:.4em;padding:0 .6em .6em;align-items:center}" +
       "#glorp-userinfo .glorp-tagrow input{flex:1;min-width:0;border-radius:9999px;padding:.3em .7em}" +
+      // Log search, Mentions and Conversation: on one line where they fit, else wrapping, never cut off.
+      "#glorp-userinfo .glorp-logrow{flex-wrap:wrap}#glorp-userinfo .glorp-logrow .btn{flex:1 1 auto;min-width:0;white-space:nowrap}" +
       "#glorp-userinfo .btn{border-radius:9999px;padding:.3em .9em}" +
       "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333;display:flex;align-items:flex-start}#glorp-stuck[hidden]{display:none}" +
       "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}#glorp-stuck.glorp-stuck-pin{padding-right:2.2em}";
