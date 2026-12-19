@@ -187,6 +187,9 @@ No GitHub account? Whisper StrawWaffle in destiny.gg chat.
 - [FUTO's Grayjay](https://grayjay.app/). YouTube plays through Grayjay's
   YouTube plugin, run by code adapted from Grayjay.
 - Aerith, whose themes for the site the Aerith themes copy.
+- [Last Week on Destiny](https://wiki.destiny.gg/Last_Week_on_Destiny), kept by
+  Valdebich with mif, hhhapz and other volunteers, whose sheet the chapters on
+  Destiny's stream come from.
 
 ## Licence
 
