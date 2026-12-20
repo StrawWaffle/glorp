@@ -165,9 +165,17 @@ async function until(fn, ms, what) {
       const resumed = await status(p);
       const behind = /·\s+(\d+):(\d\d) behind$/.exec(resumed);
       assert(behind && Number(behind[1]) * 60 + Number(behind[2]) >= 15 && Number(behind[1]) * 60 + Number(behind[2]) <= 50, "from where it was paused: " + resumed);
-      await wake(p);
-      await p.click("#glorp-player button[title='Back to live']");
-      await until(async () => /^Live/.test(await status(p)), 15000, "back to live after the pause");
+      // It catches up by itself (Glorp's catch-up speed, 1.5x here), the speed button lit, and
+      // goes live at the recording's end with the last frame held over the switch.
+      await until(() => p.evaluate(() => document.querySelector("video").playbackRate > 1), 10000, "catching up after the pause by itself");
+      await until(() => p.evaluate(() => { const b = document.querySelector("#glorp-player .gp-speed"); return !b.hidden && b.classList.contains("gp-on") && /×$/.test(b.textContent); }), 5000, "the speed button lit");
+      let held = false;
+      await until(async () => {
+        held = held || await p.evaluate(() => [...document.body.children].some((c) => c.tagName === "CANVAS" && c.style.zIndex === "2147482999"));
+        return /^Live/.test(await status(p));
+      }, 150000, "live again after catching up by itself");
+      assert(held, "the last frame was held over the switch");
+      await until(() => p.evaluate(() => ![...document.body.children].some((c) => c.tagName === "CANVAS" && c.style.zIndex === "2147482999")), 10000, "the held frame goes once live plays");
       // Quality: picked in the settings menu, and kept.
       await wake(p);
       // (Kick lists its qualities a moment after the live playlist loads again.)
