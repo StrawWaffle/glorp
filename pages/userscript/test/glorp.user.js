@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.25
+// @version      4.26-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -994,6 +994,11 @@
       // Paused while live: where in the broadcast (seconds from its start, as the recording
       // counts) and since when, so play carries on from there in the recording.
       var livePause = null;
+      // Playing on from a pause: the recording catches up by itself, at Glorp's catch-up speed,
+      // until the Catch up button picks a speed. A seek on the timeline plays at 1×.
+      var autoCatch = false;
+      // The last frame, held over the switch from the recording to live until live plays.
+      var hold = null;
       var liveRate = 1, extra = 0, buffering = false;
       var VOLUME_KEY = "glorp-kick-volume", QUALITY_KEY = "glorp-kick-quality";
       var chapters = [], chapterTimer = null, chapterNow = null;
@@ -1050,11 +1055,13 @@
           live: function () { return rewound || !!livePause; },
           goLive: goLive,
           speed: function () {
+            if (rewound && autoCatch && rewindRate > 1) return { label: rewindRate + "×", title: "Catching up with live after the pause, at up to " + cfg.catchUp + "× (Glorp's settings); click for a speed of your own", on: true };
             if (rewound) return { label: rewindRate > 1 ? rewindRate + "×" : "Catch up", title: rewindRate > 1 ? "Playing at " + rewindRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: rewindRate > 1 };
             return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null;
           },
           speedClick: function () {
             if (!rewound) return;
+            autoCatch = false;
             var speeds = [1, 1.25, 1.5, 2, 3];
             rewindRate = speeds[(speeds.indexOf(rewindRate) + 1) % speeds.length];
             core.setPlaybackRate(rewindRate);
@@ -1104,6 +1111,7 @@
       }
       function stop() {
         running = false;
+        dropHold();
         clearTimeout(chapterTimer);
         clearTimeout(clipTimer);
         clip = null;
@@ -1185,11 +1193,12 @@
       function resume() {
         var lp = livePause;
         livePause = null;
-        if (lp && !rewound && lp.at < timelineEnd() - 2) seek(lp.at);
+        if (lp && !rewound && lp.at < timelineEnd() - 2) { seek(lp.at); autoCatch = true; }
         else core.play();
       }
       function seek(t) {
         livePause = null;
+        autoCatch = false;
         if (!rec || !canRewind) return;
         var d = rewound ? recDuration() : null, end = timelineEnd(), last = d != null ? d : end;
         t = Math.max(0.1, Math.min(t, last));
@@ -1217,7 +1226,9 @@
       function goLive() {
         if (livePause && !rewound) { livePause = null; core.play(); return; }
         if (!rewound) return;
+        holdFrame();
         rewound = false;
+        autoCatch = false;
         pending = null;
         rewindRate = 1;
         try { core.setPlaybackRate(1); } catch (e) { /* as below */ }
@@ -1235,6 +1246,27 @@
         core.load(path);
         core.play();
         refresh();
+      }
+
+      // The picture as it was, over the player while it loads live (a moment of black or a
+      // spinner otherwise), until live plays or 8 s pass.
+      function holdFrame() {
+        dropHold();
+        var v = document.querySelector("video");
+        if (!v || !v.videoWidth) return;
+        try {
+          var c = document.createElement("canvas");
+          c.width = v.videoWidth; c.height = v.videoHeight;
+          c.getContext("2d").drawImage(v, 0, 0, c.width, c.height);
+          var r = v.getBoundingClientRect();
+          c.style.cssText = "position:fixed;left:" + r.left + "px;top:" + r.top + "px;width:" + r.width + "px;height:" + r.height + "px;object-fit:contain;background:#000;z-index:2147482999;pointer-events:none";
+          document.body.appendChild(c);
+          hold = { canvas: c, at: Date.now(), from: null };
+        } catch (e) { hold = null; }
+      }
+      function dropHold() {
+        if (hold && hold.canvas.parentNode) hold.canvas.remove();
+        hold = null;
       }
 
       // ---- Screenshots and clips. Kick's pieces on stream.kick.com may be read by any site, and
@@ -1653,6 +1685,11 @@
           return;
         }
         var state = core.getState();
+        if (hold) {
+          var p = core.getPosition();
+          if (rewound || Date.now() - hold.at > 8000) dropHold();
+          else if (state === "Playing") { if (hold.from == null) hold.from = p; else if (p > hold.from + 0.2) dropHold(); }
+        }
         // Played by something else (Kick's player itself): live it is.
         if (livePause && !rewound && !core.isPaused()) livePause = null;
         if (rewound) {
@@ -1664,6 +1701,8 @@
             // The estimate ran past the recording: step back from its end.
             if (t >= d - 2) core.seekTo(Math.max(0.1, d - 5));
           }
+          // After a pause: faster the further behind the recording's end, easing off near it.
+          if (autoCatch && state === "Playing" && d != null) rewindRate = catchUpRate(d - core.getPosition(), 2, core.getBufferDuration(), cfg.catchUp, rewindRate);
           if (state === "Playing" && core.getPlaybackRate() !== rewindRate) core.setPlaybackRate(rewindRate);
           // Caught up with the end of the recording: live from here.
           // The clip maker's preview stops at OUT.
