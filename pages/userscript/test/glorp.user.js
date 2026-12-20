@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.27
+// @version      4.28-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -764,15 +764,16 @@
       function at(e) {
         var t = p.timeline(), r = line.getBoundingClientRect();
         if (!t || r.width <= 0) return null;
-        var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-        return { time: ratio * t.end, x: ratio * r.width, end: t.end };
+        var ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), from = t.start || 0;
+        return { time: from + ratio * (t.end - from), x: ratio * r.width, end: t.end, clock: t.clock !== false };
       }
       // The frame of the moment under the mouse, where the player has them (Kick: one a
       // minute, a full-size picture each), asked for once the mouse rests a moment there.
-      var pic = make("img", { "class": "gp-pic", alt: "" }), picTimer = null;
+      var pic = make("img", { "class": "gp-pic", alt: "" }), picTimer = null, lastPt = null;
       pic.addEventListener("load", function () { pic.classList.add("gp-shown"); });
       pic.addEventListener("error", function () { pic.classList.remove("gp-shown"); });
       function bubbleAt(pt) {
+        lastPt = pt;
         if (!pt) { bubble.hidden = true; clearTimeout(picTimer); return; }
         bubble.hidden = false;
         bubble.textContent = "";
@@ -790,7 +791,7 @@
             picTimer = setTimeout(function () { if (pic.getAttribute("src") !== url) { pic.classList.remove("gp-shown"); pic.src = url; } }, 120);
           }
         }
-        bubble.appendChild(document.createTextNode(pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time)));
+        bubble.appendChild(document.createTextNode(pt.end - pt.time < 3 ? "Live" : (pt.clock ? clockText(pt.time) + "  " : "") + "−" + clockText(pt.end - pt.time)));
         var half = bubble.offsetWidth / 2, w = line.getBoundingClientRect().width;
         bubble.style.left = Math.max(half, Math.min(w - half, pt.x)) + "px";
       }
@@ -912,10 +913,11 @@
         top.hidden = !info.channel && !info.title;
 
         var t = p.timeline();
-        line.hidden = !t || !(t.end > 5);
+        var from = t && t.start || 0;
+        line.hidden = !t || !(t.end - from > 5);
         if (t && !line.hidden) {
           var pos = dragging ? dragging.time : t.rewound ? t.position : t.end;
-          var ratio = Math.max(0, Math.min(1, pos / t.end));
+          var ratio = Math.max(0, Math.min(1, (pos - from) / (t.end - from)));
           fill.style.width = ratio * 100 + "%";
           thumb.style.left = ratio * 100 + "%";
           // LWOD chapters: the timeline in their kinds' colours, what's ahead shaded.
@@ -936,7 +938,7 @@
           fill.hidden = !!list.length;
           shade.hidden = !list.length;
           shade.style.left = ratio * 100 + "%";
-          line.setAttribute("aria-valuetext", t.rewound ? clockText(t.position) + " of " + clockText(t.end) : "Live");
+          line.setAttribute("aria-valuetext", !t.rewound ? "Live" : t.clock === false ? clockText(t.end - t.position) + " behind" : clockText(t.position) + " of " + clockText(t.end));
         }
         // The chapter playing now, after the title.
         var cur = t && !line.hidden ? chapterAt(t.rewound ? t.position : t.end) : null;
@@ -978,6 +980,8 @@
       return {
         render: render,
         say: say,
+        /** The hover's picture came in after the mouse stopped: shows it. */
+        rebubble: function () { if (!bubble.hidden && lastPt && !dragging) bubbleAt(lastPt); },
         /** Shows [node] in the panel above the bar (null closes it); the bars stay while it's open. */
         panel: function (node) {
           panel.textContent = "";
@@ -1908,9 +1912,120 @@
       // would lose its place: while paused, the pieces keep coming into memory (the room in
       // Glorp's settings; the oldest go first), and play goes on from the pause through one
       // playlist of the saved pieces and then the live ones, in the same hls.js, catching up.
+      //
+      // Rewinding: AngelThump's player keeps what it played (backBufferLength Infinity, as much
+      // as the browser lets it: about 150 MB of video in Chrome, 3 minutes at 6 Mbps), and what
+      // was saved while paused adds to it. The timeline runs on the stream's own clock (each
+      // piece's PROGRAM-DATE-TIME), whichever playlist is loaded. back: rewound by hand, so Glorp
+      // doesn't catch up by itself (the speed button does, or Live); meanwhile hls.js keeps
+      // loading every new piece (its buffer limit lifted), or the live pieces would be gone from
+      // the playlist by the time play reached them. Pictures for the hover: a small one of the
+      // playing moment every 2 s (snaps), and for what was saved but never played, one drawn by
+      // a hidden second hls.js on the saved pieces, made when first needed (preview).
+      var back = false, backRate = 1, bufOrig = null, snaps = [], snapAt = 0, snapCanvas = null, preview = null, baseLoader = null;
       function levelUrl(h) {
         var l = h && h.levels && h.levels[Math.max(0, h.currentLevel)], u = l && (l.url || l.uri);
         return Array.isArray(u) ? u[0] : u;
+      }
+      function details() {
+        var h = findHls(), lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)];
+        return (lv && lv.details) || null;
+      }
+      // The loaded playlist's media time against the stream's clock, from a piece that has both.
+      function anchor() {
+        var d = details(), fs = (d && d.fragments) || [];
+        for (var i = 0; i < fs.length; i++) if (fs[i].programDateTime) return { pdt: fs[i].programDateTime, start: fs[i].start };
+        return null;
+      }
+      function pieceMs(pc) { if (pc.ms == null) pc.ms = pc.pdt ? Date.parse(pc.pdt) : NaN; return pc.ms; }
+      // The saved piece at [ms] on the stream's clock: { sn, off (seconds into it) }, or null.
+      function savedPiece(ms) {
+        var r = rec;
+        for (var i = 0; r && i < r.order.length; i++) {
+          var pc = r.pieces[r.order[i]], at = pieceMs(pc);
+          if (at <= ms && ms < at + pc.dur * 1000) return { sn: pc.sn, off: (ms - at) / 1000 };
+        }
+        return null;
+      }
+      function bufferedRange(t) {
+        for (var i = 0; video && i < video.buffered.length; i++) {
+          var a = video.buffered.start(i), b = video.buffered.end(i);
+          if (a <= t + 0.5 && t <= b + 0.5) return [a, b];
+        }
+        return null;
+      }
+      // What the timeline shows, on the stream's clock (ms): { left, right (live), pos }.
+      function model() {
+        var h = findHls(), a = anchor();
+        if (!video || !h || !a) return null;
+        var ms = function (t) { return a.pdt + (t - a.start) * 1000; };
+        var pos = ms(video.currentTime), range = bufferedRange(video.currentTime), d = details();
+        var left = range ? ms(range[0]) : pos;
+        if (shifted && d && d.fragments.length) left = Math.min(left, ms(d.fragments[0].start));
+        var sync = h.liveSyncPosition, right = isFinite(sync) && sync > 0 ? ms(sync) : pos;
+        if (rec && rec.order.length) {
+          var first = rec.pieces[rec.order[0]], last = rec.pieces[rec.order[rec.order.length - 1]];
+          if (isFinite(pieceMs(first))) left = Math.min(left, pieceMs(first));
+          if (isFinite(pieceMs(last))) right = Math.max(right, pieceMs(last) + (last.dur - cfg.behind) * 1000);
+        }
+        return { left: left, right: Math.max(right, pos), pos: pos, anchor: a };
+      }
+      // The timeline's 0: the stream's start, when AngelThump says it; else its left end.
+      function zero(m) { return info && info.startedAt && info.startedAt <= m.left ? info.startedAt : null; }
+      function timeline() {
+        var m = model();
+        if (!m || m.right - m.left < 5000) return null;
+        var o = zero(m), z = o == null ? m.left : o;
+        return { start: (m.left - z) / 1000, end: (m.right - z) / 1000, position: (m.pos - z) / 1000, clock: o != null,
+          rewound: video.paused || m.right - m.pos > (cfg.behind + 3) * 1000 };
+      }
+      function holdBack() {
+        var h = findHls();
+        back = true;
+        backRate = 1;
+        if (h && !bufOrig) {
+          bufOrig = { h: h, a: h.config.maxBufferLength, b: h.config.maxMaxBufferLength };
+          h.config.maxBufferLength = h.config.maxMaxBufferLength = 1e6;
+        }
+      }
+      function letGo() {
+        back = false;
+        backRate = 1;
+        if (bufOrig) { bufOrig.h.config.maxBufferLength = bufOrig.a; bufOrig.h.config.maxMaxBufferLength = bufOrig.b; }
+        bufOrig = null;
+      }
+      function goLive() {
+        letGo();
+        if (rec && !shifted) stopSaving();
+        var h = findHls(), t = h && h.liveSyncPosition;
+        if (!video) return;
+        if (isFinite(t)) video.currentTime = t;
+        if (video.paused) { ownPlay = true; video.play().catch(function () {}); }
+      }
+      // [time] on the timeline: in what the player has (played, or in its playlist) it goes
+      // there; in what was saved, the merged playlist loads from there; at the end, live.
+      // A pause stays a pause.
+      function seekTo(time) {
+        var m = model();
+        if (!m) return;
+        var o = zero(m), ms = (o == null ? m.left : o) + time * 1000;
+        if (ms >= m.right - 1500) { goLive(); return; }
+        ms = Math.max(ms, m.left);
+        var t = m.anchor.start + (ms - m.anchor.pdt) / 1000, d = details();
+        var loaded = bufferedRange(t) || (d && d.fragments.length && t >= d.fragments[0].start && t <= d.edge);
+        holdBack();
+        if (loaded) { video.currentTime = t; return; }
+        var at = savedPiece(ms);
+        if (at) playSaved(at.sn, at.off, video.paused);
+      }
+      // Played (on into the saved pieces) up to where the player's own pieces stop and the live
+      // playlist has moved on: the merged playlist takes over from there.
+      function handOver() {
+        if (!rec || shifted || !rec.init || !video || video.paused) return;
+        var range = bufferedRange(video.currentTime), d = details(), a = anchor();
+        if (!range || !d || !d.fragments.length || !a || range[1] - video.currentTime > 3 || range[1] >= d.fragments[0].start - 0.5) return;
+        var at = savedPiece(a.pdt + (range[1] - a.start) * 1000 + 100);
+        if (at) playSaved(at.sn, at.off, false);
       }
       function savedSeconds(r) {
         var s = 0;
@@ -1921,19 +2036,24 @@
       function startSaving() {
         if (!(cfg.saveAt > 0) || !video) return;
         if (rec) { rec.pausedAt = Date.now(); if (!rec.timer) { rec.timer = setInterval(recordTick, 2000); recordTick(); } return; }
-        var h = findHls(), lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)], d = lv && lv.details;
+        var h = findHls(), d = details();
         if (!d || d.live === false) return;
         var t = video.currentTime, frag = d.fragments.filter(function (f) { return f.start <= t + 0.05 && t < f.start + f.duration; })[0];
         var url = shifted ? shifted.url : levelUrl(h);
         if (!frag || !url || typeof frag.sn !== "number") return;
-        rec = { url: url, path: null, fromSn: frag.sn, offset: Math.max(0, t - frag.start), init: null, pieces: {}, order: [], bytes: 0, busy: {}, pausedAt: Date.now(), timer: null };
+        rec = { url: url, path: null, fromSn: frag.sn, offset: Math.max(0, t - frag.start), init: null, pieces: {}, order: [], bytes: 0, busy: {},
+          thumbs: {}, target: 2, pausedAt: Date.now(), timer: null };
         var initUrl = shifted ? shifted.init : frag.initSegment && frag.initSegment.url, r = rec;
         if (initUrl) fetch(initUrl).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b) r.init = b; }, function () {});
         r.timer = setInterval(recordTick, 2000);
         recordTick();
       }
       function stopSaving() {
-        if (rec && rec.timer) clearInterval(rec.timer);
+        var r = rec;
+        if (!r) return;
+        if (r.timer) clearInterval(r.timer);
+        for (var sn in r.thumbs) URL.revokeObjectURL(r.thumbs[sn]);
+        endPreview();
         rec = null;
       }
       function recordTick() {
@@ -1945,6 +2065,7 @@
           // The stream started over (new pieces elsewhere): what was saved doesn't go on into it.
           if (r.path && pl.path && pl.path !== r.path) { if (!shifted) stopSaving(); return; }
           r.path = pl.path || r.path;
+          r.target = pl.target || r.target;
           if (!r.init && pl.map) fetch(pl.map).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b && !r.init) r.init = b; }, function () {});
           pl.pieces.forEach(function (pc) {
             if (pc.sn < r.fromSn || r.pieces[pc.sn] || r.busy[pc.sn]) return;
@@ -1962,6 +2083,7 @@
                 var old = r.order.shift();
                 r.bytes -= r.pieces[old].bytes.byteLength;
                 delete r.pieces[old];
+                if (r.thumbs[old]) { URL.revokeObjectURL(r.thumbs[old]); delete r.thumbs[old]; }
                 if (!shifted) { r.fromSn = r.order[0]; r.offset = 0; }
               }
             }, function () { delete r.busy[pc.sn]; });
@@ -1969,28 +2091,28 @@
         }).catch(function () {});
       }
       function currentSn() {
-        var h = findHls(), lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)], d = lv && lv.details, t = video ? video.currentTime : 0;
+        var d = details(), t = video ? video.currentTime : 0;
         var f = d && d.fragments.filter(function (x) { return x.start <= t + 0.05 && t < x.start + x.duration; })[0];
         return f && typeof f.sn === "number" ? f.sn : -Infinity;
       }
-      // Play: after a short pause (or nothing saved) straight on; after a longer one, from the pause.
+      // Where play would go on in the saved pieces after a longer pause, or null for straight on.
+      function savedResume() {
+        var r = rec, m = r && !shifted && r.init && Date.now() - r.pausedAt >= SHORT_PAUSE ? model() : null;
+        return m ? savedPiece(m.pos) : null;
+      }
       function resume() {
         if (!video) return;
-        var r = rec;
-        if (!r || shifted || Date.now() - r.pausedAt < SHORT_PAUSE || !r.order.length || !r.init) {
-          if (r && !shifted) stopSaving();
-          ownPlay = true;
-          video.play().catch(function () {});
-          return;
-        }
-        playSaved();
+        var at = savedResume();
+        if (at) { playSaved(at.sn, at.off, false); return; }
+        // Straight on; what was saved goes, unless rewound into the player's own pieces with it
+        // still to come.
+        if (rec && !shifted && !back) stopSaving();
+        ownPlay = true;
+        video.play().catch(function () {});
       }
-      // hls.js makes its loaders from its config as it needs them, so wrapping the config's
-      // loader serves SAVED's playlist and pieces from here; everything else goes on as before.
-      function wrapLoader(h) {
-        if (wrapped === h) return;
-        wrapped = h;
-        var Base = h.config.loader;
+      // A loader class for hls.js serving addresses under [prefix] from [serve](path), which
+      // gives { data }, { url } (fetched by the player's own loader instead) or null (not there).
+      function servingLoader(Base, prefix, serve) {
         function Loader(config) { this.inner = new Base(config); this.own = null; this.gone = false; }
         Object.defineProperty(Loader.prototype, "stats", { get: function () { return this.own || this.inner.stats; } });
         Object.defineProperty(Loader.prototype, "context", { get: function () { return this.ctx || this.inner.context; } });
@@ -2001,42 +2123,46 @@
         Loader.prototype.load = function (context, config, callbacks) {
           var self = this;
           this.ctx = context;
-          if (String(context.url).indexOf(SAVED) !== 0) { this.own = null; return this.inner.load(context, config, callbacks); }
+          if (String(context.url).indexOf(prefix) !== 0) { this.own = null; return this.inner.load(context, config, callbacks); }
           var st = this.own = { aborted: false, loaded: 0, retry: 0, total: 0, chunkCount: 0, bwEstimate: 0,
             loading: { start: performance.now(), first: 0, end: 0 }, parsing: { start: 0, end: 0 }, buffering: { start: 0, first: 0, end: 0 } };
-          var done = function (data) {
-            if (self.gone) return;
-            st.loading.first = st.loading.end = performance.now();
-            st.loaded = st.total = typeof data === "string" ? data.length : data.byteLength;
-            callbacks.onSuccess({ url: context.url, data: data }, st, context, null);
-          };
           var fail = function (code) { if (!self.gone) callbacks.onError({ code: code || 404, text: "Not saved" }, context, null, st); };
-          var path = String(context.url).slice(SAVED.length), sh = shifted;
-          if (!sh) return fail();
-          var r = rec;
-          if (path === "index.m3u8") {
-            // The live playlist, asked for each time, with the saved pieces before it.
-            fetch(sh.url, { cache: "no-store" }).then(function (res) { return res.ok ? res.text() : ""; }).then(function (text) {
-              var pl = text ? hlsNumbered(text, sh.url) : { pieces: [] };
-              pl.pieces.forEach(function (pc) { sh.live[pc.sn] = pc.url; });
-              var saved = r ? r.order.filter(function (sn) { return sn >= r.fromSn; }).map(function (sn) { return r.pieces[sn]; }) : [];
-              var out = hlsMerged(saved, pl.pieces, SAVED, pl.target || 2);
-              if (out) done(out); else fail(503);
-            }, function () { fail(503); });
-            return;
-          }
-          var copy = function (b) { return b.slice(0); };
-          if (path === "init.mp4") {
-            if (r && r.init) return setTimeout(function () { done(copy(r.init)); }, 0);
-            this.own = null;
-            return this.inner.load(Object.assign({}, context, { url: sh.init }), config, callbacks);
-          }
-          var sn = Number(path.replace(/\.m4s$/, ""));
-          if (r && r.pieces[sn]) return setTimeout(function () { done(copy(r.pieces[sn].bytes)); }, 0);
-          if (sh.live[sn]) { this.own = null; return this.inner.load(Object.assign({}, context, { url: sh.live[sn] }), config, callbacks); }
-          fail();
+          Promise.resolve().then(function () { return serve(String(context.url).slice(prefix.length)); }).then(function (got) {
+            if (self.gone) return;
+            if (got && got.url) { self.own = null; return self.inner.load(Object.assign({}, context, { url: got.url }), config, callbacks); }
+            if (!got || got.data == null) return fail(got && got.code);
+            st.loading.first = st.loading.end = performance.now();
+            st.loaded = st.total = typeof got.data === "string" ? got.data.length : got.data.byteLength;
+            callbacks.onSuccess({ url: context.url, data: got.data }, st, context, null);
+          }, function () { fail(503); });
         };
-        h.config.loader = Loader;
+        return Loader;
+      }
+      // The merged playlist (the live playlist, asked for each time, with the saved pieces
+      // before it), the saved pieces, and the live ones through the player's own loader.
+      function serveShifted(path) {
+        var sh = shifted, r = rec;
+        if (!sh) return null;
+        if (path === "index.m3u8") {
+          return fetch(sh.url, { cache: "no-store" }).then(function (res) { return res.ok ? res.text() : ""; }).then(function (text) {
+            var pl = text ? hlsNumbered(text, sh.url) : { pieces: [], target: 2 };
+            pl.pieces.forEach(function (pc) { sh.live[pc.sn] = pc.url; });
+            var out = hlsMerged(r ? r.order.map(function (sn) { return r.pieces[sn]; }) : [], pl.pieces, SAVED, pl.target || 2);
+            return out ? { data: out } : { code: 503 };
+          });
+        }
+        if (path === "init.mp4") return r && r.init ? { data: r.init.slice(0) } : { url: sh.init };
+        var sn = Number(path.replace(/\.m4s$/, ""));
+        if (r && r.pieces[sn]) return { data: r.pieces[sn].bytes.slice(0) };
+        return sh.live[sn] ? { url: sh.live[sn] } : null;
+      }
+      // hls.js makes its loaders from its config as it needs them, so wrapping the config's
+      // loader serves SAVED's playlist and pieces from here; everything else goes on as before.
+      function wrapLoader(h) {
+        if (wrapped === h) return;
+        wrapped = h;
+        baseLoader = h.config.loader;
+        h.config.loader = servingLoader(baseLoader, SAVED, serveShifted);
         // Its own loaders for playlists and pieces would bypass this one.
         h.config.pLoader = h.config.fLoader = undefined;
         // AngelThump's player loads its stream whenever the video is attached, and loading the
@@ -2047,23 +2173,31 @@
           h.on(EV, function () { if (!shifted) return l.apply(this, arguments); });
         });
       }
-      function playSaved() {
+      // The merged playlist from saved piece [sn], [off] seconds in (by default where the pause
+      // was); [paused] loads it without playing.
+      function playSaved(sn, off, paused) {
         var h = findHls(), r = rec;
-        if (!h || !r) return;
+        if (!h || !r || !r.order.length) return;
         wrapLoader(h);
-        var lv = h.levels && h.levels[Math.max(0, h.currentLevel)], d = lv && lv.details, f0 = d && d.fragments[0];
-        shifted = { url: r.url, init: (f0 && f0.initSegment && f0.initSegment.url) || r.path + "init.mp4", live: {}, caughtAt: 0, since: Date.now(),
-          orig: { startPosition: h.config.startPosition } };
-        // From the pause: the merged playlist starts with the piece it was in.
-        h.config.startPosition = r.offset;
-        ownPlay = true;
+        if (sn == null) { sn = r.fromSn; off = r.offset; }
+        var start = 0;
+        for (var s = r.order[0]; s < sn; s++) start += r.pieces[s] ? r.pieces[s].dur : Math.ceil(r.target || 2);
+        if (!shifted) {
+          var d = details(), f0 = d && d.fragments[0];
+          shifted = { url: r.url, init: (f0 && f0.initSegment && f0.initSegment.url) || r.path + "init.mp4", live: {}, caughtAt: 0, since: 0,
+            orig: { startPosition: h.config.startPosition } };
+        }
+        shifted.caughtAt = 0;
+        shifted.since = Date.now();
+        h.config.startPosition = start + (off || 0);
+        ownPlay = !paused;
         h.loadSource(SAVED + "index.m3u8");
-        video.play().catch(function () {});
+        if (!paused) video.play().catch(function () {});
       }
       // Back on time: the saved pieces go a minute later (play keeps the merged playlist, of
       // live pieces from then on, so nothing loads again).
       function checkCaughtUp(lat) {
-        if (!shifted) return;
+        if (!shifted || back) return;
         var h = findHls();
         // (Not in the first seconds: the latency is the old playlist's until the merged one plays.)
         if (!shifted.caughtAt && Date.now() - shifted.since > 5000 && isFinite(lat) && lat <= cfg.behind + 1.5 && video && !video.paused) {
@@ -2072,6 +2206,115 @@
         }
         if (shifted.caughtAt && rec && rec.timer && Date.now() - shifted.caughtAt > 2000) { clearInterval(rec.timer); rec.timer = null; }
         if (shifted.caughtAt && rec && Date.now() - shifted.caughtAt > 60000 && video && !video.paused) stopSaving();
+      }
+
+      // ---- Pictures for the timeline's hover.
+      function snapshot() {
+        if (!video || video.paused || video.seeking || video.readyState < 2 || Date.now() - snapAt < 2000) return;
+        var m = model();
+        if (!m) return;
+        snapAt = Date.now();
+        var c = snapCanvas || (snapCanvas = document.createElement("canvas"));
+        c.width = 192;
+        c.height = 108;
+        try { c.getContext("2d").drawImage(video, 0, 0, 192, 108); } catch (e) { return; }
+        var at = m.pos;
+        c.toBlob(function (b) {
+          if (!b) return;
+          snaps.push({ ms: at, url: URL.createObjectURL(b) });
+          snaps.sort(function (x, y) { return x.ms - y.ms; });
+          // Only for what the timeline still reaches.
+          var now = model(), keep = (now || m).left - 4000;
+          while (snaps.length && (snaps[0].ms < keep || snaps.length > 1500)) URL.revokeObjectURL(snaps.shift().url);
+        }, "image/jpeg", 0.7);
+      }
+      function frameAt(time) {
+        var m = model();
+        if (!m) return null;
+        var o = zero(m), ms = (o == null ? m.left : o) + time * 1000, best = null;
+        snaps.forEach(function (s) { if (!best || Math.abs(s.ms - ms) < Math.abs(best.ms - ms)) best = s; });
+        if (best && Math.abs(best.ms - ms) < 3000) return best.url;
+        var at = savedPiece(ms);
+        if (!at) return null;
+        if (rec.thumbs[at.sn]) return rec.thumbs[at.sn];
+        previewFrame(at.sn);
+        return null;
+      }
+      function previewFrame(sn) {
+        var r = rec, h = findHls();
+        if (!r || !r.init || !h) return;
+        if (!preview || preview.rec !== r || preview.last < sn) startPreview(h, r);
+        if (!preview) return;
+        preview.want = sn;
+        preview.tries = 0;
+        if (!preview.busy) previewNext();
+      }
+      function startPreview(h, r) {
+        endPreview();
+        var Hls = h.constructor, PRE = SAVED + "preview/";
+        if (typeof Hls !== "function" || !r.order.length) return;
+        // What's saved now, as a recording (pieces saved later start it again).
+        var list = hlsMerged(r.order.map(function (sn) { return r.pieces[sn]; }), [], PRE, r.target || 2) + "#EXT-X-ENDLIST\n";
+        var Loader = servingLoader(wrapped === h ? baseLoader : h.config.loader, PRE, function (path) {
+          if (rec !== r) return null;
+          if (path === "index.m3u8") return { data: list };
+          if (path === "init.mp4") return r.init ? { data: r.init.slice(0) } : null;
+          var pc = r.pieces[Number(path.replace(/\.m4s$/, ""))];
+          return pc ? { data: pc.bytes.slice(0) } : null;
+        });
+        var v = document.createElement("video");
+        v.muted = true;
+        v.preload = "auto";
+        var p;
+        try {
+          p = new Hls({ loader: Loader, startPosition: 0, maxBufferLength: 2, maxMaxBufferLength: 4, backBufferLength: 0, lowLatencyMode: false });
+        } catch (e) { return; }
+        p.loadSource(PRE + "index.m3u8");
+        p.attachMedia(v);
+        preview = { hls: p, video: v, rec: r, last: r.order[r.order.length - 1], busy: false, want: null, tries: 0, timer: null };
+      }
+      function endPreview() {
+        var p = preview;
+        if (!p) return;
+        preview = null;
+        clearTimeout(p.timer);
+        try { p.hls.destroy(); } catch (e) { /* gone */ }
+        p.video.removeAttribute("src");
+      }
+      function previewNext() {
+        var p = preview;
+        if (!p || p.want == null || p.rec !== rec) return;
+        var sn = p.want, lv = p.hls.levels && p.hls.levels[0], d = lv && lv.details;
+        var f = d && d.fragments.filter(function (x) { return x.sn === sn; })[0];
+        if (!f || p.video.readyState < 1) {
+          // Its playlist or first picture isn't in yet.
+          if (++p.tries < 25) p.timer = setTimeout(function () { if (preview === p && !p.busy) previewNext(); }, 200);
+          return;
+        }
+        p.want = null;
+        p.busy = true;
+        var drawn = false;
+        var draw = function () {
+          if (drawn || preview !== p) return;
+          drawn = true;
+          var c = document.createElement("canvas");
+          c.width = 192;
+          c.height = 108;
+          try { c.getContext("2d").drawImage(p.video, 0, 0, 192, 108); } catch (e) { /* not drawable yet */ }
+          c.toBlob(function (b) {
+            p.busy = false;
+            if (b && rec === p.rec && rec.pieces[sn] && !rec.thumbs[sn]) { rec.thumbs[sn] = URL.createObjectURL(b); if (ui) ui.rebubble(); }
+            if (preview === p && p.want != null) previewNext();
+          }, "image/jpeg", 0.7);
+        };
+        // A video that isn't on the page may never call back for a new frame: a timer draws too.
+        p.video.addEventListener("seeked", function () {
+          if (p.video.requestVideoFrameCallback) p.video.requestVideoFrameCallback(draw);
+          setTimeout(draw, 80);
+        }, { once: true });
+        // A seek that never lands frees it.
+        setTimeout(function () { if (preview === p && p.busy && !drawn) { p.busy = false; if (p.want != null) previewNext(); } }, 1500);
+        p.video.currentTime = f.start + 0.05;
       }
 
       function server(h) { return h ? h.split(".")[0].toUpperCase() : ""; }
@@ -2087,27 +2330,34 @@
           muted: function () { return !video || video.muted; },
           setMuted: function (m) { if (video) video.muted = m; },
           info: function () { return info; },
-          timeline: function () { return null; },
+          timeline: timeline,
           chapters: function () { return []; },
           chapterMenu: function () { return null; },
-          frameAt: function () { return null; },
+          frameAt: frameAt,
           tools: function () { return []; },
           panelKey: function () { return false; },
-          seek: function () {},
+          seek: seekTo,
           status: function () {
             if (video && video.paused && rec) {
               var held = savedSeconds(rec);
               return { live: false, text: "Paused  ·  " + clockText(held) + " saved (" + Math.round(rec.bytes / 1048576) + " of " + cfg.saveAt + " MB)", chip: "Paused · " + clockText(held) + " saved" };
             }
             var lat = latency(), behind = isFinite(lat) && lat > 0;
-            if (behind && lat >= 60) return { live: false, text: clockText(lat) + " behind" + (liveRate > 1 ? "  ·  catching up " + liveRate + "×" : ""), chip: "−" + clockText(lat) + (liveRate > 1 ? " · " + liveRate + "×" : "") };
+            if (behind && (lat >= 60 || back)) return { live: false, text: (lat >= 60 ? clockText(lat) : lat.toFixed(1) + " s") + " behind" + (liveRate > 1 ? "  ·  catching up " + liveRate + "×" : ""), chip: "−" + clockText(lat) + (liveRate > 1 ? " · " + liveRate + "×" : "") };
             return { live: !behind || lat <= cfg.behind + 3, text: (behind ? lat.toFixed(1) + " s behind" : "Live") + (serving ? "  ·  " + server(serving) : "") + (liveRate > 1 ? "  ·  catching up" : ""),
               chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
           },
           live: function () { var lat = latency(); return isFinite(lat) && lat > cfg.behind + 3; },
-          goLive: function () { var h = findHls(), t = h && h.liveSyncPosition; if (video && isFinite(t)) video.currentTime = t; },
-          speed: function () { return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null; },
-          speedClick: function () {},
+          goLive: goLive,
+          speed: function () {
+            if (back) return { label: backRate > 1 ? backRate + "×" : "Catch up", title: backRate > 1 ? "Playing at " + backRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: backRate > 1 };
+            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null;
+          },
+          speedClick: function () {
+            if (!back) return;
+            var speeds = [1, 1.25, 1.5, 2, 3];
+            backRate = speeds[(speeds.indexOf(backRate) + 1) % speeds.length];
+          },
           menu: function () {
             return [{ title: "Server", value: pick, pick: setPick,
               options: [["site", "AngelThump's pick" + (siteServer ? " (" + server(siteServer) + ")" : "")],
@@ -2123,6 +2373,9 @@
       function stop() {
         running = false;
         stopSaving();
+        letGo();
+        snaps.forEach(function (x) { URL.revokeObjectURL(x.url); });
+        snaps = [];
         clearInterval(timer);
         clearTimeout(infoTimer);
         if (video && liveRate !== 1) video.playbackRate = 1;
@@ -2170,8 +2423,9 @@
             video.addEventListener("play", function (e) {
               if (e.currentTarget !== video) return;
               if (ownPlay) { ownPlay = false; return; }
-              if (rec && !shifted && Date.now() - rec.pausedAt >= SHORT_PAUSE && rec.order.length && rec.init) playSaved();
-              else if (rec && !shifted) stopSaving();
+              var at = savedResume();
+              if (at) playSaved(at.sn, at.off, false);
+              else if (rec && !shifted && !back) stopSaving();
             });
             var vol = Number(stored(VOLUME_KEY));
             if (stored(VOLUME_KEY) != null && vol >= 0 && vol <= 1) video.volume = vol;
@@ -2180,8 +2434,12 @@
         if (pick === "fastest" && !fastest) probe();
         var h = findHls(), lat = h ? h.latency : NaN;
         checkCaughtUp(lat);
+        // Rewound and back at live (sped up, or dragged near it): Glorp keeps it there again.
+        if (back && video && !video.paused && isFinite(lat) && lat <= cfg.behind + (backRate > 1 ? 1.5 : 0.5)) letGo();
+        handOver();
+        snapshot();
         if (video && h && h.latestLevelDetails && h.latestLevelDetails.live !== false) {
-          var want = !video.paused && !video.seeking ? catchUpRate(lat, cfg.behind + extra, ahead(video), cfg.catchUp, liveRate) : 1;
+          var want = video.paused || video.seeking ? 1 : back ? backRate : catchUpRate(lat, cfg.behind + extra, ahead(video), cfg.catchUp, liveRate);
           if (want !== liveRate || (want > 1 && video.playbackRate !== want)) { liveRate = want; video.playbackRate = want; }
         }
         if (ui) ui.render();
@@ -13063,7 +13321,7 @@
     form.appendChild(el("p", { "class": "glorp-note", text: "Faster the further behind, easing off as it gets close, and only while enough is buffered. A stall holds it 2 s further back." }));
     choose("glorp-player-save-at", "AngelThump: save the stream while paused", String(cfg.saveAt), [["0", "Off"], ["256", "In memory, up to 256 MB"], ["512", "In memory, up to 512 MB"], ["1024", "In memory, up to 1 GB"]],
       function (v) { state.local.playerSaveAt = Number(v); save(); apply(); });
-    form.appendChild(el("p", { "class": "glorp-note", text: "AngelThump keeps only the last 12 s or so. With this on, a pause keeps downloading the stream into this browser's memory (nothing written to disk, gone when the player closes), and play goes on from the pause and catches up with live. The oldest goes first when it's full; it's dropped a minute after catching up. Kick keeps a recording of its own." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "AngelThump keeps only the last 12 s or so. With this on, a pause keeps downloading the stream into this browser's memory (nothing written to disk, gone when the player closes), and play goes on from the pause and catches up with live. The oldest goes first when it's full; it's dropped a minute after catching up. The saved part is on the timeline too, with pictures. Rewinding through what was already played needs none of this: AngelThump's player keeps a few minutes of it. Kick keeps a recording of its own." }));
     PLAYER_OTHERS.forEach(function (o) {
       if (playersSeen[o[0]] !== true) return;
       form.appendChild(el("p", { "class": "glorp-note", text: o[1] + " is installed, so Glorp leaves " + o[2] + " to it." }));
