@@ -2032,8 +2032,9 @@
         var h = findHls(), a = anchor();
         if (!video || !h || !a) return null;
         var ms = function (t) { return a.pdt + (t - a.start) * 1000; };
-        var pos = ms(video.currentTime), range = bufferedRange(video.currentTime), d = details();
-        var left = range ? ms(range[0]) : pos;
+        // From the oldest the player keeps, past holes it skipped after a stall.
+        var pos = ms(video.currentTime), d = details();
+        var left = video.buffered.length ? Math.min(pos, ms(video.buffered.start(0))) : pos;
         if (shifted && d && d.fragments.length) left = Math.min(left, ms(d.fragments[0].start));
         var sync = h.liveSyncPosition, right = isFinite(sync) && sync > 0 ? ms(sync) : pos;
         if (rec && rec.order.length) {
@@ -2089,7 +2090,9 @@
         holdBack();
         if (loaded) { video.currentTime = t; return; }
         var at = savedPiece(ms);
-        if (at) playSaved(at.sn, at.off, video.paused);
+        if (at) { playSaved(at.sn, at.off, video.paused); return; }
+        // In a hole the player skipped: on from the end of it.
+        for (var i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) > t) { video.currentTime = video.buffered.start(i) + 0.1; return; }
       }
       // Played (on into the saved pieces) up to where the player's own pieces stop and the live
       // playlist has moved on: the merged playlist takes over from there.
