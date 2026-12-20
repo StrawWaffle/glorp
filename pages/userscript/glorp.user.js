@@ -7484,7 +7484,6 @@
   // ---- end of Host accounts
   /** The size of an upload for the log, roughly. */
   function sizeBucket(n) { return n < 102400 ? "under 100 KB" : n < 1048576 ? "100 KB-1 MB" : n < 5242880 ? "1-5 MB" : n < 20971520 ? "5-20 MB" : "over 20 MB"; }
-  function sizeText(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
   /** "Removed: location, camera details", as the app says it. */
   function removedText(r) {
     var what = [];
@@ -10847,7 +10846,7 @@
         if (/w/.test(edge)) { b.w = Math.max(FLOAT_MIN_W, box.w - dx); b.l = box.l + box.w - b.w; }
         if (/n/.test(edge)) { b.h = Math.max(FLOAT_MIN_H, box.h - dy); b.t = box.t + box.h - b.h; }
       }
-      b = fitBox(b, w);
+      b = fitFloatBox(b, w);
       s.left = b.l + "px"; s.top = b.t + "px"; s.width = b.w + "px"; s.height = b.h + "px";
     }
     function done() {
@@ -10865,7 +10864,7 @@
   }
   var FLOAT_MIN_W = 320, FLOAT_MIN_H = 220;
   /** [b] kept inside the page: never bigger than it, its bar always in reach. */
-  function fitBox(b, w) {
+  function fitFloatBox(b, w) {
     var vw = w.innerWidth, vh = w.innerHeight, out = { w: Math.min(b.w, vw - 8), h: Math.min(b.h, vh - 8) };
     out.l = Math.max(4, Math.min(b.l, vw - out.w - 4));
     out.t = Math.max(4, Math.min(b.t, vh - out.h - 4));
@@ -10882,7 +10881,7 @@
     // Floating where it was left, if moved or sized; else beside chat, over the stream, as tall as chat, no wider than lines read well.
     var kept = state.local.finderBox;
     if (kept && isFinite(kept.l) && isFinite(kept.t) && kept.w > 0 && kept.h > 0) {
-      var b = fitBox(kept, w);
+      var b = fitFloatBox(kept, w);
       s.left = b.l + "px"; s.top = b.t + "px"; s.width = b.w + "px"; s.height = b.h + "px";
       return;
     }
