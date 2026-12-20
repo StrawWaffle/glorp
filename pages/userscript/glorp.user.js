@@ -13009,7 +13009,7 @@
     ["rustlesearch.dev", "Chat log search", "https://rustlesearch.dev/"],
     ["linkers.ooo, by Pizza", "Links: the saved pictures, and the list when Glorp's own archive doesn't answer", "https://linkers.ooo/"],
     ["vyneer.me, by vyneer", "Nuke and mutelinks warnings when Glorp's own archive doesn't answer", "https://vyneer.me/"],
-    ["Last Week on Destiny", "The chapters on Destiny's timeline on Kick, written stream by stream by its volunteers", null],
+    ["Last Week on Destiny, by Valdebich", "The chapters on Destiny's timeline on Kick, written stream by stream by Valdebich with mif, hhhapz and other volunteers", "https://wiki.destiny.gg/Last_Week_on_Destiny"],
   ["Kickstiny", "How Glorp finds Kick's player, and steps aside for it when it's installed", null],
     ["Mediabunny, by Vanilagy", "Clips from Kick's recording, copied into MP4 (MPL-2.0)", "https://mediabunny.dev/"],
     ["NSFW JS, by Infinite Red", "ControlC's nudity check, its model and code (MIT)", "https://github.com/infinitered/nsfwjs"],
