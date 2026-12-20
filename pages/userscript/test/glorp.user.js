@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.27-test.1
+// @version      4.27-test.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -5784,16 +5784,24 @@
       if (state.local.scrollLog === true && dist() > 40 && !out.classList.contains("chat-unpinned") && !document.hidden) record("off the bottom, still following");
     }, 5000);
   }
-  /** Copies [text]; [button] then says [label], or that it couldn't. */
+  /**
+   * Copies [text]; [button] then says [label], or that it couldn't. Through the clipboard of
+   * the page the button is on: on bigscreen, Glorp's windows are drawn on its page by the code
+   * in chat's frame, and a browser lets only the focused page (the one clicked) write it.
+   */
   function copyText(text, button, label) {
+    var doc = button.ownerDocument || document, win = doc.defaultView || window;
     var done = function () { button.textContent = label; };
     var fallback = function () {
-      var area = el("textarea", { style: "position:fixed;left:-9999px" });
-      area.value = text; document.body.appendChild(area); area.select();
-      try { document.execCommand("copy"); done(); } catch (e) { button.textContent = "Couldn't copy"; }
+      var area = doc.createElement("textarea"), ok = false;
+      area.style.cssText = "position:fixed;left:-9999px";
+      area.value = text; doc.body.appendChild(area); area.select();
+      try { ok = doc.execCommand("copy"); } catch (e) { ok = false; }
       area.remove();
+      if (ok) done(); else button.textContent = "Couldn't copy";
     };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
+    var clip = win.navigator && win.navigator.clipboard;
+    if (clip && clip.writeText) clip.writeText(text).then(done, fallback); else fallback();
   }
   function copyScrollLog(button) {
     loadScrollLog().then(function (log) {
@@ -7958,7 +7966,7 @@
         if (!dead) {
           actions.appendChild(recentButton("Copy link", function (e) {
             var b = e.currentTarget;
-            navigator.clipboard.writeText(u.link).then(function () { b.textContent = "Copied"; }, function () { b.textContent = "Couldn't copy"; });
+            copyText(u.link, b, "Copied");
           }));
           if (h.flow === "controlc") actions.appendChild(el("a", { href: CONTROLC_MEDIA, target: "_blank", rel: "noopener noreferrer", text: "Manage on ControlC" }));
           if (recentCanDelete(u, h)) {
