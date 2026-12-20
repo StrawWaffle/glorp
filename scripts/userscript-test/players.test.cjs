@@ -162,4 +162,16 @@ test("AngelThump: saved pieces then live ones, one address each, a gap where one
   assert.strictEqual(hlsMerged([], [], base, 2), null);
 });
 
+test("AngelThump: the live playlist with the saved pieces in front, each at its own address", () => {
+  const d = "https://fra1.angelthump.com/hls/abc_yodime/";
+  const saved = [{ sn: 10, dur: 2, pdt: "a", url: d + "10.m4s" }, { sn: 11, dur: 2, pdt: "b", url: d + "11.m4s" }];
+  const live = [{ sn: 11, dur: 2, url: d + "11.m4s", pdt: "b" }, { sn: 13, dur: 2, url: d + "13.m4s", pdt: "d" }];
+  const text = hlsMerged(saved, live, null, 2, d + "init.mp4");
+  assert.match(text, /#EXT-X-MEDIA-SEQUENCE:10\n/);
+  assert.match(text, /#EXT-X-MAP:URI="https:\/\/fra1.angelthump.com\/hls\/abc_yodime\/init.mp4"/);
+  const uris = text.split("\n").filter((l) => l && l[0] !== "#");
+  assert.deepStrictEqual(uris, [10, 11, 12, 13].map((n) => d + n + ".m4s"));
+  assert.match(text, /#EXT-X-GAP\n#EXTINF:2.00000,\nhttps:\/\/fra1.angelthump.com\/hls\/abc_yodime\/12.m4s/);
+});
+
 if (failed) { console.log(failed + " failed"); process.exit(1); }

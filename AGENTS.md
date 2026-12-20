@@ -250,9 +250,15 @@
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.
   Its timeline runs on the stream's clock (PROGRAM-DATE-TIME): back through
   what its hls.js keeps (backBufferLength Infinity, a few minutes in Chrome)
-  and, with "save the stream while paused" on, the pieces saved since a pause
-  (served to the same hls.js as one merged playlist through a wrapped
-  loader). Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
+  and, with "save the stream while paused" on, the pieces saved since a pause.
+  While Glorp saves, a wrapped loader hands AngelThump's hls.js its own live
+  playlist with the saved pieces kept in front at their own addresses
+  (`hlsMerged` with no base) and answers those pieces from what's saved, so
+  play goes on from the pause in the same stream: no new source, what it kept
+  stays. Paused, its loading is held (`stopLoad`; otherwise, once the pause is
+  older than its ~12 s playlist, it fetches stray pieces near live that push
+  out what can be rewound) and started again on play or a seek. Played saved
+  pieces go as it plays; 5 s back on time, the rest go. Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
   buffer limit so no live piece is missed. Hover pictures: a 192x108 JPEG of
   the playing moment every 2 s, and for saved pieces never played, one drawn
   by a hidden second hls.js on them, made on the first hover.

@@ -340,7 +340,7 @@ async function until(fn, ms, what) {
         await p.close();
       });
 
-      await check("AngelThump (" + at + "): saved while paused, plays on from the pause in the same player and catches up", async () => {
+      await check("AngelThump (" + at + "): saved while paused, plays on from the pause in the same stream (what was kept before it stays) and catches up", async () => {
         const p = await context.newPage();
         await p.addInitScript(init("at", "", Object.assign({}, CONFIG, { saveAt: 512 })));
         await p.goto(atUrl);
@@ -349,6 +349,8 @@ async function until(fn, ms, what) {
         await until(async () => / s behind/.test(await status(p)), 30000, "playing");
         await p.evaluate(() => { window.__video = document.querySelector("video"); });
         const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await sleep(10000);
+        const kept = await p.evaluate(() => document.querySelector("video").buffered.start(0));
         await playButton();
         await sleep(25000);
         const paused = await status(p);
@@ -356,6 +358,8 @@ async function until(fn, ms, what) {
         await playButton();
         // From the pause: well behind live, in the same video element, catching up.
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
+        // The same stream goes on: what the player kept before the pause is still there to rewind into.
+        assert(await p.evaluate((k) => { const b = document.querySelector("video").buffered; return b.length > 0 && b.start(0) <= k + 0.5; }, kept), "kept from before the pause");
         await until(() => p.evaluate(() => document.querySelector("video").playbackRate > 1), 10000, "catching up");
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 12; }, 120000, "back near live");
         assert.strictEqual(await p.evaluate(() => window.__video === document.querySelector("video")), true, "the same video element");
