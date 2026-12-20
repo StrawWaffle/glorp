@@ -256,6 +256,15 @@
   buffer limit so no live piece is missed. Hover pictures: a 192x108 JPEG of
   the playing moment every 2 s, and for saved pieces never played, one drawn
   by a hidden second hls.js on them, made on the first hover.
+  Saving while paused keeps pieces in memory (up to 1 GB) or on disk
+  (`playerSaveDisk`, up to 4 GB): the player site's IndexedDB `glorp-saved`,
+  keys `<page id>.<pause>:<sn>`, only the list in memory, deleted as pieces
+  are dropped and on pagehide. The room is one total for every player saving
+  in the browser, in every tab: each page reports its bytes
+  (`glorp-player-use`, every 10 s while saving) and the frame's userscript
+  side keeps GM `glorp-save-use` (`{ id: { bytes, at } }`, entries unseen for
+  30 s dropped) and hands it back (`glorp-player-room`). A page that starts
+  saving on disk clears pieces of pages not in that list (a closed tab).
   Kickstiny (`window.__kickQualityExtensionInjected`, `#kickstiny`, looked
   for 1.5 s after load and on every tick) and AngelThump Edge Picker
   (`window.__angelthumpEdgePicker`, looked for at DOMContentLoaded) win:

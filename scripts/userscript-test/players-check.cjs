@@ -352,7 +352,7 @@ async function until(fn, ms, what) {
         await playButton();
         await sleep(25000);
         const paused = await status(p);
-        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ of 512 MB\)$/.test(paused), "about 25 s saved: " + paused);
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ MB, room for 512 MB\)$/.test(paused), "about 25 s saved: " + paused);
         await playButton();
         // From the pause: well behind live, in the same video element, catching up.
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
@@ -360,6 +360,64 @@ async function until(fn, ms, what) {
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 12; }, 120000, "back near live");
         assert.strictEqual(await p.evaluate(() => window.__video === document.querySelector("video")), true, "the same video element");
         await p.close();
+      });
+
+      // The userscript's side of the shared count, as playerFrame keeps it in GM storage: here in
+      // the player site's localStorage, with another player said to keep 900 MB.
+      const bridge = "(function () { var K = 'test-save-use';" +
+        " function map() { var m = {}; try { m = JSON.parse(localStorage.getItem(K)) || {}; } catch (e) {} m.other = { bytes: 900 * 1048576, at: Date.now() }; return m; }" +
+        " function send(m) { document.dispatchEvent(new CustomEvent('glorp-player-room', { detail: JSON.stringify(m) })); }" +
+        " document.addEventListener('glorp-player-use', function (e) { var u = JSON.parse(e.detail), m = map();" +
+        " if (typeof u.bytes === 'number') m[u.id] = { bytes: u.bytes, at: Date.now() }; else delete m[u.id];" +
+        " localStorage.setItem(K, JSON.stringify(m)); send(m); });" +
+        " setTimeout(function () { send(map()); }, 0); })();";
+      const diskKeys = (p) => p.evaluate(() => new Promise((ok) => {
+        const q = indexedDB.open("glorp-saved", 1);
+        q.onupgradeneeded = () => q.result.createObjectStore("pieces");
+        q.onsuccess = () => { const g = q.result.transaction("pieces").objectStore("pieces").getAllKeys(); g.onsuccess = () => { ok(g.result.map(String)); q.result.close(); }; };
+      }));
+
+      await check("AngelThump (" + at + "): saved on disk while paused, room shared with other players, plays on from it, left pieces cleared", async () => {
+        const config = Object.assign({}, CONFIG, { saveAt: 1024, saveDisk: true });
+        const p = await context.newPage();
+        await p.addInitScript(init("at", bridge, config));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const playButton = async (q) => { await wake(q); await q.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton(p);
+        await sleep(25000);
+        const paused = await status(p);
+        // 1 GB less the other player's 900 MB.
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ MB on disk, room for 124 MB\)$/.test(paused), "about 25 s saved on disk: " + paused);
+        const keys = await diskKeys(p);
+        assert(keys.length >= 8 && new Set(keys.map((k) => k.split(":")[0])).size === 1, "the pieces on disk, one pause's: " + keys.length);
+        await playButton(p);
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
+        await sleep(6000);
+        assert(/ s behind/.test(await status(p)), "still playing from disk: " + await status(p));
+        // Closing clears its pieces; pieces a crashed player left (put here by hand) are
+        // cleared by the next player to save.
+        await p.close();
+        const left = "crashed0.1";
+        const q = await context.newPage();
+        await q.addInitScript(init("at", bridge, config));
+        await q.goto(atUrl);
+        await q.evaluate((k) => new Promise((ok) => {
+          const o = indexedDB.open("glorp-saved", 1);
+          o.onupgradeneeded = () => o.result.createObjectStore("pieces");
+          o.onsuccess = () => { const t = o.result.transaction("pieces", "readwrite"); t.objectStore("pieces").put(new ArrayBuffer(8), k + ":1"); t.oncomplete = () => { o.result.close(); ok(); }; };
+        }), left);
+        await until(() => q.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided (2)");
+        await q.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(q)), 30000, "playing (2)");
+        await playButton(q);
+        // Only the new pause's pieces are left (the closed page's, if its own clearing didn't
+        // finish, go once it's 30 s unseen).
+        await until(async () => { const ks = await diskKeys(q); return ks.length && new Set(ks.map((k) => k.split(".")[0])).size === 1 && ks[0].indexOf(left) < 0; }, 60000, "the left pieces cleared");
+        await playButton(q);
+        await q.close();
       });
 
       await check("AngelThump (" + at + "): rewinding, the hover's pictures, a pause's saved part, back to live", async () => {

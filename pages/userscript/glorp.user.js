@@ -267,14 +267,20 @@
   // How far behind live a stream may fall before catching up, in seconds (the app's live delays).
   var PLAYER_BEHIND = { close: 3.5, steadier: 8, steadiest: 15 };
   var PLAYER_CATCH_UP = [1, 1.25, 1.5, 2];
-  // AngelThump, saving while paused: room in MB (0: off). In memory, gone with the player.
-  var PLAYER_SAVE_MB = [0, 256, 512, 1024];
+  // Saving while paused: room in MB (0: off), one total for every player saving in this
+  // browser. In memory (up to 1 GB, gone with the player) or on disk (playerSaveDisk).
+  var PLAYER_SAVE_MB = [0, 256, 512, 1024, 2048, 4096];
+  // GM key: who's saving now and how much, { <page id>: { bytes, at } }.
+  var SAVE_USE_KEY = "glorp-save-use";
   /** The players' settings, from this browser's local settings. */
   function playerConfig(local) {
     local = local || {};
     var cap = PLAYER_CATCH_UP.indexOf(local.playerCatchUp) >= 0 ? local.playerCatchUp : 1.5;
+    var disk = local.playerSaveDisk === true;
     var saveAt = PLAYER_SAVE_MB.indexOf(local.playerSaveAt) >= 0 ? local.playerSaveAt : 0;
-    return { kick: local.playerKick !== false, at: local.playerAt !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close, saveAt: saveAt };
+    if (!disk) saveAt = Math.min(saveAt, 1024);
+    return { kick: local.playerKick !== false, at: local.playerAt !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close,
+      saveAt: saveAt, saveDisk: disk && saveAt > 0 };
   }
 
   // ---- Stream players: page
@@ -450,7 +456,7 @@
     if (window.__glorpPlayer) return;
     window.__glorpPlayer = true;
     var CFG_KEY = "glorp-player-config";
-    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0 };
+    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false };
     try { var kept = JSON.parse(localStorage.getItem(CFG_KEY)); if (kept && typeof kept === "object") cfg = kept; } catch (e) { /* the defaults */ }
     var changed = function () {};
     document.addEventListener("glorp-player-config", function (e) {
@@ -462,6 +468,71 @@
     }
     function store(key, value) { try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch (e) { /* not kept */ } }
     function stored(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+    // Saving while paused, for any player here: one room for every player saving in this
+    // browser, in any tab, counted in the userscript's storage (SAVE_USE_KEY, through
+    // glorp-player-use and glorp-player-room events: this page can't reach it). Pieces are
+    // kept in memory, or on disk in this site's IndexedDB with only their list in memory.
+    var saveUse = { id: Math.random().toString(36).slice(2, 10), bytes: -1, sent: 0, map: null, n: 0 };
+    document.addEventListener("glorp-player-room", function (e) {
+      try { var m = JSON.parse(e.detail); if (m && typeof m === "object") saveUse.map = m; } catch (x) { /* kept as it was */ }
+    });
+    // The players saving now (seen within 30 s), this page's own included.
+    function savingNow() {
+      var m = saveUse.map || {}, out = {}, now = Date.now();
+      for (var id in m) if (m[id] && now - m[id].at < 30000) out[id] = m[id].bytes || 0;
+      return out;
+    }
+    // This page's use: [bytes], or null once it saves nothing. Sent when it changes, and
+    // every 10 s while saving so the others know it's still there.
+    function reportUse(bytes) {
+      if (bytes === saveUse.bytes && (bytes === null || Date.now() - saveUse.sent < 10000)) return;
+      saveUse.bytes = bytes;
+      saveUse.sent = Date.now();
+      document.dispatchEvent(new CustomEvent("glorp-player-use", { detail: JSON.stringify({ id: saveUse.id, bytes: bytes }) }));
+    }
+    // Room left for this page, in bytes: the setting's total less what the others keep.
+    function saveRoom() {
+      var others = 0, now = savingNow();
+      for (var id in now) if (id !== saveUse.id) others += now[id];
+      return Math.max(0, (cfg.saveAt || 0) * 1048576 - others);
+    }
+    function sizeMb(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1) + " GB" : Math.round(b / 1048576) + " MB"; }
+    // A new name for one pause's pieces on disk: this page's id, then a count.
+    function saveSession() { return saveUse.id + "." + (++saveUse.n); }
+    var savedDb = null;
+    function diskDo(mode, fn) {
+      if (!savedDb) savedDb = new Promise(function (ok, no) {
+        var q = indexedDB.open("glorp-saved", 1);
+        q.onupgradeneeded = function () { q.result.createObjectStore("pieces"); };
+        q.onsuccess = function () { ok(q.result); };
+        q.onerror = function () { savedDb = null; no(q.error); };
+      });
+      return savedDb.then(function (db) {
+        return new Promise(function (ok, no) {
+          var t = db.transaction("pieces", mode), q = fn(t.objectStore("pieces"));
+          t.oncomplete = function () { ok(q && q.result); };
+          t.onerror = t.onabort = function () { no(t.error); };
+        });
+      });
+    }
+    function diskPut(key, buf) { return diskDo("readwrite", function (s) { s.put(buf, key); }); }
+    function diskGet(key) { return diskDo("readonly", function (s) { return s.get(key); }); }
+    function diskDrop(key) { return diskDo("readwrite", function (s) { s.delete(key); }).catch(function () {}); }
+    function diskDropAll(session) { return diskDrop(IDBKeyRange.bound(session + ":", session + ":\uffff")); }
+    // Pieces left by players that stopped without clearing up (a closed tab): gone. Only
+    // once the list of who's saving has come, and never this page's own.
+    function diskSweep() {
+      if (!saveUse.map) return;
+      var now = savingNow();
+      diskDo("readonly", function (s) { return s.getAllKeys(); }).then(function (keys) {
+        var gone = {};
+        (keys || []).forEach(function (k) {
+          var session = String(k).split(":")[0], page = session.split(".")[0];
+          if (page !== saveUse.id && !(page in now)) gone[session] = true;
+        });
+        Object.keys(gone).forEach(diskDropAll);
+      }).catch(function () {});
+    }
     function fiberOf(node) {
       for (var k in node) if (k.indexOf("__reactFiber$") === 0) return node[k];
       return null;
@@ -1800,6 +1871,8 @@
       // hls.js, served from SAVED by the loader below; { url, live: { sn: address }, orig, caughtAt }.
       var SAVED = "https://glorp-saved.invalid/at/", SHORT_PAUSE = 8000;
       var rec = null, shifted = null, wrapped = null, ownPlay = false;
+      // Closing: what's on disk goes now (or, if the page goes first, at the next save anywhere).
+      window.addEventListener("pagehide", function () { stopSaving(); });
       function edgePicker() { return !!window.__angelthumpEdgePicker; }
       function on() { return cfg.at !== false && !other && !edgePicker(); }
       // The server picked, while Glorp has the player; null for AngelThump's own choice.
@@ -2042,7 +2115,9 @@
         var url = shifted ? shifted.url : levelUrl(h);
         if (!frag || !url || typeof frag.sn !== "number") return;
         rec = { url: url, path: null, fromSn: frag.sn, offset: Math.max(0, t - frag.start), init: null, pieces: {}, order: [], bytes: 0, busy: {},
-          thumbs: {}, target: 2, pausedAt: Date.now(), timer: null };
+          thumbs: {}, target: 2, pausedAt: Date.now(), timer: null, disk: !!cfg.saveDisk, session: saveSession() };
+        reportUse(0);
+        if (rec.disk) setTimeout(diskSweep, 5000);
         var initUrl = shifted ? shifted.init : frag.initSegment && frag.initSegment.url, r = rec;
         if (initUrl) fetch(initUrl).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b) r.init = b; }, function () {});
         r.timer = setInterval(recordTick, 2000);
@@ -2055,10 +2130,20 @@
         for (var sn in r.thumbs) URL.revokeObjectURL(r.thumbs[sn]);
         endPreview();
         rec = null;
+        if (r.disk) diskDropAll(r.session);
+        reportUse(null);
+      }
+      // A saved piece's bytes, as the loaders want them: { data } now or later, or null.
+      function pieceData(r, sn) {
+        var pc = r.pieces[sn];
+        if (!pc) return null;
+        if (!r.disk) return { data: pc.bytes.slice(0) };
+        return diskGet(r.session + ":" + sn).then(function (b) { return b ? { data: b } : null; }, function () { return null; });
       }
       function recordTick() {
         var r = rec;
         if (!r) return;
+        reportUse(r.bytes);
         fetch(r.url, { cache: "no-store" }).then(function (res) { return res.ok ? res.text() : ""; }).then(function (text) {
           if (rec !== r || !text) return;
           var pl = hlsNumbered(text, r.url);
@@ -2070,22 +2155,32 @@
           pl.pieces.forEach(function (pc) {
             if (pc.sn < r.fromSn || r.pieces[pc.sn] || r.busy[pc.sn]) return;
             r.busy[pc.sn] = true;
+            var size = 0;
             fetch(pc.url).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (buf) {
+              if (rec !== r || !buf || r.pieces[pc.sn]) return null;
+              size = buf.byteLength;
+              // On disk, the piece counts once it's written; one that can't be (the
+              // browser's room for this site is full) is left out.
+              return r.disk ? diskPut(r.session + ":" + pc.sn, buf).then(function () { return null; }) : buf;
+            }).then(function (buf) {
               delete r.busy[pc.sn];
-              if (rec !== r || !buf || r.pieces[pc.sn]) return;
-              r.pieces[pc.sn] = { sn: pc.sn, bytes: buf, dur: pc.dur, pdt: pc.pdt };
+              if (!size || r.pieces[pc.sn]) return;
+              if (rec !== r) { if (r.disk) diskDrop(r.session + ":" + pc.sn); return; }
+              r.pieces[pc.sn] = { sn: pc.sn, bytes: buf, size: size, dur: pc.dur, pdt: pc.pdt };
               r.order.push(pc.sn);
               r.order.sort(function (a, b) { return a - b; });
-              r.bytes += buf.byteLength;
+              r.bytes += size;
               // Full: the oldest go, never the one playing or after it.
-              var playing = shifted ? currentSn() : Infinity;
-              while (r.bytes > cfg.saveAt * 1048576 && r.order.length > 1 && r.order[0] < playing) {
+              var playing = shifted ? currentSn() : Infinity, room = saveRoom();
+              while (r.bytes > room && r.order.length > 1 && r.order[0] < playing) {
                 var old = r.order.shift();
-                r.bytes -= r.pieces[old].bytes.byteLength;
+                r.bytes -= r.pieces[old].size;
                 delete r.pieces[old];
+                if (r.disk) diskDrop(r.session + ":" + old);
                 if (r.thumbs[old]) { URL.revokeObjectURL(r.thumbs[old]); delete r.thumbs[old]; }
                 if (!shifted) { r.fromSn = r.order[0]; r.offset = 0; }
               }
+              reportUse(r.bytes);
             }, function () { delete r.busy[pc.sn]; });
           });
         }).catch(function () {});
@@ -2153,7 +2248,7 @@
         }
         if (path === "init.mp4") return r && r.init ? { data: r.init.slice(0) } : { url: sh.init };
         var sn = Number(path.replace(/\.m4s$/, ""));
-        if (r && r.pieces[sn]) return { data: r.pieces[sn].bytes.slice(0) };
+        if (r && r.pieces[sn]) return pieceData(r, sn);
         return sh.live[sn] ? { url: sh.live[sn] } : null;
       }
       // hls.js makes its loaders from its config as it needs them, so wrapping the config's
@@ -2259,8 +2354,7 @@
           if (rec !== r) return null;
           if (path === "index.m3u8") return { data: list };
           if (path === "init.mp4") return r.init ? { data: r.init.slice(0) } : null;
-          var pc = r.pieces[Number(path.replace(/\.m4s$/, ""))];
-          return pc ? { data: pc.bytes.slice(0) } : null;
+          return pieceData(r, Number(path.replace(/\.m4s$/, "")));
         });
         var v = document.createElement("video");
         v.muted = true;
@@ -2340,7 +2434,7 @@
           status: function () {
             if (video && video.paused && rec) {
               var held = savedSeconds(rec);
-              return { live: false, text: "Paused  ·  " + clockText(held) + " saved (" + Math.round(rec.bytes / 1048576) + " of " + cfg.saveAt + " MB)", chip: "Paused · " + clockText(held) + " saved" };
+              return { live: false, text: "Paused  ·  " + clockText(held) + " saved (" + sizeMb(rec.bytes) + (rec.disk ? " on disk" : "") + ", room for " + sizeMb(saveRoom()) + ")", chip: "Paused · " + clockText(held) + " saved" };
             }
             var lat = latency(), behind = isFinite(lat) && lat > 0;
             if (behind && (lat >= 60 || back)) return { live: false, text: (lat >= 60 ? clockText(lat) : lat.toFixed(1) + " s") + " behind" + (liveRate > 1 ? "  ·  catching up " + liveRate + "×" : ""), chip: "−" + clockText(lat) + (liveRate > 1 ? " · " + liveRate + "×" : "") };
@@ -2464,6 +2558,27 @@
         return GM.setValue(PLAYER_SEEN_KEY, seen);
       }).catch(function () {});
     });
+    // Saving while paused: the page's use into the shared count, and the count back to it.
+    function sendUse(map) {
+      document.dispatchEvent(new CustomEvent("glorp-player-room", { detail: JSON.stringify(map && typeof map === "object" ? map : {}) }));
+    }
+    var using = Promise.resolve();
+    document.addEventListener("glorp-player-use", function (e) {
+      var u;
+      try { u = JSON.parse(e.detail); } catch (x) { return; }
+      if (!u || typeof u.id !== "string") return;
+      using = using.then(function () { return GM.getValue(SAVE_USE_KEY, {}); }).then(function (map) {
+        var now = Date.now(), next = {};
+        map = map && typeof map === "object" ? map : {};
+        for (var id in map) if (map[id] && now - map[id].at < 30000) next[id] = map[id];
+        if (typeof u.bytes === "number") next[u.id] = { bytes: u.bytes, at: now };
+        else delete next[u.id];
+        sendUse(next);
+        return GM.setValue(SAVE_USE_KEY, next);
+      }).catch(function () {});
+    });
+    Promise.resolve(GM.getValue(SAVE_USE_KEY, {})).then(sendUse).catch(function () {});
+    if (typeof GM_addValueChangeListener !== "undefined") GM_addValueChangeListener(SAVE_USE_KEY, function (name, before, after) { sendUse(after); });
     var script = document.createElement("script");
     script.textContent = PLAYER_PAGE.map(String).join("\n") + "\nglorpPlayerPage(" + JSON.stringify(kind) + ");";
     (document.head || document.documentElement).appendChild(script);
@@ -13319,9 +13434,11 @@
     choose("glorp-player-delay", "Catch up once it's further behind than", delay, [["close", "About 3.5 s"], ["steadier", "About 8 s"], ["steadiest", "About 15 s"]],
       function (v) { state.local.playerDelay = v; save(); apply(); });
     form.appendChild(el("p", { "class": "glorp-note", text: "Faster the further behind, easing off as it gets close, and only while enough is buffered. A stall holds it 2 s further back." }));
-    choose("glorp-player-save-at", "AngelThump: save the stream while paused", String(cfg.saveAt), [["0", "Off"], ["256", "In memory, up to 256 MB"], ["512", "In memory, up to 512 MB"], ["1024", "In memory, up to 1 GB"]],
-      function (v) { state.local.playerSaveAt = Number(v); save(); apply(); });
-    form.appendChild(el("p", { "class": "glorp-note", text: "AngelThump keeps only the last 12 s or so. With this on, a pause keeps downloading the stream into this browser's memory (nothing written to disk, gone when the player closes), and play goes on from the pause and catches up with live. The oldest goes first when it's full; it's dropped a minute after catching up. The saved part is on the timeline too, with pictures. Rewinding through what was already played needs none of this: AngelThump's player keeps a few minutes of it. Kick keeps a recording of its own." }));
+    choose("glorp-player-save-at", "AngelThump: save the stream while paused", (cfg.saveDisk ? "d" : "") + cfg.saveAt,
+      [["0", "Off"], ["256", "In memory, up to 256 MB"], ["512", "In memory, up to 512 MB"], ["1024", "In memory, up to 1 GB"],
+        ["d1024", "On disk, up to 1 GB"], ["d2048", "On disk, up to 2 GB"], ["d4096", "On disk, up to 4 GB"]],
+      function (v) { state.local.playerSaveDisk = v.charAt(0) === "d"; state.local.playerSaveAt = Number(v.replace("d", "")); save(); apply(); });
+    form.appendChild(el("p", { "class": "glorp-note", text: "AngelThump keeps only the last 12 s or so. With this on, a pause keeps downloading the stream (about 45 MB a minute at 6 Mbps), and play goes on from the pause and catches up with live. In memory it's gone when the player closes; on disk it goes into the player site's own storage in this browser, with only a list of the pieces in memory, and is deleted as it's dropped. The room is one total for every player saving in this browser, in every tab. The oldest goes first when it's full; it's dropped a minute after catching up. The saved part is on the timeline too, with pictures. Rewinding through what was already played needs none of this: AngelThump's player keeps a few minutes of it. Kick keeps a recording of its own." }));
     PLAYER_OTHERS.forEach(function (o) {
       if (playersSeen[o[0]] !== true) return;
       form.appendChild(el("p", { "class": "glorp-note", text: o[1] + " is installed, so Glorp leaves " + o[2] + " to it." }));

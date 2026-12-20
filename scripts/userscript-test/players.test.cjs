@@ -71,9 +71,13 @@ test("AngelThump: only stream servers' /hls/ requests are moved", () => {
 });
 
 test("settings: defaults, and nothing odd gets through", () => {
-  assert.deepStrictEqual(playerConfig({}), { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0 });
-  assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest", playerSaveAt: 512 }), { kick: false, at: true, catchUp: 2, behind: 15, saveAt: 512 });
+  assert.deepStrictEqual(playerConfig({}), { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false });
+  assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest", playerSaveAt: 512 }), { kick: false, at: true, catchUp: 2, behind: 15, saveAt: 512, saveDisk: false });
   assert.strictEqual(playerConfig({ playerSaveAt: 300 }).saveAt, 0);
+  // Over 1 GB only on disk; on disk with nothing to save is off.
+  assert.strictEqual(playerConfig({ playerSaveAt: 4096 }).saveAt, 1024);
+  assert.deepStrictEqual([playerConfig({ playerSaveAt: 4096, playerSaveDisk: true }).saveAt, playerConfig({ playerSaveAt: 4096, playerSaveDisk: true }).saveDisk], [4096, true]);
+  assert.strictEqual(playerConfig({ playerSaveAt: 0, playerSaveDisk: true }).saveDisk, false);
   assert.strictEqual(playerConfig({ playerCatchUp: 9 }).catchUp, 1.5);
   assert.strictEqual(playerConfig({ playerDelay: "nope" }).behind, 3.5);
 });
