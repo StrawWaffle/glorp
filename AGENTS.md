@@ -248,6 +248,14 @@
   hls.js from the Settings button's props, as Edge Picker finds it; the
   server pick rewrites `/hls/` requests (XHR and fetch, wrapped as the page
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.
+  Its timeline runs on the stream's clock (PROGRAM-DATE-TIME): back through
+  what its hls.js keeps (backBufferLength Infinity, a few minutes in Chrome)
+  and, with "save the stream while paused" on, the pieces saved since a pause
+  (served to the same hls.js as one merged playlist through a wrapped
+  loader). Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
+  buffer limit so no live piece is missed. Hover pictures: a 192x108 JPEG of
+  the playing moment every 2 s, and for saved pieces never played, one drawn
+  by a hidden second hls.js on them, made on the first hover.
   Kickstiny (`window.__kickQualityExtensionInjected`, `#kickstiny`, looked
   for 1.5 s after load and on every tick) and AngelThump Edge Picker
   (`window.__angelthumpEdgePicker`, looked for at DOMContentLoaded) win:
