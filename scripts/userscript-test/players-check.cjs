@@ -26,7 +26,7 @@ const { chromium } = require(pwPath);
 const src = fs.readFileSync(path.join(__dirname, "..", "..", "pages/userscript/glorp.user.js"), "utf8");
 const a = src.indexOf("  // ---- Stream players: page\n"), b = src.indexOf("  // ---- end of Stream players: page\n");
 assert(a > 0 && b > a, "the Stream players: page block is in the userscript");
-const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests, glorpPlayerPage];")().map(String).join("\n");
+const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests, glorpPlayerPage];")().map(String).join("\n");
 
 const CONFIG = { kick: true, at: true, catchUp: 1.5, behind: 3.5 };
 function init(kind, before, config) {
@@ -337,6 +337,28 @@ async function until(fn, ms, what) {
           return found;
         }, 15000, "Fastest found one");
         await p.evaluate(() => localStorage.removeItem("glorp-at-server"));
+        await p.close();
+      });
+
+      await check("AngelThump (" + at + "): saved while paused, plays on from the pause in the same player and catches up", async () => {
+        const p = await context.newPage();
+        await p.addInitScript(init("at", "", Object.assign({}, CONFIG, { saveAt: 512 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        await p.evaluate(() => { window.__video = document.querySelector("video"); });
+        const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton();
+        await sleep(25000);
+        const paused = await status(p);
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ of 512 MB\)$/.test(paused), "about 25 s saved: " + paused);
+        await playButton();
+        // From the pause: well behind live, in the same video element, catching up.
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
+        await until(() => p.evaluate(() => document.querySelector("video").playbackRate > 1), 10000, "catching up");
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 12; }, 120000, "back near live");
+        assert.strictEqual(await p.evaluate(() => window.__video === document.querySelector("video")), true, "the same video element");
         await p.close();
       });
 

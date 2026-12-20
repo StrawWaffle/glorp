@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "
 const start = src.indexOf("  // ---- Stream players: page\n");
 const end = src.indexOf("  // ---- end of Stream players: page\n");
 assert(start > 0 && end > start, "the Stream players: page block is in the userscript");
-const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests } = new Function(src.slice(start, end) +
-  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, clipRequests };")();
+const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests } = new Function(src.slice(start, end) +
+  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests };")();
 const cfgStart = src.indexOf("  var PLAYER_BEHIND = ");
 const { playerConfig } = new Function(src.slice(cfgStart, src.indexOf("  // ---- Stream players: page\n")) + "\nreturn { playerConfig };")();
 
@@ -71,8 +71,9 @@ test("AngelThump: only stream servers' /hls/ requests are moved", () => {
 });
 
 test("settings: defaults, and nothing odd gets through", () => {
-  assert.deepStrictEqual(playerConfig({}), { kick: true, at: true, catchUp: 1.5, behind: 3.5 });
-  assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest" }), { kick: false, at: true, catchUp: 2, behind: 15 });
+  assert.deepStrictEqual(playerConfig({}), { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0 });
+  assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest", playerSaveAt: 512 }), { kick: false, at: true, catchUp: 2, behind: 15, saveAt: 512 });
+  assert.strictEqual(playerConfig({ playerSaveAt: 300 }).saveAt, 0);
   assert.strictEqual(playerConfig({ playerCatchUp: 9 }).catchUp, 1.5);
   assert.strictEqual(playerConfig({ playerDelay: "nope" }).behind, 3.5);
 });
@@ -127,6 +128,34 @@ test("clips: the player loads the same pinned Mediabunny as the userscript's vid
   const pins = [...src.matchAll(/var MEDIABUNNY = (\[[^\]]+\]);/g)].map((m) => m[1]);
   assert.strictEqual(pins.length, 2);
   assert.strictEqual(pins[0], pins[1]);
+});
+
+test("AngelThump: a live playlist by number (fMP4, absolute addresses)", () => {
+  const base = "https://fra1.angelthump.com/hls/abc_yodime/index.m3u8";
+  const pl = hlsNumbered("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:4676\n#EXT-X-MAP:URI=\"init.mp4\"\n" +
+    "#EXT-X-PROGRAM-DATE-TIME:2026-12-20T00:27:21.529Z\n#EXTINF:2.00000,\nhttps://fra1.angelthump.com/hls/abc_yodime/4676.m4s\n" +
+    "#EXT-X-PROGRAM-DATE-TIME:2026-12-20T00:27:23.529Z\n#EXTINF:2.00000,\nhttps://fra1.angelthump.com/hls/abc_yodime/4677.m4s\n", base);
+  assert.strictEqual(pl.seq, 4676);
+  assert.strictEqual(pl.target, 2);
+  assert.strictEqual(pl.map, "https://fra1.angelthump.com/hls/abc_yodime/init.mp4");
+  assert.strictEqual(pl.path, "https://fra1.angelthump.com/hls/abc_yodime/");
+  assert.deepStrictEqual(pl.pieces.map((p) => [p.sn, p.dur, p.url.slice(-8), p.pdt]),
+    [[4676, 2, "4676.m4s", "2026-12-20T00:27:21.529Z"], [4677, 2, "4677.m4s", "2026-12-20T00:27:23.529Z"]]);
+});
+
+test("AngelThump: saved pieces then live ones, one address each, a gap where one is missing", () => {
+  const base = "https://glorp-saved.invalid/at/";
+  const saved = [{ sn: 10, dur: 2, pdt: "a" }, { sn: 11, dur: 2, pdt: "b" }];
+  const live = [{ sn: 11, dur: 2, url: "x/11", pdt: "b" }, { sn: 13, dur: 2.1, url: "x/13", pdt: "d" }];
+  const text = hlsMerged(saved, live, base, 2);
+  assert.match(text, /#EXT-X-MEDIA-SEQUENCE:10\n/);
+  assert.match(text, /#EXT-X-MAP:URI="https:\/\/glorp-saved.invalid\/at\/init.mp4"/);
+  const uris = text.split("\n").filter((l) => l && l[0] !== "#");
+  assert.deepStrictEqual(uris, [10, 11, 12, 13].map((n) => base + n + ".m4s"));
+  assert.match(text, /#EXT-X-GAP\n#EXTINF:2.00000,\nhttps:\/\/glorp-saved.invalid\/at\/12.m4s/);
+  assert.match(text, /#EXTINF:2.10000,\nhttps:\/\/glorp-saved.invalid\/at\/13.m4s/);
+  assert.doesNotMatch(text, /ENDLIST/);
+  assert.strictEqual(hlsMerged([], [], base, 2), null);
 });
 
 if (failed) { console.log(failed + " failed"); process.exit(1); }
