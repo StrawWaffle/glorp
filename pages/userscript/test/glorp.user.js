@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.26-test.1
+// @version      4.26-test.2
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -492,6 +492,10 @@
       "#glorp-player .gp-opt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;vertical-align:0}" +
       "#glorp-player .gp-pic{display:block;width:192px;max-width:none;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
       "#glorp-player .gp-bubble{text-align:center}" +
+      // With a picture the bubble is the picture's width, and a long chapter name wraps above it;
+      // without one, a name wraps past 260 px.
+      "#glorp-player .gp-bubble-chap{white-space:normal;max-width:260px;margin:2px 0 4px;line-height:1.3}" +
+      "#glorp-player .gp-bubble.gp-with-pic{box-sizing:border-box;width:204px}#glorp-player .gp-bubble.gp-with-pic .gp-bubble-chap{max-width:none}" +
       "#glorp-player .gp-panel{position:absolute;left:0;right:0;pointer-events:auto;padding:8px 12px;background:rgba(14,14,16,.95);border-top:1px solid rgba(255,255,255,.1)}" +
       "#glorp-player .gp-panel button{border:1px solid rgba(255,255,255,.22)}#glorp-player .gp-panel button:disabled{opacity:.45;cursor:default}" +
       "#glorp-player .gp-panel .gp-go{background:#2a74c6;border-color:#2a74c6}#glorp-player .gp-panel .gp-go:hover{background:#3a84d6}" +
@@ -724,6 +728,11 @@
         bubble.hidden = false;
         bubble.textContent = "";
         var url = p.frameAt(pt.time);
+        // The chapter's name above the picture, wrapped to its width: the bubble grows upward
+        // from the bar, so the picture and the time under it stay where they are.
+        var c = chapterAt(pt.time);
+        if (c) { var dot = make("i"), name = make("div", { "class": "gp-bubble-chap" }); dot.style.background = c.color; name.append(dot, c.label); bubble.appendChild(name); }
+        bubble.classList.toggle("gp-with-pic", !!url);
         if (url) {
           bubble.appendChild(pic);
           if (pic.dataset.want !== url) {
@@ -732,8 +741,6 @@
             picTimer = setTimeout(function () { if (pic.getAttribute("src") !== url) { pic.classList.remove("gp-shown"); pic.src = url; } }, 120);
           }
         }
-        var c = chapterAt(pt.time);
-        if (c) { var dot = make("i"); dot.style.background = c.color; bubble.append(dot, c.label, make("br")); }
         bubble.appendChild(document.createTextNode(pt.end - pt.time < 3 ? "Live" : clockText(pt.time) + "  −" + clockText(pt.end - pt.time)));
         var half = bubble.offsetWidth / 2, w = line.getBoundingClientRect().width;
         bubble.style.left = Math.max(half, Math.min(w - half, pt.x)) + "px";
