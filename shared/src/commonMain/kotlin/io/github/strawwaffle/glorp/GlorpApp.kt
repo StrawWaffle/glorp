@@ -446,6 +446,8 @@ fun GlorpApp(
             )
         }
         val uploading = pictures != null && uploadSettings.enabled
+        // The input the picture's link goes into: chat's, or the whispers' when picked there.
+        var uploadInto by remember(chat) { mutableStateOf(chat.input) }
         // In the share sheet only while uploads and sharing are both on (also put right on each start).
         val shareTarget = uploading && uploadSettings.shareTarget
         LaunchedEffect(pictures, shareTarget) { pictures?.setShareTarget(shareTarget) }
@@ -455,6 +457,7 @@ fun GlorpApp(
                 if (shared == null) return@collect
                 io.github.strawwaffle.glorp.upload.SharedPictures.pending.value = null
                 screen = "chat"
+                uploadInto = chat.input
                 fullscreenWanted = false
                 when {
                     !uploadSettings.enabled -> uploader.fail("Uploading pictures is off. Settings, Uploading pictures turns it on.")
@@ -475,14 +478,15 @@ fun GlorpApp(
                         refuse = {
                             when {
                                 chat.account.value == null -> "Sign in to upload pictures: the link goes into your message."
-                                chat.input.draft.text.length + LINK_ROOM > io.github.strawwaffle.glorp.ui.MAX_MESSAGE ->
+                                uploadInto.draft.text.length + LINK_ROOM > io.github.strawwaffle.glorp.ui.MAX_MESSAGE ->
                                     "Your message has no room left for the link. Shorten it, then try again."
                                 else -> null
                             }
                         },
                     ) { link ->
-                        screen = "chat"
-                        if (!chat.input.insertLink(link)) uploader.fail("The link didn't fit in your message: $link")
+                        val into = uploadInto
+                        if (into === chat.input) screen = "chat"
+                        if (!into.insertLink(link)) uploader.fail("The link didn't fit in your message: $link")
                     }
                 },
                 onCancel = uploader::cancel,
@@ -611,7 +615,7 @@ fun GlorpApp(
             // The picture button, until hidden: the photo picker once uploads are on,
             // their settings until then.
             LocalAttachPicture provides if (pictures != null && !uploadSettings.buttonHidden) {
-                if (uploading) { { pictures.pick { picked -> picked?.let(uploader::open) } } }
+                if (uploading) { { into -> uploadInto = into; pictures.pick { picked -> picked?.let(uploader::open) } } }
                 else { { settingsAt = "uploads"; screen = "settings" } }
             } else null,
             io.github.strawwaffle.glorp.ui.LocalInlinePictures provides inlinePictures,

@@ -197,6 +197,7 @@ private fun ConversationView(
             input, emotes, account, connected,
             onSend = onSend,
             hint = "Whisper to ${conversation.nick} ...",
+            onAttach = LocalAttachPicture.current?.let { attach -> { attach(input) } },
         )
     }
 }

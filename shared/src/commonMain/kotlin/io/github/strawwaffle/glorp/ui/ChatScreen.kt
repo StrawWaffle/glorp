@@ -442,7 +442,7 @@ private fun ChatBody(
         // Gone (cinema mode, the menu in chat's place): the layout stops drawing its background on.
         if (reportBottom != null) DisposableEffect(reportBottom) { onDispose { reportBottom(0) } }
         if (account != null) {
-            ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend, onAttach = LocalAttachPicture.current)
+            ChatInput(input, emotes, account, connected = state == SocketState.Connected, onSend, onAttach = LocalAttachPicture.current?.let { attach -> { attach(input) } })
         } else {
             // Signed out, where the input would be: how to join in.
             Row(

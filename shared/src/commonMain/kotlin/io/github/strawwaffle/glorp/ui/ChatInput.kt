@@ -440,10 +440,10 @@ internal fun modNotes(watch: ModWatch): List<String> = buildList {
 private fun fieldShape() = RoundedCornerShape(if (Palette.Tile != null) 12.dp else 6.dp)
 
 /**
- * Chat's upload button, where uploading is on: GlorpApp provides it and
- * ChatScreen hands it to chat's input (not the whispers').
+ * The upload button, where uploading is on: GlorpApp provides it, and chat
+ * and whispers hand it their own input, which the picture's link goes into.
  */
-val LocalAttachPicture = androidx.compose.runtime.staticCompositionLocalOf<(() -> Unit)?> { null }
+val LocalAttachPicture = androidx.compose.runtime.staticCompositionLocalOf<((io.github.strawwaffle.glorp.chat.ChatInputState) -> Unit)?> { null }
 
 /** Material's "image": opens the photo picker. */
 @Composable
