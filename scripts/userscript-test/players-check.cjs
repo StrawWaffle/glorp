@@ -13,7 +13,7 @@
 //    closing goes on from the pause.
 // 3. Kick with Kickstiny's mark on the page: Glorp says so and stays out.
 // 4. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
-//    stream, Fastest picks one.
+//    stream, Fastest picks one; saved while paused; rewinding with pictures on the timeline.
 // 5. AngelThump with Edge Picker's mark: Glorp says so, stays out, and moves no request.
 "use strict";
 const fs = require("fs");
@@ -359,6 +359,49 @@ async function until(fn, ms, what) {
         await until(() => p.evaluate(() => document.querySelector("video").playbackRate > 1), 10000, "catching up");
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 12; }, 120000, "back near live");
         assert.strictEqual(await p.evaluate(() => window.__video === document.querySelector("video")), true, "the same video element");
+        await p.close();
+      });
+
+      await check("AngelThump (" + at + "): rewinding, the hover's pictures, a pause's saved part, back to live", async () => {
+        const p = await context.newPage();
+        await p.addInitScript(init("at", "", Object.assign({}, CONFIG, { saveAt: 256 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const behind = async () => { const m = /^(?:(\d+):)?([\d.]+)(?: s)? behind/.exec(await status(p)); return m ? (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2]) : 0; };
+        const line = async () => { await wake(p); return p.evaluate(() => { const l = document.querySelector("#glorp-player .gp-line"); if (l.hidden) return null; const r = l.getBoundingClientRect(); return { x: r.left, y: r.top + r.height / 2, w: r.width }; }); };
+        const picture = async (ratio) => {
+          const r = await line();
+          await p.mouse.move(r.x + r.w * ratio, r.y);
+          return until(() => p.evaluate(() => { const i = document.querySelector("#glorp-player .gp-bubble .gp-pic"); return i && i.classList.contains("gp-shown") && i.naturalWidth > 0 && /^blob:/.test(i.src); }), 5000, "a picture at " + ratio);
+        };
+        // The timeline grows with what the player keeps; its hover shows the moment.
+        await until(line, 40000, "the timeline");
+        await sleep(20000);
+        await picture(0.3);
+        let r = await line();
+        await p.mouse.click(r.x + r.w * 0.3, r.y);
+        await until(async () => (await behind()) > 12, 5000, "rewound");
+        await sleep(6000);
+        assert((await behind()) > 12, "rewound, Glorp doesn't catch up by itself");
+        assert.strictEqual(await p.evaluate(() => document.querySelector("video").playbackRate), 1);
+        assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-player .gp-speed").textContent), "Catch up");
+        await wake(p);
+        await p.click("#glorp-player button[title='Back to live']");
+        await until(async () => (await behind()) < 8, 10000, "back to live");
+        // Paused: what's saved since is on the timeline, with pictures drawn from the saved pieces.
+        await wake(p);
+        await p.click("#glorp-player .gp-row > button:first-child");
+        await sleep(25000);
+        await picture(0.95);
+        r = await line();
+        await p.mouse.click(r.x + r.w * 0.9, r.y);
+        await sleep(1500);
+        assert.strictEqual(await p.evaluate(() => document.querySelector("video").paused), true, "a seek keeps the pause");
+        await wake(p);
+        await p.click("#glorp-player .gp-row > button:first-child");
+        await until(async () => { const b = await behind(); return b > 5 && b < 25; }, 10000, "playing from there");
         await p.close();
       });
 
