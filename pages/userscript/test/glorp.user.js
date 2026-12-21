@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.12
+// @version      4.29-test.13
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -12831,27 +12831,97 @@
     out.sort(function (a, b) { return f.order === "old" ? a.times[a.times.length - 1].at - b.times[b.times.length - 1].at : b.film.at - a.film.at; });
     return out;
   }
-  /** The filters' lists, from the log: conductors and pickers by how often, with the count. */
+  /**
+   * The Movies tab's filters, under the search box: type (All, Movies, TV), how it was picked,
+   * conductor and picker (fields that find a name as it's typed, from the log's own, busiest
+   * first with their counts), newest or oldest first, and Clear filters.
+   */
   function movieFilters() {
     var box = moviesPanel && moviesPanel.querySelector(".glorp-movies-filters");
-    if (!box || !films.list || films.built === films.list) return;
-    films.built = films.list;
-    box.textContent = "";
-    var counts = function (key) {
-      var c = {};
-      films.list.forEach(function (m) { if (m[key]) c[m[key]] = (c[m[key]] || 0) + 1; });
-      return Object.keys(c).sort(function (a, b) { return c[b] - c[a] || a.localeCompare(b); }).map(function (k) { return [k, k + " (" + c[k] + ")"]; });
+    if (!box || !films.list) return;
+    if (films.built !== films.list) {
+      films.built = films.list;
+      box.textContent = "";
+      var counts = function (key) {
+        var c = {};
+        films.list.forEach(function (m) { if (m[key]) c[m[key]] = (c[m[key]] || 0) + 1; });
+        return Object.keys(c).sort(function (a, b) { return c[b] - c[a] || a.localeCompare(b); }).map(function (k) { return [k, c[k]]; });
+      };
+      var type = el("span", { "class": "glorp-seg", role: "radiogroup", "aria-label": "Type" });
+      [["", "All"], ["movie", "Movies"], ["tv", "TV"]].forEach(function (o) {
+        type.appendChild(el("button", { type: "button", role: "radio", "data-value": o[0], text: o[1], onclick: function () { films.type = o[0]; renderMovies(); } }));
+      });
+      var how = el("select", { "class": "form-control glorp-how", "aria-label": "Picked by", onchange: function () { films.how = how.value; renderMovies(); } });
+      [["", "Any way picked"], ["poll", "Poll"], ["dictator", "Dictator"], ["marbles", "Marbles"], ["raffle", "Raffle"], ["other", "Other"]].forEach(function (o) {
+        how.appendChild(el("option", { value: o[0], text: o[1] }));
+      });
+      var order = el("button", { type: "button", "class": "btn btn-dark glorp-order", onclick: function () { films.order = films.order === "old" ? "new" : "old"; renderMovies(); } });
+      var clear = el("button", { type: "button", "class": "btn btn-dark glorp-clear", text: "Clear filters", onclick: function () {
+        films.type = films.how = films.conductor = films.picker = "";
+        films.order = "new";
+        box.querySelectorAll(".glorp-combo input").forEach(function (f) { f.value = ""; });
+        renderMovies();
+      } });
+      box.append(el("div", { "class": "glorp-filter-row" }, [type, how, order]),
+        el("div", { "class": "glorp-filter-row" }, [nameFilter("conductor", "Conductor", counts("conductor")), nameFilter("picker", "Picker", counts("picker")), clear]));
+    }
+    // What's picked now.
+    box.querySelectorAll(".glorp-seg button").forEach(function (b) { b.setAttribute("aria-checked", String(b.getAttribute("data-value") === films.type)); });
+    box.querySelector(".glorp-how").value = films.how;
+    box.querySelector(".glorp-order").textContent = films.order === "old" ? "Oldest first" : "Newest first";
+    box.querySelector(".glorp-clear").hidden = !(films.type || films.how || films.conductor || films.picker || films.order === "old");
+  }
+  /** A field that finds one of [names] ([name, count]) as it's typed: arrows, Enter, Escape, ✕ to clear. */
+  function nameFilter(key, label, names) {
+    var input = el("input", { type: "text", "class": "form-control", placeholder: "Any " + label.toLowerCase(), "aria-label": label, role: "combobox",
+      "aria-expanded": "false", "aria-autocomplete": "list", autocomplete: "off", spellcheck: "false" });
+    var list = el("div", { "class": "glorp-combo-list", role: "listbox", hidden: "" });
+    var x = el("button", { type: "button", "class": "glorp-combo-x", tip: "Any " + label.toLowerCase(), "aria-label": "Clear " + label.toLowerCase(), text: "\u2715", hidden: "" });
+    var shown = [], active = -1;
+    input.value = films[key] || "";
+    x.hidden = !films[key];
+    var draw = function () {
+      var q = input.value.trim().toLowerCase();
+      // Names that start with what's typed first, then the ones that have it inside.
+      shown = names.filter(function (n) { return n[0].toLowerCase().indexOf(q) === 0; })
+        .concat(q ? names.filter(function (n) { var i = n[0].toLowerCase().indexOf(q); return i > 0; }) : []).slice(0, 40);
+      list.textContent = "";
+      shown.forEach(function (n, i) {
+        list.appendChild(el("div", { role: "option", "class": "glorp-combo-item" + (i === active ? " glorp-active" : ""), "aria-selected": String(n[0] === films[key]),
+          onmousedown: function (e) { e.preventDefault(); choose(n[0]); } }, [el("span", { text: n[0] }), el("span", { "class": "glorp-combo-count", text: String(n[1]) })]));
+      });
+      if (!shown.length) list.appendChild(el("div", { "class": "glorp-note glorp-combo-none", text: "No " + label.toLowerCase() + " by that name" }));
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      var on = list.querySelector(".glorp-active");
+      if (on) on.scrollIntoView({ block: "nearest" });
     };
-    var pick = function (key, label, options) {
-      var sel = el("select", { "class": "form-control", "aria-label": label, onchange: function () { films[key] = sel.value; renderMovies(); } });
-      options.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (films[key] === o[0]) opt.selected = true; sel.appendChild(opt); });
-      box.appendChild(sel);
-    };
-    pick("type", "Type", [["", "Movies and TV"], ["movie", "Movies"], ["tv", "TV"]]);
-    pick("how", "Picked by", [["", "Any way picked"], ["poll", "Poll"], ["dictator", "Dictator"], ["marbles", "Marbles"], ["raffle", "Raffle"], ["other", "Other"]]);
-    pick("conductor", "Conductor", [["", "Any conductor"]].concat(counts("conductor")));
-    pick("picker", "Picker", [["", "Anyone's pick"]].concat(counts("picker")));
-    pick("order", "Order", [["new", "Newest first"], ["old", "Oldest first"]]);
+    var close = function () { list.hidden = true; active = -1; input.setAttribute("aria-expanded", "false"); };
+    var choose = function (v) { films[key] = v; input.value = v; x.hidden = !v; close(); renderMovies(); };
+    input.addEventListener("focus", function () { input.select(); draw(); });
+    input.addEventListener("input", function () { active = -1; if (!input.value.trim() && films[key]) { films[key] = ""; x.hidden = true; renderMovies(); } draw(); });
+    // Left without a pick: back to what's set.
+    input.addEventListener("blur", function () { setTimeout(function () { close(); input.value = films[key] || ""; }, 0); });
+    input.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (list.hidden) { draw(); return; }
+        active = Math.max(0, Math.min(shown.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
+        draw();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        var n = shown[active >= 0 ? active : 0];
+        if (n && input.value.trim()) choose(n[0]);
+        else if (!input.value.trim()) choose("");
+      } else if (e.key === "Escape" && !list.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+        input.value = films[key] || "";
+      }
+    });
+    x.addEventListener("click", function () { choose(""); });
+    return el("div", { "class": "glorp-combo" }, [input, x, list]);
   }
   function renderMovies() {
     if (!moviesPanel) return;
@@ -14863,7 +14933,18 @@
       ".glorp-agenda-row:hover{background:rgba(127,127,127,.2)}.glorp-agenda-night{border-left-color:rgba(232,163,61,.9)}" +
       ".glorp-agenda-when{flex:none;min-width:7.5em;white-space:nowrap;font-variant-numeric:tabular-nums}.glorp-agenda-what{flex:1;min-width:0}" +
       ".glorp-agenda-row small{display:block;opacity:.6;font-size:.8em}" +
-      ".glorp-movies-filters{display:flex;flex-wrap:wrap;gap:.3em;margin-top:.35em}.glorp-movies-filters select{flex:1 1 9em;min-width:0;width:auto;padding:.15em .3em;height:auto}" +
+      ".glorp-movies-filters{display:flex;flex-direction:column;gap:.35em;margin-top:.4em}.glorp-filter-row{display:flex;flex-wrap:wrap;align-items:stretch;gap:.35em}" +
+      ".glorp-filter-row .form-control{height:auto;padding:.25em .45em;min-width:0}.glorp-filter-row .btn{padding:.2em .7em;border-radius:4px;white-space:nowrap}.glorp-filter-row .glorp-clear[hidden]{display:none}" +
+      ".glorp-how{flex:1 1 9em;width:auto}" +
+      ".glorp-seg{display:inline-flex;flex:none;border:1px solid rgba(127,127,127,.45);border-radius:4px;overflow:hidden}" +
+      ".glorp-seg button{padding:.2em .7em;border:0;border-left:1px solid rgba(127,127,127,.45);background:none;color:inherit;font:inherit;cursor:pointer}.glorp-seg button:first-child{border-left:0}" +
+      ".glorp-seg button:hover{background:rgba(127,127,127,.18)}.glorp-seg button[aria-checked=true]{background:rgba(127,127,127,.35);font-weight:600}" +
+      ".glorp-combo{position:relative;flex:1 1 10em;min-width:0}.glorp-combo input{width:100%;box-sizing:border-box;padding-right:1.8em}" +
+      ".glorp-combo-x{position:absolute;right:.25em;top:50%;transform:translateY(-50%);padding:0 .3em;border:0;background:none;color:inherit;opacity:.6;cursor:pointer}.glorp-combo-x[hidden]{display:none}" +
+      ".glorp-combo-list{position:absolute;left:0;right:0;top:calc(100% + 2px);z-index:30;max-height:15em;overflow-y:auto;padding:2px 0;border:1px solid rgba(127,127,127,.5);border-radius:4px;background:#1b1b1b;box-shadow:0 2px 8px rgba(0,0,0,.4)}" +
+      ".glorp-combo-list[hidden]{display:none}.glorp-combo-item{display:flex;justify-content:space-between;gap:.6em;padding:.25em .55em;cursor:pointer}" +
+      ".glorp-combo-item:hover,.glorp-combo-item.glorp-active{background:rgba(127,127,127,.25)}.glorp-combo-item[aria-selected=true]{font-weight:600}" +
+      ".glorp-combo-count{opacity:.55;font-variant-numeric:tabular-nums}.glorp-combo-none{padding:.3em .55em;margin:0}" +
       ".glorp-movies-find{padding:.4em .5em}.glorp-movies-find input{width:100%;box-sizing:border-box}" +
       ".glorp-movies-list{padding:0 .5em}.glorp-film{padding:.35em 0;border-bottom:1px solid rgba(127,127,127,.2)}" +
       ".glorp-film-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4em}.glorp-film .glorp-tag{font-size:.75em}.glorp-film-links{font-size:.85em}" +
