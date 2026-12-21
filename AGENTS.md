@@ -221,8 +221,9 @@
   to live than a piece and a half. `players-check.cjs` checks it on the real
   embed page with a stand-in stream ffmpeg makes (the bootstrap answered
   "live", the CDN's addresses served from ffmpeg's folder). Settings come from
-  `state.local` (`playerKick`, `playerAt`, `playerCatchUp` 1/1.25/1.5/2,
-  `playerDelay` as the app's live delays), this browser only, in a
+  `state.local` (`playerKick`, `playerAt`, `playerLinkers`, `playerCatchUp`
+  1 (off), 1.25/1.5/2/3 or one's own 1.05-4 by 0.05, `playerDelay` as the
+  app's live delays, `playerRewind`, `playerSaveAt`, `playerSaveDisk`), this browser only, in a
   `glorp-player-config` event; picks made in a player (Kick's quality,
   AngelThump's server) stay in that site's localStorage. Catching up is the
   app's rule (`catchUpRate`). Both players get Glorp's own controls
