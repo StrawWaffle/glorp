@@ -19,3 +19,18 @@ src.split("\n").forEach((line, i) => {
 assert(seen.size > 100, "found the script's top-level functions");
 assert.deepStrictEqual(twice, [], "a name is declared twice at the top level: " + twice.join(", "));
 console.log(`top-level-names: ${seen.size} functions, each name once`);
+
+// The same inside the stream players' blocks, whose functions are many and share one scope
+// each (21 Dec: a second settle() in AngelThump's replaced the one that starts Glorp there).
+const blocks = [["glorpPlayerPage", "  function glorpPlayerPage(kind) {"], ["kick", "    function kick() {"], ["angelthump", "    function angelthump() {"]];
+blocks.forEach(([name, start]) => {
+  const at = src.indexOf(start);
+  assert(at > 0, name + " is in the userscript");
+  const indent = start.length - start.trimStart().length;
+  const body = src.slice(at, src.indexOf("\n" + " ".repeat(indent) + "}\n", at));
+  const names = [...body.matchAll(new RegExp("\\n" + " ".repeat(indent + 2) + "function ([A-Za-z0-9_$]+)\\s*\\(", "g"))].map((m) => m[1]);
+  const again = names.filter((n, i) => names.indexOf(n) !== i);
+  assert(names.length > 20, "found " + name + "'s functions");
+  assert.deepStrictEqual(again, [], "declared twice in " + name + ": " + again.join(", "));
+});
+console.log("top-level-names: the players' blocks, each name once");

@@ -347,9 +347,12 @@ async function until(fn, ms, what) {
         await p.addInitScript(init("at", "window.__set = []; document.addEventListener('glorp-player-set', function (e) { window.__set.push(JSON.parse(e.detail)); });", Object.assign({}, CONFIG, { saveAt: 0 })));
         await p.goto(atUrl);
         await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
-        await until(async () => / s behind|Live/.test(await status(p)), 30000, "playing");
-        const items = () => p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu > *")].map((n) => (n.tagName === "BUTTON" && n.classList.contains("gp-picked") ? "*" : "") + n.textContent));
-        const pickItem = (text) => p.evaluate((t) => [...document.querySelectorAll("#glorp-player .gp-menu button")].find((b) => b.textContent === t).click(), text);
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        // Headings, then each choice ("*" when picked), list or chips, as shown.
+        const items = () => p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu :is(.gp-head, .gp-chiprow > span, [role=radio], .gp-hint)")]
+          .map((n) => n.matches("[role=radio]") ? (n.getAttribute("aria-checked") === "true" ? "*" : "") + n.textContent : n.matches(".gp-head") ? n.firstChild.textContent : n.textContent));
+        const pickItem = (text) => p.evaluate((t) => [...document.querySelectorAll("#glorp-player .gp-menu [role=radio]")].find((b) => b.textContent === t).click(), text);
         await wake(p);
         await p.click("#glorp-player button[aria-label=Settings]");
         let m = await items();
@@ -357,18 +360,28 @@ async function until(fn, ms, what) {
         assert(!m.includes("Room"), "no room while off");
         await pickItem("On disk");
         m = await items();
-        assert(m.includes("*On disk") && m.includes("Room") && m.includes("*2.0 GB"), "stays open, on disk with its room: " + m.join(" | "));
-        await pickItem("4.0 GB");
+        assert(m.includes("*On disk") && m.includes("Room") && m.includes("*2 GB") && m.some((t) => /^2 GB holds about \d+ min of this stream\.$/.test(t)), "stays open, on disk with its room: " + m.join(" | "));
+        // What a setting does, behind its "?".
+        await p.hover("#glorp-player .gp-menu .gp-help");
+        assert(await p.evaluate(() => { const t = document.querySelector("#glorp-player .gp-helptext"); return !t.hidden && /stays in the player/.test(t.textContent); }), "the ? explains");
+        await pickItem("4 GB");
+        await p.screenshot({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + "/at-menu.png" : "/dev/null" }).catch(() => {});
         await pickItem("1 min");
         assert.deepStrictEqual(await p.evaluate(() => window.__set), [{ playerSaveAt: 2048, playerSaveDisk: true }, { playerSaveAt: 4096, playerSaveDisk: true }, { playerRewind: 60 }]);
         await p.keyboard.press("Escape");
         await wake(p);
         await p.click("#glorp-player .gp-speed");
         m = await items();
-        assert(m.includes("Catch up to live, up to") && m.includes("*1.5×") && m.includes("*About 3.5 s"), "speed menu: " + m.join(" | "));
+        assert(m.includes("Catch up to live, up to") && m.includes("*1.5×") && m.includes("Once behind") && m.includes("*3.5 s"), "speed menu: " + m.join(" | "));
         await pickItem("3×");
         assert.deepStrictEqual((await p.evaluate(() => window.__set)).slice(-1), [{ playerCatchUp: 3 }]);
         assert((await items()).includes("*3×"), "picked 3×");
+        // One's own: 1.8x.
+        await p.fill("#glorp-player .gp-other input", "1.8");
+        await p.click("#glorp-player .gp-other button");
+        assert.deepStrictEqual((await p.evaluate(() => window.__set)).slice(-1), [{ playerCatchUp: 1.8 }]);
+        assert.strictEqual(await p.inputValue("#glorp-player .gp-other input"), "1.8", "the field keeps one's own speed");
+        await p.screenshot({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + "/at-speed.png" : "/dev/null" }).catch(() => {});
         await p.close();
       });
 
