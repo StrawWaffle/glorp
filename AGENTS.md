@@ -334,14 +334,18 @@
   false). All from the Glorp API (`server/schedule.go`): `/schedule` when the
   tab opens and again after 15 minutes (Destiny's Google Calendar with its
   repeats worked out, five weeks back and ten ahead, and dinkdonk's movie
-  nights with Primetime and booked films), drawn as a week (hours down, days
-  across, events side by side where they overlap, the nights as a band; your
-  time, ET in the details) or a month (`state.local.scheduleView`); `/movies`
-  (dinkdonk's watch log) kept in GM `glorp-movies` for 6 hours and searched
-  here, a film watched again one line; a vote pinned from chat's broadcast of
-  its link (`msg-broadcast`) or, at start, the API's `/votes`, its options and
-  votes asked of `/votes/{kind}/{id}` every 5 s while it's open, gone a minute
-  after it ends. Checked by `panel-check.cjs` against made-up answers.
+  nights with Primetime and booked films), drawn as an agenda (the default:
+  two weeks as a list, your time with ET beside it), a week (hours down, days
+  across, events side by side where they overlap, the nights as a band) or a
+  month (`state.local.scheduleView`); `/movies` (dinkdonk's watch log) kept
+  in GM `glorp-movies` for 6 hours and searched here with dinkdonk's own
+  history filters (title or notes, "quoted" words together; type, how picked,
+  conductor, picker from the log by count; newest or oldest), a film watched
+  again one line; a vote pinned from chat's broadcast of its link
+  (`msg-broadcast`) or, at start, the API's `/votes`: while it's open
+  dinkdonk keeps the counts back, so the pin lists the options ("results when
+  it ends") and asks `/votes/{kind}/{id}` every 10 s for the end; ended, its
+  votes and share as bars, pinned 3 minutes more. Checked by `panel-check.cjs` against made-up answers.
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
   only): moved by `#chat-controls`, sized from every edge and corner, kept as
   `chatFloatPos` (shares of the room below the header); the site's Swap button

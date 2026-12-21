@@ -68,8 +68,11 @@ const GM_STUB = `(function () {
         { title: "Gremlins", type: "movie", imdb: "tt0087363", at: t - 400 * 86400000, conductor: "Pizza" },
         { title: "Twin Peaks S1E1", type: "tv", at: t - 500 * 86400000, conductor: "zlxb" }] }); }
       if (/glorp-api\\.strawwaffle\\.dev\\/votes$/.test(o.url)) { status = 200; body = JSON.stringify({ open: [{ kind: "poll", id: "TEST1", url: "https://dinkdonk.mov/poll/TEST1", at: Date.now() - 30000 }], nightUntil: 0 }); }
+      // TEST1 open (dinkdonk keeps the counts back), TEST2 ended with them.
       if (o.url.indexOf("glorp-api.strawwaffle.dev/votes/poll/TEST1") >= 0) { status = 200; body = JSON.stringify({ kind: "poll", id: "TEST1", url: "https://dinkdonk.mov/poll/TEST1",
-        title: "12/21/26 Poll", voters: 40, options: [{ title: "Rocky (1976)", votes: 25, share: 62.5 }, { title: "Gremlins (1984)", votes: 15, share: 37.5 }] }); }
+        title: "12/21/26 Poll", hidden: true, options: [{ title: "Rocky (1976)" }, { title: "Gremlins (1984)" }] }); }
+      if (o.url.indexOf("glorp-api.strawwaffle.dev/votes/poll/TEST2") >= 0) { status = 200; body = JSON.stringify({ kind: "poll", id: "TEST2", url: "https://dinkdonk.mov/poll/TEST2",
+        title: "12/21/26 Poll", voters: 40, ended: Date.now() - 30000, options: [{ title: "Rocky (1976)", votes: 25, share: 62.5 }, { title: "Gremlins (1984)", votes: 15, share: 37.5 }] }); }
       if (/polecat\\.me\\/api\\/convo_range/.test(o.url)) { status = 200; body = JSON.stringify({ messages: [
         { id: 1, date: t, nick: "Kettle", flairs: "", text: "300 pieces of blue sky" },
         { id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" },
@@ -824,16 +827,31 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await p.waitForSelector("#chat-glorp-schedule-btn");
       // chat-gui's own rule for its menus: shown when open, over chat.
       await p.addStyleTag({ content: "#chat .chat-menu{display:none}#chat .chat-menu.active{display:flex;flex-direction:column;position:absolute;left:0;right:0;top:0;bottom:60px;z-index:20;background:#111}#chat .chat-menu.active>.chat-menu-inner{display:flex;flex-direction:column;flex:1;min-height:0}" });
-      // The open poll from the API's /votes: pinned, its options and votes.
+      // The open poll from the API's /votes: pinned, its options, no counts until it ends.
       await p.waitForSelector("#glorp-vote:not([hidden])");
-      const pin = await p.textContent("#glorp-vote");
-      assert(/Movie poll/.test(pin) && /Rocky \(1976\)/.test(pin) && /25/.test(pin) && /40 voted/.test(pin), pin);
+      let pin = await p.textContent("#glorp-vote");
+      assert(/Movie poll/.test(pin) && /Rocky \(1976\)/.test(pin) && /results when it ends/.test(pin) && !/%/.test(pin), pin);
+      assert.strictEqual(await p.locator("#glorp-vote .glorp-vote-bar").count(), 0);
       assert.strictEqual(await p.getAttribute("#glorp-vote .glorp-vote-go", "href"), "https://dinkdonk.mov/poll/TEST1");
+      if (shots) await p.screenshot({ path: path.join(shots, "vote-pin-open.png") });
+      // Chat's broadcast of a vote that has ended: its results.
+      await p.evaluate(() => { const l = document.createElement("div"); l.className = "msg-chat msg-broadcast"; l.textContent = "https://dinkdonk.mov/poll/TEST2"; document.querySelector(".chat-lines").appendChild(l); });
+      await p.waitForFunction(() => /40 voted/.test(document.querySelector("#glorp-vote").textContent));
+      pin = await p.textContent("#glorp-vote");
+      assert(/ended/.test(pin) && /25\s+63%/.test(pin), pin);
+      assert.strictEqual(await p.locator("#glorp-vote .glorp-vote-lead").count(), 1);
       if (shots) await p.screenshot({ path: path.join(shots, "vote-pin.png") });
       await p.evaluate(() => document.querySelector("#glorp-vote .glorp-stuck-close").click());
       assert.strictEqual(await p.isHidden("#glorp-vote"), true, "closed");
       // A broadcast with a vote's link pins it too (a new one).
       await p.click("#chat-glorp-schedule-btn");
+      // The agenda first: today's events and the movie night with its film, in order.
+      await p.waitForSelector("#glorp-schedule.active .glorp-agenda-row");
+      const agenda = await p.evaluate(() => [...document.querySelectorAll("#glorp-schedule .glorp-agenda > *")].map((e) => e.textContent));
+      assert(/^Today, /.test(agenda[0]) && /Politics/.test(agenda[1]) && /Movie night: .*Gremlins/.test(agenda[2]) && /^Tomorrow, /.test(agenda[3]), agenda.join(" | "));
+      assert(agenda.some((t) => /all day.*Holiday/.test(t)), agenda.join(" | "));
+      if (shots) await p.screenshot({ path: path.join(shots, "schedule-agenda.png") });
+      await p.click("#glorp-schedule .glorp-sched-views button:has-text('Week')");
       await p.waitForSelector("#glorp-schedule.active .glorp-event");
       const week = await p.evaluate(() => [...document.querySelectorAll("#glorp-schedule .glorp-event")].map((e) => e.textContent));
       assert(week.some((t) => /Politics/.test(t)) && week.some((t) => /Subscriber Call-Ins/.test(t)), week.join(" | "));
@@ -857,8 +875,24 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.strictEqual(await p.locator("#glorp-movies .glorp-film").count(), 1);
       assert(/\u00d72/.test(await p.textContent("#glorp-movies .glorp-film")));
       await p.fill("#glorp-movies-q", "nuddel");
-      assert(/Rocky/.test(await p.textContent("#glorp-movies .glorp-film")));
+      assert.strictEqual(await p.locator("#glorp-movies .glorp-film").count(), 0, "a conductor isn't in titles or notes");
       await p.fill("#glorp-movies-q", "");
+      // The filters: conductors by how often, with their counts; type; oldest first.
+      const conductors = await p.evaluate(() => [...document.querySelectorAll("#glorp-movies .glorp-movies-filters select[aria-label=Conductor] option")].map((o) => o.textContent));
+      assert.strictEqual(conductors[0], "Any conductor");
+      assert(conductors.includes("Ozma (1)") && conductors.includes("Nuddel (1)") && conductors.length === 5, conductors.join(" | "));
+      await p.selectOption("#glorp-movies .glorp-movies-filters select[aria-label=Conductor]", "Nuddel");
+      assert.deepStrictEqual(await p.evaluate(() => [...document.querySelectorAll("#glorp-movies .glorp-film b")].map((b) => b.textContent)), ["Rocky"]);
+      await p.selectOption("#glorp-movies .glorp-movies-filters select[aria-label=Conductor]", "");
+      await p.selectOption("#glorp-movies .glorp-movies-filters select[aria-label=Type]", "tv");
+      assert.deepStrictEqual(await p.evaluate(() => [...document.querySelectorAll("#glorp-movies .glorp-film b")].map((b) => b.textContent)), ["Twin Peaks S1E1"]);
+      await p.selectOption("#glorp-movies .glorp-movies-filters select[aria-label=Type]", "");
+      await p.selectOption("#glorp-movies .glorp-movies-filters select[aria-label=Order]", "old");
+      assert.deepStrictEqual(await p.evaluate(() => [...document.querySelectorAll("#glorp-movies .glorp-film b")].map((b) => b.textContent)), ["Twin Peaks S1E1", "Gremlins", "Rocky"], "by each one's first watch");
+      await p.fill("#glorp-movies-q", "\"twin peaks\"");
+      assert.deepStrictEqual(await p.evaluate(() => [...document.querySelectorAll("#glorp-movies .glorp-film b")].map((b) => b.textContent)), ["Twin Peaks S1E1"]);
+      await p.fill("#glorp-movies-q", "");
+      await p.selectOption("#glorp-movies .glorp-movies-filters select[aria-label=Order]", "new");
       if (shots) await p.screenshot({ path: path.join(shots, "movies.png") });
       await p.close();
     });
