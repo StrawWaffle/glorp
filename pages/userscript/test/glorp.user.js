@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.11
+// @version      4.29-test.12
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -12513,7 +12513,9 @@
   var DINKDONK = "https://dinkdonk.mov";
   var schedulePanel = null, moviesPanel = null, scheduleButton = null;
   var sched = { data: null, at: 0, loading: false, failed: null, open: null };
-  var films = { list: null, at: 0, loading: false, failed: null, query: "" };
+  // The Movies tab's search, as dinkdonk's own history page has it: title or notes ("quotes"
+  // for exact words), type, how it was picked, conductor, picker, newest or oldest first.
+  var films = { list: null, at: 0, loading: false, failed: null, query: "", type: "", how: "", conductor: "", picker: "", order: "new", built: null };
   function dayStart(t) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
   function addDays(t, n) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); }
   function weekStart(t) { var d = new Date(dayStart(t)); return addDays(d.getTime(), -((d.getDay() + 6) % 7)); }
@@ -12522,7 +12524,8 @@
   function dayName(t, long) { return new Date(t).toLocaleDateString([], long ? { weekday: "long", day: "numeric", month: "long" } : { weekday: "short", day: "numeric" }); }
   // An all-day event's "2026-12-25" as this browser's midnight that day.
   function dateAt(s) { var p = String(s).split("-"); return new Date(+p[0], +p[1] - 1, +p[2]).getTime(); }
-  function scheduleView() { return state.local.scheduleView === "month" ? "month" : "week"; }
+  function scheduleView() { var v = state.local.scheduleView; return v === "week" || v === "month" ? v : "agenda"; }
+  var AGENDA_DAYS = 14;
 
   function loadSchedule(force) {
     if (sched.loading || (!force && sched.data && Date.now() - sched.at < SCHEDULE_FOR)) { renderSchedule(); return; }
@@ -12617,16 +12620,22 @@
     if (!schedulePanel) return;
     var body = schedulePanel.querySelector(".glorp-sched-body"), head = schedulePanel.querySelector(".glorp-sched-head");
     var view = scheduleView(), on = sched.open || dayStart(Date.now());
-    var first = view === "week" ? weekStart(on) : weekStart(new Date(new Date(on).getFullYear(), new Date(on).getMonth(), 1).getTime());
-    var label = view === "week" ? new Date(first).toLocaleDateString([], { day: "numeric", month: "short" }) + " \u2013 " + new Date(addDays(first, 6)).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) :
+    var first = view === "agenda" ? on : view === "week" ? weekStart(on) : weekStart(new Date(new Date(on).getFullYear(), new Date(on).getMonth(), 1).getTime());
+    var span = function (a, b) { return new Date(a).toLocaleDateString([], { day: "numeric", month: "short" }) + " \u2013 " + new Date(b).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }); };
+    var label = view === "agenda" ? span(first, addDays(first, AGENDA_DAYS - 1)) : view === "week" ? span(first, addDays(first, 6)) :
       new Date(on).toLocaleDateString([], { month: "long", year: "numeric" });
     head.textContent = "";
-    var step = function (n) { return function () { var d = new Date(on); sched.open = view === "week" ? addDays(on, 7 * n) : new Date(d.getFullYear(), d.getMonth() + n, 1).getTime(); renderSchedule(); }; };
-    head.append(el("button", { type: "button", "class": "btn btn-dark", tip: view === "week" ? "The week before" : "The month before", "aria-label": "Before", text: "\u2039", onclick: step(-1) }),
+    var step = function (n) { return function () {
+      var d = new Date(on);
+      sched.open = view === "agenda" ? addDays(on, AGENDA_DAYS * n) : view === "week" ? addDays(on, 7 * n) : new Date(d.getFullYear(), d.getMonth() + n, 1).getTime();
+      renderSchedule();
+    }; };
+    var unit = view === "agenda" ? "two weeks" : view;
+    head.append(el("button", { type: "button", "class": "btn btn-dark", tip: "The " + unit + " before", "aria-label": "Before", text: "\u2039", onclick: step(-1) }),
       el("button", { type: "button", "class": "btn btn-dark", text: "Today", onclick: function () { sched.open = null; renderSchedule(); } }),
-      el("button", { type: "button", "class": "btn btn-dark", tip: view === "week" ? "The week after" : "The month after", "aria-label": "After", text: "\u203a", onclick: step(1) }),
+      el("button", { type: "button", "class": "btn btn-dark", tip: "The " + unit + " after", "aria-label": "After", text: "\u203a", onclick: step(1) }),
       el("span", { "class": "glorp-sched-title", text: label }),
-      el("span", { "class": "glorp-tabs glorp-sched-views", role: "tablist" }, [["week", "Week"], ["month", "Month"]].map(function (v) {
+      el("span", { "class": "glorp-tabs glorp-sched-views", role: "tablist" }, [["agenda", "Agenda"], ["week", "Week"], ["month", "Month"]].map(function (v) {
         return el("button", { type: "button", role: "tab", "class": "glorp-tab", "aria-selected": String(v[0] === view), text: v[1], onclick: function () { state.local.scheduleView = v[0]; save(); renderSchedule(); } });
       })));
     body.textContent = "";
@@ -12634,7 +12643,8 @@
       body.appendChild(el("p", { "class": "glorp-note", text: sched.failed || "Loading the schedule\u2026" }));
       return;
     }
-    if (view === "week") weekGrid(body, first);
+    if (view === "agenda") agendaList(body, first);
+    else if (view === "week") weekGrid(body, first);
     else monthGrid(body, on, first);
     if (sched.failed) body.appendChild(el("p", { "class": "glorp-note", text: sched.failed + " This is the last one read." }));
   }
@@ -12687,6 +12697,40 @@
     // Open at the morning, or the hour before now this week.
     requestAnimationFrame(function () { scroller.scrollTop = Math.max(0, (first <= Date.now() && Date.now() < addDays(first, 7) ? new Date().getHours() - 2 : 9) * HOUR_PX); });
   }
+  // The days ahead as a list: each day's events and movie nights in order, your time with
+  // Destiny's (ET) beside it. Days with nothing on are left out, today never.
+  function agendaList(body, first) {
+    var today = dayStart(Date.now()), list = el("div", { "class": "glorp-agenda scrollable" }), any = false;
+    var range = function (a, b, cut) { return cut ? "until " + hm(b) : hm(a) + "\u2013" + hm(b); };
+    for (var i = 0; i < AGENDA_DAYS; i++) {
+      var day = addDays(first, i), it = dayItems(day), rows = [];
+      it.all.forEach(function (e) { rows.push({ at: day, when: "all day", title: e.title, cls: "glorp-agenda-event", open: function () { eventDetail(e); } }); });
+      it.timed.forEach(function (x) {
+        var e = x.item, cut = e.start < day;
+        rows.push({ at: x.start, when: range(e.start, e.end, cut), et: cut ? "" : hmET(e.start) + " ET", title: e.title, cls: "glorp-agenda-event", open: function () { eventDetail(e); } });
+      });
+      it.nights.forEach(function (x) {
+        var n = x.item, cut = n.start < day, films = n.booked.map(function (f) { return (f.start ? hm(f.start) + " " : "") + f.title; });
+        rows.push({ at: x.start, when: range(n.start, n.end, cut), et: cut ? "" : hmET(n.start) + " ET", title: "Movie night" + (films.length ? ": " + films.join(", ") : ""),
+          sub: !cut && n.primetime.length ? "Primetime " + n.primetime.map(function (p) { return hm(p.start) + "\u2013" + hm(p.end); }).join(", ") : "",
+          cls: "glorp-agenda-night", open: function () { nightDetail(n); } });
+      });
+      if (!rows.length && day !== today) continue;
+      any = true;
+      rows.sort(function (a, b) { return a.at - b.at; });
+      list.appendChild(el("h6", { "class": "glorp-agenda-day" + (day === today ? " glorp-today" : ""), text: (day === today ? "Today, " : day === addDays(today, 1) ? "Tomorrow, " : "") + dayName(day, true) }));
+      if (!rows.length) list.appendChild(el("p", { "class": "glorp-note", text: "Nothing on the schedule." }));
+      rows.forEach(function (r) {
+        list.appendChild(el("button", { type: "button", "class": "glorp-agenda-row " + r.cls, onclick: r.open }, [
+          el("span", { "class": "glorp-agenda-when" }, [r.when, r.et ? el("small", { text: r.et }) : null]),
+          el("span", { "class": "glorp-agenda-what" }, [r.title, r.sub ? el("small", { text: r.sub }) : null]),
+        ]));
+      });
+    }
+    if (!any) list.appendChild(el("p", { "class": "glorp-note", text: "Nothing on the schedule these two weeks." }));
+    body.append(list, el("div", { "class": "glorp-sched-detail", hidden: "" }),
+      el("p", { "class": "glorp-note glorp-sched-key" }, [el("i", { "class": "glorp-key-event" }), "Destiny's schedule  ", el("i", { "class": "glorp-key-night" }), "Movie night  \u00b7  your time, ET beside it"]));
+  }
   function monthGrid(body, on, first) {
     var month = new Date(on).getMonth(), today = dayStart(Date.now());
     var grid = el("div", { "class": "glorp-month" });
@@ -12725,8 +12769,9 @@
     moviesPanel = el("div", { id: "glorp-movies", "class": "chat-menu left glorp-menu glorp-logs" }, [
       el("div", { "class": "chat-menu-inner" }, [
         finderBar("movies"),
-        el("div", { "class": "glorp-movies-find" }, [el("input", { type: "search", "class": "form-control", id: "glorp-movies-q", placeholder: "Find a film, an episode, a conductor",
-          "aria-label": "Find in the movie-night log", autocomplete: "off", spellcheck: "false", oninput: function () { films.query = this.value; renderMovies(); } })]),
+        el("div", { "class": "glorp-movies-find" }, [el("input", { type: "search", "class": "form-control", id: "glorp-movies-q", placeholder: "Title or notes (\u201cquotes\u201d for exact words)",
+          "aria-label": "Find in the movie-night log", autocomplete: "off", spellcheck: "false", oninput: function () { films.query = this.value; renderMovies(); } }),
+          el("div", { "class": "glorp-movies-filters" })]),
         el("div", { "class": "glorp-movies-list scrollable", style: "overflow-y:auto;flex:1" }),
         el("p", { "class": "glorp-note glorp-credit" }, ["What movie nights have watched, from ", el("a", { href: DINKDONK + "/history", target: "_blank", rel: "noopener", text: "dinkdonk.mov" }), " by Mitch."]),
       ]),
@@ -12763,28 +12808,61 @@
       diag("schedule", "movies: " + films.failed);
     }).then(function () { films.loading = false; renderMovies(); });
   }
-  /** The log's entries matching every word of [query] (title, conductor, picker, notes), one per film, newest first. */
-  function findMovies(list, query) {
-    var words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean), byFilm = {}, out = [];
+  /**
+   * The log's entries that match [f]: every word of its query in the title or notes ("quoted"
+   * words together, as written), and its type, how, conductor and picker when set. One per
+   * film (an episode by its title), by its latest watch, newest or oldest first.
+   */
+  function findMovies(list, f) {
+    f = typeof f === "string" ? { query: f } : f || {};
+    var q = String(f.query || "").toLowerCase(), phrases = [], m0;
+    var re = /["\u201c\u201d]([^"\u201c\u201d]+)["\u201c\u201d]?/g;
+    while ((m0 = re.exec(q))) phrases.push(m0[1].trim());
+    var words = q.replace(re, " ").split(/\s+/).filter(Boolean).concat(phrases.filter(Boolean)), byFilm = {}, out = [];
     list.forEach(function (m) {
-      var hay = (m.title + " " + (m.conductor || "") + " " + (m.picker || "") + " " + (m.notes || "")).toLowerCase();
+      if ((f.type && m.type !== f.type) || (f.how && (m.how || "") !== f.how) || (f.conductor && m.conductor !== f.conductor) || (f.picker && m.picker !== f.picker)) return;
+      var hay = (m.title + " " + (m.notes || "")).toLowerCase();
       if (!words.every(function (w) { return hay.indexOf(w) >= 0; })) return;
       var key = m.imdb && m.type === "movie" ? m.imdb : m.title.toLowerCase();
       if (!byFilm[key]) { byFilm[key] = { film: m, times: [] }; out.push(byFilm[key]); }
       byFilm[key].times.push(m);
     });
     out.forEach(function (g) { g.times.sort(function (a, b) { return b.at - a.at; }); g.film = g.times[0]; });
-    out.sort(function (a, b) { return b.film.at - a.film.at; });
+    out.sort(function (a, b) { return f.order === "old" ? a.times[a.times.length - 1].at - b.times[b.times.length - 1].at : b.film.at - a.film.at; });
     return out;
+  }
+  /** The filters' lists, from the log: conductors and pickers by how often, with the count. */
+  function movieFilters() {
+    var box = moviesPanel && moviesPanel.querySelector(".glorp-movies-filters");
+    if (!box || !films.list || films.built === films.list) return;
+    films.built = films.list;
+    box.textContent = "";
+    var counts = function (key) {
+      var c = {};
+      films.list.forEach(function (m) { if (m[key]) c[m[key]] = (c[m[key]] || 0) + 1; });
+      return Object.keys(c).sort(function (a, b) { return c[b] - c[a] || a.localeCompare(b); }).map(function (k) { return [k, k + " (" + c[k] + ")"]; });
+    };
+    var pick = function (key, label, options) {
+      var sel = el("select", { "class": "form-control", "aria-label": label, onchange: function () { films[key] = sel.value; renderMovies(); } });
+      options.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (films[key] === o[0]) opt.selected = true; sel.appendChild(opt); });
+      box.appendChild(sel);
+    };
+    pick("type", "Type", [["", "Movies and TV"], ["movie", "Movies"], ["tv", "TV"]]);
+    pick("how", "Picked by", [["", "Any way picked"], ["poll", "Poll"], ["dictator", "Dictator"], ["marbles", "Marbles"], ["raffle", "Raffle"], ["other", "Other"]]);
+    pick("conductor", "Conductor", [["", "Any conductor"]].concat(counts("conductor")));
+    pick("picker", "Picker", [["", "Anyone's pick"]].concat(counts("picker")));
+    pick("order", "Order", [["new", "Newest first"], ["old", "Oldest first"]]);
   }
   function renderMovies() {
     if (!moviesPanel) return;
     var box = moviesPanel.querySelector(".glorp-movies-list");
     box.textContent = "";
     if (!films.list) { box.appendChild(el("p", { "class": "glorp-note", text: films.failed || "Loading the log\u2026" })); return; }
-    var found = findMovies(films.list, films.query), shown = found.slice(0, 80);
-    box.appendChild(el("p", { "class": "glorp-note", text: films.query.trim() ?
-      (found.length ? found.length + (found.length === 1 ? " film or show" : " films and shows") + (found.length > shown.length ? ", the newest " + shown.length + " shown" : "") : "Nothing watched matches \u201c" + films.query.trim() + "\u201d.") :
+    movieFilters();
+    var filtered = films.query.trim() || films.type || films.how || films.conductor || films.picker || films.order === "old";
+    var found = findMovies(films.list, films), shown = found.slice(0, 80);
+    box.appendChild(el("p", { "class": "glorp-note", text: filtered ?
+      (found.length ? found.length + (found.length === 1 ? " film or show" : " films and shows") + (found.length > shown.length ? ", the " + (films.order === "old" ? "oldest " : "newest ") + shown.length + " shown" : "") : "Nothing watched matches." ) :
       films.list.length.toLocaleString() + " watched since " + new Date(films.list[films.list.length - 1].at).toLocaleDateString([], { month: "short", year: "numeric" }) + ". The latest:" }));
     shown.forEach(function (g) {
       var m = g.film, links = [];
@@ -12811,9 +12889,15 @@
     vote.now = { kind: kind, id: id, seen: Date.now() };
     vote.result = null;
     vote.failures = 0;
-    clearInterval(vote.timer);
-    vote.timer = setInterval(askVote, 5000);
     askVote();
+  }
+  // While it's open dinkdonk shows no counts, so it's asked every 10 s for its end; once
+  // ended, nothing more changes.
+  function nextVoteAsk() {
+    clearTimeout(vote.timer);
+    var res = vote.result;
+    if (vote.now && !(res && res.ended)) vote.timer = setTimeout(askVote, 10000);
+    else if (vote.now) vote.timer = setTimeout(askVote, 30000);
   }
   function askVote() {
     var v = vote.now;
@@ -12826,13 +12910,15 @@
     }).catch(function () { if (vote.now === v) vote.failures++; }).then(function () {
       if (vote.now !== v) return;
       var res = vote.result;
-      // Ended a minute ago, 12 minutes on, or the API not answering: unpinned.
-      if ((res && res.ended && Date.now() - res.ended > 60000) || Date.now() - v.seen > 12 * 60000 || vote.failures >= 6) { dropVote(); return; }
+      // Ended 3 minutes ago (time to see how it went), 15 minutes on, or the API not
+      // answering: unpinned.
+      if ((res && res.ended && Date.now() - res.ended > 3 * 60000) || Date.now() - v.seen > 15 * 60000 || vote.failures >= 6) { dropVote(); return; }
       renderVote();
+      nextVoteAsk();
     });
   }
   function dropVote() {
-    clearInterval(vote.timer);
+    clearTimeout(vote.timer);
     vote.now = vote.result = null;
     if (vote.el) vote.el.hidden = true;
     placeSticky();
@@ -12841,10 +12927,11 @@
     var v = vote.now, res = vote.result, box = vote.el;
     if (!box || !v || !res) return;
     box.textContent = "";
-    var rating = v.kind === "rate", ended = !!res.ended;
+    var rating = v.kind === "rate", ended = !!res.ended, hidden = !!res.hidden;
     var head = el("div", { "class": "glorp-vote-head" }, [
       el("b", { text: rating ? "Rate the film" : "Movie poll" }),
-      el("span", { "class": "glorp-note", text: (res.title && !rating ? res.title + "  \u00b7  " : "") + (ended ? "ended" : "open") + (res.voters ? "  \u00b7  " + res.voters + " voted" : "") }),
+      el("span", { "class": "glorp-note", text: (res.title && !rating ? res.title + "  \u00b7  " : "") + (ended ? "ended" : hidden ? "open, results when it ends" : "open") +
+        (res.voters && !hidden ? "  \u00b7  " + res.voters + " voted" : "") }),
       el("a", { "class": "btn btn-dark glorp-vote-go", href: res.url, target: "_blank", rel: "noopener noreferrer", text: ended ? "Results" : rating ? "Rate" : "Vote" }),
       el("span", { "class": "glorp-stuck-close", tip: "Close", text: "\u2715", onclick: function () { vote.closed[v.kind + "/" + v.id] = true; dropVote(); } }),
     ]);
@@ -12852,16 +12939,17 @@
     if (rating) {
       var f = res.options[0];
       box.appendChild(el("div", { "class": "glorp-vote-opt" }, [el("span", { "class": "glorp-vote-name", text: f ? f.title : "" }),
-        el("span", { "class": "glorp-note", text: res.voters ? "average " + res.average.toFixed(2) + " / 5" + (res.skipped ? ", " + res.skipped + " didn't watch" : "") : "no votes yet" })]));
+        el("span", { "class": "glorp-note", text: typeof res.average === "number" ? "average " + res.average.toFixed(2) + " / 5 from " + res.voters + (res.skipped ? ", " + res.skipped + " didn't watch" : "") : "" })]));
     } else {
-      var top = Math.max.apply(null, res.options.map(function (o) { return o.votes; }).concat([0]));
+      // Open: the options only. Ended: each one's votes and share, the most votes marked.
+      var top = Math.max.apply(null, res.options.map(function (o) { return o.votes || 0; }).concat([0]));
       res.options.forEach(function (o) {
-        var row = el("div", { "class": "glorp-vote-opt" + (o.votes && o.votes === top ? " glorp-vote-lead" : "") }, [
-          el("span", { "class": "glorp-vote-bar", style: "width:" + Math.max(0, Math.min(100, o.share || 0)) + "%" }),
+        var counted = typeof o.votes === "number";
+        box.appendChild(el("div", { "class": "glorp-vote-opt" + (counted && o.votes && o.votes === top ? " glorp-vote-lead" : "") }, [
+          counted ? el("span", { "class": "glorp-vote-bar", style: "width:" + Math.max(0, Math.min(100, o.share || 0)) + "%" }) : null,
           el("span", { "class": "glorp-vote-name", text: o.title }),
-          el("span", { "class": "glorp-vote-count", text: o.votes + "  " + Math.round(o.share || 0) + "%" }),
-        ]);
-        box.appendChild(row);
+          counted ? el("span", { "class": "glorp-vote-count", text: o.votes + "  " + Math.round(o.share || 0) + "%" }) : null,
+        ]));
       });
     }
     box.hidden = false;
@@ -14770,6 +14858,12 @@
       ".glorp-month-cell{display:flex;flex-direction:column;gap:1px;min-width:0;padding:.15em .2em;border:0;border-radius:3px;background:rgba(127,127,127,.1);color:inherit;font:inherit;font-size:.78em;text-align:left;cursor:pointer;overflow:hidden}" +
       ".glorp-month-cell:hover{background:rgba(127,127,127,.2)}.glorp-month-cell.glorp-other-month{opacity:.45}.glorp-month-cell.glorp-today b{color:#b7fa44}" +
       ".glorp-month-event,.glorp-month-night{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:.25em;border-left:2px solid #b7fa44}.glorp-month-night{border-left-color:rgba(232,163,61,.9);color:#f0c27a}" +
+      ".glorp-agenda{flex:1;min-height:0;overflow-y:auto;padding:0 .5em}.glorp-agenda-day{margin:.7em 0 .25em;font-size:.85em;font-weight:600;opacity:.75}.glorp-agenda-day.glorp-today{color:#b7fa44;opacity:1}" +
+      ".glorp-agenda-row{display:flex;gap:.7em;width:100%;padding:.3em .4em;margin:1px 0;border:0;border-left:3px solid #b7fa44;border-radius:3px;background:rgba(127,127,127,.1);color:inherit;font:inherit;text-align:left;cursor:pointer}" +
+      ".glorp-agenda-row:hover{background:rgba(127,127,127,.2)}.glorp-agenda-night{border-left-color:rgba(232,163,61,.9)}" +
+      ".glorp-agenda-when{flex:none;min-width:7.5em;white-space:nowrap;font-variant-numeric:tabular-nums}.glorp-agenda-what{flex:1;min-width:0}" +
+      ".glorp-agenda-row small{display:block;opacity:.6;font-size:.8em}" +
+      ".glorp-movies-filters{display:flex;flex-wrap:wrap;gap:.3em;margin-top:.35em}.glorp-movies-filters select{flex:1 1 9em;min-width:0;width:auto;padding:.15em .3em;height:auto}" +
       ".glorp-movies-find{padding:.4em .5em}.glorp-movies-find input{width:100%;box-sizing:border-box}" +
       ".glorp-movies-list{padding:0 .5em}.glorp-film{padding:.35em 0;border-bottom:1px solid rgba(127,127,127,.2)}" +
       ".glorp-film-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4em}.glorp-film .glorp-tag{font-size:.75em}.glorp-film-links{font-size:.85em}" +
