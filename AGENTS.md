@@ -326,6 +326,22 @@
   chat says so once per page until "Don't show again"
   (`state.local.playerWarnHidden`). `players.test.cjs` checks the helpers;
   `players-check.cjs` runs the page part on live players in headless Chrome.
+- Schedule and movie nights (the userscript's "Schedule and movie nights"
+  block): the finder window's Schedule and Movies tabs (the calendar button
+  under chat, `chat-glorp-schedule-btn`; the tab last used in
+  `state.local.scheduleTab`) and dinkdonk.mov votes pinned over chat
+  (`#glorp-vote`, above a kept mention; `state.local.pinVotes`, on unless
+  false). All from the Glorp API (`server/schedule.go`): `/schedule` when the
+  tab opens and again after 15 minutes (Destiny's Google Calendar with its
+  repeats worked out, five weeks back and ten ahead, and dinkdonk's movie
+  nights with Primetime and booked films), drawn as a week (hours down, days
+  across, events side by side where they overlap, the nights as a band; your
+  time, ET in the details) or a month (`state.local.scheduleView`); `/movies`
+  (dinkdonk's watch log) kept in GM `glorp-movies` for 6 hours and searched
+  here, a film watched again one line; a vote pinned from chat's broadcast of
+  its link (`msg-broadcast`) or, at start, the API's `/votes`, its options and
+  votes asked of `/votes/{kind}/{id}` every 5 s while it's open, gone a minute
+  after it ends. Checked by `panel-check.cjs` against made-up answers.
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
   only): moved by `#chat-controls`, sized from every edge and corner, kept as
   `chatFloatPos` (shares of the room below the header); the site's Swap button

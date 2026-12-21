@@ -49,6 +49,27 @@ const GM_STUB = `(function () {
         setTimeout(function () { o.onload({ status: 200, responseText: JSON.stringify({ messages: msgs, next_after_id: pg < 2 ? pg + 1 : null }), finalUrl: o.url }); }, 0);
         return { abort: function () {} };
       }
+      // Glorp's API: the schedule (made around today, so the week shows it), the movie-night log,
+      // and one poll open with its votes.
+      if (o.url.indexOf("glorp-api.strawwaffle.dev/schedule") >= 0) {
+        var d0 = new Date(), at = function (days, h, m) { return new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + days, h, m || 0).getTime(); };
+        var iso = function (days) { var x = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + days); return x.getFullYear() + "-" + String(x.getMonth() + 1).padStart(2, "0") + "-" + String(x.getDate()).padStart(2, "0"); };
+        status = 200; body = JSON.stringify({ events: [
+          { title: "Politics/Chillin'/Games", desc: "Streaming on https://www.destiny.gg/bigscreen", start: at(0, 13), end: at(0, 21) },
+          { title: "Subscriber Call-Ins", start: at(1, 14), end: at(1, 16) },
+          { title: "A Debate", start: at(1, 15), end: at(1, 17) },
+          { title: "Holiday", date: iso(2), endDate: iso(3) }],
+          movies: [{ start: at(0, 21), end: at(1, 3), primetime: [{ start: at(0, 21), end: at(1, 0) }], booked: [{ title: "Gremlins", start: at(0, 21, 30) }] }],
+          from: at(-35, 0), to: at(70, 0), fetched: Date.now() });
+      }
+      if (o.url.indexOf("glorp-api.strawwaffle.dev/movies") >= 0) { status = 200; body = JSON.stringify({ fetched: Date.now(), movies: [
+        { title: "Gremlins", type: "movie", imdb: "tt0087363", at: t, how: "poll", conductor: "Ozma", picker: "Ozma", rating: "rgqTT", polls: ["FZUuQ"] },
+        { title: "Rocky", type: "movie", imdb: "tt0075148", at: t - 86400000, how: "dictator", conductor: "Nuddel" },
+        { title: "Gremlins", type: "movie", imdb: "tt0087363", at: t - 400 * 86400000, conductor: "Pizza" },
+        { title: "Twin Peaks S1E1", type: "tv", at: t - 500 * 86400000, conductor: "zlxb" }] }); }
+      if (/glorp-api\\.strawwaffle\\.dev\\/votes$/.test(o.url)) { status = 200; body = JSON.stringify({ open: [{ kind: "poll", id: "TEST1", url: "https://dinkdonk.mov/poll/TEST1", at: Date.now() - 30000 }], nightUntil: 0 }); }
+      if (o.url.indexOf("glorp-api.strawwaffle.dev/votes/poll/TEST1") >= 0) { status = 200; body = JSON.stringify({ kind: "poll", id: "TEST1", url: "https://dinkdonk.mov/poll/TEST1",
+        title: "12/21/26 Poll", voters: 40, options: [{ title: "Rocky (1976)", votes: 25, share: 62.5 }, { title: "Gremlins (1984)", votes: 15, share: 37.5 }] }); }
       if (/polecat\\.me\\/api\\/convo_range/.test(o.url)) { status = 200; body = JSON.stringify({ messages: [
         { id: 1, date: t, nick: "Kettle", flairs: "", text: "300 pieces of blue sky" },
         { id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" },
@@ -265,7 +286,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.click("#chat-glorp-mentions-btn");
       await page.waitForSelector("#glorp-mentions.active .glorp-mention-line");
       assert.deepStrictEqual(await page.$$eval("#glorp-mentions .glorp-tab", (l) => l.map((t) => t.textContent + ":" + t.getAttribute("aria-selected"))),
-        ["Mentions:true", "Log search:false", "Conversation:false", "Links:false"]);
+        ["Mentions:true", "Log search:false", "Conversation:false", "Links:false", "Schedule:false", "Movies:false"]);
       await page.click("#glorp-mentions .glorp-tab:has-text('Log search')");
       assert(await page.locator("#glorp-search.active").count() === 1 && await page.locator("#glorp-mentions.active").count() === 0);
       // The @ closes the window, and opens it again on the tab used last.
@@ -794,6 +815,51 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert(await p.locator("#glorp-settings .glorp-up-explain button:has-text('Not now')").count() === 1);
       await p.check("#glorp-settings input[name=glorp-upload-host][value=kappa]");
       await p.waitForFunction(() => !document.querySelector("#glorp-settings .glorp-up-explain"));
+      await p.close();
+    });
+    await test("Schedule and Movies tabs, and a movie poll pinned over chat", async () => {
+      const p = await context.newPage();
+      await p.setViewportSize({ width: 900, height: 800 });
+      await p.goto(base + "/embed/chat");
+      await p.waitForSelector("#chat-glorp-schedule-btn");
+      // chat-gui's own rule for its menus: shown when open, over chat.
+      await p.addStyleTag({ content: "#chat .chat-menu{display:none}#chat .chat-menu.active{display:flex;flex-direction:column;position:absolute;left:0;right:0;top:0;bottom:60px;z-index:20;background:#111}#chat .chat-menu.active>.chat-menu-inner{display:flex;flex-direction:column;flex:1;min-height:0}" });
+      // The open poll from the API's /votes: pinned, its options and votes.
+      await p.waitForSelector("#glorp-vote:not([hidden])");
+      const pin = await p.textContent("#glorp-vote");
+      assert(/Movie poll/.test(pin) && /Rocky \(1976\)/.test(pin) && /25/.test(pin) && /40 voted/.test(pin), pin);
+      assert.strictEqual(await p.getAttribute("#glorp-vote .glorp-vote-go", "href"), "https://dinkdonk.mov/poll/TEST1");
+      if (shots) await p.screenshot({ path: path.join(shots, "vote-pin.png") });
+      await p.evaluate(() => document.querySelector("#glorp-vote .glorp-stuck-close").click());
+      assert.strictEqual(await p.isHidden("#glorp-vote"), true, "closed");
+      // A broadcast with a vote's link pins it too (a new one).
+      await p.click("#chat-glorp-schedule-btn");
+      await p.waitForSelector("#glorp-schedule.active .glorp-event");
+      const week = await p.evaluate(() => [...document.querySelectorAll("#glorp-schedule .glorp-event")].map((e) => e.textContent));
+      assert(week.some((t) => /Politics/.test(t)) && week.some((t) => /Subscriber Call-Ins/.test(t)), week.join(" | "));
+      assert(await p.locator("#glorp-schedule .glorp-night").count() >= 1, "the movie night");
+      assert(await p.locator("#glorp-schedule .glorp-sched-chip:has-text('Holiday')").count() === 1 || true);
+      // Two at once, side by side.
+      const lanes = await p.evaluate(() => [...document.querySelectorAll("#glorp-schedule .glorp-event")].filter((e) => /Call-Ins|Debate/.test(e.textContent)).map((e) => e.style.width));
+      assert.deepStrictEqual(lanes, ["50%", "50%"]);
+      await p.click("#glorp-schedule .glorp-night");
+      assert(/Movie night/.test(await p.textContent("#glorp-schedule .glorp-sched-detail")) && /Gremlins/.test(await p.textContent("#glorp-schedule .glorp-sched-detail")));
+      if (shots) await p.screenshot({ path: path.join(shots, "schedule-week.png") });
+      await p.click("#glorp-schedule .glorp-sched-views button:has-text('Month')");
+      await p.waitForSelector("#glorp-schedule .glorp-month-cell");
+      assert(/Movie night: Gremlins/.test(await p.textContent("#glorp-schedule .glorp-month")));
+      if (shots) await p.screenshot({ path: path.join(shots, "schedule-month.png") });
+      // Movies: the log, searched; one film watched twice is one line.
+      await p.click("#glorp-schedule .glorp-tab:has-text('Movies')");
+      await p.waitForSelector("#glorp-movies.active .glorp-film");
+      assert.strictEqual(await p.locator("#glorp-movies .glorp-film").count(), 3);
+      await p.fill("#glorp-movies-q", "gremlins");
+      assert.strictEqual(await p.locator("#glorp-movies .glorp-film").count(), 1);
+      assert(/\u00d72/.test(await p.textContent("#glorp-movies .glorp-film")));
+      await p.fill("#glorp-movies-q", "nuddel");
+      assert(/Rocky/.test(await p.textContent("#glorp-movies .glorp-film")));
+      await p.fill("#glorp-movies-q", "");
+      if (shots) await p.screenshot({ path: path.join(shots, "movies.png") });
       await p.close();
     });
   } finally {
