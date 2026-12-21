@@ -173,8 +173,9 @@
   (`multiLayout`) are CSS on `#stream-wrap`; a player is never moved in the
   page once made (that reloads it), only made again when its address changes.
   Sound (`multiSound`): `one`, the others muted by their address (Twitch,
-  Kick, YouTube, Vimeo); one whose player can't be told to start muted
-  (Linkers, Rumble, AngelThump) waits without a player until "Load it anyway"
+  Kick, YouTube, Vimeo, Linkers: its embed starts muted, `muted=0` asks for
+  sound); one whose player can't be told to start muted
+  (Rumble, AngelThump) waits without a player until "Load it anyway"
   (`multiLoud`); or `all`. A player's speaker, or a pick in bigscreen's list
   while others are beside, makes it the main stream by the hash, and the old
   main takes its place (`multiMainChanges`; the main stream is read from the
