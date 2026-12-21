@@ -399,7 +399,7 @@ async function until(fn, ms, what) {
         await playButton();
         await sleep(25000);
         const paused = await status(p);
-        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ MB, room for 512 MB\)$/.test(paused), "about 25 s saved: " + paused);
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved\s+\u00b7\s+room for about [4-9] min more$/.test(paused), "about 25 s saved, minutes left of 512 MB: " + paused);
         await playButton();
         // From the pause: well behind live, in the same video element, catching up.
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
@@ -426,6 +426,31 @@ async function until(fn, ms, what) {
         q.onsuccess = () => { const g = q.result.transaction("pieces").objectStore("pieces").getAllKeys(); g.onsuccess = () => { ok(g.result.map(String)); q.result.close(); }; };
       }));
 
+      await check("AngelThump (" + at + "): the room runs out while paused: it says so, plays on later and says why, all in the log", async () => {
+        const p = await context.newPage();
+        // 24 MB: about 25 s of this stream, and the pause is 50 s.
+        await p.addInitScript(init("at", "window.__log = []; document.addEventListener('glorp-player-log', function (e) { window.__log.push(e.detail); });", Object.assign({}, CONFIG, { saveAt: 24 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton();
+        await sleep(8000);
+        assert(/room for about \d+ min more/.test(await status(p)), "how much more fits: " + await status(p));
+        await sleep(42000);
+        assert(/full: the oldest 0:\d\d went/.test(await status(p)), "says it's full: " + await status(p));
+        await playButton();
+        await until(() => p.evaluate(() => { const n = document.querySelector("#glorp-player .gp-note"); return !n.hidden && /didn't fit in the room/.test(n.textContent); }), 3000, "says why it goes on later");
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) > 10 && Number(m[1]) < 40; }, 10000, "goes on from what was kept");
+        await sleep(8000);
+        const log = await p.evaluate(() => window.__log);
+        for (const re of [/^paused: saving in memory from piece \d+, room 24 MB, stream [\d.]+ Mb\/s$/, /^room full at /, /^play after 0:5\d paused: .*dropped for room/])
+          assert(log.some((l) => re.test(l)), "the log has " + re + ": " + log.join(" / "));
+        assert(!log.some((l) => /jumped ahead/.test(l)), "no jump by itself: " + log.join(" / "));
+        await p.close();
+      });
+
       await check("AngelThump (" + at + "): saved on disk while paused, room shared with other players, plays on from it, left pieces cleared", async () => {
         const config = Object.assign({}, CONFIG, { saveAt: 1024, saveDisk: true });
         const p = await context.newPage();
@@ -438,8 +463,8 @@ async function until(fn, ms, what) {
         await playButton(p);
         await sleep(25000);
         const paused = await status(p);
-        // 1 GB less the other player's 900 MB.
-        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ MB on disk, room for 124 MB\)$/.test(paused), "about 25 s saved on disk: " + paused);
+        // 1 GB less the other player's 900 MB: 124 MB, a minute or two of this stream.
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved\s+\u00b7\s+room for about [0-2] min more$/.test(paused), "about 25 s saved on disk, little room left: " + paused);
         const keys = await diskKeys(p);
         assert(keys.length >= 8 && new Set(keys.map((k) => k.split(":")[0])).size === 1, "the pieces on disk, one pause's: " + keys.length);
         await playButton(p);

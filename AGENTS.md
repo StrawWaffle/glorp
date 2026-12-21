@@ -271,6 +271,14 @@
   side keeps GM `glorp-save-use` (`{ id: { bytes, at } }`, entries unseen for
   30 s dropped) and hands it back (`glorp-player-room`). A page that starts
   saving on disk clears pieces of pages not in that list (a closed tab).
+  The room is reckoned at the bitrate measured from the pieces loaded
+  (AngelThump's playlist says 6 Mb/s and sends about 8). Paused, the status
+  says the minutes left, or that it's full and how much of the start went;
+  play after a full room goes on from the oldest piece kept (the player
+  otherwise sat in the hole or loaded near live) and says why. Saving's
+  events, hls.js errors (not stalls) and leaps forward the player made by
+  itself go to Glorp's log as "player" lines (`glorp-player-log`, written by
+  the frame's userscript side; About, Glorp's log).
   The players' own menus carry these settings too, drawn as the menu of the
   Linkers player PR (linkers.ooo#599, not taken): headings with a "?" whose
   box shows on hover or stays on click, ticked lists, chips for sizes, an

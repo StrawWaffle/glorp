@@ -496,6 +496,11 @@
     function speedIdle() {
       return { label: cfg.catchUp > 1 ? cfg.catchUp + "×" : "1×", title: cfg.catchUp > 1 ? "Catches up with live at up to " + cfg.catchUp + "×" : "Catching up with live is off", on: false };
     }
+    // A line for Glorp's log (the userscript writes it, glorp-player-log): what the player
+    // did that a viewer may ask about later. Events only, never on every tick.
+    function plog(text) {
+      document.dispatchEvent(new CustomEvent("glorp-player-log", { detail: String(text).slice(0, 300) }));
+    }
     function tell(other) {
       document.dispatchEvent(new CustomEvent("glorp-player-seen", { detail: JSON.stringify({ other: other }) }));
     }
@@ -792,11 +797,15 @@
         n.addEventListener("pointerenter", function () { over = true; show(); });
         n.addEventListener("pointerleave", function () { over = false; show(); });
       });
-      function say(text) {
+      var noteUntil = 0;
+      function say(text, ms) {
+        // A short note (the volume, Play) doesn't cover a longer one still showing.
+        if (!ms && Date.now() < noteUntil) return;
+        noteUntil = ms ? Date.now() + ms : 0;
         note.textContent = text;
         note.hidden = false;
         clearTimeout(noteTimer);
-        noteTimer = setTimeout(function () { note.hidden = true; }, 900);
+        noteTimer = setTimeout(function () { note.hidden = true; }, ms || 900);
       }
 
       function toggleFull() {
@@ -1165,6 +1174,8 @@
         say: say,
         /** The hover's picture came in after the mouse stopped: shows it. */
         rebubble: function () { if (!bubble.hidden && lastPt && !dragging) bubbleAt(lastPt); },
+        /** [text] over the video for [ms] (a short note by default). */
+        say: function (text, ms) { say(text, ms); show(); },
         /** The open settings or speed menu drawn again (a setting changed elsewhere). */
         refreshMenu: function () { if (!menu.hidden && menuSource && menuFor !== "chapters") drawMenu(menuSource()); },
         /** Shows [node] in the panel above the bar (null closes it); the bars stay while it's open. */
@@ -2103,6 +2114,26 @@
         var h = findHls();
         if (!h || !running) return;
         h.config.backBufferLength = cfg.rewind > 0 ? cfg.rewind : Infinity;
+        if (h.__glorpLog) return;
+        h.__glorpLog = true;
+        var said = {};
+        h.on("hlsError", function (ev, d) {
+          if (!d || d.details === "bufferStalledError" || d.details === "bufferNudgeOnStall") return;
+          if (Date.now() - (said[d.details] || 0) < 10000) return;
+          said[d.details] = Date.now();
+          plog("hls.js: " + d.type + " " + d.details + (d.fatal ? " (fatal)" : "") + (rec ? " while saving" : ""));
+        });
+      }
+      // Play that leaps forward by itself (not a seek of Glorp's or the viewer's): logged.
+      var jump = null, seekedAt = 0;
+      function watchJumps() {
+        if (!video || video.paused || video.seeking) { jump = null; return; }
+        var now = Date.now(), t = video.currentTime;
+        if (jump && Date.now() - seekedAt > 2000) {
+          var ahead = (t - jump.t) - (now - jump.at) / 1000 * video.playbackRate;
+          if (ahead > 3) plog("jumped ahead " + ahead.toFixed(1) + " s by itself" + (rec ? " while playing what was saved" : "") + ", " + (latency() || 0).toFixed(1) + " s behind now");
+        }
+        jump = { t: t, at: now };
       }
       // The stream's bitrate (AngelThump's playlist doesn't say it), from the pieces in its
       // playlist that were loaded, or else from what's saved.
@@ -2110,7 +2141,10 @@
         var d = details(), bytes = 0, secs = 0;
         (d ? d.fragments : []).forEach(function (f) { var b = f.stats && (f.stats.total || f.stats.loaded); if (b > 0 && f.duration > 0.5) { bytes += b; secs += f.duration; } });
         if (!secs && rec && rec.order.length) rec.order.forEach(function (sn) { bytes += rec.pieces[sn].size; secs += rec.pieces[sn].dur; });
-        return secs ? bytes * 8 / secs : 0;
+        if (secs) return bytes * 8 / secs;
+        // What the playlist says, which can be well under what comes (6 Mb/s said, 8 sent).
+        var h = findHls(), lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)];
+        return (lv && lv.bitrate) || 0;
       }
       // Edge Picker marks itself as the page starts, before the page's own scripts; by the
       // time the page has its document, it would have.
@@ -2217,6 +2251,7 @@
         if (!video) return;
         releaseLoad();
         var h = findHls(), t = m ? m.anchor.start + (m.right - m.anchor.pdt) / 1000 : h && h.liveSyncPosition;
+        seekedAt = Date.now();
         if (isFinite(t)) video.currentTime = t;
         if (video.paused) { ownPlay = true; video.play().catch(function () {}); }
       }
@@ -2242,6 +2277,7 @@
         var dd = details();
         if (held && dd && t > dd.edge - 0.5) { pendingSeek = { t: t, until: Date.now() + 10000 }; releaseLoad(); return; }
         pendingSeek = null;
+        seekedAt = Date.now();
         video.currentTime = t;
         releaseLoad();
       }
@@ -2249,7 +2285,7 @@
         var w = pendingSeek, d = details();
         if (!w || !video) return;
         if (Date.now() > w.until) { pendingSeek = null; return; }
-        if (d && d.edge >= w.t + 0.5) { pendingSeek = null; video.currentTime = w.t; }
+        if (d && d.edge >= w.t + 0.5) { pendingSeek = null; seekedAt = Date.now(); video.currentTime = w.t; }
       }
       function savedSeconds(r) {
         var s = 0;
@@ -2267,8 +2303,12 @@
         if (!frag || !url || typeof frag.sn !== "number") return;
         wrapLoader(h);
         rec = { url: url, path: null, fromSn: frag.sn, offset: Math.max(0, t - frag.start), init: null, pieces: {}, byPath: {}, order: [], bytes: 0, busy: {},
-          thumbs: {}, target: 2, map: null, pausedAt: Date.now(), timer: null, caughtAt: 0, disk: !!cfg.saveDisk, session: saveSession() };
+          thumbs: {}, target: 2, map: null, pausedAt: Date.now(), timer: null, caughtAt: 0, disk: !!cfg.saveDisk, session: saveSession(),
+          lost: 0, logAt: Date.now(), fails: 0, diskErr: false };
         reportUse(0);
+        var others = cfg.saveAt * 1048576 - saveRoom();
+        plog("paused: saving " + (rec.disk ? "on disk" : "in memory") + " from piece " + frag.sn + ", room " + sizeMb(saveRoom()) +
+          (others > 1048576 ? " (" + sizeMb(others) + " of " + sizeMb(cfg.saveAt * 1048576) + " used by other players)" : "") + ", stream " + (bitrate() / 1e6).toFixed(1) + " Mb/s");
         if (rec.disk) setTimeout(diskSweep, 5000);
         var initUrl = frag.initSegment && frag.initSegment.url, r = rec;
         if (initUrl) fetch(initUrl).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b) r.init = b; }, function () {});
@@ -2296,6 +2336,11 @@
         var r = rec;
         if (!r) return;
         reportUse(r.bytes);
+        if (video && video.paused && Date.now() - r.logAt > 30000) {
+          r.logAt = Date.now();
+          plog("paused " + clockText((Date.now() - r.pausedAt) / 1000) + ": " + clockText(savedSeconds(r)) + " saved, " + sizeMb(r.bytes) + ", room " + sizeMb(saveRoom()) +
+            (r.lost ? ", the oldest " + clockText(r.lost) + " dropped" : "") + (r.fails ? ", " + r.fails + " pieces failed to load" : ""));
+        }
         fetch(r.url, { cache: "no-store" }).then(function (res) { return res.ok ? res.text() : ""; }).then(function (text) {
           if (rec !== r || !text) return;
           var pl = hlsNumbered(text, r.url);
@@ -2314,7 +2359,12 @@
               size = buf.byteLength;
               // On disk, the piece counts once it's written; one that can't be (the
               // browser's room for this site is full) is left out.
-              return r.disk ? diskPut(r.session + ":" + pc.sn, buf).then(function () { return null; }) : buf;
+              return r.disk ? diskPut(r.session + ":" + pc.sn, buf).then(function () { return null; }, function (e) {
+                if (!r.diskErr) plog("couldn't write a piece to disk (" + ((e && e.name) || "error") + "): pieces that don't fit are left out");
+                r.diskErr = true;
+                size = 0;
+                return null;
+              }) : buf;
             }).then(function (buf) {
               delete r.busy[pc.sn];
               if (!size || r.pieces[pc.sn]) return;
@@ -2326,16 +2376,21 @@
               r.bytes += size;
               // Full: the oldest go (paused, the pause point moves on with them).
               var playing = video && video.paused ? Infinity : currentSn(), room = saveRoom();
-              while (r.bytes > room && r.order.length > 1 && r.order[0] < playing) dropPiece(r);
+              while (r.bytes > room && r.order.length > 1 && r.order[0] < playing) dropPiece(r, true);
               reportUse(r.bytes);
-            }, function () { delete r.busy[pc.sn]; });
+            }, function () { delete r.busy[pc.sn]; r.fails++; });
           });
         }).catch(function () {});
       }
       function pathOf(u) { try { return new URL(u, location.href).pathname; } catch (e) { return String(u); } }
       // The oldest saved piece goes (played, or no room).
-      function dropPiece(r) {
+      // The oldest saved piece goes: played, or ([full]) no room for it.
+      function dropPiece(r, full) {
         var old = r.order.shift(), pc = r.pieces[old];
+        if (full) {
+          if (!r.lost) plog("room full at " + sizeMb(r.bytes) + " (" + clockText(savedSeconds(r)) + " saved): the oldest go, so play will go on later than the pause");
+          r.lost += pc.dur;
+        }
         r.bytes -= pc.size;
         delete r.pieces[old];
         delete r.byPath[pathOf(pc.url)];
@@ -2348,8 +2403,27 @@
         var f = d && d.fragments.filter(function (x) { return x.start <= t + 0.05 && t < x.start + x.duration; })[0];
         return f && typeof f.sn === "number" ? f.sn : -Infinity;
       }
+      // Play after a pause: says (and logs) where it goes on, and if the room ran out, that it
+      // goes on later than the pause.
+      function playedOn() {
+        var r = rec;
+        if (!r || !r.pausedAt) return;
+        plog("play after " + clockText((Date.now() - r.pausedAt) / 1000) + " paused: " + clockText(savedSeconds(r)) + " saved, " + sizeMb(r.bytes) +
+          (r.lost ? "; the first " + clockText(r.lost) + " dropped for room, so it goes on that much later" : "; goes on from the pause"));
+        if (r.lost && ui) ui.say("The first " + clockText(r.lost) + " of the pause didn't fit in the room for saving (Settings), so it goes on " + clockText(r.lost) + " later", 6000);
+        // Not saved from where it was paused (no room): on from the oldest piece kept, once the
+        // playlist has it (the player would sit in the hole, or load near live).
+        var m = model(), first = r.order.length && r.pieces[r.order[0]], at = first && pieceMs(first);
+        if (m && isFinite(at) && m.pos < at - 500) {
+          pendingSeek = { t: m.anchor.start + (at - m.anchor.pdt) / 1000 + 0.1, until: Date.now() + 10000 };
+          seekedAt = Date.now();
+        }
+        r.lost = 0;
+        r.pausedAt = 0;
+      }
       function resume() {
         if (!video) return;
+        playedOn();
         releaseLoad();
         ownPlay = true;
         video.play().catch(function () {});
@@ -2425,7 +2499,7 @@
         reportUse(r.bytes);
         if (back || !(isFinite(lat) && lat <= cfg.behind + 1.5)) { r.caughtAt = 0; return; }
         if (!r.caughtAt) r.caughtAt = Date.now();
-        else if (Date.now() - r.caughtAt > 5000) stopSaving();
+        else if (Date.now() - r.caughtAt > 5000) { plog("back on time: what was saved is dropped"); stopSaving(); }
       }
 
       // ---- Pictures for the timeline's hover.
@@ -2561,7 +2635,9 @@
           status: function () {
             if (video && video.paused && rec) {
               var held = savedSeconds(rec);
-              return { live: false, text: "Paused  ·  " + clockText(held) + " saved (" + sizeMb(rec.bytes) + (rec.disk ? " on disk" : "") + ", room for " + sizeMb(saveRoom()) + ")", chip: "Paused · " + clockText(held) + " saved" };
+              var rate = bitrate(), left = rate ? (saveRoom() - rec.bytes) * 8 / rate : NaN;
+              var room = rec.lost ? "full: the oldest " + clockText(rec.lost) + " went" : isFinite(left) ? "room for about " + Math.max(0, Math.floor(left / 60)) + " min more" : "";
+              return { live: false, text: "Paused  ·  " + clockText(held) + " saved" + (room ? "  ·  " + room : ""), chip: "Paused · " + clockText(held) + " saved" + (rec.lost ? " · full" : "") };
             }
             var lat = latency(), behind = isFinite(lat) && lat > 0;
             if (behind && (lat >= 60 || back)) return { live: false, text: (lat >= 60 ? clockText(lat) : lat.toFixed(1) + " s") + " behind" + (liveRate > 1 ? "  ·  catching up " + liveRate + "×" : ""), chip: "−" + clockText(lat) + (liveRate > 1 ? " · " + liveRate + "×" : "") };
@@ -2579,7 +2655,7 @@
           },
           menu: function () {
             var mode = !(cfg.saveAt > 0) ? "off" : cfg.saveDisk ? "disk" : "memory", out = [];
-            var h = findHls(), lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)], rate = (lv && lv.bitrate) || bitrate(), BROWSER = 150e6;
+            var h = findHls(), lv = h && h.levels && h.levels[Math.max(0, h.currentLevel)], rate = bitrate(), BROWSER = 150e6;
             var rewind = cfg.rewind || 0, keeps = rewind ? rewind * rate / 8 : 0, presets = [30, 60, 120, 0];
             out.push({ title: "Rewind up to", help: "What you've just watched stays in the player, in memory, not on disk, so you can drag the timeline back into it and catch up from there. Gone when the player closes. Browsers keep about 150 MB of a video and drop the oldest past that.",
               value: rewind, options: [[30, "30 s"], [60, "1 min"], [120, "2 min"], [0, "As much as the browser keeps"]],
@@ -2668,6 +2744,7 @@
             video.addEventListener("play", function (e) {
               if (e.currentTarget !== video) return;
               if (ownPlay) { ownPlay = false; return; }
+              playedOn();
               releaseLoad();
             });
             var vol = Number(stored(VOLUME_KEY));
@@ -2679,6 +2756,7 @@
         settleSaved(lat);
         keepRewind();
         seekLater();
+        watchJumps();
         // Rewound and back at live (sped up, or dragged near it): Glorp keeps it there again.
         if (back && video && !video.paused && isFinite(lat) && lat <= cfg.behind + (backRate > 1 ? 1.5 : 0.5)) letGo();
         snapshot();
@@ -2708,6 +2786,9 @@
         seen[key] = !!other;
         return GM.setValue(PLAYER_SEEN_KEY, seen);
       }).catch(function () {});
+    });
+    document.addEventListener("glorp-player-log", function (e) {
+      if (typeof e.detail === "string") diag("player", (kind === "kick" ? "Kick: " : "AngelThump: ") + e.detail.slice(0, 300));
     });
     // Saving while paused: the page's use into the shared count, and the count back to it.
     function sendUse(map) {
