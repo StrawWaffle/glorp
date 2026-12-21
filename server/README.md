@@ -75,6 +75,28 @@ during a movie night. Each vote's title (the poll's question, the rated film)
 is read once from its results page on dinkdonk.mov. At most 4 sockets per
 caller and 2000 in all; nothing about who listens is kept.
 
+## Destiny's schedule, movie nights and the watch log
+
+For the userscript's Schedule and Movies tabs and its pinned votes (`schedule.go`, `ics.go`):
+
+    GET /schedule          {"events":[{"title","desc","start":ms,"end":ms} | {"title","date":"2026-12-25","endDate":"2026-12-27"}],
+                            "movies":[{"start":ms,"end":ms,"primetime":[{"start","end"}],"booked":[{"title","start","poster"}]}],
+                            "from":ms,"to":ms,"fetched":ms}
+    GET /movies            {"movies":[{"title","type","imdb","at":ms,"how","conductor","picker","rating","polls":[…],"notes"}],"fetched":ms}
+    GET /votes/{kind}/{id} {"kind":"poll"|"rate","id","url","title","about","ended":ms,"voters","options":[{"title","link","poster","votes","share"}],"average","skipped"}
+
+`events` is destiny.gg's schedule, a public Google Calendar read from its iCal
+feed, five weeks back and ten ahead, with its repeats worked out (weekly on
+chosen days, daily, monthly on a day; dates taken out, moved or cancelled);
+an all-day event has dates (`endDate` not included). `movies` is dinkdonk's
+TV guide (`/schedule`): its sessions, their Primetime parts and what's booked
+in them, from New York time. Read every 15 minutes at most; a source that
+doesn't answer keeps its last good read. `/movies` is dinkdonk's watch log
+(`/history/export.csv`, about 4,000 films and episodes, newest first), every 6
+hours at most. `/votes/{kind}/{id}` reads a poll's or rating's results page:
+each option's votes and share, or a rating's average out of 5, votes and
+"didn't watch"; every 5 s at most per vote. Nothing about who asks is kept.
+
 ## Settings sync
 
 Keeps Glorp's own settings (theme, name icons, hidden phrases and flairs,

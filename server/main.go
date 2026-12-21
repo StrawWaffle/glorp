@@ -9,6 +9,7 @@
 //	GET /convo?from=<ms>[&to=<ms>][&users=a,b][&after=<ms>]  →  {"messages":[...as mentions],"next":ms|null}
 //	GET /health                           →  {"connected":true}
 //	GET /votes, GET /votes/live           →  dinkdonk.mov movie-night votes (votes.go)
+//	GET /schedule, /movies, /votes/{kind}/{id}  →  Destiny's schedule with the movie nights, the watch log, a vote's results (schedule.go)
 //	/sync/...                             →  settings sync, signed in with destiny.gg (sync.go)
 //	GET /latest?app&version[&tests][&count]  →  the newest release, counting versions (latest.go, counts.go)
 //	GET /stats                            →  the version counts per day (counts.go)
@@ -150,6 +151,7 @@ func routes(archive *Archive, chat *Chat, votes *Votes, syncer *Sync, latest *La
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
 	mountCommunity(mux, newUpstream(client), archive.URL, archive.ModstateURL, limit)
+	mountMovies(mux, newMovies(&http.Client{Timeout: 20 * time.Second}), limit)
 	mux.HandleFunc("GET /latest", latest.serve)
 	mux.HandleFunc("GET /stats", latest.counts.serveStats(limit, latest.cfg.Now))
 	mux.HandleFunc("POST /report", reports.serve)
