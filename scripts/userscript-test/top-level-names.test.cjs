@@ -22,7 +22,7 @@ console.log(`top-level-names: ${seen.size} functions, each name once`);
 
 // The same inside the stream players' blocks, whose functions are many and share one scope
 // each (21 Dec: a second settle() in AngelThump's replaced the one that starts Glorp there).
-const blocks = [["glorpPlayerPage", "  function glorpPlayerPage(kind) {"], ["kick", "    function kick() {"], ["angelthump", "    function angelthump() {"]];
+const blocks = [["glorpPlayerPage", "  function glorpPlayerPage(kind) {"], ["kick", "    function kick() {"], ["hlsSite", "    function hlsSite(kind) {"]];
 blocks.forEach(([name, start]) => {
   const at = src.indexOf(start);
   assert(at > 0, name + " is in the userscript");

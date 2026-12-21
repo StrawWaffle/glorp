@@ -202,7 +202,25 @@
   also matches `player.kick.com` and `player.angelthump.com`, the frames
   bigscreen plays Kick and AngelThump in, and there returns early after
   putting page script in (the players' objects aren't reachable from the
-  userscript's world; neither page had a CSP on 15 Dec). Settings come from
+  userscript's world; neither page had a CSP on 15 Dec). And Linkers' embed,
+  `linkers.ooo/streaming/embed/player/*` (`playerLinkers`): its CSP lets in
+  no script or `<style>` but its own, so the page part runs in the
+  userscript's world and styles through a constructed stylesheet
+  (`adoptedStyleSheets`), and Glorp plays the stream itself with hls.js 1.7.4
+  (`@require` of `pages/userscript/vendor/hls-1.7.4.js`, pinned by SHA-256,
+  wrapped so other pages only parse it; `glorpHls()`). Glorp's listener
+  stops the embed's `linkers:streaming-channel` event, so Linkers' player
+  never starts, and asks Linkers' bootstrap every 10 s for the stream
+  (`channel.playback.url`, live or not) and the title and viewers; its video
+  (`#glorp-linkers-video`) goes in `#player-mount`, muted unless the address
+  has `muted=0`, playing unless `autoplay=0`, as Linkers' embed does. AngelThump
+  and Linkers share one block (`hlsSite(kind)`): the timeline, saving while
+  paused, pictures and menus below are both's; AngelThump alone has the
+  server pick and Edge Picker. Linkers' pieces are 6 s MPEG-TS (no start
+  piece, so no `EXT-X-MAP` in the merged playlist), and it aims no closer
+  to live than a piece and a half. `players-check.cjs` checks it on the real
+  embed page with a stand-in stream ffmpeg makes (the bootstrap answered
+  "live", the CDN's addresses served from ffmpeg's folder). Settings come from
   `state.local` (`playerKick`, `playerAt`, `playerCatchUp` 1/1.25/1.5/2,
   `playerDelay` as the app's live delays), this browser only, in a
   `glorp-player-config` event; picks made in a player (Kick's quality,

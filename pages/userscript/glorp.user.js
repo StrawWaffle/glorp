@@ -2,16 +2,18 @@
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
 // @version      4.28
-// @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
+// @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
 // @match        https://player.kick.com/*
 // @match        https://player.angelthump.com/*
+// @match        https://linkers.ooo/streaming/embed/player/*
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.xmlHttpRequest
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
+// @require      https://strawwaffle.dev/glorp/userscript/vendor/hls-1.7.4.js#sha256=af260167fc80bf2ae91f408e041733b3ea569cf0455e459fb6e077a509011a1d
 // @require      https://strawwaffle.dev/dgg-radio/card/v/81e2c6247861713043a9bb62fc1144bc50df45da.js#sha256=6c6e0bcc34d6422c377b3450d85326d7938d3438b4f9fb4445561c3c4d71e9a4
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
@@ -283,7 +285,7 @@
     var disk = local.playerSaveDisk === true;
     var saveAt = PLAYER_SAVE_MB.indexOf(local.playerSaveAt) >= 0 ? local.playerSaveAt : 0;
     if (!disk) saveAt = Math.min(saveAt, 1024);
-    return { kick: local.playerKick !== false, at: local.playerAt !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close,
+    return { kick: local.playerKick !== false, at: local.playerAt !== false, linkers: local.playerLinkers !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close,
       saveAt: saveAt, saveDisk: disk && saveAt > 0, rewind: playerRewindOk(local.playerRewind) ? local.playerRewind : 0 };
   }
 
@@ -415,8 +417,8 @@
    * One live playlist for playing on from a pause: the [saved] pieces ({ sn, dur, pdt, url }, by
    * number), then the [live] playlist's newer ones, each at one address whichever it comes from
    * (hls.js refuses a piece whose address changes): under [base], or with [base] null at the
-   * piece's own address and [map] for the start piece. A number missing from both (not saved in
-   * time) is a gap the player steps over.
+   * piece's own address. [map]: the start piece's address (fMP4), none for MPEG-TS. A number
+   * missing from both (not saved in time) is a gap the player steps over.
    */
   function hlsMerged(saved, live, base, target, map) {
     var by = {}, first = Infinity, last = -Infinity;
@@ -427,7 +429,8 @@
     if (!isFinite(first)) return null;
     var t = Math.max(1, Math.ceil(target || 2));
     var dir = base;
-    var lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:" + t, "#EXT-X-MEDIA-SEQUENCE:" + first, '#EXT-X-MAP:URI="' + (base == null ? map : base + "init.mp4") + '"'];
+    var lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:" + t, "#EXT-X-MEDIA-SEQUENCE:" + first];
+    if (map) lines.push('#EXT-X-MAP:URI="' + map + '"');
     for (var sn = first; sn <= last; sn++) {
       var p = by[sn];
       if (p && base == null) dir = p.url.replace(/[^/]*$/, "");
@@ -463,7 +466,7 @@
     if (window.__glorpPlayer) return;
     window.__glorpPlayer = true;
     var CFG_KEY = "glorp-player-config";
-    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false, rewind: 0 };
+    var cfg = { kick: true, at: true, linkers: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false, rewind: 0 };
     try { var kept = JSON.parse(localStorage.getItem(CFG_KEY)); if (kept && typeof kept === "object") cfg = kept; } catch (e) { /* the defaults */ }
     var changed = function () {};
     document.addEventListener("glorp-player-config", function (e) {
@@ -717,8 +720,17 @@
      * hides the player's own controls). Returns { render, refreshMenu, destroy, ... }.
      */
     function shell(p) {
-      var style = make("style", {}, CSS + p.native);
-      document.head.appendChild(style);
+      // A constructed stylesheet where it can be: Linkers' page lets in no <style> but its own.
+      var style = null, sheet = null;
+      try {
+        sheet = new CSSStyleSheet();
+        sheet.replaceSync(CSS + p.native);
+        document.adoptedStyleSheets = document.adoptedStyleSheets.concat([sheet]);
+      } catch (e) {
+        sheet = null;
+        style = make("style", {}, CSS + p.native);
+        document.head.appendChild(style);
+      }
       var root = make("div", { id: "glorp-player", "class": "gp-hidden" + (window.name === "glorp-tile" ? " gp-tile" : "") });
       var hit = make("div", { "class": "gp-hit" });
       var top = make("div", { "class": "gp-top" });
@@ -1193,13 +1205,14 @@
           clearTimeout(idleTimer);
           document.documentElement.classList.remove("glorp-player-idle");
           root.remove();
-          style.remove();
+          if (style) style.remove();
+          if (sheet) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(function (x) { return x !== sheet; });
         },
       };
     }
 
     if (kind === "kick") kick();
-    else if (kind === "at") angelthump();
+    else if (kind === "at" || kind === "linkers") hlsSite(kind);
 
     // ---- Kick: its player is Amazon IVS, found as Kickstiny finds it.
     function kick() {
@@ -1975,13 +1988,18 @@
     }
 
     // ---- AngelThump: hls.js, given to its controls (found as Edge Picker finds it).
-    function angelthump() {
-      // Not ?linkers=: that page shows a linkers.ooo stream.
+    // AngelThump's player ("at") and Linkers' embed ("linkers"): HLS played by hls.js, with
+    // the same timeline, saving while paused, pictures and menus. On AngelThump, Glorp works
+    // the page's own hls.js (found through React) and can pick its server; on Linkers, whose
+    // page lets no script of Glorp's reach its player, Glorp plays the stream itself.
+    function hlsSite(kind) {
+      var AT = kind === "at", SITE = AT ? "AngelThump" : "Linkers";
       var params = new URL(location.href).searchParams;
-      if (params.has("linkers")) return;
-      var channelName = params.get("channel") || "";
+      // Not ?linkers=: that page shows a linkers.ooo stream.
+      if (AT && params.has("linkers")) return;
+      var channelName = AT ? params.get("channel") || "" : decodeURIComponent((/\/embed\/player\/([^/?#]+)/.exec(location.pathname) || [])[1] || "");
       var SERVERS = ["nyc1", "sfo1", "ams1", "fra1", "sgp1"];
-      var SERVER_KEY = "glorp-at-server", VOLUME_KEY = "glorp-at-volume";
+      var SERVER_KEY = "glorp-at-server", VOLUME_KEY = AT ? "glorp-at-volume" : "glorp-linkers-volume";
       var other = null, decided = false, running = false, timer = null, infoTimer = null, ui = null, info = null;
       var pick = stored(SERVER_KEY) || "site";
       var fastest = null, probing = false, bad = {}, playlist = null, siteServer = null, serving = null;
@@ -1992,7 +2010,7 @@
       // live playlist with the saved pieces kept in front (each at its own address, answered
       // from what's saved), so play goes on from the pause in the same stream: nothing is
       // loaded again and what it kept to rewind into stays. SAVED: the preview's addresses.
-      var SAVED = "https://glorp-saved.invalid/at/";
+      var SAVED = "https://glorp-saved.invalid/" + kind + "/";
       var rec = null, wrapped = null, baseLoader = null, ownPlay = false;
       // Paused, AngelThump's hls.js would go on loading: once the pause is older than its
       // playlist (~12 s), stray pieces near live every few seconds, which fill the browser's
@@ -2012,8 +2030,57 @@
       }
       // Closing: what's on disk goes now (or, if the page goes first, at the next save anywhere).
       window.addEventListener("pagehide", function () { stopSaving(); });
-      function edgePicker() { return !!window.__angelthumpEdgePicker; }
-      function on() { return cfg.at !== false && !other && !edgePicker(); }
+      function edgePicker() { return AT && !!window.__angelthumpEdgePicker; }
+      function on() { return AT ? cfg.at !== false && !other && !edgePicker() : cfg.linkers !== false && !!own.Hls; }
+      // How far behind live it aims to be: the setting, but on Linkers (6 s pieces) no closer
+      // than a piece and a half, which is as close as a whole piece in hand allows.
+      function aim() {
+        if (AT) return cfg.behind;
+        var d = details();
+        return Math.max(cfg.behind, ((d && d.targetduration) || 6) * 1.5);
+      }
+
+      // ---- Linkers: Glorp's own player. The embed's channel event never reaches Linkers'
+      // player while Glorp has it (Glorp's listener comes first and stops it), and Glorp plays
+      // the stream with its hls.js (the @require) in a video of its own in #player-mount.
+      // Linkers' embed starts muted unless its address has muted=0, and plays unless autoplay=0.
+      var own = { Hls: !AT && typeof glorpHls === "function" ? glorpHls() : null, hls: null, video: null, url: null, retry: null };
+      if (!AT) document.addEventListener("linkers:streaming-channel", function (e) { if (on()) e.stopImmediatePropagation(); }, true);
+      function ownAttach(url) {
+        if (own.hls && own.url === url) return;
+        ownDetach();
+        var Hls = own.Hls, mount = document.getElementById("player-mount") || document.body;
+        if (!Hls || !Hls.isSupported()) { plog("hls.js can't play here"); return; }
+        var v = own.video || (own.video = make("video", { id: "glorp-linkers-video", playsinline: "" }));
+        if (!v.parentNode) { v.muted = params.get("muted") !== "0"; mount.appendChild(v); }
+        var h = own.hls = new Hls({ lowLatencyMode: false, liveSyncDuration: 9, maxBufferLength: 30, backBufferLength: cfg.rewind > 0 ? cfg.rewind : Infinity });
+        own.url = url;
+        wrapLoader(h);
+        h.on(Hls.Events.ERROR, function (ev, d) {
+          if (!d || !d.fatal || own.hls !== h) return;
+          plog("hls.js stopped (" + d.type + " " + d.details + "): trying again in 3 s");
+          clearTimeout(own.retry);
+          own.retry = setTimeout(function () { if (own.hls === h) { own.url = null; ownAttach(url); } }, 3000);
+        });
+        h.on(Hls.Events.MANIFEST_PARSED, function () {
+          if (own.hls !== h || params.get("autoplay") === "0") return;
+          ownPlay = true;
+          v.play().catch(function () {
+            ownPlay = false;
+            // Refused with sound: muted, as Linkers' own player does.
+            if (!v.muted) { v.muted = true; ownPlay = true; v.play().catch(function () { ownPlay = false; }); }
+          });
+        });
+        h.loadSource(url);
+        h.attachMedia(v);
+        plog("playing " + channelName + "'s stream");
+      }
+      function ownDetach() {
+        clearTimeout(own.retry);
+        if (own.hls) { stopSaving(); held = null; unwrapLoader(); own.hls.destroy(); own.hls = null; }
+        own.url = null;
+        if (own.video && own.video.parentNode) own.video.remove();
+      }
       // The server picked, while Glorp has the player; null for AngelThump's own choice.
       function wanted() {
         if (!on() || pick === "site") return null;
@@ -2034,8 +2101,8 @@
         bad[host] = Date.now() + 60000;
         if (fastest === host) fastest = null;
       }
-      var open = XMLHttpRequest.prototype.open;
-      XMLHttpRequest.prototype.open = function (method, url) {
+      var open = XMLHttpRequest.prototype.open, pageFetch = window.fetch;
+      if (AT) XMLHttpRequest.prototype.open = function (method, url) {
         var args = arguments, r = null;
         try { r = route(String(url)); } catch (e) { r = null; }
         if (r) {
@@ -2049,8 +2116,7 @@
         }
         return open.apply(this, args);
       };
-      var pageFetch = window.fetch;
-      window.fetch = function (input, init) {
+      if (AT) window.fetch = function (input, init) {
         var url = input instanceof Request ? input.url : String(input), r = null;
         try { r = route(url); } catch (e) { r = null; }
         if (!r) return pageFetch.apply(this, arguments);
@@ -2086,6 +2152,7 @@
         if (v === "fastest") probe();
       }
       function findHls() {
+        if (!AT) return own.hls;
         var button = document.querySelector('button[aria-label="Settings"]');
         if (hls && button === hlsButton && hls.media && hls.media === video) return hls;
         var f = button && fiberOf(button);
@@ -2126,7 +2193,11 @@
       }
       // Play that leaps forward by itself (not a seek of Glorp's or the viewer's): logged.
       var jump = null, seekedAt = 0;
+      // The longest the playlist has listed (it can be short just after a reload).
+      var listed = 0;
       function watchJumps() {
+        var dl = details();
+        if (dl && dl.totalduration > listed) listed = dl.totalduration;
         if (!video || video.paused || video.seeking) { jump = null; return; }
         var now = Date.now(), t = video.currentTime;
         if (jump && Date.now() - seekedAt > 2000) {
@@ -2216,7 +2287,7 @@
         if (rec && rec.order.length) {
           var first = rec.pieces[rec.order[0]], last = rec.pieces[rec.order[rec.order.length - 1]];
           if (isFinite(pieceMs(first))) left = Math.min(left, pieceMs(first));
-          if (isFinite(pieceMs(last))) right = Math.max(right, pieceMs(last) + (last.dur - cfg.behind) * 1000);
+          if (isFinite(pieceMs(last))) right = Math.max(right, pieceMs(last) + (last.dur - aim()) * 1000);
         }
         return { left: left, right: Math.max(right, pos), pos: pos, anchor: a };
       }
@@ -2227,7 +2298,7 @@
         if (!m || m.right - m.left < 5000) return null;
         var o = zero(m), z = o == null ? m.left : o;
         return { start: (m.left - z) / 1000, end: (m.right - z) / 1000, position: (m.pos - z) / 1000, clock: o != null,
-          rewound: video.paused || m.right - m.pos > (cfg.behind + 3) * 1000 };
+          rewound: video.paused || m.right - m.pos > (aim() + 3) * 1000 };
       }
       function holdBack() {
         var h = findHls();
@@ -2318,6 +2389,7 @@
           (others > 1048576 ? " (" + sizeMb(others) + " of " + sizeMb(cfg.saveAt * 1048576) + " used by other players)" : "") + ", stream " + (bitrate() / 1e6).toFixed(1) + " Mb/s");
         if (rec.disk) setTimeout(diskSweep, 5000);
         var initUrl = frag.initSegment && frag.initSegment.url, r = rec;
+        r.needsInit = !!initUrl;
         if (initUrl) fetch(initUrl).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b) r.init = b; }, function () {});
         r.timer = setInterval(recordTick, 2000);
         recordTick();
@@ -2418,11 +2490,11 @@
         pauseAt = 0;
         // Nothing saved, and paused longer than AngelThump keeps (its playlist, ~12 s): the
         // player can only go back to live. Says so, and how to keep the place next time.
-        var d = details(), keeps = d ? d.totalduration || 12 : 12;
+        var d = details(), keeps = Math.max(listed, d ? d.totalduration || 0 : 0) || 12;
         if ((!r || !r.order.length) && since > (keeps + 2) * 1000) {
           plog("play after " + clockText(since / 1000) + " paused with nothing saved: back to live");
           seekedAt = Date.now();
-          if (ui) ui.say("Paused longer than AngelThump keeps (about " + Math.round(keeps) + " s), so it's back at live" +
+          if (ui) ui.say("Paused longer than " + SITE + " keeps (about " + Math.round(keeps) + " s), so it's back at live" +
             (cfg.saveAt > 0 ? "" : ". Save while paused (Settings) goes on from the pause instead"), 6000);
           if (r) stopSaving();
           // Once the playlist is fresh, at live (the player may not go there by itself).
@@ -2519,7 +2591,7 @@
         var cur = currentSn();
         while (r.order.length && r.order[0] < cur - 1) dropPiece(r);
         reportUse(r.bytes);
-        if (back || !(isFinite(lat) && lat <= cfg.behind + 1.5)) { r.caughtAt = 0; return; }
+        if (back || !(isFinite(lat) && lat <= aim() + 1.5)) { r.caughtAt = 0; return; }
         if (!r.caughtAt) r.caughtAt = Date.now();
         else if (Date.now() - r.caughtAt > 5000) { plog("back on time: what was saved is dropped"); stopSaving(); }
       }
@@ -2558,7 +2630,7 @@
       }
       function previewFrame(sn) {
         var r = rec, h = findHls();
-        if (!r || !r.init || !h) return;
+        if (!r || !h || (r.needsInit && !r.init)) return;
         if (!preview || preview.rec !== r || preview.last < sn) startPreview(h, r);
         if (!preview) return;
         preview.want = sn;
@@ -2570,7 +2642,7 @@
         var Hls = h.constructor, PRE = SAVED + "preview/";
         if (typeof Hls !== "function" || !r.order.length) return;
         // What's saved now, as a recording (pieces saved later start it again).
-        var list = hlsMerged(r.order.map(function (sn) { return r.pieces[sn]; }), [], PRE, r.target || 2) + "#EXT-X-ENDLIST\n";
+        var list = hlsMerged(r.order.map(function (sn) { return r.pieces[sn]; }), [], PRE, r.target || 2, r.init ? PRE + "init.mp4" : null) + "#EXT-X-ENDLIST\n";
         var Loader = servingLoader(wrapped === h ? baseLoader : h.config.loader, function (url) {
           if (url.indexOf(PRE) !== 0) return undefined;
           var path = url.slice(PRE.length);
@@ -2638,8 +2710,10 @@
       function start() {
         running = true;
         ui = shell({
-          // AngelThump's logo and controls share one box beside the video.
-          native: "video~.MuiBox-root{display:none!important}",
+          // AngelThump's logo and controls share one box beside the video. Linkers: Glorp's video
+          // fills the embed's stage.
+          native: AT ? "video~.MuiBox-root{display:none!important}" :
+            "#glorp-linkers-video{position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain}#player-mount{position:absolute;inset:0}",
           paused: function () { return !video || video.paused; },
           toggle: function () { if (!video) return; if (video.paused) resume(); else { video.pause(); startSaving(); } },
           volume: function () { return video ? video.volume : 1; },
@@ -2663,10 +2737,10 @@
             }
             var lat = latency(), behind = isFinite(lat) && lat > 0;
             if (behind && (lat >= 60 || back)) return { live: false, text: (lat >= 60 ? clockText(lat) : lat.toFixed(1) + " s") + " behind" + (liveRate > 1 ? "  ·  catching up " + liveRate + "×" : ""), chip: "−" + clockText(lat) + (liveRate > 1 ? " · " + liveRate + "×" : "") };
-            return { live: !behind || lat <= cfg.behind + 3, text: (behind ? lat.toFixed(1) + " s behind" : "Live") + (serving ? "  ·  " + server(serving) : "") + (liveRate > 1 ? "  ·  catching up" : ""),
+            return { live: !behind || lat <= aim() + 3, text: (behind ? lat.toFixed(1) + " s behind" : "Live") + (AT && serving ? "  ·  " + server(serving) : "") + (liveRate > 1 ? "  ·  catching up" : ""),
               chip: liveRate > 1 ? "Catching up " + liveRate + "×" : "" };
           },
-          live: function () { var lat = latency(); return isFinite(lat) && lat > cfg.behind + 3; },
+          live: function () { var lat = latency(); return isFinite(lat) && lat > aim() + 3; },
           goLive: goLive,
           speed: function () {
             if (back) return { label: backRate > 1 ? backRate + "×" : "Catch up", title: backRate > 1 ? "Playing at " + backRate + "× until it reaches live" : "Play faster until it reaches live", on: backRate > 1 };
@@ -2700,13 +2774,14 @@
                 hint: (rate ? room + " holds about " + Math.floor(cfg.saveAt * 1048576 * 8 / rate / 60) + " min of this stream." : "") +
                   (others > 1048576 ? (rate ? " " : "") + "Other players have " + sizeMb(others) + " of it now." : "") || null });
             }
+            if (!AT) return out;
             return out.concat([{ title: "Server", value: pick, pick: setPick,
               options: [["site", "AngelThump's pick" + (siteServer ? " (" + server(siteServer) + ")" : "")],
                 ["fastest", "Fastest" + (fastest ? " (" + server(fastest) + ")" : probing ? " (testing…)" : "")]]
                 .concat(SERVERS.map(function (s) { var h = s + ".angelthump.com"; return [h, s.toUpperCase() + (bad[h] > Date.now() ? " (failing)" : "")]; })) }]);
           },
         });
-        if (pick === "fastest") probe();
+        if (AT && pick === "fastest") probe();
         refresh();
         timer = setInterval(tick, 500);
         tick();
@@ -2725,11 +2800,31 @@
         liveRate = 1;
         if (ui) ui.destroy();
         ui = null;
+        // Linkers' own player never got the channel: it gets the page back.
+        if (!AT && own.hls) location.reload();
       }
-      // The stream's title, viewers and start, every minute.
+      // The stream's title, viewers and start, every minute; on Linkers, every 10 s with the
+      // stream itself (Linkers' bootstrap, as its embed asks: live with an address, or not).
       function refresh() {
         clearTimeout(infoTimer);
         if (!channelName) return;
+        if (!AT) {
+          fetch(location.origin + "/streaming/api/v1/bootstrap?channel=" + encodeURIComponent(channelName), { credentials: "omit", cache: "no-store", headers: { Accept: "application/json" } }).then(function (r) {
+            return r.ok ? r.json() : null;
+          }).then(function (b) {
+            var c = b && b.channel, pb = c && c.state === "live" && c.playback;
+            if (c) info = { channel: c.name || channelName, title: c.title || "", viewers: c.viewerCount != null && isFinite(Number(c.viewerCount)) ? Number(c.viewerCount) : null,
+              startedAt: (pb && Date.parse(pb.startedAt || "")) || null };
+            if (!running || !b) return;
+            if (pb && pb.url) ownAttach(pb.url);
+            else ownDetach();
+          }).catch(function () {}).then(function () {
+            if (!running) return;
+            infoTimer = setTimeout(refresh, 10000);
+            if (ui) ui.render();
+          });
+          return;
+        }
         fetch("https://api.angelthump.com/v3/streams?username=" + encodeURIComponent(channelName), { cache: "no-store" }).then(function (r) {
           return r.ok ? r.json() : null;
         }).then(function (list) {
@@ -2750,11 +2845,11 @@
         waitingAt = now;
         if (liveRate > 1) extra = Math.min(8, extra + 2);
         stalls = stalls.filter(function (t) { return now - t < 60000; }).concat([now]);
-        if (stalls.length >= 3 && pick === "fastest") { stalls = []; fastest = null; probe(); }
+        if (AT && stalls.length >= 3 && pick === "fastest") { stalls = []; fastest = null; probe(); }
       }
       function tick() {
         if (!running) return;
-        var v = document.querySelector("video");
+        var v = AT ? document.querySelector("video") : own.video && own.video.parentNode ? own.video : null;
         if (v !== video) {
           if (video) video.removeEventListener("waiting", onWaiting);
           video = v;
@@ -2773,18 +2868,18 @@
             if (stored(VOLUME_KEY) != null && vol >= 0 && vol <= 1) video.volume = vol;
           }
         }
-        if (pick === "fastest" && !fastest) probe();
+        if (AT && pick === "fastest" && !fastest) probe();
         var h = findHls(), lat = h ? h.latency : NaN;
         settleSaved(lat);
         keepRewind();
         seekLater();
         watchJumps();
         // Rewound and back at live (sped up, or dragged near it): Glorp keeps it there again.
-        if (back && video && !video.paused && isFinite(lat) && lat <= cfg.behind + (backRate > 1 ? 1.5 : 0.5)) letGo();
+        if (back && video && !video.paused && isFinite(lat) && lat <= aim() + (backRate > 1 ? 1.5 : 0.5)) letGo();
         snapshot();
         if (video && video.paused) holdLoad();
         if (video && h && h.latestLevelDetails && h.latestLevelDetails.live !== false) {
-          var want = video.paused || video.seeking ? 1 : back ? backRate : catchUpRate(lat, cfg.behind + extra, ahead(video), cfg.catchUp, liveRate);
+          var want = video.paused || video.seeking ? 1 : back ? backRate : catchUpRate(lat, aim() + extra, ahead(video), cfg.catchUp, liveRate);
           if (want !== liveRate || (want > 1 && video.playbackRate !== want)) { liveRate = want; video.playbackRate = want; }
         }
         if (ui) ui.render();
@@ -2796,12 +2891,14 @@
 
   /** In a player's frame: puts the page part in, hands it the settings, and keeps what it found. */
   function playerFrame(kind) {
-    var local = {};
+    var local = {}, name = { kick: "Kick", at: "AngelThump", linkers: "Linkers" }[kind];
     document.addEventListener("glorp-player-seen", function (e) {
       var other;
       try { other = JSON.parse(e.detail).other || null; } catch (x) { return; }
+      diag("player", name + "'s player: " + (other ? "left to " + other : "Glorp's"));
+      // Only Kick and AngelThump have another script Glorp steps aside for.
+      if (kind === "linkers") return;
       var key = kind === "kick" ? "kickstiny" : "edgePicker";
-      diag("player", (kind === "kick" ? "Kick" : "AngelThump") + "'s player: " + (other ? "left to " + other : "Glorp's"));
       Promise.resolve(GM.getValue(PLAYER_SEEN_KEY, {})).then(function (seen) {
         seen = seen && typeof seen === "object" ? Object.assign({}, seen) : {};
         if (seen[key] === !!other) return;
@@ -2810,7 +2907,7 @@
       }).catch(function () {});
     });
     document.addEventListener("glorp-player-log", function (e) {
-      if (typeof e.detail === "string") diag("player", (kind === "kick" ? "Kick: " : "AngelThump: ") + e.detail.slice(0, 300));
+      if (typeof e.detail === "string") diag("player", name + ": " + e.detail.slice(0, 300));
     });
     // Saving while paused: the page's use into the shared count, and the count back to it.
     function sendUse(map) {
@@ -2854,10 +2951,15 @@
       }).catch(function () {});
     });
     if (typeof GM_addValueChangeListener !== "undefined") GM_addValueChangeListener(SAVE_USE_KEY, function (name, before, after) { sendUse(after); });
-    var script = document.createElement("script");
-    script.textContent = PLAYER_PAGE.map(String).join("\n") + "\nglorpPlayerPage(" + JSON.stringify(kind) + ");";
-    (document.head || document.documentElement).appendChild(script);
-    script.remove();
+    // Linkers' page lets no inline script in, and Glorp plays its stream with hls.js of its own
+    // (the @require): the page part runs here, in the userscript's world.
+    if (kind === "linkers") glorpPlayerPage(kind);
+    else {
+      var script = document.createElement("script");
+      script.textContent = PLAYER_PAGE.map(String).join("\n") + "\nglorpPlayerPage(" + JSON.stringify(kind) + ");";
+      (document.head || document.documentElement).appendChild(script);
+      script.remove();
+    }
     function send() {
       document.dispatchEvent(new CustomEvent("glorp-player-config", { detail: JSON.stringify(playerConfig(local)) }));
     }
@@ -2872,7 +2974,8 @@
       });
     }
   }
-  var PLAYER_KIND = { "player.kick.com": "kick", "player.angelthump.com": "at" }[location.hostname];
+  var PLAYER_KIND = { "player.kick.com": "kick", "player.angelthump.com": "at" }[location.hostname] ||
+    (location.hostname === "linkers.ooo" && location.pathname.indexOf("/streaming/embed/player/") === 0 ? "linkers" : null);
   if (PLAYER_KIND) { playerFrame(PLAYER_KIND); return; }
 
   // ---- Sync ---------------------------------------------------------------
@@ -13697,6 +13800,8 @@
       el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from the Last Week on Destiny sheet), and the camera and scissors make a screenshot or a clip (S, C) to save, copy (a screenshot) or upload through Glorp's upload, which leaves the link in your message box. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
     form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
       { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
+    form.appendChild(checkRow("Linkers: catch up with live, rewind, save while paused (Glorp plays the stream in Linkers' embed)", cfg.linkers, keepLocal("playerLinkers"),
+      { title: "Linkers' own player keeps up with live by itself; Glorp's adds the timeline, rewinding, saving while paused and the menus it has on AngelThump" }));
     form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
       { title: "Fastest asks each of AngelThump's servers for the stream once and takes the quickest; one that fails is left for a minute" }));
     var choose = function (id, label, value, options, change) {
