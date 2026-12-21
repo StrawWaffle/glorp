@@ -343,7 +343,11 @@
   `state.local.sections`); a search shows a group with a match open.
   Uploads lists one line per host, with the picked host's details (how long
   it keeps uploads, who sees what, its pages) and account box under it, and
-  hosts that can't be used folded under "Not available now". Synced settings carry a "…" with "Only on this device"
+  hosts that can't be used folded under "Not available now". With uploads on
+  and how long they stay up not answered yet (`uploadShowNote`), Uploads opens
+  with a one-time setup box (one row of choices and "Not now"); a pick in
+  the list below answers it too. The panel opens at the section last left,
+  not pulled to Uploads. Synced settings carry a "…" with "Only on this device"
   (`state.local.deviceOnly`: read and set here, the account's value passes
   through sync untouched). Look profiles: `profiles` and
   `look.<id>.theme|mentionColor|greentextColor`, this device's pick local

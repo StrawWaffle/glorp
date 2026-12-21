@@ -13331,7 +13331,8 @@
     "#glorp-settings .glorp-status{margin:8px 0}" +
     "#glorp-settings pre.glorp-diag{max-height:16em;overflow:auto;margin:0 0 8px;padding:6px 8px;border:1px solid #333;border-radius:4px;background:#111;color:inherit;font:12px/1.35 ui-monospace,monospace;white-space:pre-wrap;word-break:break-word}" +
     "#glorp-settings #glorp-report textarea{max-width:none;min-height:5em;resize:vertical}" +
-    "#glorp-settings .glorp-up-explain{padding:8px 10px;border-radius:4px;background:rgba(127,127,127,.12)}" +
+    "#glorp-settings .glorp-up-explain{margin:10px 0 14px;padding:10px 12px;border:1px solid rgba(183,250,68,.35);border-left:3px solid #b7fa44;border-radius:4px;background:rgba(183,250,68,.06)}" +
+    "#glorp-settings .glorp-up-setup{margin:0 0 6px;font-weight:600;color:#e6e6e6}#glorp-settings .glorp-up-explain .glorp-up-choose{margin:8px 0}" +
     "#glorp-settings .glorp-cc-code{margin:.2em 0;font:600 2em/1.3 ui-monospace,Consolas,monospace;letter-spacing:.08em;user-select:all}" +
     "#glorp-recent .glorp-recent-row{display:flex;gap:10px;align-items:flex-start;margin:10px 0}" +
     "#glorp-recent .glorp-recent-thumb{flex:0 0 48px;width:48px;height:48px;object-fit:cover;border-radius:4px;background:rgba(127,127,127,.2)}" +
@@ -13964,52 +13965,45 @@
       if (v && !state.local.uploadExplained) state.local.uploadShowNote = true;
       set("uploads", v);
     }, { key: "uploads", title: "Paste a picture into chat's message box, or drop a picture or video on chat, to be offered an upload" }));
+    // Answered once a choice is made here, below, or "Not now".
+    var answered = function () { if (!state.local.uploadShowNote) return; state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); };
     if (uploadsOn() && state.local.uploadShowNote) {
-      // The first time: how long uploads stay up picks the host (and its time).
-      var done = function () { state.local.uploadExplained = true; state.local.uploadShowNote = false; save(); apply(); };
-      // One choice per host, in the order they're shown (the default first): a host that says
-      // nothing of how long it keeps them (img.fish, i.nuuls.com) by name; one that deletes
-      // after a time picked (put.icu, Litterbox) by each time no host before it has; one that
-      // keeps them for good (catbox.moe) as "For good".
-      var choices = el("div", { "class": "glorp-up-choices" });
+      // The first time: how long uploads stay up picks the host (and its time). One button per
+      // host, in the order they're shown (the default first): one that says nothing of how long
+      // it keeps them by name, one that deletes after a time picked by each time no host
+      // before it has, one that keeps them for good as "For good". Each host's details are in
+      // the list below once picked.
+      var done = function () { answered(); apply(); };
+      var row = el("div", { "class": "glorp-up-choose" });
       var longest = 0;
       uploadHosts().filter(function (h) { return hostUsable(h) && hostDirect(h); }).forEach(function (h) {
-        var buttons = [], note = "";
-        var del = h.canDelete === "link" ? "you can delete them from Recent uploads" : null;
         if (h.keeps === "expiry") {
           (h.expiries || []).forEach(function (x) {
             if (x.hours <= longest) return;
-            buttons.push(el("button", { type: "button", "class": "btn btn-dark", text: x.label, "aria-label": x.label + ", on " + h.label, onclick: function () {
-              set("uploadHost", h.id); set("uploadExpiry", x.code); done();
-            } }));
+            row.appendChild(el("button", { type: "button", "class": "btn btn-dark", text: x.label, tip: "On " + h.label + ", deleted after that", "aria-label": x.label + ", on " + h.label,
+              onclick: function () { set("uploadHost", h.id); set("uploadExpiry", x.code); done(); } }));
           });
           longest = Math.max(longest, hostMaxHours(h));
-          note = "On " + h.label + ", deleted after that" + (del ? "; " + del + " sooner" : "") + ".";
         } else {
-          buttons.push(el("button", { type: "button", "class": "btn btn-dark",
-            text: h.keeps === "forever" ? "For good" + (h.chatPreviews ? ", previewed in chat" : "") : h.label + (h.id === defaultHostId() ? " (the default)" : ""),
+          row.appendChild(el("button", { type: "button", "class": "btn btn-dark",
+            text: h.keeps === "forever" ? "For good" : h.label + (h.id === defaultHostId() ? " (the default)" : ""),
+            tip: h.keeps === "forever" ? "On " + h.label + (h.chatPreviews ? ", previewed in chat" : "") : h.label + " doesn't say how long it keeps them",
             onclick: function () { set("uploadHost", h.id); done(); } }));
-          note = h.keeps === "forever" ? "On " + h.label + "." + (h.keepsNote ? " " + h.keepsNote : "")
-            : "Kept for an unknown time" + (del ? "; " + del : "") + "." + (h.keepsNote ? " " + h.keepsNote : "");
         }
-        if (!buttons.length) return;
-        choices.appendChild(el("div", { "class": "glorp-up-choice" }, [
-          el("div", { "class": "glorp-up-choose" }, buttons), el("p", { "class": "glorp-note", text: note }), hostAbout(h),
-        ]));
       });
-      form.appendChild(el("div", { "class": "form-group glorp-up-explain" }, [
-        el("p", { text: "When you paste a picture or video into chat's message box, or drop one on chat, Glorp asks before doing anything. If you say yes, it removes its hidden details (location, camera, dates and the like), uploads it, and puts its link in your message. You send it yourself." }),
-        el("p", { text: "Once uploaded, anyone with the link can see it." }),
-        el("p", { text: "How long should uploads stay up?" }),
-        choices,
-        el("p", { "class": "glorp-note", text: "You can change this below at any time." }),
+      row.appendChild(el("button", { type: "button", "class": "btn glorp-secondary", text: "Not now", tip: "Keep " + uploadHost(uploadHostId()).label, onclick: done }));
+      form.appendChild(el("div", { "class": "form-group glorp-up-explain", role: "group", "aria-labelledby": "glorp-up-setup" }, [
+        el("p", { "class": "glorp-up-setup", id: "glorp-up-setup", text: "Before your first upload: how long should uploads stay up?" }),
+        el("p", { text: "Glorp asks before uploading what you paste or drop on chat, removes its hidden details (location, camera, dates) and puts the link in your message for you to send. Anyone with the link can see it." }),
+        row,
+        el("p", { "class": "glorp-note", text: "Asked once. Your pick sets the host below, which you can change any time." }),
       ]));
     }
     var cur = uploadHost(uploadHostId());
     // One line per host; what the picked one says (how long it keeps uploads, who sees what,
     // its site and terms) under it only. Hosts that can't be used now are folded away.
     var hostRow = function (h, usable) {
-      var pick = el("input", { type: "radio", name: "glorp-upload-host", value: h.id, onchange: function () { if (pick.checked) set("uploadHost", h.id); } });
+      var pick = el("input", { type: "radio", name: "glorp-upload-host", value: h.id, onchange: function () { if (pick.checked) { answered(); set("uploadHost", h.id); } } });
       pick.checked = h.id === cur.id;
       pick.disabled = !usable;
       var picked = h.id === cur.id;
@@ -14037,7 +14031,7 @@
     if (cur.account && cur.flow === "form") form.appendChild(hostAccountBox(cur));
     if (cur.expiries && cur.expiries.length) {
       var time = uploadExpiry(cur);
-      var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { set("uploadExpiry", timeSel.value); } });
+      var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { answered(); set("uploadExpiry", timeSel.value); } });
       cur.expiries.forEach(function (t) { var o = el("option", { value: t.code, text: t.label }); if (t.code === time.code) o.selected = true; timeSel.appendChild(o); });
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-upload-time", text: "Delete after" }), syncMark("uploadExpiry", time.code), timeSel]));
     }
@@ -14273,8 +14267,6 @@
       panelDoc.documentElement.style.overflow = "hidden";
       panel.classList.remove("gs-in-section");
     }
-    // The upload explanation still to read: its section opens with the panel.
-    if (uploadsOn() && state.local.uploadShowNote) state.local.settingsSection = "upload";
     renderSettings();
     if (!was) panelSearch.focus({ preventScroll: true });
     syncSoon();

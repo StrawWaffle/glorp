@@ -781,6 +781,21 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.deepStrictEqual(await shown(), ["alice", "bob", "kettle"]);
       await top.close();
     });
+    await test("uploads on, how long they stay up not answered yet: the panel opens where it was left, the short question, a pick in the list answers it", async () => {
+      const p = await context.newPage();
+      await p.addInitScript("window.__glorpSeed = " + JSON.stringify({ settings: { uploads: { v: true, t: 1 } }, local: { uploadShowNote: true, settingsSection: "chat" } }) + ";");
+      await p.goto(base + "/embed/chat");
+      await p.waitForSelector("#chat-glorp-btn");
+      await p.click("#chat-glorp-btn");
+      assert.strictEqual((await state(p)).heading, "Chat", "not pulled to Uploads");
+      await p.click("#glorp-settings .gs-nav-item:has-text('Uploads')");
+      assert.strictEqual(await p.locator("#glorp-settings .glorp-up-explain").count(), 1, "the question");
+      assert.strictEqual(await p.locator("#glorp-settings .glorp-up-explain .glorp-host-about").count(), 0, "no host details in it");
+      assert(await p.locator("#glorp-settings .glorp-up-explain button:has-text('Not now')").count() === 1);
+      await p.check("#glorp-settings input[name=glorp-upload-host][value=kappa]");
+      await p.waitForFunction(() => !document.querySelector("#glorp-settings .glorp-up-explain"));
+      await p.close();
+    });
   } finally {
     await browser.close();
     server.close();
