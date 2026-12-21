@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.10
+// @version      4.29-test.11
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -5438,7 +5438,6 @@
   // the bar goes under it while it's open, and leaves room on the right for chat's pin
   // button (which opens it again) once it's closed, so both close buttons stay in reach.
   function placeSticky() {
-    if (!stuck || stuck.hidden) return;
     var pinned = document.getElementById("chat-pinned-message");
     var top = 0, pin = false;
     if (pinned) {
@@ -5447,6 +5446,9 @@
       if (msg && msg.offsetHeight > 0) top = pinned.offsetTop + pinned.offsetHeight;
       else { var show = document.getElementById("chat-pinned-show-btn"); pin = !!(show && show.offsetHeight > 0); }
     }
+    // A movie-night vote first, then a mention kept in view under it.
+    if (vote.el && !vote.el.hidden) { vote.el.style.top = top + "px"; vote.el.classList.toggle("glorp-stuck-pin", pin); top += vote.el.offsetHeight; pin = false; }
+    if (!stuck || stuck.hidden) return;
     stuck.style.top = top + "px";
     stuck.classList.toggle("glorp-stuck-pin", pin);
   }
@@ -11736,8 +11738,11 @@
   }
 
   // ---- Mentions, Log search and Conversation: one window, three tabs, one button
-  var FINDER_TABS = [["mentions", "Mentions"], ["search", "Log search"], ["convo", "Conversation"], ["links", "Links"]];
-  function finderPanel(tab) { return tab === "search" ? searchPanel : tab === "convo" ? convoPanel : tab === "links" ? linksPanel : mentionsPanel; }
+  var FINDER_TABS = [["mentions", "Mentions"], ["search", "Log search"], ["convo", "Conversation"], ["links", "Links"], ["schedule", "Schedule"], ["movies", "Movies"]];
+  function finderPanel(tab) {
+    return tab === "search" ? searchPanel : tab === "convo" ? convoPanel : tab === "links" ? linksPanel : tab === "schedule" ? schedulePanel : tab === "movies" ? moviesPanel : mentionsPanel;
+  }
+  function logsTab(tab) { return tab === "mentions" || tab === "search" || tab === "convo"; }
   /** A tab's bar: the four tabs, ↻ (its list again, from the newest), and close; the corner button joins it where it can go. */
   function finderBar(tab) {
     return el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs(tab),
@@ -11753,7 +11758,9 @@
       // "Last 30 min" and the like count back from now again; a set time is asked again.
       if (c.preset) changeConvo({ preset: c.preset });
       else { convoKept.delete(convoKey(c)); showConvo({ users: c.users, from: c.from, to: c.to, mark: c.mark, mutual: c.mutual }); }
-    } else reloadLinks();
+    } else if (tab === "schedule") loadSchedule(true);
+    else if (tab === "movies") loadMovies(true);
+    else reloadLinks();
   }
   function finderTabs(on) {
     return el("span", { "class": "glorp-tabs", role: "tablist" }, FINDER_TABS.map(function (t) {
@@ -11771,11 +11778,15 @@
     if (linksButton) linksButton.classList.remove("active");
     p.classList.add("active");
     showStage();
-    // The @ is lit for the first three tabs, the link button for Links.
-    if (mentionsButton) mentionsButton.classList.toggle("active", tab !== "links");
+    // The @ is lit for the first three tabs, the link button for Links, the calendar for Schedule and Movies.
+    if (mentionsButton) mentionsButton.classList.toggle("active", logsTab(tab));
     if (linksButton) linksButton.classList.toggle("active", tab === "links");
-    if (tab !== "links" && state.local.finderTab !== tab) { state.local.finderTab = tab; save(); }
-    if (tab === "links") {
+    if (scheduleButton) scheduleButton.classList.toggle("active", tab === "schedule" || tab === "movies");
+    if (logsTab(tab) && state.local.finderTab !== tab) { state.local.finderTab = tab; save(); }
+    if ((tab === "schedule" || tab === "movies") && state.local.scheduleTab !== tab) { state.local.scheduleTab = tab; save(); }
+    if (tab === "schedule") loadSchedule(false);
+    else if (tab === "movies") { loadMovies(false); var q = moviesPanel.querySelector("input"); if (q) q.focus(); }
+    else if (tab === "links") {
       // Opened for the first time, or again after a while: from the newest.
       if (!links || (!links.loading && Date.now() - links.at > STALE_MS)) reloadLinks();
     } else if (tab === "mentions") {
@@ -11812,7 +11823,7 @@
     if (bigStage) bigStage.root.addEventListener("click", fn, true);
   }
   /** The windows that go bigger: Mentions, Log search, Conversation, and Links. */
-  function stagePanels() { return [mentionsPanel, searchPanel, convoPanel, linksPanel].filter(Boolean); }
+  function stagePanels() { return [mentionsPanel, searchPanel, convoPanel, linksPanel, schedulePanel, moviesPanel].filter(Boolean); }
   function stageOpen() { return stagePanels().some(function (p) { return p.classList.contains("active"); }); }
   function finderPlace() { var p = state.local.finderPlace; return p === "centre" || p === "chat" ? p : "side"; }
   function chatFrame() { try { return window.frameElement; } catch (e) { return null; } }
@@ -11910,7 +11921,7 @@
         save();
         homeFinder(); showStage();
         var on = stagePanels().filter(function (x) { return x.classList.contains("active"); })[0];
-        var f = on && on.querySelector("input"); if (f && on !== convoPanel && on !== linksPanel) f.focus();
+        var f = on && on.querySelector("input"); if (f && on !== convoPanel && on !== linksPanel && on !== schedulePanel) f.focus();
       } });
       h5.insertBefore(b, h5.querySelector(".chat-menu-close"));
     }
@@ -12102,7 +12113,7 @@
   var mentionsButton = null;
   /** The menus off chat's bar (Mentions, Log search, Links, Name icons), closed. */
   function closeMentions() {
-    [mentionsPanel, mentionsButton, searchPanel, convoPanel, linksPanel, linksButton, namesPanel].forEach(function (x) { if (x) x.classList.remove("active"); });
+    [mentionsPanel, mentionsButton, searchPanel, convoPanel, linksPanel, linksButton, schedulePanel, moviesPanel, scheduleButton, namesPanel].forEach(function (x) { if (x) x.classList.remove("active"); });
     showStage();
   }
   /** As the site's own menus: one open at a time. Every other menu closes and no other button stays marked. */
@@ -12122,7 +12133,7 @@
   function watchEscape() {
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      var open = [panel, mentionsPanel, searchPanel, convoPanel, linksPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
+      var open = [panel, mentionsPanel, searchPanel, convoPanel, linksPanel, schedulePanel, moviesPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
       if (!open) return;
       // The settings panel has its own Escape (on whichever page it's drawn).
       if (panel && panel.classList.contains("active")) return;
@@ -12489,6 +12500,389 @@
     if (linksPanel.classList.contains("active")) closeMentions();
     else openFinder("links");
   }
+
+  // ---- Schedule and movie nights ----------------------------------------------------------
+  // The finder's Schedule and Movies tabs, and movie-night votes pinned over chat. All from
+  // Glorp's API (server/schedule.go): /schedule (Destiny's calendar, destiny.gg/schedule, with
+  // dinkdonk.mov's movie nights), asked when the tab opens and again after 15 minutes; /movies
+  // (dinkdonk's watch log, ~4,000 films and episodes), kept in GM storage for 6 hours; and
+  // /votes/{kind}/{id}, a vote's options and votes, every 5 s while one is pinned. A vote is
+  // pinned when chat's broadcast of its link arrives (or, at start, from the API's /votes).
+  // Nothing runs while the tabs are closed and no vote is open.
+  var SCHEDULE_FOR = 15 * 60 * 1000, MOVIES_FOR = 6 * 3600 * 1000, MOVIES_KEY = "glorp-movies";
+  var DINKDONK = "https://dinkdonk.mov";
+  var schedulePanel = null, moviesPanel = null, scheduleButton = null;
+  var sched = { data: null, at: 0, loading: false, failed: null, open: null };
+  var films = { list: null, at: 0, loading: false, failed: null, query: "" };
+  function dayStart(t) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); }
+  function addDays(t, n) { var d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n).getTime(); }
+  function weekStart(t) { var d = new Date(dayStart(t)); return addDays(d.getTime(), -((d.getDay() + 6) % 7)); }
+  function hm(t) { return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }); }
+  function hmET(t) { return new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "America/New_York" }); }
+  function dayName(t, long) { return new Date(t).toLocaleDateString([], long ? { weekday: "long", day: "numeric", month: "long" } : { weekday: "short", day: "numeric" }); }
+  // An all-day event's "2026-12-25" as this browser's midnight that day.
+  function dateAt(s) { var p = String(s).split("-"); return new Date(+p[0], +p[1] - 1, +p[2]).getTime(); }
+  function scheduleView() { return state.local.scheduleView === "month" ? "month" : "week"; }
+
+  function loadSchedule(force) {
+    if (sched.loading || (!force && sched.data && Date.now() - sched.at < SCHEDULE_FOR)) { renderSchedule(); return; }
+    sched.loading = true;
+    sched.failed = null;
+    renderSchedule();
+    request("GET", API + "/schedule").then(function (r) {
+      if (r.status !== 200) throw new Error("status " + r.status);
+      var body = JSON.parse(r.text);
+      if (!body || !Array.isArray(body.events) || !Array.isArray(body.movies)) throw new Error("unreadable");
+      sched.data = body;
+      sched.at = Date.now();
+    }).catch(function (e) {
+      sched.failed = "The schedule didn't load (" + ((e && e.message) || e) + ").";
+      diag("schedule", "schedule: " + sched.failed);
+    }).then(function () { sched.loading = false; renderSchedule(); });
+  }
+
+  // What a day shows: Destiny's events (timed, or all-day) and the movie nights, each cut
+  // to the day. { all: [...], timed: [{ title, start, end, kind, item }], nights: [...] }.
+  function dayItems(day) {
+    var end = addDays(day, 1), out = { all: [], timed: [], nights: [] }, d = sched.data;
+    if (!d) return out;
+    d.events.forEach(function (e) {
+      if (e.date) {
+        if (dateAt(e.date) < end && dateAt(e.endDate || e.date) > day) out.all.push(e);
+        return;
+      }
+      if (e.start < end && e.end > day) out.timed.push({ title: e.title, start: Math.max(e.start, day), end: Math.min(e.end, end), kind: "event", item: e });
+    });
+    d.movies.forEach(function (n) {
+      if (n.start < end && n.end > day) out.nights.push({ start: Math.max(n.start, day), end: Math.min(n.end, end), item: n });
+    });
+    out.timed.sort(function (a, b) { return a.start - b.start || b.end - a.end; });
+    return out;
+  }
+  // Side by side where they overlap: each a lane, and the lanes its group spans.
+  function lanes(items) {
+    var group = [], groupEnd = 0;
+    function close() { var n = 0; group.forEach(function (x) { n = Math.max(n, x.lane + 1); }); group.forEach(function (x) { x.lanes = n; }); group = []; }
+    items.forEach(function (it) {
+      if (group.length && it.start >= groupEnd) close();
+      var used = {};
+      group.forEach(function (x) { if (x.end > it.start) used[x.lane] = true; });
+      var l = 0;
+      while (used[l]) l++;
+      it.lane = l;
+      group.push(it);
+      groupEnd = Math.max(groupEnd, it.end);
+    });
+    close();
+    return items;
+  }
+
+  function scheduleDetail(title, start, end, extra) {
+    var box = schedulePanel && schedulePanel.querySelector(".glorp-sched-detail");
+    if (!box) return;
+    box.textContent = "";
+    box.hidden = false;
+    var when = start == null ? "" : dayName(start, true) + ", " + hm(start) + "\u2013" + hm(end);
+    var et = start == null ? "" : hmET(start) + "\u2013" + hmET(end) + " ET";
+    box.append(el("button", { type: "button", "class": "glorp-sched-x", tip: "Close", "aria-label": "Close", text: "\u2715", onclick: function () { box.hidden = true; } }),
+      el("b", { text: title }), when ? el("div", { "class": "glorp-note", text: when + (et && et !== hm(start) + "\u2013" + hm(end) + " ET" ? "  \u00b7  " + et : "") }) : null);
+    (extra || []).forEach(function (x) { if (x) box.appendChild(x); });
+  }
+  // A description's text with its addresses as links.
+  function linkedText(text) {
+    var p = el("p", { "class": "glorp-sched-desc" }), re = /https?:\/\/[^\s<>"]+/g, at = 0, m;
+    while ((m = re.exec(text))) {
+      if (m.index > at) p.appendChild(document.createTextNode(text.slice(at, m.index)));
+      p.appendChild(el("a", { href: m[0], target: "_blank", rel: "noopener noreferrer", text: m[0] }));
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) p.appendChild(document.createTextNode(text.slice(at)));
+    return p;
+  }
+  function eventDetail(e) {
+    if (e.date) scheduleDetail(e.title, null, null, [el("div", { "class": "glorp-note", text: "All day" }), e.desc ? linkedText(e.desc) : null]);
+    else scheduleDetail(e.title, e.start, e.end, [e.desc ? linkedText(e.desc) : null]);
+  }
+  function nightDetail(n) {
+    var parts = n.primetime.map(function (p) { return hm(p.start) + "\u2013" + hm(p.end); });
+    scheduleDetail("Movie night (dinkdonk.mov)", n.start, n.end, [
+      parts.length ? el("div", { "class": "glorp-note", text: "Primetime " + parts.join(", ") }) : null,
+      n.booked.length ? el("ul", { "class": "glorp-sched-films" }, n.booked.map(function (f) { return el("li", { text: (f.start ? hm(f.start) + "  " : "") + f.title }); })) :
+        el("div", { "class": "glorp-note", text: "Nothing booked yet: what's watched is voted on in chat." }),
+      el("a", { href: DINKDONK + "/schedule", target: "_blank", rel: "noopener noreferrer", text: "dinkdonk.mov/schedule" }),
+    ]);
+  }
+
+  function renderSchedule() {
+    if (!schedulePanel) return;
+    var body = schedulePanel.querySelector(".glorp-sched-body"), head = schedulePanel.querySelector(".glorp-sched-head");
+    var view = scheduleView(), on = sched.open || dayStart(Date.now());
+    var first = view === "week" ? weekStart(on) : weekStart(new Date(new Date(on).getFullYear(), new Date(on).getMonth(), 1).getTime());
+    var label = view === "week" ? new Date(first).toLocaleDateString([], { day: "numeric", month: "short" }) + " \u2013 " + new Date(addDays(first, 6)).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) :
+      new Date(on).toLocaleDateString([], { month: "long", year: "numeric" });
+    head.textContent = "";
+    var step = function (n) { return function () { var d = new Date(on); sched.open = view === "week" ? addDays(on, 7 * n) : new Date(d.getFullYear(), d.getMonth() + n, 1).getTime(); renderSchedule(); }; };
+    head.append(el("button", { type: "button", "class": "btn btn-dark", tip: view === "week" ? "The week before" : "The month before", "aria-label": "Before", text: "\u2039", onclick: step(-1) }),
+      el("button", { type: "button", "class": "btn btn-dark", text: "Today", onclick: function () { sched.open = null; renderSchedule(); } }),
+      el("button", { type: "button", "class": "btn btn-dark", tip: view === "week" ? "The week after" : "The month after", "aria-label": "After", text: "\u203a", onclick: step(1) }),
+      el("span", { "class": "glorp-sched-title", text: label }),
+      el("span", { "class": "glorp-tabs glorp-sched-views", role: "tablist" }, [["week", "Week"], ["month", "Month"]].map(function (v) {
+        return el("button", { type: "button", role: "tab", "class": "glorp-tab", "aria-selected": String(v[0] === view), text: v[1], onclick: function () { state.local.scheduleView = v[0]; save(); renderSchedule(); } });
+      })));
+    body.textContent = "";
+    if (!sched.data) {
+      body.appendChild(el("p", { "class": "glorp-note", text: sched.failed || "Loading the schedule\u2026" }));
+      return;
+    }
+    if (view === "week") weekGrid(body, first);
+    else monthGrid(body, on, first);
+    if (sched.failed) body.appendChild(el("p", { "class": "glorp-note", text: sched.failed + " This is the last one read." }));
+  }
+
+  var HOUR_PX = 26;
+  function weekGrid(body, first) {
+    var today = dayStart(Date.now()), days = [];
+    for (var i = 0; i < 7; i++) days.push(addDays(first, i));
+    var items = days.map(dayItems);
+    var header = el("div", { "class": "glorp-week-row glorp-week-days" }, [el("span", { "class": "glorp-week-gutter" })].concat(days.map(function (d) {
+      return el("span", { "class": "glorp-week-day" + (d === today ? " glorp-today" : ""), text: dayName(d) });
+    })));
+    var allDay = el("div", { "class": "glorp-week-row glorp-week-all" }, [el("span", { "class": "glorp-week-gutter", text: "all day" })].concat(items.map(function (it) {
+      return el("span", { "class": "glorp-week-cell" }, it.all.map(function (e) {
+        return el("button", { type: "button", "class": "glorp-sched-chip", text: e.title, onclick: function () { eventDetail(e); } });
+      }));
+    })));
+    var grid = el("div", { "class": "glorp-week-grid", style: "height:" + 24 * HOUR_PX + "px" });
+    var gutter = el("div", { "class": "glorp-week-gutter glorp-week-hours" });
+    for (var h = 0; h < 24; h++) gutter.appendChild(el("span", { style: "top:" + h * HOUR_PX + "px", text: h ? new Date(2000, 0, 1, h).toLocaleTimeString([], { hour: "numeric" }) : "" }));
+    grid.appendChild(gutter);
+    var px = function (t, day) { return (t - day) / 3600000 * HOUR_PX; };
+    days.forEach(function (day, i) {
+      var col = el("div", { "class": "glorp-week-col" + (day === today ? " glorp-today" : "") });
+      items[i].nights.forEach(function (n) {
+        var band = el("button", { type: "button", "class": "glorp-night", tip: "Movie night (dinkdonk.mov)", "aria-label": "Movie night " + hm(n.item.start),
+          style: "top:" + px(n.start, day) + "px;height:" + Math.max(4, px(n.end, day) - px(n.start, day)) + "px", onclick: function () { nightDetail(n.item); } });
+        n.item.primetime.forEach(function (p) {
+          var s = Math.max(p.start, day), e = Math.min(p.end, addDays(day, 1));
+          if (e > s) band.appendChild(el("span", { "class": "glorp-primetime", style: "top:" + (px(s, day) - px(n.start, day)) + "px;height:" + (px(e, day) - px(s, day)) + "px" }));
+        });
+        n.item.booked.forEach(function (f) {
+          if (f.start && f.start >= n.start && f.start < n.end) band.appendChild(el("span", { "class": "glorp-booked", style: "top:" + (px(f.start, day) - px(n.start, day)) + "px", text: f.title }));
+        });
+        col.appendChild(band);
+      });
+      lanes(items[i].timed).forEach(function (it) {
+        var top = px(it.start, day), height = Math.max(18, px(it.end, day) - top);
+        col.appendChild(el("button", { type: "button", "class": "glorp-event", tip: it.title + "  " + hm(it.item.start) + "\u2013" + hm(it.item.end),
+          style: "top:" + top + "px;height:" + height + "px;left:" + (it.lane * 100 / it.lanes) + "%;width:" + (100 / it.lanes) + "%",
+          onclick: function () { eventDetail(it.item); } }, [el("span", { "class": "glorp-event-time", text: hm(it.item.start) }), " ", it.title]));
+      });
+      if (day === today) col.appendChild(el("span", { "class": "glorp-now", style: "top:" + px(Date.now(), day) + "px" }));
+      grid.appendChild(col);
+    });
+    var scroller = el("div", { "class": "glorp-week-scroll" }, [grid]);
+    body.append(header, allDay, scroller, el("div", { "class": "glorp-sched-detail", hidden: "" }),
+      el("p", { "class": "glorp-note glorp-sched-key" }, [el("i", { "class": "glorp-key-event" }), "Destiny's schedule  ", el("i", { "class": "glorp-key-night" }), "Movie night  ",
+        el("i", { "class": "glorp-key-prime" }), "Primetime  \u00b7  your time; Destiny's is ET (" + hmET(Date.now()) + " now)"]));
+    // Open at the morning, or the hour before now this week.
+    requestAnimationFrame(function () { scroller.scrollTop = Math.max(0, (first <= Date.now() && Date.now() < addDays(first, 7) ? new Date().getHours() - 2 : 9) * HOUR_PX); });
+  }
+  function monthGrid(body, on, first) {
+    var month = new Date(on).getMonth(), today = dayStart(Date.now());
+    var grid = el("div", { "class": "glorp-month" });
+    for (var w = 0; w < 7; w++) grid.appendChild(el("span", { "class": "glorp-month-head", text: new Date(addDays(first, w)).toLocaleDateString([], { weekday: "short" }) }));
+    for (var i = 0; i < 42; i++) {
+      var day = addDays(first, i), it = dayItems(day), cell = el("button", { type: "button",
+        "class": "glorp-month-cell" + (new Date(day).getMonth() !== month ? " glorp-other-month" : "") + (day === today ? " glorp-today" : ""),
+        onclick: (function (d) { return function () { state.local.scheduleView = "week"; sched.open = d; save(); renderSchedule(); }; })(day) }, [el("b", { text: String(new Date(day).getDate()) })]);
+      var lines = it.all.map(function (e) { return { text: e.title, cls: "glorp-month-event" }; })
+        .concat(it.timed.map(function (e) { return { text: hm(e.item.start) + " " + e.title, cls: "glorp-month-event", at: e.start }; }))
+        .concat(it.nights.map(function (n) {
+          // Begun the day before: how long it goes on.
+          if (n.item.start < day) return { text: "Movie night until " + hm(n.item.end), cls: "glorp-month-night", at: n.start };
+          return { text: hm(n.item.start) + " Movie night" + (n.item.booked.length ? ": " + n.item.booked.map(function (f) { return f.title; }).join(", ") : ""), cls: "glorp-month-night", at: n.start };
+        }));
+      lines.sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+      lines.slice(0, 3).forEach(function (l) { cell.appendChild(el("span", { "class": l.cls, text: l.text })); });
+      if (lines.length > 3) cell.appendChild(el("span", { "class": "glorp-note", text: "+" + (lines.length - 3) + " more" }));
+      grid.appendChild(cell);
+    }
+    body.append(grid, el("p", { "class": "glorp-note glorp-sched-key" }, [el("i", { "class": "glorp-key-event" }), "Destiny's schedule  ", el("i", { "class": "glorp-key-night" }),
+      "Movie night  \u00b7  a day opens its week"]));
+  }
+
+  function buildSchedule() {
+    schedulePanel = el("div", { id: "glorp-schedule", "class": "chat-menu left glorp-menu glorp-logs" }, [
+      el("div", { "class": "chat-menu-inner" }, [
+        finderBar("schedule"),
+        el("div", { "class": "glorp-sched-head" }),
+        el("div", { "class": "glorp-sched-body" }),
+        el("p", { "class": "glorp-note glorp-credit" }, ["Destiny's schedule from ", el("a", { href: "https://www.destiny.gg/schedule", target: "_blank", rel: "noopener", text: "destiny.gg/schedule" }),
+          ", movie nights from ", el("a", { href: DINKDONK + "/schedule", target: "_blank", rel: "noopener", text: "dinkdonk.mov" }), " by Mitch."]),
+      ]),
+    ]);
+    document.getElementById("chat").appendChild(schedulePanel);
+    moviesPanel = el("div", { id: "glorp-movies", "class": "chat-menu left glorp-menu glorp-logs" }, [
+      el("div", { "class": "chat-menu-inner" }, [
+        finderBar("movies"),
+        el("div", { "class": "glorp-movies-find" }, [el("input", { type: "search", "class": "form-control", id: "glorp-movies-q", placeholder: "Find a film, an episode, a conductor",
+          "aria-label": "Find in the movie-night log", autocomplete: "off", spellcheck: "false", oninput: function () { films.query = this.value; renderMovies(); } })]),
+        el("div", { "class": "glorp-movies-list scrollable", style: "overflow-y:auto;flex:1" }),
+        el("p", { "class": "glorp-note glorp-credit" }, ["What movie nights have watched, from ", el("a", { href: DINKDONK + "/history", target: "_blank", rel: "noopener", text: "dinkdonk.mov" }), " by Mitch."]),
+      ]),
+    ]);
+    document.getElementById("chat").appendChild(moviesPanel);
+  }
+  function toggleSchedule() {
+    if ((schedulePanel && schedulePanel.classList.contains("active")) || (moviesPanel && moviesPanel.classList.contains("active"))) closeMentions();
+    else openFinder(state.local.scheduleTab === "movies" ? "movies" : "schedule");
+  }
+
+  // ---- The Movies tab: dinkdonk's watch log, searched here.
+  function loadMovies(force) {
+    if (films.loading) return;
+    if (!force && films.list && Date.now() - films.at < MOVIES_FOR) { renderMovies(); return; }
+    films.loading = true;
+    films.failed = null;
+    renderMovies();
+    var got = function (text, at) {
+      var body = JSON.parse(text);
+      if (!body || !Array.isArray(body.movies)) throw new Error("unreadable");
+      films.list = body.movies;
+      films.at = at;
+    };
+    Promise.resolve(force ? null : GM.getValue(MOVIES_KEY, null)).then(function (kept) {
+      if (kept && kept.at && Date.now() - kept.at < MOVIES_FOR && typeof kept.text === "string") { got(kept.text, kept.at); return; }
+      return request("GET", API + "/movies").then(function (r) {
+        if (r.status !== 200) throw new Error("status " + r.status);
+        got(r.text, Date.now());
+        return GM.setValue(MOVIES_KEY, { at: films.at, text: r.text });
+      });
+    }).catch(function (e) {
+      films.failed = "The movie-night log didn't load (" + ((e && e.message) || e) + ").";
+      diag("schedule", "movies: " + films.failed);
+    }).then(function () { films.loading = false; renderMovies(); });
+  }
+  /** The log's entries matching every word of [query] (title, conductor, picker, notes), one per film, newest first. */
+  function findMovies(list, query) {
+    var words = String(query || "").toLowerCase().split(/\s+/).filter(Boolean), byFilm = {}, out = [];
+    list.forEach(function (m) {
+      var hay = (m.title + " " + (m.conductor || "") + " " + (m.picker || "") + " " + (m.notes || "")).toLowerCase();
+      if (!words.every(function (w) { return hay.indexOf(w) >= 0; })) return;
+      var key = m.imdb && m.type === "movie" ? m.imdb : m.title.toLowerCase();
+      if (!byFilm[key]) { byFilm[key] = { film: m, times: [] }; out.push(byFilm[key]); }
+      byFilm[key].times.push(m);
+    });
+    out.forEach(function (g) { g.times.sort(function (a, b) { return b.at - a.at; }); g.film = g.times[0]; });
+    out.sort(function (a, b) { return b.film.at - a.film.at; });
+    return out;
+  }
+  function renderMovies() {
+    if (!moviesPanel) return;
+    var box = moviesPanel.querySelector(".glorp-movies-list");
+    box.textContent = "";
+    if (!films.list) { box.appendChild(el("p", { "class": "glorp-note", text: films.failed || "Loading the log\u2026" })); return; }
+    var found = findMovies(films.list, films.query), shown = found.slice(0, 80);
+    box.appendChild(el("p", { "class": "glorp-note", text: films.query.trim() ?
+      (found.length ? found.length + (found.length === 1 ? " film or show" : " films and shows") + (found.length > shown.length ? ", the newest " + shown.length + " shown" : "") : "Nothing watched matches \u201c" + films.query.trim() + "\u201d.") :
+      films.list.length.toLocaleString() + " watched since " + new Date(films.list[films.list.length - 1].at).toLocaleDateString([], { month: "short", year: "numeric" }) + ". The latest:" }));
+    shown.forEach(function (g) {
+      var m = g.film, links = [];
+      if (m.imdb) links.push(el("a", { href: "https://www.imdb.com/title/" + m.imdb + "/", target: "_blank", rel: "noopener noreferrer", text: "IMDb" }));
+      if (m.rating) links.push(el("a", { href: DINKDONK + "/rate/" + m.rating + "/results", target: "_blank", rel: "noopener noreferrer", text: "Rating" }));
+      (m.polls || []).slice(0, 3).forEach(function (p, i) { links.push(el("a", { href: DINKDONK + "/poll/" + p + "/results", target: "_blank", rel: "noopener noreferrer", text: i ? "Poll " + (i + 1) : "Poll" })); });
+      var who = [m.how, m.conductor ? "conductor " + m.conductor : "", m.picker && m.picker !== m.conductor ? "picked by " + m.picker : ""].filter(Boolean).join(", ");
+      var row = el("div", { "class": "glorp-film" }, [
+        el("div", { "class": "glorp-film-title" }, [el("b", { text: m.title }), m.type === "tv" ? el("span", { "class": "glorp-tag", text: "TV" }) : null,
+          g.times.length > 1 ? el("span", { "class": "glorp-tag", tip: g.times.map(function (t) { return new Date(t.at).toLocaleDateString(); }).join(", "), text: "\u00d7" + g.times.length }) : null]),
+        el("div", { "class": "glorp-note" }, [new Date(m.at).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" }) + (who ? "  \u00b7  " + who : "")]),
+        links.length ? el("div", { "class": "glorp-film-links" }, links.reduce(function (a, l, i) { if (i) a.push(" \u00b7 "); a.push(l); return a; }, [])) : null,
+      ]);
+      box.appendChild(row);
+    });
+  }
+
+  // ---- Votes pinned over chat.
+  var vote = { el: null, now: null, result: null, timer: 0, closed: {}, failures: 0 };
+  function votesPinned() { return state.local.pinVotes !== false; }
+  /** A dinkdonk vote heard of (a broadcast's link, or the API's open ones): pinned while it's open. */
+  function seeVote(kind, id) {
+    if (!votesPinned() || vote.closed[kind + "/" + id] || (vote.now && vote.now.kind === kind && vote.now.id === id)) return;
+    vote.now = { kind: kind, id: id, seen: Date.now() };
+    vote.result = null;
+    vote.failures = 0;
+    clearInterval(vote.timer);
+    vote.timer = setInterval(askVote, 5000);
+    askVote();
+  }
+  function askVote() {
+    var v = vote.now;
+    if (!v) return;
+    request("GET", API + "/votes/" + v.kind + "/" + v.id).then(function (r) {
+      if (vote.now !== v) return;
+      if (r.status !== 200) throw new Error("status " + r.status);
+      vote.result = JSON.parse(r.text);
+      vote.failures = 0;
+    }).catch(function () { if (vote.now === v) vote.failures++; }).then(function () {
+      if (vote.now !== v) return;
+      var res = vote.result;
+      // Ended a minute ago, 12 minutes on, or the API not answering: unpinned.
+      if ((res && res.ended && Date.now() - res.ended > 60000) || Date.now() - v.seen > 12 * 60000 || vote.failures >= 6) { dropVote(); return; }
+      renderVote();
+    });
+  }
+  function dropVote() {
+    clearInterval(vote.timer);
+    vote.now = vote.result = null;
+    if (vote.el) vote.el.hidden = true;
+    placeSticky();
+  }
+  function renderVote() {
+    var v = vote.now, res = vote.result, box = vote.el;
+    if (!box || !v || !res) return;
+    box.textContent = "";
+    var rating = v.kind === "rate", ended = !!res.ended;
+    var head = el("div", { "class": "glorp-vote-head" }, [
+      el("b", { text: rating ? "Rate the film" : "Movie poll" }),
+      el("span", { "class": "glorp-note", text: (res.title && !rating ? res.title + "  \u00b7  " : "") + (ended ? "ended" : "open") + (res.voters ? "  \u00b7  " + res.voters + " voted" : "") }),
+      el("a", { "class": "btn btn-dark glorp-vote-go", href: res.url, target: "_blank", rel: "noopener noreferrer", text: ended ? "Results" : rating ? "Rate" : "Vote" }),
+      el("span", { "class": "glorp-stuck-close", tip: "Close", text: "\u2715", onclick: function () { vote.closed[v.kind + "/" + v.id] = true; dropVote(); } }),
+    ]);
+    box.appendChild(head);
+    if (rating) {
+      var f = res.options[0];
+      box.appendChild(el("div", { "class": "glorp-vote-opt" }, [el("span", { "class": "glorp-vote-name", text: f ? f.title : "" }),
+        el("span", { "class": "glorp-note", text: res.voters ? "average " + res.average.toFixed(2) + " / 5" + (res.skipped ? ", " + res.skipped + " didn't watch" : "") : "no votes yet" })]));
+    } else {
+      var top = Math.max.apply(null, res.options.map(function (o) { return o.votes; }).concat([0]));
+      res.options.forEach(function (o) {
+        var row = el("div", { "class": "glorp-vote-opt" + (o.votes && o.votes === top ? " glorp-vote-lead" : "") }, [
+          el("span", { "class": "glorp-vote-bar", style: "width:" + Math.max(0, Math.min(100, o.share || 0)) + "%" }),
+          el("span", { "class": "glorp-vote-name", text: o.title }),
+          el("span", { "class": "glorp-vote-count", text: o.votes + "  " + Math.round(o.share || 0) + "%" }),
+        ]);
+        box.appendChild(row);
+      });
+    }
+    box.hidden = false;
+    placeSticky();
+  }
+  /** A broadcast line with a dinkdonk vote's link. */
+  function voteFromLine(n) {
+    var m = /https:\/\/(?:www\.)?dinkdonk\.mov\/(poll|rate)\/([A-Za-z0-9]{3,12})\b/.exec(n.textContent || "");
+    if (m) seeVote(m[1], m[2]);
+  }
+  /** At start: a vote already open (the API keeps the last ones). */
+  function openVotes() {
+    if (!votesPinned()) return;
+    request("GET", API + "/votes").then(function (r) {
+      if (r.status !== 200) return;
+      var open = (JSON.parse(r.text) || {}).open || [];
+      var last = open[open.length - 1];
+      if (last && (last.kind === "poll" || last.kind === "rate") && Date.now() - last.at < 10 * 60000) seeVote(last.kind, last.id);
+    }).catch(function () {});
+  }
+  // ---- end of Schedule and movie nights
 
   // ---- Links that open here ------------------------------------------------------------
   // As in the app: a rustlesearch.dev search linked in chat opens the log
@@ -13422,7 +13816,7 @@
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
     look: "theme colours colors dark light icons",
-    chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons",
+    chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons movie votes poll rating dinkdonk pin",
     hiding: "hide hidden phrases words flairs filter",
     pictures: "images imgur video youtube reddit x twitter nsfw nsfl preview lightbox",
     stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound angelthump player catch up live rewind quality server edge kickstiny",
@@ -13543,6 +13937,8 @@
     ]));
   }
   function fillChat(form) {
+    form.appendChild(checkRow("Pin movie-night votes at the top of chat", votesPinned(), function (v) { state.local.pinVotes = v; save(); if (!v) dropVote(); apply(); },
+      { title: "dinkdonk.mov's polls and ratings, with their options and votes as they come in, while they're open (a few minutes). Vote opens dinkdonk.mov" }));
     var place = el("select", { "class": "form-control", id: "glorp-finder-place", onchange: function () {
       state.local.finderPlace = place.value;
       if (place.value !== "chat") state.local.finderBig = place.value;
@@ -14237,10 +14633,11 @@
   }
 
   var TOOL_BUTTONS = [["finder", "Mentions, log search and conversations", "The @ under chat"], ["links", "Links", "Links and pictures posted in chat, under chat"],
+    ["schedule", "Schedule and movies", "Destiny's schedule with the movie nights, and what movie nights have watched: the calendar under chat"],
     ["upload", "Upload (the paperclip)", "In the message box"], ["radio", "DGG Radio", "The radio tower"],
     ["sitesettings", "destiny.gg's own settings (the cog)", "Everything in it is in Glorp's settings too, under destiny.gg chat"]];
   function toolHidden() { var v = get("toolButtons", []); return Array.isArray(v) ? v.filter(function (x) { return typeof x === "string"; }) : []; }
-  var TOOL_IDS = { finder: "chat-glorp-mentions-btn", links: "chat-glorp-links-btn", upload: "chat-glorp-upload-btn", radio: "chat-glorp-radio-btn", sitesettings: "chat-settings-btn" };
+  var TOOL_IDS = { finder: "chat-glorp-mentions-btn", links: "chat-glorp-links-btn", schedule: "chat-glorp-schedule-btn", upload: "chat-glorp-upload-btn", radio: "chat-glorp-radio-btn", sitesettings: "chat-settings-btn" };
   function toolButtonsCss() {
     var ids = toolHidden().map(function (k) { return TOOL_IDS[k]; }).filter(Boolean);
     return ids.length ? ids.map(function (id) { return "#" + id; }).join(",") + "{display:none !important}\n" : "";
@@ -14343,6 +14740,47 @@
       // The three tabs in the window's bar.
       // As wide as chat, so the three tabs fit on one line; in a very narrow chat they scroll sideways.
       "#glorp-mentions,#glorp-search,#glorp-convo,#glorp-links{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
+      // Schedule: the week grid (hours down, days across) and the month; Movies: the log found.
+      ".glorp-sched-head{display:flex;flex-wrap:wrap;align-items:center;gap:.3em;padding:.4em .5em}.glorp-sched-head .btn{padding:.15em .6em;border-radius:4px}" +
+      ".glorp-sched-title{flex:1;min-width:8em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.glorp-sched-views{flex:none}" +
+      ".glorp-sched-body{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}" +
+      ".glorp-week-row{display:flex;flex:none}.glorp-week-gutter{flex:none;width:3.4em;font-size:.8em;opacity:.6;text-align:right;padding-right:.3em}" +
+      ".glorp-week-day,.glorp-week-cell{flex:1;min-width:0;padding:.15em .2em;font-size:.85em;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".glorp-week-days{border-bottom:1px solid rgba(127,127,127,.3)}.glorp-week-day.glorp-today{font-weight:700;color:#b7fa44}" +
+      ".glorp-week-all{border-bottom:1px solid rgba(127,127,127,.3)}.glorp-week-all .glorp-week-gutter{padding-top:.2em}" +
+      ".glorp-week-cell{display:flex;flex-direction:column;gap:2px;text-align:left}" +
+      ".glorp-sched-chip{display:block;width:100%;padding:0 .3em;border:0;border-radius:3px;background:rgba(127,127,127,.3);color:inherit;font:inherit;font-size:.9em;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}" +
+      ".glorp-week-scroll{flex:1;min-height:0;overflow-y:auto;position:relative}.glorp-week-grid{position:relative;display:flex}" +
+      ".glorp-week-hours{position:relative}.glorp-week-hours span{position:absolute;right:.3em;transform:translateY(-.55em);white-space:nowrap}" +
+      ".glorp-week-col{flex:1;min-width:0;position:relative;border-left:1px solid rgba(127,127,127,.2);background:repeating-linear-gradient(to bottom,transparent 0,transparent " + "25px,rgba(127,127,127,.12) 25px,rgba(127,127,127,.12) 26px)}" +
+      ".glorp-week-col.glorp-today{background-color:rgba(183,250,68,.04)}" +
+      ".glorp-night{position:absolute;left:0;right:0;padding:0;border:0;border-left:3px solid rgba(232,163,61,.8);background:rgba(232,163,61,.13);cursor:pointer;overflow:hidden}" +
+      ".glorp-primetime{position:absolute;left:0;right:0;background:rgba(232,163,61,.22);pointer-events:none}" +
+      ".glorp-booked{position:absolute;left:3px;right:2px;font-size:.75em;color:#f0c27a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}" +
+      ".glorp-event{position:absolute;display:flex;flex-direction:column;justify-content:flex-start;align-items:flex-start;padding:1px 3px;border:0;border-left:3px solid #b7fa44;border-radius:3px;background:rgba(60,70,50,.92);color:#eee;font:inherit;font-size:.8em;line-height:1.2;text-align:left;overflow:hidden;cursor:pointer;box-sizing:border-box}" +
+      ".glorp-event:hover,.glorp-night:hover,.glorp-sched-chip:hover{filter:brightness(1.25)}.glorp-event-time{opacity:.75}" +
+      ".glorp-now{position:absolute;left:0;right:0;height:0;border-top:2px solid #e5484d;pointer-events:none}" +
+      ".glorp-sched-detail{position:absolute;left:.5em;right:.5em;bottom:2.4em;z-index:3;max-height:60%;overflow:auto;padding:.5em .7em;border:1px solid rgba(127,127,127,.4);border-radius:4px;background:#1b1b1b;box-shadow:0 2px 8px rgba(0,0,0,.4)}" +
+      ".glorp-sched-detail[hidden]{display:none}.glorp-sched-x{float:right;border:0;background:none;color:inherit;opacity:.6;cursor:pointer}" +
+      ".glorp-sched-desc{white-space:pre-wrap;word-break:break-word;margin:.4em 0 0}.glorp-sched-films{margin:.3em 0;padding-left:1.2em}" +
+      ".glorp-sched-key{flex:none;padding:.3em .5em;margin:0}.glorp-sched-key i{display:inline-block;width:.8em;height:.8em;margin:0 .3em -.05em 0;border-radius:2px}" +
+      ".glorp-key-event{background:#b7fa44}.glorp-key-night{background:rgba(232,163,61,.45)}.glorp-key-prime{background:rgba(232,163,61,.8)}" +
+      ".glorp-month{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(4.6em,auto);gap:1px;padding:0 .3em}" +
+      ".glorp-month-head{font-size:.8em;opacity:.6;text-align:center;padding:.2em 0;align-self:end}" +
+      ".glorp-month-cell{display:flex;flex-direction:column;gap:1px;min-width:0;padding:.15em .2em;border:0;border-radius:3px;background:rgba(127,127,127,.1);color:inherit;font:inherit;font-size:.78em;text-align:left;cursor:pointer;overflow:hidden}" +
+      ".glorp-month-cell:hover{background:rgba(127,127,127,.2)}.glorp-month-cell.glorp-other-month{opacity:.45}.glorp-month-cell.glorp-today b{color:#b7fa44}" +
+      ".glorp-month-event,.glorp-month-night{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-left:.25em;border-left:2px solid #b7fa44}.glorp-month-night{border-left-color:rgba(232,163,61,.9);color:#f0c27a}" +
+      ".glorp-movies-find{padding:.4em .5em}.glorp-movies-find input{width:100%;box-sizing:border-box}" +
+      ".glorp-movies-list{padding:0 .5em}.glorp-film{padding:.35em 0;border-bottom:1px solid rgba(127,127,127,.2)}" +
+      ".glorp-film-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4em}.glorp-film .glorp-tag{font-size:.75em}.glorp-film-links{font-size:.85em}" +
+      "#chat-glorp-schedule-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='18' rx='2'/%3E%3Cpath d='M16 2v4M8 2v4M3 10h18'/%3E%3C/svg%3E\") center/contain no-repeat}" +
+      // The vote pinned over chat: like a kept mention, above it.
+      "#glorp-vote{position:absolute;top:0;left:0;right:0;z-index:6;padding:.35em .6em;background:#151515;border-bottom:1px solid #333;font-size:.9em}#glorp-vote[hidden]{display:none}" +
+      "#glorp-vote.glorp-stuck-pin{padding-right:2.4em}.glorp-vote-head{display:flex;align-items:center;gap:.5em;margin-bottom:.25em}.glorp-vote-head .glorp-note{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".glorp-vote-go{padding:.1em .7em;border-radius:4px}.glorp-vote-head .glorp-stuck-close{cursor:pointer;opacity:.6;padding:0 .2em}" +
+      ".glorp-vote-opt{position:relative;display:flex;gap:.5em;padding:.1em .35em;margin:1px 0;border-radius:3px;overflow:hidden}" +
+      ".glorp-vote-bar{position:absolute;left:0;top:0;bottom:0;background:rgba(232,163,61,.18)}.glorp-vote-lead .glorp-vote-bar{background:rgba(232,163,61,.35)}" +
+      ".glorp-vote-name{position:relative;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.glorp-vote-count{position:relative;flex:none;opacity:.75;font-variant-numeric:tabular-nums}" +
       ".glorp-tabs{display:flex;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
       ".glorp-tab{flex:none;padding:.2em .5em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
       ".glorp-tab:hover{opacity:1}.glorp-tab[aria-selected=true]{opacity:1;border-bottom-color:currentColor}" +
@@ -14528,6 +14966,10 @@
     groups[0].insertBefore(linksButton, mentionsButton.nextSibling);
     buildLinks();
     linksButton.addEventListener("click", function (e) { e.stopPropagation(); toggleLinks(); });
+    scheduleButton = el("a", { id: "chat-glorp-schedule-btn", "class": "chat-tool-btn", tip: "Schedule and movies", "aria-label": "Schedule and movies" }, [el("i", { "class": "btn-icon" })]);
+    groups[0].insertBefore(scheduleButton, linksButton.nextSibling);
+    buildSchedule();
+    scheduleButton.addEventListener("click", function (e) { e.stopPropagation(); toggleSchedule(); });
     // Name icons open from Glorp's settings (Appearance); their menu is still chat's.
     buildNames();
     mountUploadButton();
@@ -14548,7 +14990,9 @@
       el("div", { "class": "glorp-stuck-line" }),
       el("span", { "class": "glorp-stuck-close", tip: "Close", text: "✕", onclick: function () { closedMention = latestMention; stuck.hidden = true; } }),
     ]);
-    if (output) { output.style.position = output.style.position || "relative"; output.appendChild(stuck); }
+    vote.el = el("div", { id: "glorp-vote", hidden: "", role: "status" });
+    if (output) { output.style.position = output.style.position || "relative"; output.appendChild(vote.el); output.appendChild(stuck); }
+    openVotes();
     var pinnedFrame = document.getElementById("chat-pinned-message");
     if (pinnedFrame) new MutationObserver(placeSticky).observe(pinnedFrame, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 
@@ -14557,6 +15001,7 @@
     // window of its own (.chat-output beside main chat's), made when it's first opened,
     // its lines loaded then and added as they come, and dropped when it's closed.
     function fresh(n) {
+      if (n.nodeType === 1 && n.classList.contains("msg-broadcast")) voteFromLine(n);
       if (n.nodeType !== 1 || !n.classList.contains("msg-chat")) return;
       hideLine(n);
       if (n.classList.contains("msg-user")) { markWatching(n); soundFor(n); decorate(n); radioMark(n); inline(n); if (titlesOn()) n._glorpFresh = true; titleLinks(n); }
