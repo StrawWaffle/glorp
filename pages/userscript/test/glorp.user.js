@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.4
+// @version      4.29-test.5
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -2285,6 +2285,13 @@
         var w = pendingSeek, d = details();
         if (!w || !video) return;
         if (Date.now() > w.until) { pendingSeek = null; return; }
+        if (w.live) {
+          var h = findHls(), t = h && h.liveSyncPosition;
+          if (!d || !(d.edge > w.edge + 1) || !isFinite(t)) return;
+          pendingSeek = null;
+          if (video.currentTime < t - 3) { seekedAt = Date.now(); video.currentTime = t; }
+          return;
+        }
         if (d && d.edge >= w.t + 0.5) { pendingSeek = null; seekedAt = Date.now(); video.currentTime = w.t; }
       }
       function savedSeconds(r) {
@@ -2405,8 +2412,23 @@
       }
       // Play after a pause: says (and logs) where it goes on, and if the room ran out, that it
       // goes on later than the pause.
+      var pauseAt = 0;
       function playedOn() {
-        var r = rec;
+        var r = rec, since = pauseAt ? Date.now() - pauseAt : 0;
+        pauseAt = 0;
+        // Nothing saved, and paused longer than AngelThump keeps (its playlist, ~12 s): the
+        // player can only go back to live. Says so, and how to keep the place next time.
+        var d = details(), keeps = d ? d.totalduration || 12 : 12;
+        if ((!r || !r.order.length) && since > (keeps + 2) * 1000) {
+          plog("play after " + clockText(since / 1000) + " paused with nothing saved: back to live");
+          seekedAt = Date.now();
+          if (ui) ui.say("Paused longer than AngelThump keeps (about " + Math.round(keeps) + " s), so it's back at live" +
+            (cfg.saveAt > 0 ? "" : ". Save while paused (Settings) goes on from the pause instead"), 6000);
+          if (r) stopSaving();
+          // Once the playlist is fresh, at live (the player may not go there by itself).
+          pendingSeek = { live: true, edge: d ? d.edge : 0, until: Date.now() + 10000 };
+          return;
+        }
         if (!r || !r.pausedAt) return;
         plog("play after " + clockText((Date.now() - r.pausedAt) / 1000) + " paused: " + clockText(savedSeconds(r)) + " saved, " + sizeMb(r.bytes) +
           (r.lost ? "; the first " + clockText(r.lost) + " dropped for room, so it goes on that much later" : "; goes on from the pause"));
@@ -2740,7 +2762,7 @@
           if (video) {
             video.addEventListener("waiting", onWaiting);
             // Paused or played from outside Glorp's buttons (picture in picture, media keys).
-            video.addEventListener("pause", function (e) { if (e.currentTarget === video && !video.ended) startSaving(); });
+            video.addEventListener("pause", function (e) { if (e.currentTarget === video && !video.ended) { pauseAt = Date.now(); startSaving(); } });
             video.addEventListener("play", function (e) {
               if (e.currentTarget !== video) return;
               if (ownPlay) { ownPlay = false; return; }
