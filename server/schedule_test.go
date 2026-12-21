@@ -155,13 +155,22 @@ func TestVoteResults(t *testing.T) {
 	if p.Title != "12/20/26 Poll" || p.About != "Multiple Choice Poll created by Ozma" || p.Ended != 1797748317000 || p.Voters != 200 {
 		t.Errorf("poll: %+v", p)
 	}
-	if len(p.Options) != 2 || p.Options[0].Title != "Rocky (1976)" || p.Options[0].Votes != 112 || p.Options[0].Share < 22.5 ||
-		p.Options[1].Title != "Harry Potter and the Philosopher's Stone (2001)" || p.Options[1].Votes != 98 || p.Options[0].Poster == "" {
+	if len(p.Options) != 2 || p.Hidden || p.Options[0].Title != "Rocky (1976)" || *p.Options[0].Votes != 112 || *p.Options[0].Share < 22.5 ||
+		p.Options[1].Title != "Harry Potter and the Philosopher's Stone (2001)" || *p.Options[1].Votes != 98 || p.Options[0].Poster == "" {
 		t.Errorf("options: %+v", p.Options)
 	}
 	r := voteResults("rate", "rgqTT", testRating)
-	if len(r.Options) != 1 || r.Options[0].Title != "Gremlins (1984)" || r.Average < 3.32 || r.Average > 3.33 || r.Voters != 14 || r.Skipped != 3 {
+	if len(r.Options) != 1 || r.Hidden || r.Options[0].Title != "Gremlins (1984)" || *r.Average < 3.32 || *r.Average > 3.33 || r.Voters != 14 || r.Skipped != 3 {
 		t.Errorf("rating: %+v", r)
+	}
+	// Open: dinkdonk lists the options but keeps their counts back.
+	open := voteResults("poll", "OPEN1", `<h2 class="section-header__heading">12/22/26 Poll</h2> <span class="section-header__footer">Multiple Choice Poll created by Ozma</span> </div>
+<div class="option-group"> <div class="option"> <img src="https://image.tmdb.org/t/p/w92/a.jpg"> <a class="link" href="https://imdb.com/title/tt0075148" target="_blank">Rocky (1976)</a> </div> </div>`)
+	if !open.Hidden || open.Ended != 0 || len(open.Options) != 1 || open.Options[0].Votes != nil {
+		t.Errorf("open poll: %+v", open)
+	}
+	if b, _ := json.Marshal(open); strings.Contains(string(b), `"votes"`) || !strings.Contains(string(b), `"hidden":true`) {
+		t.Errorf("open poll's JSON: %s", b)
 	}
 }
 
