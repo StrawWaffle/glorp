@@ -266,7 +266,10 @@
   var PLAYER_SEEN_KEY = "glorp-players-seen";
   // How far behind live a stream may fall before catching up, in seconds (the app's live delays).
   var PLAYER_BEHIND = { close: 3.5, steadier: 8, steadiest: 15 };
-  var PLAYER_CATCH_UP = [1, 1.25, 1.5, 2];
+  var PLAYER_CATCH_UP = [1, 1.25, 1.5, 2, 3];
+  // AngelThump, rewinding: seconds of what was watched its player keeps (0: as much as the
+  // browser keeps, about 150 MB of a video).
+  var PLAYER_REWIND = [0, 30, 60, 120];
   // Saving while paused: room in MB (0: off), one total for every player saving in this
   // browser. In memory (up to 1 GB, gone with the player) or on disk (playerSaveDisk).
   var PLAYER_SAVE_MB = [0, 256, 512, 1024, 2048, 4096];
@@ -280,7 +283,7 @@
     var saveAt = PLAYER_SAVE_MB.indexOf(local.playerSaveAt) >= 0 ? local.playerSaveAt : 0;
     if (!disk) saveAt = Math.min(saveAt, 1024);
     return { kick: local.playerKick !== false, at: local.playerAt !== false, catchUp: cap, behind: PLAYER_BEHIND[local.playerDelay] || PLAYER_BEHIND.close,
-      saveAt: saveAt, saveDisk: disk && saveAt > 0 };
+      saveAt: saveAt, saveDisk: disk && saveAt > 0, rewind: PLAYER_REWIND.indexOf(local.playerRewind) >= 0 ? local.playerRewind : 0 };
   }
 
   // ---- Stream players: page
@@ -459,13 +462,37 @@
     if (window.__glorpPlayer) return;
     window.__glorpPlayer = true;
     var CFG_KEY = "glorp-player-config";
-    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false };
+    var cfg = { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false, rewind: 0 };
     try { var kept = JSON.parse(localStorage.getItem(CFG_KEY)); if (kept && typeof kept === "object") cfg = kept; } catch (e) { /* the defaults */ }
     var changed = function () {};
     document.addEventListener("glorp-player-config", function (e) {
       try { cfg = JSON.parse(e.detail); localStorage.setItem(CFG_KEY, e.detail); } catch (x) { return; }
       changed();
     });
+    // A setting picked in a player's own menu: kept in Glorp's settings for this browser by
+    // the userscript (glorp-player-set), which sends every player the new settings. [patch]
+    // changes this page's copy at once so the menu shows the pick.
+    function setLocal(changes, patch) {
+      Object.assign(cfg, patch);
+      document.dispatchEvent(new CustomEvent("glorp-player-set", { detail: JSON.stringify(changes) }));
+    }
+    var SPEEDS = [1, 1.25, 1.5, 2, 3], BEHIND = [[3.5, "close", "About 3.5 s"], [8, "steadier", "About 8 s"], [15, "steadiest", "About 15 s"]];
+    // The speed button's menu: [now] ({ rate, pick(v) }) while rewound, then catching up.
+    function speedSections(now) {
+      var out = [];
+      if (now) out.push({ title: "Play faster until live", note: "Rewound, the player stays where you put it until you pick a speed or Live.", value: now.rate,
+        options: SPEEDS.map(function (v) { return [v, v === 1 ? "Normal" : v + "×"]; }), pick: now.pick });
+      out.push({ title: "Catch up to live, up to", note: "When it falls behind (a stall, a pause), it plays faster until it's back: faster the further behind, easing off as it gets close.",
+        value: cfg.catchUp, options: SPEEDS.map(function (v) { return [v, v === 1 ? "Off" : v + "×"]; }),
+        pick: function (v) { setLocal({ playerCatchUp: v }, { catchUp: v }); } });
+      out.push({ title: "Catch up once further behind than", value: cfg.behind, options: BEHIND.map(function (b) { return [b[0], b[2]]; }),
+        pick: function (v) { var b = BEHIND.filter(function (x) { return x[0] === v; })[0]; if (b) setLocal({ playerDelay: b[1] }, { behind: v }); } });
+      return out;
+    }
+    // The speed button between times: the catch-up limit, unlit.
+    function speedIdle() {
+      return { label: cfg.catchUp > 1 ? cfg.catchUp + "×" : "1×", title: cfg.catchUp > 1 ? "Catches up with live at up to " + cfg.catchUp + "×" : "Catching up with live is off", on: false };
+    }
     function tell(other) {
       document.dispatchEvent(new CustomEvent("glorp-player-seen", { detail: JSON.stringify({ other: other }) }));
     }
@@ -611,6 +638,8 @@
       "#glorp-player .gp-menu h6{margin:6px 12px 2px;font-size:11px;font-weight:600;color:#999}" +
       "#glorp-player .gp-menu button{display:flex;justify-content:space-between;width:100%;height:28px;padding:0 12px;border-radius:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}" +
       "#glorp-player .gp-menu button.gp-picked::after{content:'\\2713';color:#b7fa44}" +
+      "#glorp-player .gp-menu h6~h6{border-top:1px solid rgba(255,255,255,.08);padding-top:8px;margin-top:6px}" +
+      "#glorp-player .gp-menu p{margin:0 12px 4px;max-width:300px;font-size:11px;line-height:1.35;color:#999;white-space:normal}" +
       "#glorp-player .gp-opt{min-width:0;overflow:hidden;text-overflow:ellipsis}#glorp-player .gp-opt b{font-weight:500;color:#999;margin-right:8px}" +
       "#glorp-player .gp-opt i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:8px;vertical-align:0}" +
       "#glorp-player .gp-pic{display:block;width:192px;max-width:none;height:108px;margin:2px auto 4px;border-radius:2px;background:#222;object-fit:cover;visibility:hidden}#glorp-player .gp-pic.gp-shown{visibility:visible}" +
@@ -656,9 +685,10 @@
      * tools() ([{ id, icon, label, shown(), run() }]), panelKey(key) (whether the open
      * panel took a key), chapterMenu() (a section for the chapters' own button, or null), frameAt(t) (a
      * picture's address for the timeline's hover, or null),
-     * speed() (null, or { label, title, on }) with speedClick(), menu() (sections:
-     * { title, value, options: [[value, label]], pick(v) }), and native (CSS that
-     * hides the player's own controls). Returns { render, destroy }.
+     * speed() (null, or { label, title, on }) with speedClick() or speedMenu() (sections, as
+     * menu's), menu() (sections: { title, note, value, options: [[value, label]], pick(v) };
+     * the settings and speed menus stay open after a pick, drawn again), and native (CSS that
+     * hides the player's own controls). Returns { render, refreshMenu, destroy, ... }.
      */
     function shell(p) {
       var style = make("style", {}, CSS + p.native);
@@ -785,23 +815,27 @@
         }, { passive: false });
       });
       live.addEventListener("click", function () { p.goLive(); render(); });
-      speed.addEventListener("click", function () { p.speedClick(); render(); });
+      speed.addEventListener("click", function (e) {
+        if (p.speedMenu) { e.stopPropagation(); openMenu("speed", speed, p.speedMenu); return; }
+        p.speedClick();
+        render();
+      });
       full.addEventListener("click", toggleFull);
       document.addEventListener("fullscreenchange", function () { render(); });
 
       // One panel above the bar, for the settings (gear) or the chapters (their own button).
       // An option is [value, label] or [value, label, colour, time].
-      var menuFor = null;
+      var menuFor = null, menuSource = null;
       function closeMenu() {
         menu.hidden = true;
-        menuFor = null;
-        gear.setAttribute("aria-expanded", "false");
-        chapBtn.setAttribute("aria-expanded", "false");
+        menuFor = menuSource = null;
+        [gear, chapBtn, speed].forEach(function (b) { b.setAttribute("aria-expanded", "false"); });
       }
       function drawMenu(sections) {
         menu.textContent = "";
         sections.forEach(function (s) {
           menu.appendChild(make("h6", {}, s.title));
+          if (s.note) menu.appendChild(make("p", {}, s.note));
           s.options.forEach(function (o) {
             var b = make("button", { type: "button", role: "menuitemradio", "class": o[0] === s.value ? "gp-picked" : "" });
             var text = make("span", { "class": "gp-opt" });
@@ -809,7 +843,13 @@
             if (o[3]) text.appendChild(make("b", {}, o[3]));
             text.appendChild(document.createTextNode(o[1]));
             b.appendChild(text);
-            b.addEventListener("click", function () { s.pick(o[0]); closeMenu(); render(); });
+            b.addEventListener("click", function (e) {
+              e.stopPropagation();
+              s.pick(o[0]);
+              if (menuFor === "chapters" || !menuSource) closeMenu();
+              else drawMenu(menuSource());
+              render();
+            });
             menu.appendChild(b);
           });
         });
@@ -818,19 +858,20 @@
           if (picked) picked.scrollIntoView({ block: "nearest" });
         }
       }
-      function openMenu(which, button, sections) {
+      function openMenu(which, button, source) {
         if (!menu.hidden && menuFor === which) { closeMenu(); return; }
         closeMenu();
         menuFor = which;
-        drawMenu(sections);
+        menuSource = source;
+        drawMenu(source());
         menu.hidden = false;
         button.setAttribute("aria-expanded", "true");
         show();
       }
-      gear.addEventListener("click", function (e) { e.stopPropagation(); openMenu("settings", gear, p.menu()); });
-      chapBtn.addEventListener("click", function (e) { e.stopPropagation(); var c = p.chapterMenu(); if (c) openMenu("chapters", chapBtn, [c]); });
+      gear.addEventListener("click", function (e) { e.stopPropagation(); openMenu("settings", gear, p.menu); });
+      chapBtn.addEventListener("click", function (e) { e.stopPropagation(); var c = p.chapterMenu(); if (c) openMenu("chapters", chapBtn, function () { return [c]; }); });
       document.addEventListener("pointerdown", function (e) {
-        if (!menu.hidden && !menu.contains(e.target) && !gear.contains(e.target) && !chapBtn.contains(e.target)) closeMenu();
+        if (!menu.hidden && !menu.contains(e.target) && !gear.contains(e.target) && !chapBtn.contains(e.target) && !speed.contains(e.target)) closeMenu();
       }, true);
 
       // The timeline: dragging shows the time it would go to, letting go goes there;
@@ -1056,6 +1097,8 @@
         say: say,
         /** The hover's picture came in after the mouse stopped: shows it. */
         rebubble: function () { if (!bubble.hidden && lastPt && !dragging) bubbleAt(lastPt); },
+        /** The open settings or speed menu drawn again (a setting changed elsewhere). */
+        refreshMenu: function () { if (!menu.hidden && menuSource && menuFor !== "chapters") drawMenu(menuSource()); },
         /** Shows [node] in the panel above the bar (null closes it); the bars stay while it's open. */
         panel: function (node) {
           panel.textContent = "";
@@ -1098,7 +1141,7 @@
         if (!core) return setTimeout(find, later);
         other = kickstiny() ? "kickstiny" : null;
         tell(other);
-        changed = decide;
+        changed = function () { decide(); if (ui) { ui.refreshMenu(); ui.render(); } };
         decide();
       }
       find();
@@ -1189,16 +1232,12 @@
           live: function () { return rewound || !!livePause; },
           goLive: goLive,
           speed: function () {
-            if (rewound && autoCatch && rewindRate > 1) return { label: rewindRate + "×", title: "Catching up with live after the pause, at up to " + cfg.catchUp + "× (Glorp's settings); click for a speed of your own", on: true };
-            if (rewound) return { label: rewindRate > 1 ? rewindRate + "×" : "Catch up", title: rewindRate > 1 ? "Playing at " + rewindRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: rewindRate > 1 };
-            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null;
+            if (rewound && autoCatch && rewindRate > 1) return { label: rewindRate + "×", title: "Catching up with live after the pause, at up to " + cfg.catchUp + "×; click for a speed of your own", on: true };
+            if (rewound) return { label: rewindRate > 1 ? rewindRate + "×" : "Catch up", title: rewindRate > 1 ? "Playing at " + rewindRate + "× until it reaches live" : "Play faster until it reaches live", on: rewindRate > 1 };
+            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live", on: true } : speedIdle();
           },
-          speedClick: function () {
-            if (!rewound) return;
-            autoCatch = false;
-            var speeds = [1, 1.25, 1.5, 2, 3];
-            rewindRate = speeds[(speeds.indexOf(rewindRate) + 1) % speeds.length];
-            core.setPlaybackRate(rewindRate);
+          speedMenu: function () {
+            return speedSections(rewound ? { rate: autoCatch ? 1 : rewindRate, pick: function (v) { autoCatch = false; rewindRate = v; core.setPlaybackRate(v); } } : null);
           },
           menu: function () {
             var list = qualities(), cur = core.getQuality(), want = stored(QUALITY_KEY) || "auto";
@@ -1880,10 +1919,10 @@
       // playlist (~12 s), stray pieces near live every few seconds, which fill the browser's
       // room for the video and push out what can be rewound. Held while paused (once what's
       // just ahead is in), and loading again on play or a seek.
-      var held = null;
+      var held = null, pendingSeek = null;
       function holdLoad() {
         var h = findHls();
-        if (held || !h || !video || !video.paused || video.seeking || video.readyState < 3) return;
+        if (held || pendingSeek || !h || !video || !video.paused || video.seeking || video.readyState < 3) return;
         h.stopLoad();
         held = h;
       }
@@ -1990,7 +2029,12 @@
         if (want && !running) start();
         else if (!want && running) stop();
       }
-      changed = decide;
+      changed = function () { decide(); keepRewind(); if (ui) { ui.refreshMenu(); ui.render(); } };
+      // How much of what was watched the player keeps (the Rewind setting).
+      function keepRewind() {
+        var h = findHls();
+        if (h && running) h.config.backBufferLength = cfg.rewind > 0 ? cfg.rewind : Infinity;
+      }
       // Edge Picker marks itself as the page starts, before the page's own scripts; by the
       // time the page has its document, it would have.
       function settle() {
@@ -2116,8 +2160,19 @@
           for (var i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) > t) { t = video.buffered.start(i) + 0.1; there = true; break; }
         }
         if (!there) return;
+        // Past the end of the playlist the player has (it was held while paused): the browser
+        // won't seek further than that, so the seek waits until the playlist has it (seekLater).
+        var dd = details();
+        if (held && dd && t > dd.edge - 0.5) { pendingSeek = { t: t, until: Date.now() + 10000 }; releaseLoad(); return; }
+        pendingSeek = null;
         video.currentTime = t;
         releaseLoad();
+      }
+      function seekLater() {
+        var w = pendingSeek, d = details();
+        if (!w || !video) return;
+        if (Date.now() > w.until) { pendingSeek = null; return; }
+        if (d && d.edge >= w.t + 0.5) { pendingSeek = null; video.currentTime = w.t; }
       }
       function savedSeconds(r) {
         var s = 0;
@@ -2439,19 +2494,33 @@
           live: function () { var lat = latency(); return isFinite(lat) && lat > cfg.behind + 3; },
           goLive: goLive,
           speed: function () {
-            if (back) return { label: backRate > 1 ? backRate + "×" : "Catch up", title: backRate > 1 ? "Playing at " + backRate + "× until it reaches live; click for faster or normal" : "Play faster until it reaches live", on: backRate > 1 };
-            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live (Glorp's settings, Bigscreen's stream)", on: true } : null;
+            if (back) return { label: backRate > 1 ? backRate + "×" : "Catch up", title: backRate > 1 ? "Playing at " + backRate + "× until it reaches live" : "Play faster until it reaches live", on: backRate > 1 };
+            return liveRate > 1 ? { label: liveRate + "×", title: "Catching up with live", on: true } : speedIdle();
           },
-          speedClick: function () {
-            if (!back) return;
-            var speeds = [1, 1.25, 1.5, 2, 3];
-            backRate = speeds[(speeds.indexOf(backRate) + 1) % speeds.length];
+          speedMenu: function () {
+            return speedSections(back ? { rate: backRate, pick: function (v) { backRate = v; } } : null);
           },
           menu: function () {
-            return [{ title: "Server", value: pick, pick: setPick,
+            var mode = !(cfg.saveAt > 0) ? "off" : cfg.saveDisk ? "disk" : "memory", out = [];
+            out.push({ title: "Rewind up to", note: "What you've watched stays in the player, in memory, to drag the timeline back into. Browsers keep about 150 MB of a video (about 3 minutes of a 6 Mbps stream) and drop the oldest past that.",
+              value: cfg.rewind || 0, options: [[30, "30 s"], [60, "1 min"], [120, "2 min"], [0, "As much as the browser keeps"]],
+              pick: function (v) { setLocal({ playerRewind: v }, { rewind: v }); keepRewind(); } });
+            out.push({ title: "Save while paused", note: "While paused the stream keeps downloading (about 45 MB a minute at 6 Mbps), and play goes on from the pause. In memory it's gone when the player closes; on disk only a list stays in memory. Deleted as it plays, and once back at live.",
+              value: mode, options: [["off", "Off"], ["memory", "In memory"], ["disk", "On disk"]],
+              pick: function (v) {
+                var mb = v === "off" ? 0 : v === "disk" ? (mode === "disk" ? cfg.saveAt : 2048) : (mode === "memory" ? cfg.saveAt : 512);
+                setLocal({ playerSaveAt: mb, playerSaveDisk: v === "disk" }, { saveAt: mb, saveDisk: v === "disk" });
+              } });
+            if (mode !== "off") {
+              var others = cfg.saveAt * 1048576 - saveRoom();
+              out.push({ title: "Room", note: "One total for every player saving in this browser, in every tab" + (others > 1048576 ? "; other players have " + sizeMb(others) + " of it now." : "."),
+                value: cfg.saveAt, options: (mode === "disk" ? [1024, 2048, 4096] : [256, 512, 1024]).map(function (mb) { return [mb, sizeMb(mb * 1048576)]; }),
+                pick: function (v) { setLocal({ playerSaveAt: v, playerSaveDisk: mode === "disk" }, { saveAt: v }); } });
+            }
+            return out.concat([{ title: "Server", value: pick, pick: setPick,
               options: [["site", "AngelThump's pick" + (siteServer ? " (" + server(siteServer) + ")" : "")],
                 ["fastest", "Fastest" + (fastest ? " (" + server(fastest) + ")" : probing ? " (testing…)" : "")]]
-                .concat(SERVERS.map(function (s) { var h = s + ".angelthump.com"; return [h, s.toUpperCase() + (bad[h] > Date.now() ? " (failing)" : "")]; })) }];
+                .concat(SERVERS.map(function (s) { var h = s + ".angelthump.com"; return [h, s.toUpperCase() + (bad[h] > Date.now() ? " (failing)" : "")]; })) }]);
           },
         });
         if (pick === "fastest") probe();
@@ -2523,6 +2592,8 @@
         if (pick === "fastest" && !fastest) probe();
         var h = findHls(), lat = h ? h.latency : NaN;
         settleSaved(lat);
+        keepRewind();
+        seekLater();
         // Rewound and back at live (sped up, or dragged near it): Glorp keeps it there again.
         if (back && video && !video.paused && isFinite(lat) && lat <= cfg.behind + (backRate > 1 ? 1.5 : 0.5)) letGo();
         snapshot();
@@ -2573,6 +2644,27 @@
       }).catch(function () {});
     });
     Promise.resolve(GM.getValue(SAVE_USE_KEY, {})).then(sendUse).catch(function () {});
+    // A setting picked in the player's own menu: into Glorp's settings for this browser (only
+    // the players' own keys, each checked), then to every player.
+    var setting = Promise.resolve();
+    var SETTABLE = {
+      playerCatchUp: function (v) { return PLAYER_CATCH_UP.indexOf(v) >= 0; },
+      playerDelay: function (v) { return Object.prototype.hasOwnProperty.call(PLAYER_BEHIND, v); },
+      playerSaveAt: function (v) { return PLAYER_SAVE_MB.indexOf(v) >= 0; },
+      playerSaveDisk: function (v) { return typeof v === "boolean"; },
+      playerRewind: function (v) { return PLAYER_REWIND.indexOf(v) >= 0; }
+    };
+    document.addEventListener("glorp-player-set", function (e) {
+      var asked, changes = {};
+      try { asked = JSON.parse(e.detail); } catch (x) { return; }
+      Object.keys(asked || {}).forEach(function (k) { if (SETTABLE[k] && SETTABLE[k](asked[k])) changes[k] = asked[k]; });
+      if (!Object.keys(changes).length) return;
+      local = Object.assign({}, local, changes);
+      send();
+      setting = setting.then(function () { return GM.getValue("glorp", null); }).then(function (stored) {
+        return GM.setValue("glorp", stateWith(stored && typeof stored === "object" ? stored : null, { settings: {}, local: changes }));
+      }).catch(function () {});
+    });
     if (typeof GM_addValueChangeListener !== "undefined") GM_addValueChangeListener(SAVE_USE_KEY, function (name, before, after) { sendUse(after); });
     var script = document.createElement("script");
     script.textContent = PLAYER_PAGE.map(String).join("\n") + "\nglorpPlayerPage(" + JSON.stringify(kind) + ");";
@@ -13423,12 +13515,14 @@
       options.forEach(function (o) { var opt = el("option", { value: String(o[0]), text: o[1] }); if (String(value) === String(o[0])) opt.selected = true; sel.appendChild(opt); });
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
     };
-    choose("glorp-player-catchup", "Catching up with live", cfg.catchUp, [[1, "Off"], [1.25, "Up to 1.25×"], [1.5, "Up to 1.5×"], [2, "Up to 2×"]],
+    choose("glorp-player-catchup", "Catching up with live", cfg.catchUp, [[1, "Off"], [1.25, "Up to 1.25×"], [1.5, "Up to 1.5×"], [2, "Up to 2×"], [3, "Up to 3×"]],
       function (v) { state.local.playerCatchUp = Number(v); save(); apply(); });
     var delay = Object.keys(PLAYER_BEHIND).filter(function (k) { return PLAYER_BEHIND[k] === cfg.behind; })[0] || "close";
     choose("glorp-player-delay", "Catch up once it's further behind than", delay, [["close", "About 3.5 s"], ["steadier", "About 8 s"], ["steadiest", "About 15 s"]],
       function (v) { state.local.playerDelay = v; save(); apply(); });
     form.appendChild(el("p", { "class": "glorp-note", text: "Faster the further behind, easing off as it gets close, and only while enough is buffered. A stall holds it 2 s further back." }));
+    choose("glorp-player-rewind", "AngelThump: rewind up to", String(cfg.rewind), [["30", "30 s"], ["60", "1 min"], ["120", "2 min"], ["0", "As much as the browser keeps (about 3 min)"]],
+      function (v) { state.local.playerRewind = Number(v); save(); apply(); });
     choose("glorp-player-save-at", "AngelThump: save the stream while paused", (cfg.saveDisk ? "d" : "") + cfg.saveAt,
       [["0", "Off"], ["256", "In memory, up to 256 MB"], ["512", "In memory, up to 512 MB"], ["1024", "In memory, up to 1 GB"],
         ["d1024", "On disk, up to 1 GB"], ["d2048", "On disk, up to 2 GB"], ["d4096", "On disk, up to 4 GB"]],

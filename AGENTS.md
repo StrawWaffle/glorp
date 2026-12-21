@@ -271,6 +271,14 @@
   side keeps GM `glorp-save-use` (`{ id: { bytes, at } }`, entries unseen for
   30 s dropped) and hands it back (`glorp-player-room`). A page that starts
   saving on disk clears pieces of pages not in that list (a closed tab).
+  The players' own menus carry these settings too (as the Linkers player's
+  did; they stay open after a pick): the speed button opens catching up
+  (a speed for now while rewound, the catch-up limit, how far behind) on Kick
+  and AngelThump, and AngelThump's Settings has Rewind up to (`playerRewind`,
+  hls.js's backBufferLength), Save while paused (off, in memory, on disk), its
+  Room, and the server. A pick goes to the userscript as `glorp-player-set`
+  (only the players' keys, each checked), which writes `state.local` in GM
+  storage and sends every player the new settings.
   Kickstiny (`window.__kickQualityExtensionInjected`, `#kickstiny`, looked
   for 1.5 s after load and on every tick) and AngelThump Edge Picker
   (`window.__angelthumpEdgePicker`, looked for at DOMContentLoaded) win:

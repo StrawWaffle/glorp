@@ -142,10 +142,11 @@ async function until(fn, ms, what) {
         assert(items.length > 0 && items.every((t) => /^\d+:\d\d/.test(t)), "chapters with their times: " + items.slice(0, 3).join(" | "));
         await p.keyboard.press("Escape");
       }
-      // Faster: Catch up goes to 1.25x, then 1.5x.
+      // Faster: the speed button's menu, "Play faster until live" at 1.5x.
       await wake(p);
       await p.click("#glorp-player .gp-speed");
-      await p.click("#glorp-player .gp-speed");
+      await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu button")].find((b) => b.textContent === "1.5×").click());
+      await p.keyboard.press("Escape");
       await until(() => p.evaluate(() => document.querySelector("video").playbackRate === 1.5), 10000, "rewound at 1.5x");
       assert(/1\.5\u00d7/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-chip").textContent)));
       await wake(p);
@@ -321,7 +322,8 @@ async function until(fn, ms, what) {
         const label = other.split(".")[0].toUpperCase();
         const pickServer = async (text) => {
           await wake(p);
-          await p.click("#glorp-player button[aria-label=Settings]");
+          // The menu stays open after a pick.
+          if (await p.evaluate(() => document.querySelector("#glorp-player .gp-menu").hidden)) await p.click("#glorp-player button[aria-label=Settings]");
           await p.click("#glorp-player .gp-menu .gp-opt:text-matches('^" + text + "')");
         };
         await pickServer(label);
@@ -337,6 +339,36 @@ async function until(fn, ms, what) {
           return found;
         }, 15000, "Fastest found one");
         await p.evaluate(() => localStorage.removeItem("glorp-at-server"));
+        await p.close();
+      });
+
+      await check("AngelThump (" + at + "): the player's own menus: rewind, saving and its room, catching up", async () => {
+        const p = await context.newPage();
+        await p.addInitScript(init("at", "window.__set = []; document.addEventListener('glorp-player-set', function (e) { window.__set.push(JSON.parse(e.detail)); });", Object.assign({}, CONFIG, { saveAt: 0 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await until(async () => / s behind|Live/.test(await status(p)), 30000, "playing");
+        const items = () => p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu > *")].map((n) => (n.tagName === "BUTTON" && n.classList.contains("gp-picked") ? "*" : "") + n.textContent));
+        const pickItem = (text) => p.evaluate((t) => [...document.querySelectorAll("#glorp-player .gp-menu button")].find((b) => b.textContent === t).click(), text);
+        await wake(p);
+        await p.click("#glorp-player button[aria-label=Settings]");
+        let m = await items();
+        for (const t of ["Rewind up to", "*As much as the browser keeps", "Save while paused", "*Off", "In memory", "On disk", "Server"]) assert(m.includes(t), "settings menu has " + t + ": " + m.join(" | "));
+        assert(!m.includes("Room"), "no room while off");
+        await pickItem("On disk");
+        m = await items();
+        assert(m.includes("*On disk") && m.includes("Room") && m.includes("*2.0 GB"), "stays open, on disk with its room: " + m.join(" | "));
+        await pickItem("4.0 GB");
+        await pickItem("1 min");
+        assert.deepStrictEqual(await p.evaluate(() => window.__set), [{ playerSaveAt: 2048, playerSaveDisk: true }, { playerSaveAt: 4096, playerSaveDisk: true }, { playerRewind: 60 }]);
+        await p.keyboard.press("Escape");
+        await wake(p);
+        await p.click("#glorp-player .gp-speed");
+        m = await items();
+        assert(m.includes("Catch up to live, up to") && m.includes("*1.5×") && m.includes("*About 3.5 s"), "speed menu: " + m.join(" | "));
+        await pickItem("3×");
+        assert.deepStrictEqual((await p.evaluate(() => window.__set)).slice(-1), [{ playerCatchUp: 3 }]);
+        assert((await items()).includes("*3×"), "picked 3×");
         await p.close();
       });
 
@@ -447,8 +479,8 @@ async function until(fn, ms, what) {
         await until(async () => (await behind()) > 12, 5000, "rewound");
         await sleep(6000);
         assert((await behind()) > 12, "rewound, Glorp doesn't catch up by itself");
-        assert.strictEqual(await p.evaluate(() => document.querySelector("video").playbackRate), 1);
-        assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-player .gp-speed").textContent), "Catch up");
+        assert.strictEqual(await p.evaluate(() => document.querySelector("video").playbackRate), 1, "normal speed while rewound");
+        assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-player .gp-speed").textContent), "Catch up", "the speed button offers catching up");
         await wake(p);
         await p.click("#glorp-player button[title='Back to live']");
         await until(async () => (await behind()) < 8, 10000, "back to live");
