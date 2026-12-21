@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.5
+// @version      4.29-test.6
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick and AngelThump players: catching up with live, rewinding Kick, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -4538,12 +4538,13 @@
       case "youtube": return "https://www.youtube.com/embed/" + e(id) + "?autoplay=1&playsinline=1" + (muted ? "&mute=1" : "");
       case "kick": return "https://player.kick.com/" + e(id) + "?autoplay=true" + (muted ? "&muted=true" : "");
       case "vimeo": return "https://player.vimeo.com/video/" + e(id) + "?autoplay=1" + (muted ? "&muted=1" : "");
+      // Linkers' embed starts muted unless muted=0 asks for sound (linkers.ooo since 20 Dec).
+      case "linkers": return "https://linkers.ooo/streaming/embed/player/" + e(id) + "?autoplay=1" + (muted ? "&muted=1" : "&muted=0");
     }
     if (muted) return null;
     switch (platform) {
       case "rumble": return "https://rumble.com/embed/" + id;
       case "angelthump": return "https://player.angelthump.com/?channel=" + e(id);
-      case "linkers": return "https://linkers.ooo/streaming/embed/player/" + e(id) + "?autoplay=1";
     }
     return null;
   }
@@ -13753,7 +13754,7 @@
       ["all", "Every stream, each with its player's own volume"]]);
     form.appendChild(checkRow("DGG Radio's stream plays with sound beside the main one", multiRadioLoud(), keepLocal("multiRadioLoud"),
       { sub: true, disabled: !multiOneSound(), title: "With sound from the main stream only: the stream the DGG Radio card's station plays on, as its admin set it on DGG Radio, is heard beside it, as music under another stream" }));
-    form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump, Linkers) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player, until you load it anyway. A player is loaded again when this changes." }));
+    form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player, until you load it anyway. A player is loaded again when this changes." }));
     if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
       var back = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
         onclick: function () { delete state.local.multiPos; save(); apply(); } });
