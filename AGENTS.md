@@ -275,7 +275,9 @@
   (AngelThump's playlist says 6 Mb/s and sends about 8). Paused, the status
   says the minutes left, or that it's full and how much of the start went;
   play after a full room goes on from the oldest piece kept (the player
-  otherwise sat in the hole or loaded near live) and says why. Saving's
+  otherwise sat in the hole or loaded near live) and says why. Nothing saved
+  and paused longer than its playlist (~12 s): play goes to live once the
+  playlist is fresh, and says so (and that saving keeps the place). Saving's
   events, hls.js errors (not stalls) and leaps forward the player made by
   itself go to Glorp's log as "player" lines (`glorp-player-log`, written by
   the frame's userscript side; About, Glorp's log).

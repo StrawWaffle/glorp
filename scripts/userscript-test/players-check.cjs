@@ -451,6 +451,24 @@ async function until(fn, ms, what) {
         await p.close();
       });
 
+      await check("AngelThump (" + at + "): nothing saved and paused past what it keeps: back at live, and it says so", async () => {
+        const p = await context.newPage();
+        await p.addInitScript(init("at", "window.__log = []; document.addEventListener('glorp-player-log', function (e) { window.__log.push(e.detail); });", Object.assign({}, CONFIG, { saveAt: 0 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton();
+        await sleep(25000);
+        await playButton();
+        await until(() => p.evaluate(() => { const n = document.querySelector("#glorp-player .gp-note"); return !n.hidden && /back at live\. Save while paused/.test(n.textContent); }), 3000, "says it's back at live, and what keeps the place");
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 10; }, 15000, "at live");
+        const log = await p.evaluate(() => window.__log);
+        assert(log.some((l) => /^play after 0:2\d paused with nothing saved: back to live$/.test(l)), "logged: " + log.join(" / "));
+        await p.close();
+      });
+
       await check("AngelThump (" + at + "): saved on disk while paused, room shared with other players, plays on from it, left pieces cleared", async () => {
         const config = Object.assign({}, CONFIG, { saveAt: 1024, saveDisk: true });
         const p = await context.newPage();
