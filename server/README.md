@@ -95,7 +95,9 @@ doesn't answer keeps its last good read. `/movies` is dinkdonk's watch log
 (`/history/export.csv`, about 4,000 films and episodes, newest first), every 6
 hours at most. `/votes/{kind}/{id}` reads a poll's or rating's results page:
 each option's votes and share, or a rating's average out of 5, votes and
-"didn't watch"; every 5 s at most per vote. Nothing about who asks is kept.
+"didn't watch"; every 5 s at most per vote. While a vote is open dinkdonk
+keeps its counts back: the options come without `votes`/`share` (no
+`average`) and `"hidden":true`. Nothing about who asks is kept.
 
 ## Settings sync
 

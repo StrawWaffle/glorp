@@ -312,12 +312,13 @@ func watchLog(body []byte) ([]watched, error) {
 
 // ---- /votes/{kind}/{id}
 
+// Votes and Share are left out while dinkdonk hides them (until the vote ends).
 type voteOption struct {
-	Title  string  `json:"title"`
-	Link   string  `json:"link,omitempty"`
-	Poster string  `json:"poster,omitempty"`
-	Votes  int     `json:"votes"`
-	Share  float64 `json:"share"`
+	Title  string   `json:"title"`
+	Link   string   `json:"link,omitempty"`
+	Poster string   `json:"poster,omitempty"`
+	Votes  *int     `json:"votes,omitempty"`
+	Share  *float64 `json:"share,omitempty"`
 }
 
 type voteResult struct {
@@ -329,8 +330,10 @@ type voteResult struct {
 	Ended   int64        `json:"ended,omitempty"`
 	Voters  int          `json:"voters,omitempty"`
 	Options []voteOption `json:"options"`
-	Average float64      `json:"average,omitempty"`
+	Average *float64     `json:"average,omitempty"`
 	Skipped int          `json:"skipped,omitempty"`
+	// The page shows no counts (yet): dinkdonk keeps them back while it's open.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 var (
@@ -374,8 +377,9 @@ func voteResults(kind, id, page string) voteResult {
 			if end := strings.Index(block, `class="option__end"`); end >= 0 {
 				nums := numberValue.FindAllStringSubmatch(block[end:], 2)
 				if len(nums) == 2 {
-					o.Votes, _ = strconv.Atoi(strings.Split(nums[0][1], ".")[0])
-					o.Share, _ = strconv.ParseFloat(nums[1][1], 64)
+					votes, _ := strconv.Atoi(strings.Split(nums[0][1], ".")[0])
+					share, _ := strconv.ParseFloat(nums[1][1], 64)
+					o.Votes, o.Share = &votes, &share
 				}
 			}
 		}
@@ -383,13 +387,19 @@ func voteResults(kind, id, page string) voteResult {
 	}
 	if kind == "rate" {
 		if a := averageAt.FindStringSubmatch(page); a != nil {
-			v.Average, _ = strconv.ParseFloat(a[1], 64)
+			avg, _ := strconv.ParseFloat(a[1], 64)
+			v.Average = &avg
 		}
 		if t := totalVotes.FindStringSubmatch(page); t != nil {
 			v.Voters, _ = strconv.Atoi(t[1])
 			v.Skipped, _ = strconv.Atoi(t[2])
 		}
 	}
+	counted := v.Average != nil
+	for _, o := range v.Options {
+		counted = counted || o.Votes != nil
+	}
+	v.Hidden = !counted
 	return v
 }
 
