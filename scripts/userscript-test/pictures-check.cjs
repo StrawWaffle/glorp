@@ -180,12 +180,22 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await p.setViewportSize({ width: 1100, height: 900 });
       await p.click("#chat-glorp-btn");
       await p.click("#glorp-settings .gs-nav-item:has-text('Uploads')");
-      const abouts = await p.$$eval("#glorp-settings .glorp-host .glorp-host-about", (l) => l.map((a) => a.textContent));
-      assert(abouts.some((t) => /^Not previewed in destiny\.gg chat for most people; they see a link\. Glorp users who load it share their IP address with img\.fish\. img\.fish · Terms$/.test(t)), abouts.join("\n"));
-      assert(abouts.some((t) => /^Previewed in destiny\.gg chat; everyone who sees it loads it from catbox\.moe/.test(t)), abouts.join("\n"));
+      // One line per host; only the picked one's says who sees what, with its site and terms.
+      const abouts = () => p.$$eval("#glorp-settings .glorp-host .glorp-host-about", (l) => l.map((a) => a.textContent));
+      let got = await abouts();
+      assert.strictEqual(got.length, 1, got.join("\n"));
+      assert(/^Not previewed in destiny\.gg chat for most people; they see a link\. Glorp users who load it share their IP address with img\.fish\. img\.fish · Terms$/.test(got[0]), got[0]);
       const links = await p.$$eval("#glorp-settings .glorp-host:first-of-type .glorp-host-about a", (l) => l.map((a) => [a.href, a.target]));
       assert.deepStrictEqual(links, [["https://img.fish/", "_blank"], ["https://img.fish/tos", "_blank"]]);
-      await p.locator("#glorp-settings .glorp-hosts").scrollIntoViewIfNeeded();
+      await p.check("#glorp-settings input[name=glorp-upload-host][value=catbox]");
+      await p.waitForFunction(() => [...document.querySelectorAll("#glorp-settings .glorp-host .glorp-host-about")].some((a) => /catbox\.moe/.test(a.textContent)));
+      got = await abouts();
+      assert(got.length === 1 && /^Previewed in destiny\.gg chat; everyone who sees it loads it from catbox\.moe/.test(got[0]), got.join("\n"));
+      assert.strictEqual(await p.locator("#glorp-settings label:has-text('catbox.moe account (optional)')").count(), 1, "catbox's account box with catbox picked");
+      await p.check("#glorp-settings input[name=glorp-upload-host][value=imgfish]");
+      await p.waitForFunction(() => [...document.querySelectorAll("#glorp-settings .glorp-host .glorp-host-about")].some((a) => /img\.fish/.test(a.textContent)));
+      assert.strictEqual(await p.locator("#glorp-settings label:has-text('catbox.moe account (optional)')").count(), 0, "no account box for img.fish");
+      await p.locator("#glorp-settings .glorp-hosts[role=radiogroup]").scrollIntoViewIfNeeded();
       await shot(p, "uploads-settings-hosts");
       await p.keyboard.press("Escape");
 

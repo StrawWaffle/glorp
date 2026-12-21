@@ -331,7 +331,12 @@
   bigscreen's top page like the lightbox, with a stylesheet of its own whose
   rules are all `!important` (Glorp themes and bigscreen's own checkbox styles
   reach it otherwise). It redraws on a change, but not while a mouse button
-  is down in it. Synced settings carry a "…" with "Only on this device"
+  is down in it. Long sections fold into groups (`group`: a folding h5
+  whose heading says what's set now, open state kept per browser in
+  `state.local.sections`); a search shows a group with a match open.
+  Uploads lists one line per host, with the picked host's details (how long
+  it keeps uploads, who sees what, its pages) and account box under it, and
+  hosts that can't be used folded under "Not available now". Synced settings carry a "…" with "Only on this device"
   (`state.local.deviceOnly`: read and set here, the account's value passes
   through sync untouched). Look profiles: `profiles` and
   `look.<id>.theme|mentionColor|greentextColor`, this device's pick local

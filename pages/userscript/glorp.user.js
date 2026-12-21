@@ -13297,7 +13297,7 @@
     "#glorp-recent .glorp-recent-problem{color:#f0a35e}" +
     "#glorp-settings .glorp-hosts{margin:6px 0 4px}#glorp-settings .glorp-host{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;margin:0 0 8px;cursor:pointer}" +
     "#glorp-settings .glorp-host input{margin:0;flex:none}#glorp-settings .glorp-host-off{cursor:default}#glorp-settings .glorp-host-off .glorp-host-name{opacity:.55}" +
-    "#glorp-settings .glorp-host .glorp-tags{flex-basis:100%;margin-left:23px}#glorp-settings .glorp-host .glorp-note{flex-basis:100%;margin:0 0 0 23px}" +
+    "#glorp-settings .glorp-host .glorp-tags{flex:1 1 auto;min-width:0}#glorp-settings .glorp-host .glorp-note{flex-basis:100%;margin:0 0 0 23px}" +
     "#glorp-settings .glorp-tag{display:inline-block;margin:2px 4px 0 0;padding:0 6px;border:1px solid #3a3a3a;border-radius:3px;color:#aaa;font-size:12px;white-space:nowrap}" +
     "#glorp-settings .glorp-up-choose{display:flex;flex-wrap:wrap;gap:4px}#glorp-settings .glorp-up-choice .glorp-note{margin:2px 0 8px}" +
     "#glorp-settings .gs-sites{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}" +
@@ -13774,97 +13774,112 @@
       { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, from Glorp's upload sites once you say so, or from any site with chat's own \"Preview images from any site\"." }));
   }
+  /** A group inside a section that folds, its heading saying what's set now ([summary]). */
+  function group(id, title, summary, fill, onOpen) {
+    return foldable(id, [title, el("span", { "class": "glorp-count", text: summary ? " \u00b7 " + summary : "" })], "h5", fill, onOpen);
+  }
+  /** A labelled list to pick from: options [[value, label]], [change](value as text). */
+  function pickRow(box, id, label, value, options, change) {
+    var sel = el("select", { "class": "form-control", id: id, onchange: function () { change(sel.value); } });
+    options.forEach(function (o) { var opt = el("option", { value: String(o[0]), text: o[1] }); if (String(value) === String(o[0])) opt.selected = true; sel.appendChild(opt); });
+    box.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
+  }
+  function note(text) { return el("p", { "class": "glorp-note", text: text }); }
   function fillStream(form) {
-    form.appendChild(checkRow("Destiny on Kick when he's live there", state.local.preferKick === true, setPreferKick,
-      { title: "Bigscreen picks YouTube when Destiny is live on both, unless you press its switch button. Kick runs ahead of YouTube's delay." }));
-    form.appendChild(el("p", { "class": "glorp-note", text: "Bigscreen otherwise switches to YouTube once it goes live, even after Kick has started. Its switch button still changes it until the page is loaded again. This browser only." }));
+    form.appendChild(note("All of this is kept in this browser only."));
+    form.appendChild(group("stream-platform", "Destiny's stream", state.local.preferKick === true ? "Kick when he's live there" : "as bigscreen picks", function (box) {
+      box.appendChild(checkRow("Destiny on Kick when he's live there", state.local.preferKick === true, setPreferKick,
+        { title: "Kick runs ahead of YouTube's delay" }));
+      box.appendChild(note("Bigscreen otherwise picks YouTube when he's live on both. Its switch button still works until the page reloads."));
+    }));
     fillPlayers(form);
     var keys = autoOpenList();
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Streams that open by themselves" }),
-      el("p", { "class": "glorp-note glorp-under", text: keys.length ?
-        "On bigscreen, while Destiny isn't live and you aren't watching another embed, the first of these that chat is watching opens, ahead of what the site hosts. It closes when Destiny goes live or it leaves the list. This browser only." :
-        "None yet. On bigscreen, the ⋯ beside a stream in the list of what chat is watching (or a right-click on it) has \"Open by itself when it's here\"." })]));
-    keys.forEach(function (k, i) {
-      form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
-        el("span", { "class": "gs-stream-key", text: autoOpenLabel(k) }),
-        i > 0 ? el("button", { type: "button", "class": "btn glorp-secondary", text: "↑", "aria-label": "Before the one above", tip: "Tried before the one above",
-          onclick: function () { var l = autoOpenList(); l.splice(i, 1); l.splice(i - 1, 0, k); state.local.autoOpen = l; save(); apply(); } }) : null,
-        el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setAutoOpen(k, false); } }),
-      ]));
-    });
+    form.appendChild(group("stream-autoopen", "Streams that open by themselves", keys.length ? keys.length + " listed" : "none", function (box) {
+      box.appendChild(note(keys.length ?
+        "While Destiny is offline and you're not watching another embed, the first of these that chat is watching opens. It closes when he goes live." :
+        "Add one from the \u22ef beside a stream in bigscreen's list: \"Open by itself when it's here\"."));
+      keys.forEach(function (k, i) {
+        box.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
+          el("span", { "class": "gs-stream-key", text: autoOpenLabel(k) }),
+          i > 0 ? el("button", { type: "button", "class": "btn glorp-secondary", text: "\u2191", "aria-label": "Before the one above", tip: "Tried before the one above",
+            onclick: function () { var l = autoOpenList(); l.splice(i, 1); l.splice(i - 1, 0, k); state.local.autoOpen = l; save(); apply(); } }) : null,
+          el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setAutoOpen(k, false); } }),
+        ]));
+      });
+    }));
     fillMulti(form);
   }
   function fillPlayers(form) {
     var cfg = playerConfig(state.local);
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Glorp in the stream players" }),
-      el("p", { "class": "glorp-note glorp-under", text: "Glorp's controls in place of the players' own, on bigscreen and wherever Kick's and AngelThump's players are embedded: the channel and the stream's title along the top, play, sound, the timeline and settings along the bottom. On Kick, pausing a live stream and playing again goes on from where it was paused, Destiny's timeline shows the LWOD chapters written so far (from the Last Week on Destiny sheet), and the camera and scissors make a screenshot or a clip (S, C) to save, copy (a screenshot) or upload through Glorp's upload, which leaves the link in your message box. They show while the mouse moves over the player. Keys: Space or K, M, F, and the arrows to go back or on. This browser only." })]));
-    form.appendChild(checkRow("Kick: catch up with live, rewind to the start of the broadcast, keep a quality", cfg.kick, keepLocal("playerKick"),
-      { title: "Rewinding plays Kick's recording of the broadcast, and its Catch up button plays it faster until it reaches live" }));
-    form.appendChild(checkRow("Linkers: catch up with live, rewind, save while paused (Glorp plays the stream in Linkers' embed)", cfg.linkers, keepLocal("playerLinkers"),
-      { title: "Linkers' own player keeps up with live by itself; Glorp's adds the timeline, rewinding, saving while paused and the menus it has on AngelThump" }));
-    form.appendChild(checkRow("AngelThump: catch up with live, how far behind it is, which server it comes from", cfg.at, keepLocal("playerAt"),
-      { title: "Fastest asks each of AngelThump's servers for the stream once and takes the quickest; one that fails is left for a minute" }));
-    var choose = function (id, label, value, options, change) {
-      var sel = el("select", { "class": "form-control", id: id, onchange: function () { change(sel.value); } });
-      options.forEach(function (o) { var opt = el("option", { value: String(o[0]), text: o[1] }); if (String(value) === String(o[0])) opt.selected = true; sel.appendChild(opt); });
-      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
-    };
+    var on = [["Kick", cfg.kick], ["AngelThump", cfg.at], ["Linkers", cfg.linkers]].filter(function (x) { return x[1]; }).map(function (x) { return x[0]; });
+    form.appendChild(group("stream-players", "Glorp's players", on.length ? on.join(", ") : "off", function (box) {
+      box.appendChild(note("Glorp's controls in place of the players' own: the title along the top, play, sound, the timeline and settings along the bottom. In fullscreen: Space or K, M, F and the arrows."));
+      box.appendChild(checkRow("Kick: rewind to the broadcast's start, LWOD chapters, screenshots and clips (S, C)", cfg.kick, keepLocal("playerKick"),
+        { title: "A pause goes on from where it was; Destiny's timeline shows the LWOD chapters written so far; a screenshot or clip can be saved, copied or uploaded" }));
+      box.appendChild(checkRow("AngelThump: rewind, save while paused, pick its server", cfg.at, keepLocal("playerAt"),
+        { title: "Fastest asks each of AngelThump's servers once and takes the quickest; one that fails is left for a minute" }));
+      box.appendChild(checkRow("Linkers: rewind and save while paused", cfg.linkers, keepLocal("playerLinkers"),
+        { title: "Glorp plays the stream in Linkers' embed itself, with the same controls as on AngelThump" }));
+      PLAYER_OTHERS.forEach(function (o) {
+        if (playersSeen[o[0]] !== true) return;
+        box.appendChild(note(o[1] + " is installed, so Glorp leaves " + o[2] + " to it."));
+        box.appendChild(checkRow("Say so in chat", !playerWarnHidden(o[0]), function (v) { hidePlayerWarn(o[0], !v); }, { sub: true }));
+      });
+    }));
     var own = function (list, v, label) { return list.some(function (o) { return String(o[0]) === String(v); }) ? list : list.concat([[v, label]]); };
-    choose("glorp-player-catchup", "Catching up with live", cfg.catchUp, own([[1, "Off"], [1.25, "Up to 1.25×"], [1.5, "Up to 1.5×"], [2, "Up to 2×"], [3, "Up to 3×"]], cfg.catchUp, "Up to " + cfg.catchUp + "×"),
-      function (v) { state.local.playerCatchUp = Number(v); save(); apply(); });
-    var delay = Object.keys(PLAYER_BEHIND).filter(function (k) { return PLAYER_BEHIND[k] === cfg.behind; })[0] || "close";
-    choose("glorp-player-delay", "Catch up once it's further behind than", delay, [["close", "About 3.5 s"], ["steadier", "About 8 s"], ["steadiest", "About 15 s"]],
-      function (v) { state.local.playerDelay = v; save(); apply(); });
-    form.appendChild(el("p", { "class": "glorp-note", text: "Faster the further behind, easing off as it gets close, and only while enough is buffered. A stall holds it 2 s further back." }));
-    choose("glorp-player-rewind", "AngelThump: rewind up to", String(cfg.rewind), own([["30", "30 s"], ["60", "1 min"], ["120", "2 min"], ["0", "As much as the browser keeps (about 3 min)"]], String(cfg.rewind), clockText(cfg.rewind)),
-      function (v) { state.local.playerRewind = Number(v); save(); apply(); });
-    choose("glorp-player-save-at", "AngelThump: save the stream while paused", (cfg.saveDisk ? "d" : "") + cfg.saveAt,
-      [["0", "Off"], ["256", "In memory, up to 256 MB"], ["512", "In memory, up to 512 MB"], ["1024", "In memory, up to 1 GB"],
-        ["d1024", "On disk, up to 1 GB"], ["d2048", "On disk, up to 2 GB"], ["d4096", "On disk, up to 4 GB"]],
-      function (v) { state.local.playerSaveDisk = v.charAt(0) === "d"; state.local.playerSaveAt = Number(v.replace("d", "")); save(); apply(); });
-    form.appendChild(el("p", { "class": "glorp-note", text: "AngelThump keeps only the last 12 s or so. With this on, a pause keeps downloading the stream (about 45 MB a minute at 6 Mbps), and play goes on from the pause and catches up with live. In memory it's gone when the player closes; on disk it goes into the player site's own storage in this browser, with only a list of the pieces in memory, and is deleted as it's dropped. The room is one total for every player saving in this browser, in every tab. The oldest goes first when it's full; it's dropped a minute after catching up. The saved part is on the timeline too, with pictures. Rewinding through what was already played needs none of this: AngelThump's player keeps a few minutes of it. Kick keeps a recording of its own." }));
-    PLAYER_OTHERS.forEach(function (o) {
-      if (playersSeen[o[0]] !== true) return;
-      form.appendChild(el("p", { "class": "glorp-note", text: o[1] + " is installed, so Glorp leaves " + o[2] + " to it." }));
-      form.appendChild(checkRow("Say so in chat", !playerWarnHidden(o[0]), function (v) { hidePlayerWarn(o[0], !v); }, { sub: true }));
-    });
+    form.appendChild(group("stream-catchup", "Catching up with live", cfg.catchUp > 1 ? "up to " + cfg.catchUp + "\u00d7, from " + cfg.behind + " s behind" : "off", function (box) {
+      pickRow(box, "glorp-player-catchup", "Up to", cfg.catchUp, own([[1, "Off"], [1.25, "1.25\u00d7"], [1.5, "1.5\u00d7"], [2, "2\u00d7"], [3, "3\u00d7"]], cfg.catchUp, cfg.catchUp + "\u00d7"),
+        function (v) { state.local.playerCatchUp = Number(v); save(); apply(); });
+      var delay = Object.keys(PLAYER_BEHIND).filter(function (k) { return PLAYER_BEHIND[k] === cfg.behind; })[0] || "close";
+      pickRow(box, "glorp-player-delay", "Once it's further behind than", delay, [["close", "About 3.5 s"], ["steadier", "About 8 s"], ["steadiest", "About 15 s"]],
+        function (v) { state.local.playerDelay = v; save(); apply(); });
+      box.appendChild(note("Faster the further behind, easing off near live. A stall holds it 2 s further back."));
+    }));
+    var mode = !(cfg.saveAt > 0) ? "off" : cfg.saveDisk ? "disk" : "memory";
+    var room = function (mb) { return mb >= 1024 ? mb / 1024 + " GB" : mb + " MB"; };
+    var saving = mode === "off" ? "saving off" : "saving " + (mode === "disk" ? "on disk" : "in memory") + ", " + room(cfg.saveAt);
+    form.appendChild(group("stream-saving", "AngelThump and Linkers: rewind and saving", "rewind " + (cfg.rewind ? clockText(cfg.rewind) : "as kept") + ", " + saving, function (box) {
+      pickRow(box, "glorp-player-rewind", "Rewind up to", String(cfg.rewind), own([["30", "30 s"], ["60", "1 min"], ["120", "2 min"], ["0", "As much as the browser keeps (about 3 min)"]], String(cfg.rewind), clockText(cfg.rewind)),
+        function (v) { state.local.playerRewind = Number(v); save(); apply(); });
+      pickRow(box, "glorp-player-save-at", "Save the stream while paused", mode, [["off", "Off"], ["memory", "In memory"], ["disk", "On disk"]], function (v) {
+        state.local.playerSaveDisk = v === "disk";
+        state.local.playerSaveAt = v === "off" ? 0 : v === mode ? cfg.saveAt : v === "disk" ? 2048 : 512;
+        save(); apply();
+      });
+      if (mode !== "off") pickRow(box, "glorp-player-room", "Room", cfg.saveAt, (mode === "disk" ? [1024, 2048, 4096] : [256, 512, 1024]).map(function (mb) { return [mb, room(mb)]; }),
+        function (v) { state.local.playerSaveAt = Number(v); save(); apply(); });
+      box.appendChild(note("A pause keeps downloading the stream (about 45 MB a minute at 6 Mb/s), so play goes on from it. The room is one total for every player saving in this browser. The players' own menus have these too."));
+    }));
   }
   function fillMulti(form) {
     var keys = multiList();
-    form.appendChild(el("div", { "class": "form-group" }, [el("label", { text: "Several streams at once" }),
-      el("p", { "class": "glorp-note glorp-under", text: (keys.length ?
-        "Played beside bigscreen's own player, and back after a reload." :
-        "None yet. On bigscreen, the ⋯ beside a stream in the list of what chat is watching has \"Watch alongside\".") +
-        " Each is a whole player, so " + MULTI_MAX + " at most. Not in a narrow or upright window. This browser only." }),
-      el("p", { "class": "glorp-note", text: "The button beside Popout above chat switches the layout; floating ones have a slider for how see-through they are. Hold Alt to reach a player's own controls under Glorp's bar, or the main stream under floating ones." })]));
-    var main = multiMain();
-    keys.forEach(function (k) {
-      form.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
-        el("span", { "class": "gs-stream-key", text: k + (k === main ? " (the main stream now)" : "") }),
-        el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setMulti(k, false); } }),
-      ]));
-    });
-    var pick = function (id, label, key, value, options) {
-      var sel = el("select", { "class": "form-control", id: id, onchange: function () { state.local[key] = sel.value; save(); apply(); } });
-      options.forEach(function (o) { var opt = el("option", { value: o[0], text: o[1] }); if (value === o[0]) opt.selected = true; sel.appendChild(opt); });
-      form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": id, text: label }), sel]));
-    };
-    pick("glorp-multi-layout", "How they're laid out", "multiLayout", multiLayout(), [
-      ["strip", "The main stream big, the others in a row under it"],
-      ["side", "The main stream big, the others in a column beside it"],
-      ["grid", "All the same size"],
-      ["float", "Floating over the main stream, moved by their bar and sized from their corner"]]);
-    pick("glorp-multi-sound", "Sound", "multiSound", multiOneSound() ? "one" : "all", [
-      ["one", "Only the main stream; the speaker on another makes it the main one"],
-      ["all", "Every stream, each with its player's own volume"]]);
-    form.appendChild(checkRow("DGG Radio's stream plays with sound beside the main one", multiRadioLoud(), keepLocal("multiRadioLoud"),
-      { sub: true, disabled: !multiOneSound(), title: "With sound from the main stream only: the stream the DGG Radio card's station plays on, as its admin set it on DGG Radio, is heard beside it, as music under another stream" }));
-    form.appendChild(el("p", { "class": "glorp-note", text: "With sound from the main stream only, the others start muted, so streams whose players can't be muted that way (Rumble, AngelThump) can only be added with every stream's sound on; one that was the main stream keeps its place beside it without a player, until you load it anyway. A player is loaded again when this changes." }));
-    if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
-      var back = el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
-        onclick: function () { delete state.local.multiPos; save(); apply(); } });
-      form.appendChild(el("div", { "class": "form-group" }, [back]));
-    }
+    form.appendChild(group("stream-multi", "Several streams at once", keys.length ? keys.length + " beside the main one" : "none", function (box) {
+      box.appendChild(note((keys.length ? "Played beside bigscreen's own player, and back after a reload." :
+        "Add one from the \u22ef beside a stream in bigscreen's list: \"Watch alongside\".") + " " + MULTI_MAX + " at most. Hold Alt to reach the player under Glorp's bar."));
+      var main = multiMain();
+      keys.forEach(function (k) {
+        box.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
+          el("span", { "class": "gs-stream-key", text: k + (k === main ? " (the main stream now)" : "") }),
+          el("button", { type: "button", "class": "btn glorp-secondary", text: "Remove", onclick: function () { setMulti(k, false); } }),
+        ]));
+      });
+      var set = function (key) { return function (v) { state.local[key] = v; save(); apply(); }; };
+      pickRow(box, "glorp-multi-layout", "Layout", multiLayout(), [
+        ["strip", "The main stream big, the others in a row under it"],
+        ["side", "The main stream big, the others in a column beside it"],
+        ["grid", "All the same size"],
+        ["float", "Floating over the main stream"]], set("multiLayout"));
+      pickRow(box, "glorp-multi-sound", "Sound", multiOneSound() ? "one" : "all", [
+        ["one", "Only the main stream"],
+        ["all", "Every stream"]], set("multiSound"));
+      box.appendChild(checkRow("DGG Radio's stream plays with sound beside the main one", multiRadioLoud(), keepLocal("multiRadioLoud"),
+        { sub: true, disabled: !multiOneSound(), title: "The stream DGG Radio's station plays on is heard beside the main one, as music under another stream" }));
+      box.appendChild(note("With sound from the main stream only, a speaker makes another stream the main one. Rumble and AngelThump can't start muted, so they wait until you load them."));
+      if (multiLayout() === "float" && state.local.multiPos && Object.keys(state.local.multiPos).length) {
+        box.appendChild(el("div", { "class": "form-group" }, [el("button", { type: "button", "class": "btn glorp-secondary", text: "Put floating streams back",
+          onclick: function () { delete state.local.multiPos; save(); apply(); } })]));
+      }
+    }));
   }
   function fillOverlay(form) {
     form.appendChild(el("p", { "class": "glorp-note", text: "On bigscreen in cinema mode: the button beside Popout above chat lays chat over the stream, the one after it makes chat float, and the slider there sets the background behind chat. Hold Alt to reach the player under it." }));
@@ -13946,23 +13961,35 @@
       ]));
     }
     var cur = uploadHost(uploadHostId());
-    var hosts = el("div", { "class": "glorp-hosts", role: "radiogroup", "aria-labelledby": "glorp-upload-host-label" });
-    uploadHosts().filter(function (h) { return h.flow !== "gone"; }).forEach(function (h) {
-      var usable = hostUsable(h);
+    // One line per host; what the picked one says (how long it keeps uploads, who sees what,
+    // its site and terms) under it only. Hosts that can't be used now are folded away.
+    var hostRow = function (h, usable) {
       var pick = el("input", { type: "radio", name: "glorp-upload-host", value: h.id, onchange: function () { if (pick.checked) set("uploadHost", h.id); } });
       pick.checked = h.id === cur.id;
       pick.disabled = !usable;
+      var picked = h.id === cur.id;
       var why = usable ? null : h.off ? hostOffNote(h) : h.flow === "controlc" && !CONTROLC_OPEN ? CONTROLC_CLOSED : null;
-      hosts.appendChild(el("label", { "class": "glorp-host" + (usable ? "" : " glorp-host-off") }, [
+      return el("label", { "class": "glorp-host" + (usable ? "" : " glorp-host-off") }, [
         pick, el("span", { "class": "glorp-host-name", text: h.longLabel || h.label }),
-        tagsNode(h, h.id === cur.id ? uploadExpiry(h) : null),
+        tagsNode(h, picked ? uploadExpiry(h) : null),
         why ? el("span", { "class": "glorp-note", text: why }) : null,
-        !why && h.keepsNote && !hostKey(h) ? el("span", { "class": "glorp-note", text: h.keepsNote }) : null,
-        hostAbout(h, "span"),
-      ]));
+        picked && !why && h.keepsNote && !hostKey(h) ? el("span", { "class": "glorp-note", text: h.keepsNote }) : null,
+        picked ? hostAbout(h, "span") : null,
+      ]);
+    };
+    var hosts = el("div", { "class": "glorp-hosts", role: "radiogroup", "aria-labelledby": "glorp-upload-host-label" }), unusable = [];
+    uploadHosts().filter(function (h) { return h.flow !== "gone"; }).forEach(function (h) {
+      var usable = hostUsable(h);
+      if (!usable && h.id !== cur.id) unusable.push(h);
+      else hosts.appendChild(hostRow(h, usable));
     });
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { id: "glorp-upload-host-label", text: "Upload to" }), syncMark("uploadHost", cur.id), hosts]));
-    uploadHosts().filter(function (h) { return h.account && h.flow === "form"; }).forEach(function (h) { form.appendChild(hostAccountBox(h)); });
+    if (unusable.length) form.appendChild(group("upload-unavailable", "Not available now", unusable.map(function (h) { return h.label; }).join(", "), function (box) {
+      var list = el("div", { "class": "glorp-hosts" });
+      unusable.forEach(function (h) { list.appendChild(hostRow(h, false)); });
+      box.appendChild(list);
+    }));
+    if (cur.account && cur.flow === "form") form.appendChild(hostAccountBox(cur));
     if (cur.expiries && cur.expiries.length) {
       var time = uploadExpiry(cur);
       var timeSel = el("select", { "class": "form-control", id: "glorp-upload-time", onchange: function () { set("uploadExpiry", timeSel.value); } });
@@ -13975,8 +14002,12 @@
       form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-controlc-time", text: "Delete after" }), ccSel]));
       form.appendChild(el("div", { id: "glorp-controlc", "class": "form-group" }));
     }
-    form.appendChild(el("p", { "class": "glorp-note", text: "Pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4; not ControlC), up to each host's limit (shown with it); a longer video can be cut to a part that fits, and its sound taken out, in the upload dialog. The upload dialog can also send one upload somewhere else. Hidden details are always removed first, and nothing is uploaded if any are left. If pasting a file copied in your file manager doesn't work (Firefox on Linux pastes only where it is), drag it onto chat instead. Cutting and muting use Mediabunny (MPL-2.0), downloaded unchanged from jsDelivr (about 760 KB) the first time you cut a video on a page." }));
-    form.appendChild(el("p", { "class": "glorp-note", text: "Once a day, when the upload dialog opens, Glorp reads strawwaffle.dev/glorp/upload-hosts.json to learn of a host that has stopped working. It sends nothing else." }));
+    form.appendChild(group("upload-how", "How uploads work", "", function (box) {
+      box.appendChild(note("Pictures (JPEG, PNG, WebP, GIF) and videos (WebM, MP4; not ControlC), up to the host's limit. In the upload dialog a longer video can be cut to fit and muted, and one upload can go to another host."));
+      box.appendChild(note("Hidden details (location, camera, dates) are always removed first; nothing is uploaded if any are left."));
+      box.appendChild(note("If pasting a file copied in your file manager doesn't work (Firefox on Linux), drag it onto chat instead."));
+      box.appendChild(note("Cutting uses Mediabunny (MPL-2.0), downloaded unchanged from jsDelivr (about 760 KB) the first time you cut a video on a page. Once a day Glorp reads strawwaffle.dev/glorp/upload-hosts.json to learn of a host that stopped working; it sends nothing."));
+    }));
     form.appendChild(foldable("recent-uploads", "Recent uploads", "h5", function (box) {
       box.appendChild(el("div", { id: "glorp-recent" }));
     }, renderRecent));
@@ -14144,14 +14175,23 @@
         var words = row.textContent + " " + Array.prototype.map.call(row.querySelectorAll("[title]"), function (t) { return t.title; }).join(" ") + " " + (row.title || "");
         return words.toLowerCase().indexOf(q) >= 0;
       });
-      if (!rows.length && (x[1] + " " + (SECTION_WORDS[x[0]] || "")).toLowerCase().indexOf(q) >= 0) rows = all;
+      var whole = false;
+      if (!rows.length && (x[1] + " " + (SECTION_WORDS[x[0]] || "")).toLowerCase().indexOf(q) >= 0) { rows = all; whole = true; }
       if (!rows.length) return;
       any = true;
       content.appendChild(el("h3", { "class": "gs-found-head" }, [el("button", { type: "button", text: x[1], tip: "Open " + x[1], onclick: function () {
         state.local.settingsSection = x[0]; save(); panelSearch.value = ""; panelQuery = ""; panel.classList.add("gs-in-section"); renderSettings();
       } })]));
       var keep = el("div", { "class": "gs-section", "data-section": x[0] });
-      rows.forEach(function (row) { keep.appendChild(row); });
+      rows.forEach(function (row) {
+        // A group with what was searched for inside shows open (not kept: it's folded again after).
+        if (!whole && row.classList.contains("glorp-fold")) {
+          var body = row.querySelector(".glorp-fold-body"), head = row.querySelector(".glorp-fold-head");
+          if (body) body.hidden = false;
+          if (head) head.setAttribute("aria-expanded", "true");
+        }
+        keep.appendChild(row);
+      });
       content.appendChild(keep);
     });
     if (!any) content.appendChild(el("p", { "class": "glorp-note gs-none", text: "No settings match \u201c" + panelQuery + "\u201d." }));

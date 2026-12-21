@@ -167,6 +167,11 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await page.fill("#glorp-settings-search", "update");
       s = await state(page);
       assert(s.found.indexOf("About") >= 0, JSON.stringify(s));
+      // A setting inside a folded group: the group shows open, the setting visible.
+      await page.fill("#glorp-settings-search", "save the stream while paused");
+      s = await state(page);
+      assert.deepStrictEqual(s.found, ["Bigscreen's stream"], JSON.stringify(s));
+      assert(await page.locator("#glorp-settings .gs-content #glorp-player-save-at").isVisible(), "the folded group opened");
       await page.fill("#glorp-settings-search", "zzzz");
       assert(/No settings match/.test(await page.textContent("#glorp-settings .gs-content")));
     });
