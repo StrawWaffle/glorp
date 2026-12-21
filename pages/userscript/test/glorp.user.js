@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.8
+// @version      4.29-test.9
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -2044,15 +2044,20 @@
       // player while Glorp has it (Glorp's listener comes first and stops it), and Glorp plays
       // the stream with its hls.js (the @require) in a video of its own in #player-mount.
       // Linkers' embed starts muted unless its address has muted=0, and plays unless autoplay=0.
-      var own = { Hls: !AT && typeof glorpHls === "function" ? glorpHls() : null, hls: null, video: null, url: null, retry: null };
+      var own = { Hls: !AT && typeof glorpHls === "function" ? glorpHls() : null, hls: null, video: null, url: null, retry: null, notLive: 0 };
       if (!AT) document.addEventListener("linkers:streaming-channel", function (e) { if (on()) e.stopImmediatePropagation(); }, true);
+      function streamKey(u) { try { var x = new URL(u); return x.origin + x.pathname; } catch (e) { return String(u); } }
       function ownAttach(url) {
-        if (own.hls && own.url === url) return;
+        if (own.hls && own.url && streamKey(own.url) === streamKey(url)) return;
         ownDetach();
         var Hls = own.Hls, mount = document.getElementById("player-mount") || document.body;
         if (!Hls || !Hls.isSupported()) { plog("hls.js can't play here"); return; }
-        var v = own.video || (own.video = make("video", { id: "glorp-linkers-video", playsinline: "" }));
-        if (!v.parentNode) { v.muted = params.get("muted") !== "0"; mount.appendChild(v); }
+        if (!own.video) {
+          own.video = make("video", { id: "glorp-linkers-video", playsinline: "" });
+          own.video.muted = params.get("muted") !== "0";
+        }
+        var v = own.video;
+        if (!v.parentNode) mount.appendChild(v);
         var h = own.hls = new Hls({ lowLatencyMode: false, liveSyncDuration: 9, maxBufferLength: 30, backBufferLength: cfg.rewind > 0 ? cfg.rewind : Infinity });
         own.url = url;
         wrapLoader(h);
@@ -2175,7 +2180,14 @@
         if (want && !running) start();
         else if (!want && running) stop();
       }
-      changed = function () { decide(); keepRewind(); if (ui) { ui.refreshMenu(); ui.render(); } };
+      changed = function () {
+        decide();
+        keepRewind();
+        // Saving turned off while paused: what was saved goes now (while playing it, it goes
+        // as it plays).
+        if (rec && !(cfg.saveAt > 0) && video && video.paused) { plog("saving turned off: what was saved is dropped"); stopSaving(); }
+        if (ui) { ui.refreshMenu(); ui.render(); }
+      };
       // How much of what was watched the player keeps (the Rewind setting).
       function keepRewind() {
         var h = findHls();
@@ -2320,11 +2332,18 @@
         var m = model();
         stopSaving();
         if (!video) return;
+        var wasHeld = !!held;
         releaseLoad();
-        var h = findHls(), t = m ? m.anchor.start + (m.right - m.anchor.pdt) / 1000 : h && h.liveSyncPosition;
         seekedAt = Date.now();
-        if (isFinite(t)) video.currentTime = t;
-        if (video.paused) { ownPlay = true; video.play().catch(function () {}); }
+        if (wasHeld) {
+          // Its playlist is from the pause: live once a fresh one is in (seekLater).
+          var dh = details();
+          pendingSeek = { live: true, edge: dh ? dh.edge : 0, until: Date.now() + 10000 };
+        } else {
+          var h = findHls(), t = m ? m.anchor.start + (m.right - m.anchor.pdt) / 1000 : h && h.liveSyncPosition;
+          if (isFinite(t)) video.currentTime = t;
+        }
+        if (video.paused) { ownPlay = true; video.play().catch(function () { ownPlay = false; }); }
       }
       // [time] on the timeline: in what the player has (played, in its playlist, or saved
       // since a pause, which is in its playlist too) it goes there; at the end, live. A pause
@@ -2337,12 +2356,12 @@
         ms = Math.max(ms, m.left);
         var t = m.anchor.start + (ms - m.anchor.pdt) / 1000, d = details();
         var there = bufferedRange(t) || (d && d.fragments.length && t >= d.fragments[0].start && t <= d.edge) || savedPiece(ms);
-        holdBack();
         if (!there) {
           // In a hole the player skipped and no longer lists: on from the end of it.
           for (var i = 0; i < video.buffered.length; i++) if (video.buffered.start(i) > t) { t = video.buffered.start(i) + 0.1; there = true; break; }
         }
         if (!there) return;
+        holdBack();
         // Past the end of the playlist the player has (it was held while paused): the browser
         // won't seek further than that, so the seek waits until the playlist has it (seekLater).
         var dd = details();
@@ -2370,10 +2389,24 @@
         r.order.forEach(function (sn) { s += r.pieces[sn].dur; });
         return Math.max(0, s - r.offset);
       }
+      // A timer that keeps time in a tab out of sight: Chrome slows a page's own to once a
+      // minute there after 5 minutes (a paused player makes no sound), and saving needs every
+      // piece. A worker's isn't slowed so; a page's own if a worker can't be made.
+      function steadyTimer(fn, ms) {
+        try {
+          var url = URL.createObjectURL(new Blob(["setInterval(function () { postMessage(0); }, " + ms + ");"], { type: "text/javascript" }));
+          var w = new Worker(url);
+          w.onmessage = function () { fn(); };
+          return { stop: function () { w.terminate(); URL.revokeObjectURL(url); } };
+        } catch (e) {
+          var id = setInterval(fn, ms);
+          return { stop: function () { clearInterval(id); } };
+        }
+      }
       // Paused (or paused again while still catching up): saving from the piece playing.
       function startSaving() {
         if (!(cfg.saveAt > 0) || !video) return;
-        if (rec) { rec.pausedAt = Date.now(); if (!rec.timer) { rec.timer = setInterval(recordTick, 2000); recordTick(); } return; }
+        if (rec) { rec.pausedAt = Date.now(); if (!rec.timer) { rec.timer = steadyTimer(recordTick, 2000); recordTick(); } return; }
         var h = findHls(), d = details();
         if (!d || d.live === false) return;
         var t = video.currentTime, frag = d.fragments.filter(function (f) { return f.start <= t + 0.05 && t < f.start + f.duration; })[0];
@@ -2391,13 +2424,13 @@
         var initUrl = frag.initSegment && frag.initSegment.url, r = rec;
         r.needsInit = !!initUrl;
         if (initUrl) fetch(initUrl).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b) r.init = b; }, function () {});
-        r.timer = setInterval(recordTick, 2000);
+        r.timer = steadyTimer(recordTick, 2000);
         recordTick();
       }
       function stopSaving() {
         var r = rec;
         if (!r) return;
-        if (r.timer) clearInterval(r.timer);
+        if (r.timer) r.timer.stop();
         for (var sn in r.thumbs) URL.revokeObjectURL(r.thumbs[sn]);
         endPreview();
         rec = null;
@@ -2426,6 +2459,7 @@
           // The stream started over (new pieces elsewhere): what was saved doesn't go on into it.
           if (r.path && pl.path && pl.path !== r.path) { stopSaving(); return; }
           r.map = pl.map || r.map;
+          if (pl.pieces.length) r.liveFirst = pl.pieces[0].sn;
           r.path = pl.path || r.path;
           r.target = pl.target || r.target;
           if (!r.init && pl.map) fetch(pl.map).then(function (res) { return res.ok ? res.arrayBuffer() : null; }).then(function (b) { if (b && !r.init) r.init = b; }, function () {});
@@ -2520,7 +2554,7 @@
         playedOn();
         releaseLoad();
         ownPlay = true;
-        video.play().catch(function () {});
+        video.play().catch(function () { ownPlay = false; });
       }
       // A loader class for hls.js answering from [serve](url), which gives { data } (now or
       // later), { url } (fetched there instead), null (not there) or undefined (not Glorp's:
@@ -2537,8 +2571,12 @@
           var self = this, got = serve(String(context.url));
           this.ctx = context;
           if (got === undefined) { this.own = null; return this.inner.load(context, config, callbacks); }
-          var st = this.own = { aborted: false, loaded: 0, retry: 0, total: 0, chunkCount: 0, bwEstimate: 0,
-            loading: { start: performance.now(), first: 0, end: 0 }, parsing: { start: 0, end: 0 }, buffering: { start: 0, first: 0, end: 0 } };
+          // The stats hls.js already holds (it took the loader's before calling load): filled in
+          // place, or what it reads for this piece stays empty and its bandwidth guess sinks.
+          var st = this.inner.stats && typeof this.inner.stats === "object" ? this.inner.stats : {};
+          st.aborted = false; st.loaded = 0; st.total = 0; st.chunkCount = 0; st.bwEstimate = 0; st.retry = st.retry || 0;
+          st.loading = { start: performance.now(), first: 0, end: 0 }; st.parsing = { start: 0, end: 0 }; st.buffering = { start: 0, first: 0, end: 0 };
+          this.own = st;
           var fail = function (code) { if (!self.gone) callbacks.onError({ code: code || 404, text: "Not saved" }, context, null, st); };
           Promise.resolve(got).then(function (got) {
             if (self.gone) return;
@@ -2591,6 +2629,9 @@
         var cur = currentSn();
         while (r.order.length && r.order[0] < cur - 1) dropPiece(r);
         reportUse(r.bytes);
+        // Playing what the live playlist still lists: nothing saved is needed any more (also
+        // with catching up off, or rewound, when it may never be back on time).
+        if (r.liveFirst != null && cur >= r.liveFirst + 1) { plog("back within the live playlist: what was saved is dropped"); stopSaving(); return; }
         if (back || !(isFinite(lat) && lat <= aim() + 1.5)) { r.caughtAt = 0; return; }
         if (!r.caughtAt) r.caughtAt = Date.now();
         else if (Date.now() - r.caughtAt > 5000) { plog("back on time: what was saved is dropped"); stopSaving(); }
@@ -2816,8 +2857,9 @@
             if (c) info = { channel: c.name || channelName, title: c.title || "", viewers: c.viewerCount != null && isFinite(Number(c.viewerCount)) ? Number(c.viewerCount) : null,
               startedAt: (pb && Date.parse(pb.startedAt || "")) || null };
             if (!running || !b) return;
-            if (pb && pb.url) ownAttach(pb.url);
-            else ownDetach();
+            // One answer that isn't live may be a hiccup: the second in a row ends it.
+            if (pb && pb.url) { own.notLive = 0; ownAttach(pb.url); }
+            else if (++own.notLive >= 2) ownDetach();
           }).catch(function () {}).then(function () {
             if (!running) return;
             infoTimer = setTimeout(refresh, 10000);
@@ -2854,10 +2896,13 @@
           if (video) video.removeEventListener("waiting", onWaiting);
           video = v;
           liveRate = 1;
-          if (video) {
-            video.addEventListener("waiting", onWaiting);
-            // Paused or played from outside Glorp's buttons (picture in picture, media keys).
-            video.addEventListener("pause", function (e) { if (e.currentTarget === video && !video.ended) { pauseAt = Date.now(); startSaving(); } });
+          if (video) video.addEventListener("waiting", onWaiting);
+          // Once per video (Linkers' comes back after a reattach).
+          if (video && !video.__glorpWired) {
+            video.__glorpWired = true;
+            // Paused or played from outside Glorp's buttons (picture in picture, media keys);
+            // not the pause of a video taken off the page.
+            video.addEventListener("pause", function (e) { if (e.currentTarget === video && !video.ended && video.isConnected) { pauseAt = Date.now(); startSaving(); } });
             video.addEventListener("play", function (e) {
               if (e.currentTarget !== video) return;
               if (ownPlay) { ownPlay = false; return; }
