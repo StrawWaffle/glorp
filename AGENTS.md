@@ -211,7 +211,8 @@
   wrapped so other pages only parse it; `glorpHls()`). Glorp's listener
   stops the embed's `linkers:streaming-channel` event, so Linkers' player
   never starts, and asks Linkers' bootstrap every 10 s for the stream
-  (`channel.playback.url`, live or not) and the title and viewers; its video
+  (`channel.playback.url`, live or not; the same address whatever its query,
+  and two answers in a row before it stops) and the title and viewers; its video
   (`#glorp-linkers-video`) goes in `#player-mount`, muted unless the address
   has `muted=0`, playing unless `autoplay=0`, as Linkers' embed does. AngelThump
   and Linkers share one block (`hlsSite(kind)`): the timeline, saving while
@@ -278,7 +279,12 @@
   stays. Paused, its loading is held (`stopLoad`; otherwise, once the pause is
   older than its ~12 s playlist, it fetches stray pieces near live that push
   out what can be rewound) and started again on play or a seek. Played saved
-  pieces go as it plays; 5 s back on time, the rest go. Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
+  pieces go as it plays; once it plays what the live playlist still lists,
+  or 5 s back on time, the rest go. Saving's timer runs in a small worker
+  (`steadyTimer`): Chrome slows a hidden tab's own timers to once a minute,
+  which would miss pieces and let other tabs think the page gone. The
+  wrapped loader fills the stats object hls.js already holds, so its
+  bandwidth estimate counts served pieces. Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
   buffer limit so no live piece is missed. Hover pictures: a 192x108 JPEG of
   the playing moment every 2 s, and for saved pieces never played, one drawn
   by a hidden second hls.js on them, made on the first hover.
