@@ -339,8 +339,10 @@
   across, events side by side where they overlap, the nights as a band) or a
   month (`state.local.scheduleView`); `/movies` (dinkdonk's watch log) kept
   in GM `glorp-movies` for 6 hours and searched here with dinkdonk's own
-  history filters (title or notes, "quoted" words together; type, how picked,
-  conductor, picker from the log by count; newest or oldest), a film watched
+  history filters (title or notes, "quoted" words together; type as All /
+  Movies / TV; how picked; conductor and picker as fields that find a name as
+  it's typed, `nameFilter`, from the log by count, arrows, Enter, Escape;
+  newest or oldest; Clear filters), a film watched
   again one line; a vote pinned from chat's broadcast of its link
   (`msg-broadcast`) or, at start, the API's `/votes`: while it's open
   dinkdonk keeps the counts back, so the pin lists the options ("results when
