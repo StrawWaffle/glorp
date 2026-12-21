@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.29-test.13
+// @version      4.29
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*

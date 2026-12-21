@@ -71,9 +71,13 @@ test("AngelThump: only stream servers' /hls/ requests are moved", () => {
 });
 
 test("settings: defaults, and nothing odd gets through", () => {
-  assert.deepStrictEqual(playerConfig({}), { kick: true, at: true, catchUp: 1.5, behind: 3.5, saveAt: 0 });
-  assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest", playerSaveAt: 512 }), { kick: false, at: true, catchUp: 2, behind: 15, saveAt: 512 });
+  assert.deepStrictEqual(playerConfig({}), { kick: true, at: true, linkers: true, catchUp: 1.5, behind: 3.5, saveAt: 0, saveDisk: false, rewind: 0 });
+  assert.deepStrictEqual(playerConfig({ playerKick: false, playerCatchUp: 2, playerDelay: "steadiest", playerSaveAt: 512 }), { kick: false, at: true, linkers: true, catchUp: 2, behind: 15, saveAt: 512, saveDisk: false, rewind: 0 });
   assert.strictEqual(playerConfig({ playerSaveAt: 300 }).saveAt, 0);
+  // Over 1 GB only on disk; on disk with nothing to save is off.
+  assert.strictEqual(playerConfig({ playerSaveAt: 4096 }).saveAt, 1024);
+  assert.deepStrictEqual([playerConfig({ playerSaveAt: 4096, playerSaveDisk: true }).saveAt, playerConfig({ playerSaveAt: 4096, playerSaveDisk: true }).saveDisk], [4096, true]);
+  assert.strictEqual(playerConfig({ playerSaveAt: 0, playerSaveDisk: true }).saveDisk, false);
   assert.strictEqual(playerConfig({ playerCatchUp: 9 }).catchUp, 1.5);
   assert.strictEqual(playerConfig({ playerDelay: "nope" }).behind, 3.5);
 });
@@ -147,7 +151,7 @@ test("AngelThump: saved pieces then live ones, one address each, a gap where one
   const base = "https://glorp-saved.invalid/at/";
   const saved = [{ sn: 10, dur: 2, pdt: "a" }, { sn: 11, dur: 2, pdt: "b" }];
   const live = [{ sn: 11, dur: 2, url: "x/11", pdt: "b" }, { sn: 13, dur: 2.1, url: "x/13", pdt: "d" }];
-  const text = hlsMerged(saved, live, base, 2);
+  const text = hlsMerged(saved, live, base, 2, base + "init.mp4");
   assert.match(text, /#EXT-X-MEDIA-SEQUENCE:10\n/);
   assert.match(text, /#EXT-X-MAP:URI="https:\/\/glorp-saved.invalid\/at\/init.mp4"/);
   const uris = text.split("\n").filter((l) => l && l[0] !== "#");
@@ -156,6 +160,39 @@ test("AngelThump: saved pieces then live ones, one address each, a gap where one
   assert.match(text, /#EXTINF:2.10000,\nhttps:\/\/glorp-saved.invalid\/at\/13.m4s/);
   assert.doesNotMatch(text, /ENDLIST/);
   assert.strictEqual(hlsMerged([], [], base, 2), null);
+});
+
+test("AngelThump: the live playlist with the saved pieces in front, each at its own address", () => {
+  const d = "https://fra1.angelthump.com/hls/abc_yodime/";
+  const saved = [{ sn: 10, dur: 2, pdt: "a", url: d + "10.m4s" }, { sn: 11, dur: 2, pdt: "b", url: d + "11.m4s" }];
+  const live = [{ sn: 11, dur: 2, url: d + "11.m4s", pdt: "b" }, { sn: 13, dur: 2, url: d + "13.m4s", pdt: "d" }];
+  const text = hlsMerged(saved, live, null, 2, d + "init.mp4");
+  assert.match(text, /#EXT-X-MEDIA-SEQUENCE:10\n/);
+  assert.match(text, /#EXT-X-MAP:URI="https:\/\/fra1.angelthump.com\/hls\/abc_yodime\/init.mp4"/);
+  const uris = text.split("\n").filter((l) => l && l[0] !== "#");
+  assert.deepStrictEqual(uris, [10, 11, 12, 13].map((n) => d + n + ".m4s"));
+  assert.match(text, /#EXT-X-GAP\n#EXTINF:2.00000,\nhttps:\/\/fra1.angelthump.com\/hls\/abc_yodime\/12.m4s/);
+});
+
+test("the script runs in Linkers' embed player, with hls.js pinned to the vendored copy", () => {
+  assert(/@match\s+https:\/\/linkers\.ooo\/streaming\/embed\/player\/\*/.test(src));
+  const m = /@require\s+https:\/\/strawwaffle\.dev\/glorp\/userscript\/vendor\/(hls-[\d.]+\.js)#sha256=([0-9a-f]{64})/.exec(src);
+  assert(m, "the hls.js @require");
+  const file = fs.readFileSync(path.join(root, "pages/userscript/vendor", m[1]));
+  assert.strictEqual(require("crypto").createHash("sha256").update(file).digest("hex"), m[2], "the pin is the vendored file's hash");
+  // It only runs when called: glorpHls() gives Hls and leaves no global behind.
+  const vm = require("vm"), ctx = {};
+  ctx.globalThis = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(file.toString("utf8") + ";this.kind = typeof glorpHls; this.before = typeof this.Hls; this.got = typeof glorpHls().isSupported; this.after = typeof this.Hls;", ctx);
+  assert.deepStrictEqual([ctx.kind, ctx.before, ctx.got, ctx.after], ["function", "undefined", "function", "undefined"]);
+});
+
+test("MPEG-TS (Linkers): the merged playlist has no start piece line", () => {
+  const d = "https://live-r2.linkers.ooo/g/720p/";
+  const text = hlsMerged([{ sn: 5, dur: 6, pdt: "a", url: d + "segment-5.ts" }], [{ sn: 6, dur: 6, pdt: "b", url: d + "segment-6.ts" }], null, 6, null);
+  assert.doesNotMatch(text, /EXT-X-MAP/);
+  assert.deepStrictEqual(text.split("\n").filter((l) => l && l[0] !== "#"), [d + "segment-5.ts", d + "segment-6.ts"]);
 });
 
 if (failed) { console.log(failed + " failed"); process.exit(1); }

@@ -173,8 +173,9 @@
   (`multiLayout`) are CSS on `#stream-wrap`; a player is never moved in the
   page once made (that reloads it), only made again when its address changes.
   Sound (`multiSound`): `one`, the others muted by their address (Twitch,
-  Kick, YouTube, Vimeo); one whose player can't be told to start muted
-  (Linkers, Rumble, AngelThump) waits without a player until "Load it anyway"
+  Kick, YouTube, Vimeo, Linkers: its embed starts muted, `muted=0` asks for
+  sound); one whose player can't be told to start muted
+  (Rumble, AngelThump) waits without a player until "Load it anyway"
   (`multiLoud`); or `all`. A player's speaker, or a pick in bigscreen's list
   while others are beside, makes it the main stream by the hash, and the old
   main takes its place (`multiMainChanges`; the main stream is read from the
@@ -201,9 +202,29 @@
   also matches `player.kick.com` and `player.angelthump.com`, the frames
   bigscreen plays Kick and AngelThump in, and there returns early after
   putting page script in (the players' objects aren't reachable from the
-  userscript's world; neither page had a CSP on 15 Dec). Settings come from
-  `state.local` (`playerKick`, `playerAt`, `playerCatchUp` 1/1.25/1.5/2,
-  `playerDelay` as the app's live delays), this browser only, in a
+  userscript's world; neither page had a CSP on 15 Dec). And Linkers' embed,
+  `linkers.ooo/streaming/embed/player/*` (`playerLinkers`): its CSP lets in
+  no script or `<style>` but its own, so the page part runs in the
+  userscript's world and styles through a constructed stylesheet
+  (`adoptedStyleSheets`), and Glorp plays the stream itself with hls.js 1.7.4
+  (`@require` of `pages/userscript/vendor/hls-1.7.4.js`, pinned by SHA-256,
+  wrapped so other pages only parse it; `glorpHls()`). Glorp's listener
+  stops the embed's `linkers:streaming-channel` event, so Linkers' player
+  never starts, and asks Linkers' bootstrap every 10 s for the stream
+  (`channel.playback.url`, live or not; the same address whatever its query,
+  and two answers in a row before it stops) and the title and viewers; its video
+  (`#glorp-linkers-video`) goes in `#player-mount`, muted unless the address
+  has `muted=0`, playing unless `autoplay=0`, as Linkers' embed does. AngelThump
+  and Linkers share one block (`hlsSite(kind)`): the timeline, saving while
+  paused, pictures and menus below are both's; AngelThump alone has the
+  server pick and Edge Picker. Linkers' pieces are 6 s MPEG-TS (no start
+  piece, so no `EXT-X-MAP` in the merged playlist), and it aims no closer
+  to live than a piece and a half. `players-check.cjs` checks it on the real
+  embed page with a stand-in stream ffmpeg makes (the bootstrap answered
+  "live", the CDN's addresses served from ffmpeg's folder). Settings come from
+  `state.local` (`playerKick`, `playerAt`, `playerLinkers`, `playerCatchUp`
+  1 (off), 1.25/1.5/2/3 or one's own 1.05-4 by 0.05, `playerDelay` as the
+  app's live delays, `playerRewind`, `playerSaveAt`, `playerSaveDisk`), this browser only, in a
   `glorp-player-config` event; picks made in a player (Kick's quality,
   AngelThump's server) stay in that site's localStorage. Catching up is the
   app's rule (`catchUpRate`). Both players get Glorp's own controls
@@ -250,12 +271,54 @@
   starts) to `<server>.angelthump.com`, a failing one is left for a minute.
   Its timeline runs on the stream's clock (PROGRAM-DATE-TIME): back through
   what its hls.js keeps (backBufferLength Infinity, a few minutes in Chrome)
-  and, with "save the stream while paused" on, the pieces saved since a pause
-  (served to the same hls.js as one merged playlist through a wrapped
-  loader). Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
+  and, with "save the stream while paused" on, the pieces saved since a pause.
+  While Glorp saves, a wrapped loader hands AngelThump's hls.js its own live
+  playlist with the saved pieces kept in front at their own addresses
+  (`hlsMerged` with no base) and answers those pieces from what's saved, so
+  play goes on from the pause in the same stream: no new source, what it kept
+  stays. Paused, its loading is held (`stopLoad`; otherwise, once the pause is
+  older than its ~12 s playlist, it fetches stray pieces near live that push
+  out what can be rewound) and started again on play or a seek. Played saved
+  pieces go as it plays; once it plays what the live playlist still lists,
+  or 5 s back on time, the rest go. Saving's timer runs in a small worker
+  (`steadyTimer`): Chrome slows a hidden tab's own timers to once a minute,
+  which would miss pieces and let other tabs think the page gone. The
+  wrapped loader fills the stats object hls.js already holds, so its
+  bandwidth estimate counts served pieces. Rewound by hand, Glorp doesn't catch up by itself and lifts hls.js's
   buffer limit so no live piece is missed. Hover pictures: a 192x108 JPEG of
   the playing moment every 2 s, and for saved pieces never played, one drawn
   by a hidden second hls.js on them, made on the first hover.
+  Saving while paused keeps pieces in memory (up to 1 GB) or on disk
+  (`playerSaveDisk`, up to 4 GB): the player site's IndexedDB `glorp-saved`,
+  keys `<page id>.<pause>:<sn>`, only the list in memory, deleted as pieces
+  are dropped and on pagehide. The room is one total for every player saving
+  in the browser, in every tab: each page reports its bytes
+  (`glorp-player-use`, every 10 s while saving) and the frame's userscript
+  side keeps GM `glorp-save-use` (`{ id: { bytes, at } }`, entries unseen for
+  30 s dropped) and hands it back (`glorp-player-room`). A page that starts
+  saving on disk clears pieces of pages not in that list (a closed tab).
+  The room is reckoned at the bitrate measured from the pieces loaded
+  (AngelThump's playlist says 6 Mb/s and sends about 8). Paused, the status
+  says the minutes left, or that it's full and how much of the start went;
+  play after a full room goes on from the oldest piece kept (the player
+  otherwise sat in the hole or loaded near live) and says why. Nothing saved
+  and paused longer than its playlist (~12 s): play goes to live once the
+  playlist is fresh, and says so (and that saving keeps the place). Saving's
+  events, hls.js errors (not stalls) and leaps forward the player made by
+  itself go to Glorp's log as "player" lines (`glorp-player-log`, written by
+  the frame's userscript side; About, Glorp's log).
+  The players' own menus carry these settings too, drawn as the menu of the
+  Linkers player PR (linkers.ooo#599, not taken): headings with a "?" whose
+  box shows on hover or stays on click, ticked lists, chips for sizes, an
+  "Other" field, hints from the stream's bitrate; they stay open after a pick.
+  The speed button opens catching up (a speed for now while rewound, the limit
+  Off/1.25-3x or one's own 1.05-4x by 0.05, "Once behind" 3.5/8/15 s) on Kick
+  and AngelThump; AngelThump's Settings has Rewind up to (`playerRewind`,
+  30 s/1/2 min, one's own 30 s-10 min by 15 s, or 0 for as much as the
+  browser keeps; hls.js's backBufferLength), Save while paused (off, in
+  memory, on disk) with its Room, and the server. A pick goes to the userscript as `glorp-player-set`
+  (only the players' keys, each checked), which writes `state.local` in GM
+  storage and sends every player the new settings.
   Kickstiny (`window.__kickQualityExtensionInjected`, `#kickstiny`, looked
   for 1.5 s after load and on every tick) and AngelThump Edge Picker
   (`window.__angelthumpEdgePicker`, looked for at DOMContentLoaded) win:
@@ -263,6 +326,28 @@
   chat says so once per page until "Don't show again"
   (`state.local.playerWarnHidden`). `players.test.cjs` checks the helpers;
   `players-check.cjs` runs the page part on live players in headless Chrome.
+- Schedule and movie nights (the userscript's "Schedule and movie nights"
+  block): the finder window's Schedule and Movies tabs (the calendar button
+  under chat, `chat-glorp-schedule-btn`; the tab last used in
+  `state.local.scheduleTab`) and dinkdonk.mov votes pinned over chat
+  (`#glorp-vote`, above a kept mention; `state.local.pinVotes`, on unless
+  false). All from the Glorp API (`server/schedule.go`): `/schedule` when the
+  tab opens and again after 15 minutes (Destiny's Google Calendar with its
+  repeats worked out, five weeks back and ten ahead, and dinkdonk's movie
+  nights with Primetime and booked films), drawn as an agenda (the default:
+  two weeks as a list, your time with ET beside it), a week (hours down, days
+  across, events side by side where they overlap, the nights as a band) or a
+  month (`state.local.scheduleView`); `/movies` (dinkdonk's watch log) kept
+  in GM `glorp-movies` for 6 hours and searched here with dinkdonk's own
+  history filters (title or notes, "quoted" words together; type as All /
+  Movies / TV; how picked; conductor and picker as fields that find a name as
+  it's typed, `nameFilter`, from the log by count, arrows, Enter, Escape;
+  newest or oldest; Clear filters), a film watched
+  again one line; a vote pinned from chat's broadcast of its link
+  (`msg-broadcast`) or, at start, the API's `/votes`: while it's open
+  dinkdonk keeps the counts back, so the pin lists the options ("results when
+  it ends") and asks `/votes/{kind}/{id}` every 10 s for the end; ended, its
+  votes and share as bars, pinned 3 minutes more. Checked by `panel-check.cjs` against made-up answers.
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
   only): moved by `#chat-controls`, sized from every edge and corner, kept as
   `chatFloatPos` (shares of the room below the header); the site's Swap button
@@ -275,7 +360,16 @@
   bigscreen's top page like the lightbox, with a stylesheet of its own whose
   rules are all `!important` (Glorp themes and bigscreen's own checkbox styles
   reach it otherwise). It redraws on a change, but not while a mouse button
-  is down in it. Synced settings carry a "…" with "Only on this device"
+  is down in it. Long sections fold into groups (`group`: a folding h5
+  whose heading says what's set now, open state kept per browser in
+  `state.local.sections`); a search shows a group with a match open.
+  Uploads lists one line per host, with the picked host's details (how long
+  it keeps uploads, who sees what, its pages) and account box under it, and
+  hosts that can't be used folded under "Not available now". With uploads on
+  and how long they stay up not answered yet (`uploadShowNote`), Uploads opens
+  with a one-time setup box (one row of choices and "Not now"); a pick in
+  the list below answers it too. The panel opens at the section last left,
+  not pulled to Uploads. Synced settings carry a "…" with "Only on this device"
   (`state.local.deviceOnly`: read and set here, the account's value passes
   through sync untouched). Look profiles: `profiles` and
   `look.<id>.theme|mentionColor|greentextColor`, this device's pick local

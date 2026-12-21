@@ -58,7 +58,7 @@ const code = "(function () {\n\"use strict\";\n" +
   cut("  function radioFraction(", "  // ---- end of DGG Radio: place") +
   cut("  // ---- Floating chat", "  /** #rrggbb as rgba()") +
   cut("  // ---- Several streams at once", "  // ---- Bigscreen's stream: Destiny on Kick") +
-  "window.glorpTest = { setMulti: setMulti, applyMulti: applyMulti, multiMain: multiMain, state: function () { return state; } };\n" +
+  "window.glorpTest = { setMulti: setMulti, applyMulti: applyMulti, multiMain: multiMain, multiUrl: multiUrl, state: function () { return state; } };\n" +
   // The floating rules apply only while chat floats, as the userscript writes them only then.
   "if (state.local.overlayFloat) { document.getElementById('test-float').media = 'all'; mountFloatChat(document.getElementById('bigscreen-layout')); placeFloatChat(); }\n" +
   "mountOverlayButton();\napplyMulti();\n})();\n";
@@ -91,7 +91,7 @@ html,body{margin:0;height:100%}body{display:flex;flex-direction:column}
 <div id="chat-panel"><div id="chat-controls"><button id="popout">P</button><button id="swap">S</button><span style="flex:1"></span></div>
 <div id="chat-panel-embeds">
 <a class="embed-link" href="#twitch/somebody" data-platform="twitch" data-id="somebody"><span class="embed-link__text">Somebody</span></a>
-<a class="embed-link" href="#linkers/nuddel" data-platform="linkers" data-id="nuddel"><span class="embed-link__text">nuddel</span></a>
+<a class="embed-link" href="#angelthump/nuddel" data-platform="angelthump" data-id="nuddel"><span class="embed-link__text">nuddel</span></a>
 <a class="embed-link" href="#kick/fresh" data-platform="kick" data-id="fresh"><span class="embed-link__text">Fresh</span></a>
 <a class="embed-link" data-platform="kick" data-id="another"><span class="embed-link__text">Another</span></a>
 <a class="embed-link" data-platform="youtube" data-id="AAAAAAAAAAA"><span class="embed-link__text">A Channel</span></a>
@@ -367,8 +367,8 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     assert.strictEqual(await page.evaluate(() => location.hash), "#kick/another");
     await page.click('a.embed-link[data-id="nuddel"]');
     await page.waitForTimeout(100);
-    assert.strictEqual(await page.evaluate(() => location.hash), "#linkers/nuddel");
-    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["twitch/somebody", "youtube/AAAAAAAAAAA", "kick/another", "linkers/nuddel"]);
+    assert.strictEqual(await page.evaluate(() => location.hash), "#angelthump/nuddel");
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["twitch/somebody", "youtube/AAAAAAAAAAA", "kick/another", "angelthump/nuddel"]);
     assert.deepStrictEqual((await tiles()).map((x) => x.key), ["twitch/somebody", "youtube/AAAAAAAAAAA", "kick/another"]);
   });
   await check("the speaker with a main stream that can't start muted: its place kept, without a player", async () => {
@@ -376,27 +376,32 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     await page.evaluate(() => document.querySelector('.glorp-tile[data-key="twitch/somebody"] .glorp-tile-swap').click());
     await page.waitForTimeout(100);
     assert.strictEqual(await page.evaluate(() => location.hash), "#twitch/somebody");
-    assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["kick/another", "linkers/nuddel", "youtube/AAAAAAAAAAA"]);
-    assert.strictEqual(await page.evaluate(() => document.querySelector('.glorp-tile[data-key="linkers/nuddel"]').style.order), "1", "in the speaker's place");
-    const wait = await page.evaluate(() => { const t = document.querySelector('.glorp-tile[data-key="linkers/nuddel"]'); return [!!t.querySelector("iframe"), t.textContent]; });
+    assert.deepStrictEqual((await tiles()).map((x) => x.key).sort(), ["angelthump/nuddel", "kick/another", "youtube/AAAAAAAAAAA"]);
+    assert.strictEqual(await page.evaluate(() => document.querySelector('.glorp-tile[data-key="angelthump/nuddel"]').style.order), "1", "in the speaker's place");
+    const wait = await page.evaluate(() => { const t = document.querySelector('.glorp-tile[data-key="angelthump/nuddel"]'); return [!!t.querySelector("iframe"), t.textContent]; });
     assert.strictEqual(wait[0], false, "no player");
-    assert(/Glorp can.t tell Linkers.s player to start muted, so it waits here/.test(wait[1]), wait[1]);
+    assert(/Glorp can.t tell AngelThump.s player to start muted, so it waits here/.test(wait[1]), wait[1]);
     await page.mouse.move(10, 10);
-    await page.click('.glorp-tile[data-key="linkers/nuddel"] .glorp-tile-wait button');
-    const played = () => tiles().then((t) => t.find((x) => x.key === "linkers/nuddel").src);
-    assert.strictEqual(await played(), "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1");
+    await page.click('.glorp-tile[data-key="angelthump/nuddel"] .glorp-tile-wait button');
+    const played = () => tiles().then((t) => t.find((x) => x.key === "angelthump/nuddel").src);
+    assert.strictEqual(await played(), "https://player.angelthump.com/?channel=nuddel");
     await page.reload();
-    assert.strictEqual(await played(), "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1", "kept over a reload");
-    await page.evaluate(() => { history.replaceState(null, "", location.pathname); document.querySelector("#embed iframe").src = "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1"; });
-    assert.strictEqual(await page.evaluate(() => glorpTest.multiMain()), "linkers/nuddel");
+    assert.strictEqual(await played(), "https://player.angelthump.com/?channel=nuddel", "kept over a reload");
+    await page.evaluate(() => { history.replaceState(null, "", location.pathname); document.querySelector("#embed iframe").src = "https://player.angelthump.com/?channel=nuddel"; });
+    assert.strictEqual(await page.evaluate(() => glorpTest.multiMain()), "angelthump/nuddel");
     await page.evaluate(() => { document.querySelector("#embed iframe").src = "https://player.kick.com/destiny?autoplay=true"; location.hash = "twitch/somebody"; });
     await page.waitForTimeout(100);
+  });
+  await check("Linkers starts muted by its address beside the main stream, with sound as the main one", async () => {
+    assert.strictEqual(await page.evaluate(() => glorpTest.multiUrl("linkers", "nuddel", true)), "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1&muted=1");
+    assert.strictEqual(await page.evaluate(() => glorpTest.multiUrl("linkers", "nuddel", false)), "https://linkers.ooo/streaming/embed/player/nuddel?autoplay=1&muted=0");
+    assert.strictEqual(await page.evaluate(() => glorpTest.multiUrl("angelthump", "nuddel", true)), null, "AngelThump still can't");
   });
   await check("a stream picked in the list with 3 beside: the main one closes", async () => {
     await page.click('a.embed-link[data-id="fresh"]');
     await page.waitForTimeout(100);
     assert.strictEqual(await page.evaluate(() => location.hash), "#kick/fresh");
-    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["linkers/nuddel", "youtube/AAAAAAAAAAA", "kick/another"]);
+    assert.deepStrictEqual(await page.evaluate(() => glorpTest.state().local.multiEmbeds), ["angelthump/nuddel", "youtube/AAAAAAAAAAA", "kick/another"]);
     assert.strictEqual((await tiles()).length, 3);
   });
   await check("floating chat: moved by its bar (not its buttons), sized from every edge and corner, kept", async () => {

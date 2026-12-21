@@ -15,6 +15,8 @@
 // 4. AngelThump: Glorp's controls in place of its own, a server picked by hand carries the
 //    stream, Fastest picks one; saved while paused; rewinding with pictures on the timeline.
 // 5. AngelThump with Edge Picker's mark: Glorp says so, stays out, and moves no request.
+// 6. Linkers, on a stand-in stream (ffmpeg's, through the real embed page): Glorp's own player
+//    instead of Linkers', saving while paused past what the playlist lists, back to live.
 "use strict";
 const fs = require("fs");
 const path = require("path");
@@ -142,10 +144,11 @@ async function until(fn, ms, what) {
         assert(items.length > 0 && items.every((t) => /^\d+:\d\d/.test(t)), "chapters with their times: " + items.slice(0, 3).join(" | "));
         await p.keyboard.press("Escape");
       }
-      // Faster: Catch up goes to 1.25x, then 1.5x.
+      // Faster: the speed button's menu, "Play faster until live" at 1.5x.
       await wake(p);
       await p.click("#glorp-player .gp-speed");
-      await p.click("#glorp-player .gp-speed");
+      await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu button")].find((b) => b.textContent === "1.5×").click());
+      await p.keyboard.press("Escape");
       await until(() => p.evaluate(() => document.querySelector("video").playbackRate === 1.5), 10000, "rewound at 1.5x");
       assert(/1\.5\u00d7/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-chip").textContent)));
       await wake(p);
@@ -321,7 +324,8 @@ async function until(fn, ms, what) {
         const label = other.split(".")[0].toUpperCase();
         const pickServer = async (text) => {
           await wake(p);
-          await p.click("#glorp-player button[aria-label=Settings]");
+          // The menu stays open after a pick.
+          if (await p.evaluate(() => document.querySelector("#glorp-player .gp-menu").hidden)) await p.click("#glorp-player button[aria-label=Settings]");
           await p.click("#glorp-player .gp-menu .gp-opt:text-matches('^" + text + "')");
         };
         await pickServer(label);
@@ -340,7 +344,50 @@ async function until(fn, ms, what) {
         await p.close();
       });
 
-      await check("AngelThump (" + at + "): saved while paused, plays on from the pause in the same player and catches up", async () => {
+      await check("AngelThump (" + at + "): the player's own menus: rewind, saving and its room, catching up", async () => {
+        const p = await context.newPage();
+        await p.addInitScript(init("at", "window.__set = []; document.addEventListener('glorp-player-set', function (e) { window.__set.push(JSON.parse(e.detail)); });", Object.assign({}, CONFIG, { saveAt: 0 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        // Headings, then each choice ("*" when picked), list or chips, as shown.
+        const items = () => p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu :is(.gp-head, .gp-chiprow > span, [role=radio], .gp-hint)")]
+          .map((n) => n.matches("[role=radio]") ? (n.getAttribute("aria-checked") === "true" ? "*" : "") + n.textContent : n.matches(".gp-head") ? n.firstChild.textContent : n.textContent));
+        const pickItem = (text) => p.evaluate((t) => [...document.querySelectorAll("#glorp-player .gp-menu [role=radio]")].find((b) => b.textContent === t).click(), text);
+        await wake(p);
+        await p.click("#glorp-player button[aria-label=Settings]");
+        let m = await items();
+        for (const t of ["Rewind up to", "*As much as the browser keeps", "Save while paused", "*Off", "In memory", "On disk", "Server"]) assert(m.includes(t), "settings menu has " + t + ": " + m.join(" | "));
+        assert(!m.includes("Room"), "no room while off");
+        await pickItem("On disk");
+        m = await items();
+        assert(m.includes("*On disk") && m.includes("Room") && m.includes("*2 GB") && m.some((t) => /^2 GB holds about \d+ min of this stream\.$/.test(t)), "stays open, on disk with its room: " + m.join(" | "));
+        // What a setting does, behind its "?".
+        await p.hover("#glorp-player .gp-menu .gp-help");
+        assert(await p.evaluate(() => { const t = document.querySelector("#glorp-player .gp-helptext"); return !t.hidden && /stays in the player/.test(t.textContent); }), "the ? explains");
+        await pickItem("4 GB");
+        await p.screenshot({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + "/at-menu.png" : "/dev/null" }).catch(() => {});
+        await pickItem("1 min");
+        assert.deepStrictEqual(await p.evaluate(() => window.__set), [{ playerSaveAt: 2048, playerSaveDisk: true }, { playerSaveAt: 4096, playerSaveDisk: true }, { playerRewind: 60 }]);
+        await p.keyboard.press("Escape");
+        await wake(p);
+        await p.click("#glorp-player .gp-speed");
+        m = await items();
+        assert(m.includes("Catch up to live, up to") && m.includes("*1.5×") && m.includes("Once behind") && m.includes("*3.5 s"), "speed menu: " + m.join(" | "));
+        await pickItem("3×");
+        assert.deepStrictEqual((await p.evaluate(() => window.__set)).slice(-1), [{ playerCatchUp: 3 }]);
+        assert((await items()).includes("*3×"), "picked 3×");
+        // One's own: 1.8x.
+        await p.fill("#glorp-player .gp-other input", "1.8");
+        await p.click("#glorp-player .gp-other button");
+        assert.deepStrictEqual((await p.evaluate(() => window.__set)).slice(-1), [{ playerCatchUp: 1.8 }]);
+        assert.strictEqual(await p.inputValue("#glorp-player .gp-other input"), "1.8", "the field keeps one's own speed");
+        await p.screenshot({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + "/at-speed.png" : "/dev/null" }).catch(() => {});
+        await p.close();
+      });
+
+      await check("AngelThump (" + at + "): saved while paused, plays on from the pause in the same stream (what was kept before it stays) and catches up", async () => {
         const p = await context.newPage();
         await p.addInitScript(init("at", "", Object.assign({}, CONFIG, { saveAt: 512 })));
         await p.goto(atUrl);
@@ -349,17 +396,122 @@ async function until(fn, ms, what) {
         await until(async () => / s behind/.test(await status(p)), 30000, "playing");
         await p.evaluate(() => { window.__video = document.querySelector("video"); });
         const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await sleep(10000);
+        const kept = await p.evaluate(() => document.querySelector("video").buffered.start(0));
         await playButton();
         await sleep(25000);
         const paused = await status(p);
-        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved \(\d+ of 512 MB\)$/.test(paused), "about 25 s saved: " + paused);
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved\s+\u00b7\s+room for about \d+ min more$/.test(paused), "about 25 s saved, minutes left of 512 MB: " + paused);
         await playButton();
         // From the pause: well behind live, in the same video element, catching up.
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
+        // The same stream goes on: what the player kept before the pause is still there to rewind into.
+        assert(await p.evaluate((k) => { const b = document.querySelector("video").buffered; return b.length > 0 && b.start(0) <= k + 0.5; }, kept), "kept from before the pause");
         await until(() => p.evaluate(() => document.querySelector("video").playbackRate > 1), 10000, "catching up");
         await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 12; }, 120000, "back near live");
         assert.strictEqual(await p.evaluate(() => window.__video === document.querySelector("video")), true, "the same video element");
         await p.close();
+      });
+
+      // The userscript's side of the shared count, as playerFrame keeps it in GM storage: here in
+      // the player site's localStorage, with another player said to keep 900 MB.
+      const bridge = "(function () { var K = 'test-save-use';" +
+        " function map() { var m = {}; try { m = JSON.parse(localStorage.getItem(K)) || {}; } catch (e) {} m.other = { bytes: 900 * 1048576, at: Date.now() }; return m; }" +
+        " function send(m) { document.dispatchEvent(new CustomEvent('glorp-player-room', { detail: JSON.stringify(m) })); }" +
+        " document.addEventListener('glorp-player-use', function (e) { var u = JSON.parse(e.detail), m = map();" +
+        " if (typeof u.bytes === 'number') m[u.id] = { bytes: u.bytes, at: Date.now() }; else delete m[u.id];" +
+        " localStorage.setItem(K, JSON.stringify(m)); send(m); });" +
+        " setTimeout(function () { send(map()); }, 0); })();";
+      const diskKeys = (p) => p.evaluate(() => new Promise((ok) => {
+        const q = indexedDB.open("glorp-saved", 1);
+        q.onupgradeneeded = () => q.result.createObjectStore("pieces");
+        q.onsuccess = () => { const g = q.result.transaction("pieces").objectStore("pieces").getAllKeys(); g.onsuccess = () => { ok(g.result.map(String)); q.result.close(); }; };
+      }));
+
+      await check("AngelThump (" + at + "): the room runs out while paused: it says so, plays on later and says why, all in the log", async () => {
+        const p = await context.newPage();
+        // 24 MB: about 25 s of this stream, and the pause is 50 s.
+        await p.addInitScript(init("at", "window.__log = []; document.addEventListener('glorp-player-log', function (e) { window.__log.push(e.detail); });", Object.assign({}, CONFIG, { saveAt: 24 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton();
+        await sleep(8000);
+        assert(/room for about \d+ min more/.test(await status(p)), "how much more fits: " + await status(p));
+        await sleep(42000);
+        assert(/full: the oldest 0:\d\d went/.test(await status(p)), "says it's full: " + await status(p));
+        await playButton();
+        await until(() => p.evaluate(() => { const n = document.querySelector("#glorp-player .gp-note"); return !n.hidden && /didn't fit in the room/.test(n.textContent); }), 3000, "says why it goes on later");
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) > 10 && Number(m[1]) < 40; }, 10000, "goes on from what was kept");
+        await sleep(8000);
+        const log = await p.evaluate(() => window.__log);
+        for (const re of [/^paused: saving in memory from piece \d+, room 24 MB, stream [\d.]+ Mb\/s$/, /^room full at /, /^play after 0:5\d paused: .*dropped for room/])
+          assert(log.some((l) => re.test(l)), "the log has " + re + ": " + log.join(" / "));
+        assert(!log.some((l) => /jumped ahead/.test(l)), "no jump by itself: " + log.join(" / "));
+        await p.close();
+      });
+
+      await check("AngelThump (" + at + "): nothing saved and paused past what it keeps: back at live, and it says so", async () => {
+        const p = await context.newPage();
+        await p.addInitScript(init("at", "window.__log = []; document.addEventListener('glorp-player-log', function (e) { window.__log.push(e.detail); });", Object.assign({}, CONFIG, { saveAt: 0 })));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const playButton = async () => { await wake(p); await p.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton();
+        await sleep(25000);
+        await playButton();
+        await until(() => p.evaluate(() => { const n = document.querySelector("#glorp-player .gp-note"); return !n.hidden && /back at live\. Save while paused/.test(n.textContent); }), 3000, "says it's back at live, and what keeps the place");
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) < 10; }, 15000, "at live");
+        const log = await p.evaluate(() => window.__log);
+        assert(log.some((l) => /^play after 0:2\d paused with nothing saved: back to live$/.test(l)), "logged: " + log.join(" / "));
+        await p.close();
+      });
+
+      await check("AngelThump (" + at + "): saved on disk while paused, room shared with other players, plays on from it, left pieces cleared", async () => {
+        const config = Object.assign({}, CONFIG, { saveAt: 1024, saveDisk: true });
+        const p = await context.newPage();
+        await p.addInitScript(init("at", bridge, config));
+        await p.goto(atUrl);
+        await until(() => p.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided");
+        await p.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(p)), 30000, "playing");
+        const playButton = async (q) => { await wake(q); await q.click("#glorp-player .gp-row > button:first-child"); };
+        await playButton(p);
+        await sleep(25000);
+        const paused = await status(p);
+        // 1 GB less the other player's 900 MB: 124 MB, a minute or two of this stream.
+        assert(/^Paused\s+\u00b7\s+0:(2\d|3\d) saved\s+\u00b7\s+room for about [0-2] min more$/.test(paused), "about 25 s saved on disk, little room left: " + paused);
+        const keys = await diskKeys(p);
+        assert(keys.length >= 8 && new Set(keys.map((k) => k.split(":")[0])).size === 1, "the pieces on disk, one pause's: " + keys.length);
+        await playButton(p);
+        await until(async () => { const m = /^([\d.]+) s behind/.exec(await status(p)); return m && Number(m[1]) >= 18; }, 10000, "playing on from the pause");
+        await sleep(6000);
+        assert(/ s behind/.test(await status(p)), "still playing from disk: " + await status(p));
+        // Closing clears its pieces; pieces a crashed player left (put here by hand) are
+        // cleared by the next player to save.
+        await p.close();
+        const left = "crashed0.1";
+        const q = await context.newPage();
+        await q.addInitScript(init("at", bridge, config));
+        await q.goto(atUrl);
+        await q.evaluate((k) => new Promise((ok) => {
+          const o = indexedDB.open("glorp-saved", 1);
+          o.onupgradeneeded = () => o.result.createObjectStore("pieces");
+          o.onsuccess = () => { const t = o.result.transaction("pieces", "readwrite"); t.objectStore("pieces").put(new ArrayBuffer(8), k + ":1"); t.oncomplete = () => { o.result.close(); ok(); }; };
+        }), left);
+        await until(() => q.evaluate(() => window.__seen.length > 0), 15000, "Glorp decided (2)");
+        await q.evaluate(() => { const v = document.querySelector("video"); if (v) { v.muted = true; v.play().catch(() => {}); } });
+        await until(async () => / s behind/.test(await status(q)), 30000, "playing (2)");
+        await playButton(q);
+        // Only the new pause's pieces are left (the closed page's, if its own clearing didn't
+        // finish, go once it's 30 s unseen).
+        await until(async () => { const ks = await diskKeys(q); return ks.length && new Set(ks.map((k) => k.split(".")[0])).size === 1 && ks[0].indexOf(left) < 0; }, 60000, "the left pieces cleared");
+        await playButton(q);
+        await q.close();
       });
 
       await check("AngelThump (" + at + "): rewinding, the hover's pictures, a pause's saved part, back to live", async () => {
@@ -385,8 +537,8 @@ async function until(fn, ms, what) {
         await until(async () => (await behind()) > 12, 5000, "rewound");
         await sleep(6000);
         assert((await behind()) > 12, "rewound, Glorp doesn't catch up by itself");
-        assert.strictEqual(await p.evaluate(() => document.querySelector("video").playbackRate), 1);
-        assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-player .gp-speed").textContent), "Catch up");
+        assert.strictEqual(await p.evaluate(() => document.querySelector("video").playbackRate), 1, "normal speed while rewound (status: " + await status(p) + ")");
+        assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-player .gp-speed").textContent), "Catch up", "the speed button offers catching up");
         await wake(p);
         await p.click("#glorp-player button[title='Back to live']");
         await until(async () => (await behind()) < 8, 10000, "back to live");
@@ -420,6 +572,94 @@ async function until(fn, ms, what) {
         await p.evaluate(() => localStorage.removeItem("glorp-at-server"));
         await p.close();
       });
+    }
+
+    // Linkers: the real embed page from linkers.ooo, its bootstrap answering "live" for a
+    // stand-in stream ffmpeg makes here (MPEG-TS with PROGRAM-DATE-TIME as Linkers' own, but 4 s
+    // pieces and 24 s listed, deleted once off the list, so a short pause outlasts it).
+    const vendor = fs.readFileSync(path.join(__dirname, "..", "..", "pages/userscript/vendor", /vendor\/(hls-[\d.]+\.js)/.exec(src)[1]), "utf8");
+    const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "glorp-linkers-"));
+    fs.mkdirSync(path.join(dir, "720p"));
+    const ff = require("child_process").spawn(process.env.FFMPEG || "ffmpeg", ["-hide_banner", "-loglevel", "error", "-re",
+      "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+      "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-b:v", "1500k",
+      "-c:a", "aac", "-b:a", "96k", "-f", "hls", "-hls_segment_type", "mpegts", "-hls_time", "4", "-hls_list_size", "6",
+      "-hls_flags", "delete_segments+independent_segments+program_date_time", "-master_pl_name", "master.m3u8", "-var_stream_map", "v:0,a:0,name:720p",
+      "-hls_segment_filename", path.join(dir, "%v", "segment-%d.ts"), path.join(dir, "%v", "index.m3u8")], { stdio: "ignore" });
+    ff.on("error", () => {});
+    try {
+      await until(() => fs.existsSync(path.join(dir, "720p", "index.m3u8")) && (fs.readFileSync(path.join(dir, "720p", "index.m3u8"), "utf8").match(/\.ts/g) || []).length >= 3, 40000, "the stand-in stream");
+      const linkersPage = async (config, before) => {
+        const p = await context.newPage();
+        await p.route(/^https:\/\/linkers\.ooo\/streaming\/api\/v1\/bootstrap/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({
+          channel: { id: "stand-in", name: "Stand-in", slug: "stand-in", title: "A stand-in stream", state: "live", revision: "1", viewerCount: 3,
+            playback: { url: "https://live-r2.linkers.ooo/stand-in/master.m3u8", protocol: "hls", latencyMode: "standard" } }, me: null, features: { chat: true } }) }));
+        await p.route(/^https:\/\/live-r2\.linkers\.ooo\/stand-in\//, (r) => {
+          const file = path.join(dir, new URL(r.request().url()).pathname.replace("/stand-in/", ""));
+          if (!fs.existsSync(file)) return r.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" });
+          r.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": file.endsWith(".ts") ? "video/mp2t" : "application/vnd.apple.mpegurl" }, body: fs.readFileSync(file) });
+        });
+        await p.addInitScript(vendor + "\nwindow.__log = []; document.addEventListener('glorp-player-log', function (e) { window.__log.push(e.detail); });\n" + (before || "") + init("linkers", "", config));
+        await p.goto("https://linkers.ooo/streaming/embed/player/stand-in?autoplay=1&muted=1");
+        return p;
+      };
+      const behindL = async (p) => { const m = /^(?:(\d+):)?([\d.]+)(?: s)? behind/.exec(await status(p)); return m ? (m[1] ? Number(m[1]) * 60 : 0) + Number(m[2]) : 0; };
+      // Play or pause, and that it took (a click as the bar comes in can miss).
+      const playL = async (p) => {
+        const was = await p.evaluate(() => document.getElementById("glorp-linkers-video").paused);
+        for (let i = 0; i < 3; i++) {
+          await wake(p);
+          await p.click("#glorp-player .gp-row > button:first-child");
+          try { await until(() => p.evaluate((w) => document.getElementById("glorp-linkers-video").paused !== w, was), 2000, "toggled"); return; } catch (e) { /* again */ }
+        }
+        throw new Error("the play button didn't toggle");
+      };
+
+      await check("Linkers (stand-in): Glorp plays it in its own player, Linkers' own never starts; the channel and title", async () => {
+        const p = await linkersPage(CONFIG);
+        await until(() => p.evaluate(() => { const v = document.getElementById("glorp-linkers-video"); return v && !v.paused && v.currentTime > 1; }), 30000, "Glorp's video plays");
+        assert.strictEqual(await p.evaluate(() => !!document.getElementById("stream-video")), false, "Linkers' player didn't start");
+        await until(async () => /Stand-in/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-top").textContent)), 15000, "the channel");
+        assert(/A stand-in stream/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-top").textContent)), "the title");
+        await until(async () => / s behind|Live/.test(await status(p)), 10000, "the status");
+        assert(await p.evaluate(() => window.__log.some((l) => /^playing stand-in's stream$/.test(l))), "logged: " + (await p.evaluate(() => window.__log)).join(" / "));
+        await wake(p);
+        await p.click("#glorp-player button[aria-label=Settings]");
+        const menu = await p.evaluate(() => [...document.querySelectorAll("#glorp-player .gp-menu .gp-head")].map((h) => h.firstChild.textContent));
+        assert.deepStrictEqual(menu, ["Rewind up to", "Save while paused"], "Linkers' settings: no server");
+        assert.strictEqual(await p.evaluate(() => document.getElementById("glorp-linkers-video").paused), false, "still playing: " + JSON.stringify(await p.evaluate(() => window.__log)));
+        await until(() => p.evaluate(() => document.querySelector("#glorp-player .gp-row > button:first-child").getAttribute("aria-label") === "Pause"), 3000, "the button says Pause while it plays");
+        await p.screenshot({ path: process.env.SHOT_DIR ? process.env.SHOT_DIR + "/linkers.png" : "/dev/null" }).catch(() => {});
+        await p.close();
+      });
+      await check("Linkers (stand-in): saved while paused past what it lists, plays on from the pause in the same stream and catches up", async () => {
+        const p = await linkersPage(Object.assign({}, CONFIG, { saveAt: 256 }));
+        await until(() => p.evaluate(() => { const v = document.getElementById("glorp-linkers-video"); return v && !v.paused && v.currentTime > 6; }), 40000, "playing");
+        const kept = await p.evaluate(() => document.getElementById("glorp-linkers-video").buffered.start(0));
+        await playL(p);
+        await sleep(40000);
+        const paused = await status(p);
+        assert(/^Paused\s+\u00b7\s+0:(3\d|4\d) saved\s+\u00b7\s+room for about \d+ min more$/.test(paused), "about 40 s saved: " + paused);
+        await playL(p);
+        await until(async () => (await behindL(p)) >= 30, 15000, "playing on from the pause: " + await status(p));
+        await until(() => p.evaluate(() => document.getElementById("glorp-linkers-video").playbackRate > 1), 10000, "catching up");
+        assert(await p.evaluate((k) => { const b = document.getElementById("glorp-linkers-video").buffered; return b.length > 0 && b.start(0) <= k + 0.5; }, kept), "kept from before the pause");
+        const log = await p.evaluate(() => window.__log);
+        assert(!log.some((l) => /jumped ahead/.test(l)), "no jump by itself: " + log.join(" / "));
+        await p.close();
+      });
+      await check("Linkers (stand-in): nothing saved and paused past what it lists: back at live, and it says so", async () => {
+        const p = await linkersPage(Object.assign({}, CONFIG, { saveAt: 0 }));
+        await until(() => p.evaluate(() => { const v = document.getElementById("glorp-linkers-video"); return v && !v.paused && v.currentTime > 4; }), 40000, "playing");
+        await playL(p);
+        await sleep(35000);
+        await playL(p);
+        await until(() => p.evaluate(() => { const n = document.querySelector("#glorp-player .gp-note"); return !n.hidden && /Paused longer than Linkers keeps/.test(n.textContent); }), 3000, "says it's back at live");
+        await until(async () => { const b = await behindL(p); return b > 0 && b < 16; }, 20000, "at live: " + await status(p));
+        await p.close();
+      });
+    } finally {
+      ff.kill();
     }
   } finally {
     await browser.close();
