@@ -91,8 +91,19 @@ embed_of() {
   esac
 }
 
+# Landscape, locked: user_rotation 1 on a portrait-first screen, 0 otherwise.
+# Set again at every visit: on the Beam the lock once came back as portrait
+# halfway through a session (S007, 22 Dec 2026, around a home-screen visit).
+landscape() {
+  set -- $(wm size | tail -1 | sed "s/.*: //; s/x/ /")
+  R=0; [ "$1" -lt "$2" ] && R=1
+  settings put system accelerometer_rotation 0
+  settings put system user_rotation $R
+}
+
 start_scenario() {
   stop_apps
+  landscape
   rm -f $OUT/click
   E=$(embed_of $1)
   case $1 in

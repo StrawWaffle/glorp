@@ -128,9 +128,11 @@ When one ends, find another: Twitch's GQL `searchStreams` and Kick's
   full while it shows 100 %: before session 5 (21 Dec 2026) it sat at
   counter 4128 (96 %), status 4, only `USB powered` (the data port) and
   `Max charging current: 0`, with the switch on and the tablet charging.
-  Unplugging its charger and plugging it in again started it charging.
-  So before a session, check the Beam's counter is near 4300, not only
-  its level.
+  Unplugging its charger and plugging it in again started it charging;
+  so did switching the charger off for 15 s and on (before session 7). So
+  `run.sh` counts a device with a charge counter as full only at
+  `FULL_COUNTER` (4300), and if it stops charging short of that for 3
+  minutes, it switches the charger off and on.
 - **The charger switch** powers both chargers, so both devices charge and
   discharge together. It's a webhook: POST `{"state":"on"}` or
   `{"state":"off"}` to the address in `~/.config/charger-switch/webhook-url`.
@@ -176,10 +178,12 @@ When one ends, find another: Twitch's GQL `searchStreams` and Kick's
 6. `scripts/battery/run.sh setup`: landscape with rotation locked,
    brightness fixed (manual, the same value on both), screen never times out,
    media volume 0, runner pushed. `run.sh session` locks landscape again
-   before each session. The Beam has auto-rotate on by default: it ran
-   session 5 (21-22 Dec 2026) in portrait after it was handled, where every
-   page and app lays out differently. Its home screen stays portrait even when
-   locked; apps turn.
+   before each session, and the runner at the start of every visit. The
+   Beam has auto-rotate on by default: it ran session 5 (21-22 Dec 2026) in
+   portrait after it was handled, where every page and app lays out
+   differently. And in session 7, locked, its lock came back as portrait at a
+   home-screen visit, cause unknown. Its home screen stays portrait even
+   when locked; apps turn.
 7. `scripts/battery/run.sh streams`: each stream plays in Glorp on each device.
 
 ## Running
@@ -203,8 +207,8 @@ session gives one steady step per scenario per device, so five sessions
 Before each session, `run.sh streams`: a stream that ends mid-session fails
 the playback check from then on.
 
-While it charges between sessions, check now and then that both are taking
-charge: the Beam once stopped at 96 % while showing 100 (above). The tablet
+While it charges between sessions, `run.sh` handles the Beam stopping short
+of full (above); the log says when it cycled the switch. The tablet
 is on wireless adb; if the adb server restarts (another adb, the PC's tools
 restarting), `run.sh` reconnects it before the next press. The runners on the
 devices keep measuring without the PC either way; only the presses need it.
@@ -244,31 +248,37 @@ devices keep measuring without the PC either way; only the presses need it.
   background. `run.sh session` closes all but four before each session
   (fewer gives the Beam the small layout, above).
 - Player size, on the Beam: in landscape Chrome's bigscreen gives the player
-  194x109 CSS px above chat, where Glorp's player is larger. A bigger picture
-  can cost more to draw, which may be why Glorp's streams came out a little
-  higher there (below). Not measured yet.
+  194x109 CSS px (about 585x330 screen px) beside chat, where Glorp's player
+  fills about 960x780, some four times the area (step screenshots, session
+  6). A bigger picture costs more to scale and compose, which may be why
+  Glorp's streams came out 1-1.5 %/h higher there (below); not separated
+  from the apps' own cost yet. On the tablet Glorp's player is bigger too,
+  about 1290x735 against Chrome's 1005x570 (1.6 times the area), and Glorp
+  still drew less there.
 
 ## Earlier results
 
-- 21-22 Dec 2026, five sessions, Glorp 0.1.84 (dev build, real site),
+- 21-22 Dec 2026, seven sessions, Glorp 0.1.84 (dev build, real site),
   Chrome 138 on the tablet (sideloaded) and on the Beam; streams as in the
   table above. Medians of the steady steps (`results/summary.md`):
 
   | scenario | tablet Glorp | tablet Chrome | Beam Glorp | Beam Chrome |
   |---|---|---|---|---|
-  | home screen | 1962 mW | | 5.1 %/h | |
-  | chat only | 2302 mW | 2588 mW | 6.3 %/h | 8.1 %/h |
-  | Kick | 2759 | 3102 | 10.4 | 10.7 |
-  | YouTube | 2609 | 2895 | 10.9 | 8.9 (2 steps) |
-  | Twitch | 2749 | 3121 | 11.0 | 9.7 |
-  | Rumble | 2522 | 3086 | 10.8 | 8.9 (3 steps) |
+  | home screen | 2021 mW | | 5.3 %/h | |
+  | chat only | 2266 mW | 2619 mW | 6.6 %/h | 7.6 %/h |
+  | Kick | 2759 | 3062 | 10.7 | 10.7 |
+  | YouTube | 2632 | 3070 | 11.2 | 9.7 (4 steps) |
+  | Twitch | 2749 | 3118 | 11.0 | 9.9 |
+  | Rumble | 2529 | 3229 | 10.8 | 9.3 (4 steps) |
 
-  Tablet: 5 steps each; Glorp drew 10-18 % less than Chrome in every
-  scenario, and over the home screen about half Chrome's extra for chat only
-  (340 against 626 mW) and 55-70 % of it with a stream. Beam (landscape,
-  sessions 1-4, 4 steps unless said): Glorp lower for chat only, about equal
-  on Kick, 1-2 %/h higher on YouTube, Twitch and Rumble, within the spread
-  (IQR about 2 %/h). Its session 5 ran in portrait and is reported apart.
+  Tablet: 7 steps each; Glorp drew 10-22 % less than Chrome in every
+  scenario. Over the home screen, Glorp's extra was 41 % of Chrome's for
+  chat only (245 against 598 mW) and 42-71 % with a stream (Rumble lowest,
+  Kick highest). Beam (landscape, 6 steps unless said): Glorp lower for chat
+  only, equal on Kick, 1.1-1.5 %/h higher on YouTube, Twitch and Rumble; the
+  spreads (IQR) overlap for YouTube and Twitch, not for Rumble. Its portrait
+  steps (session 5, part of 7) are reported apart. The tablet's numbers are
+  the firmer: it measures power, and percent steps on the Beam are coarse.
   Lost steps: the Beam's Chrome YouTube and Rumble presses failed in
   sessions 2, 3 and 5 (the small layout; in portrait, the page scrolled),
   all fixed since; Glorp's YouTube on the tablet takes 60-90 s to start, so

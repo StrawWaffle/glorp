@@ -199,13 +199,28 @@ wait_full() {
   log "charging to full"
   local at100=0
   while :; do
-    local all=1 top=1
+    local all=1 top=1 stalled=0
     for d in "${DEVICES[@]}"; do
-      local st lv; st=$(batt "$d" status); lv=$(batt "$d" level)
+      local st lv cc; st=$(batt "$d" status); lv=$(batt "$d" level); cc=$(batt "$d" "Charge counter")
+      # The Beam can stop charging at 96-97 % while showing 100 and "not
+      # charging" (twice, 21-22 Dec 2026). Full there means its counter at
+      # FULL_COUNTER; short of it and not charging, the switch is cycled.
+      if [ -n "${FULL_COUNTER:-}" ] && [ "${cc:-0}" -gt 0 ] && [ "$cc" -lt "$FULL_COUNTER" ]; then
+        all=0; top=0; [ "$st" != 2 ] && stalled=1; continue
+      fi
       [ "$lv" = 100 ] || top=0
       [ "$lv" = 100 ] && { [ "$st" = 5 ] || [ "$st" = 4 ]; } || all=0
     done
     [ $all = 1 ] && break
+    if [ $stalled = 1 ]; then
+      stall_min=$((${stall_min:-0} + 1))
+      if [ $stall_min -ge 3 ]; then
+        log "a device stopped charging short of full; switching the charger off and on"
+        post_switch off; sleep 15; post_switch on; stall_min=0
+      fi
+    else
+      stall_min=0
+    fi
     if [ $top = 1 ]; then
       at100=$((at100 + 1))
       [ $at100 -ge "${FULL_WAIT_MIN:-30}" ] && { log "every device at 100 for ${FULL_WAIT_MIN:-30} min, still charging; taking that as full"; break; }

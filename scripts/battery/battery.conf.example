@@ -27,3 +27,4 @@ CDP_BASE_PORT=9444        # local ports for Chrome's DevTools on each device
 BRIGHTNESS=100            # 0-255, manual
 REST_AFTER_FULL_MIN=10    # after both are full, before the switch goes off
 FULL_WAIT_MIN=30          # at 100 but still "charging" this long counts as full
+FULL_COUNTER=4300         # a device with a charge counter (the Beam) is full only at this (mAh)
