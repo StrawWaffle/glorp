@@ -1,0 +1,7 @@
+battery.conf
+.run.conf
+# Screenshots of live chat: look them over, don't commit them.
+results/**/*.png
+# The run log names the tablet by its LAN address.
+results/run.log
+__pycache__/

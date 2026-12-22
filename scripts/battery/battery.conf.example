@@ -1,0 +1,29 @@
+# Copy to battery.conf (not committed: it holds the tablet's LAN address).
+
+# adb serials. The tablet runs over Wi-Fi ("<lan address>:5555", see docs/BATTERY.md),
+# the Beam over USB data with its charger on the other port.
+DEVICES=(192.168.x.x:5555 <serial>)
+# Their names in results/ (never the serial: the tablet's is its LAN address).
+NAMES=(tablet beam)
+# The device whose /sys/class/power_supply/battery is readable (gives current and
+# voltage every second). The tablet's is; the Beam's isn't.
+SYSFS_DEVICE=192.168.x.x:5555
+
+GLORP=io.github.strawwaffle.glorp.dev
+
+# Scenarios, one per visit, turned per session (docs/BATTERY.md).
+SCENARIOS=(base glorp-chat chrome-chat glorp-kick chrome-kick glorp-yt chrome-yt glorp-twitch chrome-twitch glorp-rumble chrome-rumble)
+
+# 24/7 streams for the -kick, -yt, -twitch, -rumble scenarios (checked live
+# 21 Dec 2026; check again before a session, docs/BATTERY.md says how).
+KICK=rewardstation        # "24H REWARD STATION", live since 18 Dec
+YT=4t4AQ15yj1M            # Lofi Girl, "lofi hip hop radio"
+TW=lofigirl               # Lofi Girl on Twitch
+RUMBLE=v33aw1a            # embed id of RT News' "Livestream 24/7" (rumble.com/v35waq4-...)
+
+VISIT=2                   # percent steps per visit; the last one counts
+TICKS=22                  # percent steps per session (99 down to 77): 11 visits
+CDP_BASE_PORT=9444        # local ports for Chrome's DevTools on each device
+BRIGHTNESS=100            # 0-255, manual
+REST_AFTER_FULL_MIN=10    # after both are full, before the switch goes off
+FULL_WAIT_MIN=30          # at 100 but still "charging" this long counts as full
