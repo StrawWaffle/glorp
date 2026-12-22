@@ -11,6 +11,9 @@
 #   TICKS    how many percent steps to measure before stopping
 #   SRC      sysfs (reads /sys/class/power_supply/battery, has current) or dumpsys
 #   GLORP    Glorp's package; YT, TW, KICK, RUMBLE stream ids
+#   SMALL_CHAT  chat's width (dp) for glorp-small-*, so its player is a
+#            browser tab's size; BIG  WxH (CSS px) for chrome-big-*, Chrome's
+#            player at Glorp's size
 #
 # Writes $DIR/$SESSION/: samples.csv (every second or two), ticks.csv (each
 # percent drop, the scenario that runs from there and which part of its visit
@@ -73,11 +76,14 @@ chrome() {
     -e com.android.browser.application_id glorpbat >/dev/null 2>&1
 }
 
+# Glorp with chat beside the video (its default) at chat's default width, or
+# $2 dp wide (glorp-small-*). Dev builds take these; they're kept like a drag.
 glorp() {
+  W=${2:-default}
   if [ -n "$1" ]; then
-    am start -n $GLORP/io.github.strawwaffle.glorp.MainActivity --es embed "$1" >/dev/null 2>&1
+    am start -n $GLORP/io.github.strawwaffle.glorp.MainActivity --es embed "$1" --es chat-over 0 --es chat-width "$W" >/dev/null 2>&1
   else
-    am start -n $GLORP/io.github.strawwaffle.glorp.MainActivity >/dev/null 2>&1
+    am start -n $GLORP/io.github.strawwaffle.glorp.MainActivity --es chat-over 0 --es chat-width "$W" >/dev/null 2>&1
   fi
 }
 
@@ -92,13 +98,19 @@ embed_of() {
 }
 
 # Landscape, locked: user_rotation 1 on a portrait-first screen, 0 otherwise.
-# Set again at every visit: on the Beam the lock once came back as portrait
-# halfway through a session (S007, 22 Dec 2026, around a home-screen visit).
+# Set at every visit, after the home screen is up: on the Beam, bringing up
+# the home screen (the Home key, or an app closing) sets the lock to portrait
+# within half a second (checked 22 Dec 2026; session 7 went portrait so).
 landscape() {
   set -- $(wm size | tail -1 | sed "s/.*: //; s/x/ /")
   R=0; [ "$1" -lt "$2" ] && R=1
-  settings put system accelerometer_rotation 0
-  settings put system user_rotation $R
+  sleep 2
+  for i in 1 2 3; do
+    settings put system accelerometer_rotation 0
+    settings put system user_rotation $R
+    sleep 1
+    [ "$(settings get system user_rotation)" = "$R" ] && return
+  done
 }
 
 start_scenario() {
@@ -108,11 +120,18 @@ start_scenario() {
   E=$(embed_of $1)
   case $1 in
     base) ;;
+    glorp-small-*) glorp "$E" "${SMALL_CHAT:-9999}" ;;
     glorp-*) glorp "$E" ;;
     chrome-chat) chrome "https://www.destiny.gg/embed/chat" ;;
     chrome-*) chrome "https://www.destiny.gg/bigscreen#$E" ;;
   esac
-  case $1 in chrome-yt|chrome-rumble) echo "$(now)" > $OUT/click ;; esac
+  # Asks of the host: press the player (YouTube and Rumble don't start by
+  # themselves), and for chrome-big-* make it $BIG first.
+  case $1 in
+    chrome-big-yt|chrome-big-rumble) echo "big $BIG press" > $OUT/click ;;
+    chrome-big-*) echo "big $BIG" > $OUT/click ;;
+    chrome-yt|chrome-rumble) echo "play" > $OUT/click ;;
+  esac
 }
 
 # Video decoders in use (Chrome plays bigscreen's embeds muted, so audio

@@ -5,3 +5,5 @@ results/**/*.png
 # The run log names the tablet by its LAN address.
 results/run.log
 __pycache__/
+results-size/**/*.png
+results-size/run.log

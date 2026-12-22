@@ -6,9 +6,12 @@
 //   node chrome.mjs <port> play              press bigscreen's player (its middle, from the
 //                                            page's own layout), for YouTube and Rumble,
 //                                            which don't start by themselves
+//   node chrome.mjs <port> big WxH [press]   make bigscreen's player W by H CSS px (fixed
+//                                            at the left, over the page), then press it
+//                                            if asked: Chrome's player at Glorp's size
 //   node chrome.mjs <port> eval <js>         run JS in the first tab, print the result
 //
-// tidy runs between sessions; play runs at the start of a step that needs it.
+// tidy runs between sessions; play and big run at the start of a step that needs them.
 const [port, cmd, ...rest] = process.argv.slice(2);
 const base = `http://127.0.0.1:${port}`;
 const within = (ms, p) => Promise.race([p, new Promise((_, bad) => setTimeout(() => bad(new Error(`no answer in ${ms} ms`)), ms))]);
@@ -56,7 +59,10 @@ if (cmd === 'tabs') {
   const all = await tabs();
   for (const t of all.slice(keep)) await fetch(`${base}/json/close/${t.id}`);
   console.log(`closed ${Math.max(0, all.length - keep)} tabs, kept ${Math.min(keep, all.length)}`);
-} else if (cmd === 'play') {
+} else if (cmd === 'play' || cmd === 'big') {
+  const big = cmd === 'big' ? rest[0]?.match(/^(\d+)x(\d+)$/) : null;
+  if (cmd === 'big' && !big) throw new Error('big needs WxH');
+  const press = cmd === 'play' || rest.includes('press');
   // The bigscreen tab on screen. The tabs tidy keeps are often old bigscreen
   // tabs too, and the first one listed could be one of those, in the background.
   const visible = async (x) => {
@@ -102,14 +108,45 @@ if (cmd === 'tabs') {
   // Wait until the player is laid out and stays put: bigscreen moves it once
   // chat's list of streams loads (on the Beam a press landed 23 px high and
   // missed, 21 Dec 2026).
-  let at = null, last = null;
-  for (let i = 0; i < 30; i++) {
-    at = (await call('Runtime.evaluate', { expression: find, returnByValue: true }).catch(() => null))?.result?.value;
-    if (at && last && at.x === last.x && at.y === last.y && i >= 5) break;
-    last = at;
-    await sleep(1000);
-  }
+  const settle = async (least) => {
+    let at = null, last = null;
+    for (let i = 0; i < 30; i++) {
+      at = (await call('Runtime.evaluate', { expression: find, returnByValue: true }).catch(() => null))?.result?.value;
+      if (at && last && at.x === last.x && at.y === last.y && i >= least) break;
+      last = at;
+      await sleep(1000);
+    }
+    return at;
+  };
+  let at = await settle(5);
   if (!at) { ws.close(); throw new Error('player not on screen'); }
+  if (big) {
+    // Fixed at the left edge, centred top to bottom, over the page (and the
+    // left of chat): the picture Glorp gives, in Chrome. Marked, so a rule
+    // keeps it that size if the site's own styles change.
+    const [, w, h] = big;
+    await call('Runtime.evaluate', { expression: `(() => {
+      const f = [...document.querySelectorAll('iframe')].find((f) => !f.src.includes('/embed/chat'));
+      f.setAttribute('data-glorpbat', 'big');
+      // Its parents would hold it under the header and chat: bigscreen's
+      // #embed is a layer of its own at z-index 3, and #stream-panel's
+      // contain: layout keeps fixed children inside it. Lift every parent.
+      for (let e = f.parentElement; e && e !== document.body; e = e.parentElement) {
+        e.style.setProperty('contain', 'none', 'important');
+        if (getComputedStyle(e).zIndex !== 'auto') e.style.setProperty('z-index', '2147483647', 'important');
+      }
+      const st = document.createElement('style');
+      st.textContent = 'iframe[data-glorpbat=big]{position:fixed!important;left:0!important;top:' + Math.max(0, (innerHeight - ${h}) / 2) + 'px!important;width:${w}px!important;height:${h}px!important;max-width:none!important;max-height:none!important;z-index:2147483647!important}';
+      document.head.append(st);
+    })()` });
+    at = await settle(3);
+    if (!at) { ws.close(); throw new Error('player not on screen after resizing'); }
+    if (!press) {
+      ws.close();
+      console.log(`made ${at.src.split('?')[0]} ${Math.round(at.w)}x${Math.round(at.h)}`);
+      process.exit(0);
+    }
+  }
   // Never press something else: on the tablet's Chrome 101 an unseen sign-in
   // button of the site's lay over the player, and a press opened X's login.
   if (at.covered) { ws.close(); throw new Error(`not pressed: the player is covered by ${at.covered}`); }
@@ -155,11 +192,11 @@ if (cmd === 'tabs') {
   await sleep(8000);
   const state = await videoState();
   ws.close();
-  console.log(`pressed ${at.src.split('?')[0]} at ${Math.round(at.x)},${Math.round(at.y)}; its <video> reads ${state}`);
+  console.log(`${big ? `made it ${Math.round(at.w)}x${Math.round(at.h)}, ` : ''}pressed ${at.src.split('?')[0]} at ${Math.round(at.x)},${Math.round(at.y)}; its <video> reads ${state}`);
 } else if (cmd === 'eval') {
   const [t] = await tabs();
   console.log(JSON.stringify(await evaluate(t, rest.join(' '))));
 } else {
-  console.error('usage: node chrome.mjs <port> tabs|tidy|play|eval <js>');
+  console.error('usage: node chrome.mjs <port> tabs|tidy|play|big WxH [press]|eval <js>');
   process.exit(1);
 }

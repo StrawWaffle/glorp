@@ -144,6 +144,20 @@ class MainActivity : ComponentActivity() {
         // Dev builds: `am start … --es embed kick/destiny` opens an embed, for
         // trying players without posting links in chat.
         val embed = if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("embed") else null
+        // Dev builds: `--es chat-width 600` keeps chat that wide (dp) beside the
+        // video, as a drag of its edge would (the layout still caps it at 70 % of
+        // the screen); `default` goes back to the default. The battery tests use
+        // it to give the player a browser tab's size (docs/BATTERY.md). And
+        // `--es chat-over 1|0` puts chat over the video or beside it (beside is
+        // the default; over, the video takes the whole width whatever chat's).
+        if (BuildConfig.DEV_IMPORT) intent?.let { i ->
+            val chatPrefs = getSharedPreferences("chat", MODE_PRIVATE).edit()
+            i.getStringExtra("chat-width")?.let { w ->
+                if (w == "default") chatPrefs.remove("sideways.chat.width") else w.toFloatOrNull()?.let { chatPrefs.putString("sideways.chat.width", it.toString()) }
+            }
+            i.getStringExtra("chat-over")?.let { chatPrefs.putString("chat.over.video", (it == "1").toString()) }
+            chatPrefs.commit()
+        }
         val frames = if (BuildConfig.DEV_IMPORT) devFrames() else emptyList()
         // Dev builds: `--es notify-test mention|whisper|live|vote|movienight` posts a sample notification, to try where tapping it goes.
         if (BuildConfig.DEV_IMPORT) intent?.getStringExtra("notify-test")?.let(::postTestNotification)

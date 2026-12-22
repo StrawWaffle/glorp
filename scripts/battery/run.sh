@@ -18,7 +18,9 @@ set -euo pipefail
 # paths are given as C:/... instead, which both bash and adb.exe read.
 export MSYS_NO_PATHCONV=1
 HERE="$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd))"
-CONF="$HERE/battery.conf"
+# BATTERY_CONF=... picks another settings file (one that sources battery.conf
+# and changes the scenarios, say; size.conf.example).
+CONF="${BATTERY_CONF:-$HERE/battery.conf}"
 [ -f "$CONF" ] || { echo "No $CONF; copy battery.conf.example and fill it in." >&2; exit 1; }
 # shellcheck source=/dev/null
 . "$CONF"
@@ -153,12 +155,16 @@ serve_clicks() {
     sh_on "$d" "[ -e $DDIR/$name/click ] && echo y" | grep -q y || continue
     port=$(cdp_port "$d")
     a "$d" forward tcp:"$port" localabstract:chrome_devtools_remote >/dev/null
-    if out=$(node "$HERE/chrome.mjs" "$port" play 2>&1); then
+    # What the step asks: "play" (press the player), or "big WxH [press]".
+    local ask; ask=$(sh_on "$d" "cat $DDIR/$name/click" | head -1)
+    case $ask in big*) ;; *) ask=play ;; esac
+    # shellcheck disable=SC2086
+    if out=$(node "$HERE/chrome.mjs" "$port" $ask 2>&1); then
       sh_on "$d" "rm -f $DDIR/$name/click"
       log "$d: $out"
     else
       sh_on "$d" "rm -f $DDIR/$name/click"
-      log "$d: player NOT pressed ($(echo "$out" | grep -m1 'Error' | cut -c1-120)); the step's check will show it"
+      log "$d: player NOT pressed or sized ($(echo "$out" | grep -m1 'Error' | cut -c1-120)); the step's check will show it"
     fi
   done
 }
@@ -249,8 +255,9 @@ session() {
       local src=dumpsys; [ "$d" = "${SYSFS_DEVICE:-}" ] && src=sysfs
       local order; order=$(order_for $((num + i)))
       i=$((i + 1))
-      printf 'SESSION=%s\nORDER="%s"\nVISIT=%s\nTICKS=%s\nSRC=%s\nGLORP=%s\nYT=%s\nTW=%s\nKICK=%s\nRUMBLE=%s\n' \
-        "$name" "$order" "$VISIT" "$TICKS" "$src" "$GLORP" "$YT" "$TW" "$KICK" "${RUMBLE:-}" > "$HERE/.run.conf"
+      printf 'SESSION=%s\nORDER="%s"\nVISIT=%s\nTICKS=%s\nSRC=%s\nGLORP=%s\nYT=%s\nTW=%s\nKICK=%s\nRUMBLE=%s\nSMALL_CHAT=%s\nBIG=%s\n' \
+        "$name" "$order" "$VISIT" "$TICKS" "$src" "$GLORP" "$YT" "$TW" "$KICK" "${RUMBLE:-}" \
+        "${SMALL_CHAT[$((i - 1))]:-}" "${CHROME_BIG[$((i - 1))]:-}" > "$HERE/.run.conf"
       a "$d" push "$HERE/device.sh" $DDIR/device.sh >/dev/null
       a "$d" push "$HERE/.run.conf" $DDIR/run.conf >/dev/null
       log "$d: order $order"
