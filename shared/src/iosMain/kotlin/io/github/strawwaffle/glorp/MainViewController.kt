@@ -4,6 +4,8 @@ import androidx.compose.ui.uikit.OnFocusBehavior
 import androidx.compose.ui.window.ComposeUIViewController
 import io.github.strawwaffle.glorp.auth.KeychainSecretStore
 import io.github.strawwaffle.glorp.auth.KeychainSessionStore
+import io.github.strawwaffle.glorp.chat.ChatPrefs
+import io.github.strawwaffle.glorp.chat.DevDemo
 import io.github.strawwaffle.glorp.chat.UserDefaultsChatPrefs
 import io.github.strawwaffle.glorp.diag.AppLog
 import io.github.strawwaffle.glorp.diag.Crashes
@@ -14,7 +16,12 @@ import io.github.strawwaffle.glorp.ui.SystemChrome
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import okio.FileSystem
+import okio.Path.Companion.toPath
+import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSSearchPathForDirectoriesInDomains
+import platform.Foundation.NSUserDomainMask
 import platform.UIKit.UIViewController
 
 /**
@@ -34,6 +41,8 @@ fun MainViewController(): UIViewController {
     KeyboardLog.install()
     IosKeyboard.install()
     val api = IosBuild.API_URL.ifBlank { null }
+    val prefs = UserDefaultsChatPrefs()
+    val frames = chatDemo(prefs)
     // The layouts make room for the keyboard themselves (keyboardPadding, from
     // UIKit's keyboard notifications: see IosKeyboard), as on Android.
     // Compose's default here also slid the whole view up to uncover the message box:
@@ -43,7 +52,8 @@ fun MainViewController(): UIViewController {
         GlorpApp(
             origin = "https://www.destiny.gg",
             sessions = KeychainSessionStore(),
-            prefs = UserDefaultsChatPrefs(),
+            prefs = prefs,
+            devFrames = frames,
             diagnostics = IosDiagnostics,
             syncServer = api,
             syncTokens = KeychainSecretStore("sync-token"),
@@ -54,4 +64,30 @@ fun MainViewController(): UIViewController {
             appVersion = IosDiagnostics.version,
         )
     }
+}
+
+/**
+ * Screenshots with made-up chat (codemagic.yaml, `SHOTS=yes`), as Android dev
+ * builds' `--es chat-demo 1`: only when launched with `GLORP_CHAT_DEMO=1`
+ * (`SIMCTL_CHILD_GLORP_CHAT_DEMO`), so a normal launch never looks. Chat then
+ * shows only the frames in Application Support's `dev-frames` (deleted once
+ * read; see [DevDemo]), DGG Radio's, polecat's and the Glorp API's reads are
+ * answered from `dev-answers.json` beside it when it's there, and
+ * `GLORP_THEME` (a [io.github.strawwaffle.glorp.ui.ColorTheme] name) sets the theme.
+ */
+private fun chatDemo(prefs: ChatPrefs): List<String> {
+    val env = NSProcessInfo.processInfo.environment
+    if (env["GLORP_CHAT_DEMO"] != "1") return emptyList()
+    DevDemo.framesOnly = true
+    (env["GLORP_THEME"] as? String)?.let { prefs.put("color-theme", it) }
+    val dir = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, true).firstOrNull() as? String
+        ?: return emptyList()
+    val fs = FileSystem.SYSTEM
+    "$dir/dev-answers.json".toPath().takeIf { fs.exists(it) }?.let { DevDemo.loadAnswers(fs.read(it) { readUtf8() }) }
+    val file = "$dir/dev-frames".toPath()
+    if (!fs.exists(file)) return emptyList()
+    val lines = fs.read(file) { readUtf8() }.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    fs.delete(file)
+    AppLog.note("app", "chat demo: ${lines.size} frames")
+    return lines
 }
