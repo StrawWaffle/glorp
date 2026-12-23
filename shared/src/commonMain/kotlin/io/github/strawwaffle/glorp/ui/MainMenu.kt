@@ -84,6 +84,8 @@ fun MainMenu(
     update: UpdateState? = null,
     onCheckUpdate: () -> Unit = {},
     onInstallUpdate: (Release) -> Unit = {},
+    /** What an update on offer says: a title and a line under it (the platform's, see [io.github.strawwaffle.glorp.update.Installer.offer]). */
+    updateOffer: (Release) -> Pair<String, String> = { "Update to Glorp ${it.version}" to "Downloads from strawwaffle.dev and asks Android to install it" },
     /** Null where problems can't be reported from the app. */
     onReport: (() -> Unit)? = null,
     /** Whether to show the note on what the update check sends (once, until answered). */
@@ -131,7 +133,7 @@ fun MainMenu(
         }
         // A new version is offered at the top, where it's seen.
         if (update != null && update !is UpdateState.Idle && update !is UpdateState.UpToDate && update !is UpdateState.Checking) {
-            item { UpdateItem(update, onInstallUpdate) }
+            item { UpdateItem(update, updateOffer, onInstallUpdate) }
         }
         items(notices, key = { "notice:" + it.id }) { NoticeCard(it, onDismiss = { onDismissNotice(it.id) }) }
         if (updateNote) item { UpdateNoteCard(onOk = { onUpdateNote(false) }, onTurnOff = { onUpdateNote(true) }) }
@@ -173,9 +175,9 @@ fun MainMenu(
 }
 
 @Composable
-private fun UpdateItem(update: UpdateState, onInstall: (Release) -> Unit) {
+private fun UpdateItem(update: UpdateState, offer: (Release) -> Pair<String, String>, onInstall: (Release) -> Unit) {
     val (title, detail, release) = when (update) {
-        is UpdateState.Available -> Triple("Update to Glorp ${update.release.version}", "Downloads from strawwaffle.dev and asks Android to install it", update.release)
+        is UpdateState.Available -> offer(update.release).let { (title, detail) -> Triple(title, detail, update.release) }
         is UpdateState.Downloading -> Triple("Downloading Glorp ${update.release.version}… ${update.percent}%", null, null)
         is UpdateState.Installing -> Triple("Installing Glorp ${update.release.version}", "Confirm on Android's screen. Glorp closes to update; open it again after.", update.release)
         is UpdateState.NeedsPermission -> Triple(

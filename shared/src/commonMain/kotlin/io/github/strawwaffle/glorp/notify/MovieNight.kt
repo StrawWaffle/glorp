@@ -5,11 +5,15 @@ import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.chat.chatJson
 import io.github.strawwaffle.glorp.community.DINKDONK
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpHeaders
 import io.ktor.http.isSuccess
+import io.ktor.websocket.Frame
+import io.ktor.websocket.readText
+import kotlinx.coroutines.isActive
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -161,3 +165,41 @@ fun movieNightOn(): Alert = Alert(
 
 const val LISTEN_LABEL = "Listen for votes"
 const val LISTEN_COMMAND = "movienight.listen"
+
+/**
+ * Holds the quiet socket to Glorp's server (server/votes.go) until the night
+ * is over or votes are turned off, with chat's backoff between attempts; each
+ * vote that opens goes to [heard]. A ping every half minute, nothing else.
+ * Android holds it in a foreground service, iOS while the app runs.
+ */
+suspend fun holdVoteSocket(client: HttpClient, server: String, options: MovieNightOptions, heard: (MovieVote) -> Unit) {
+    fun now() = kotlin.time.Clock.System.now().toEpochMilliseconds()
+    var attempts = 0
+    while (kotlinx.coroutines.currentCoroutineContext().isActive && now() < options.nightUntil && options.votes) {
+        attempts++
+        var opened = 0L
+        try {
+            client.webSocket(urlString = votesSocketUrl(server), request = { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }) {
+                opened = now()
+                for (frame in incoming) {
+                    if (frame !is Frame.Text) continue
+                    when (val message = parseVoteMessage(frame.readText())) {
+                        is VoteMessage.Opened -> heard(message.vote)
+                        is VoteMessage.State -> {
+                            options.nightUntil = message.state.nightUntil.takeIf { it > 0 } ?: options.nightUntil
+                            message.state.open.forEach(heard)
+                        }
+                        null -> Unit
+                    }
+                    if (now() >= options.nightUntil) break
+                }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            io.github.strawwaffle.glorp.diag.AppLog.note("movienight", "socket dropped", e)
+        }
+        if (opened > 0 && now() - opened > 5_000) attempts = 0
+        kotlinx.coroutines.delay(io.github.strawwaffle.glorp.chat.retryDelay(attempts, kotlin.random.Random::nextDouble))
+    }
+}

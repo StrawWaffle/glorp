@@ -13,27 +13,15 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import io.github.strawwaffle.glorp.chat.ChatSettings
-import io.github.strawwaffle.glorp.chat.ChatSocket
 import io.github.strawwaffle.glorp.chat.SharedChatPrefs
-import io.github.strawwaffle.glorp.chat.retryDelay
-import io.github.strawwaffle.glorp.community.DinkDonkClient
 import io.github.strawwaffle.glorp.diag.AppLog
 import io.github.strawwaffle.glorp.net.createHttpClient
-import io.ktor.client.HttpClient
-import io.ktor.client.plugins.websocket.webSocket
-import io.ktor.client.request.header
-import io.ktor.http.HttpHeaders
-import io.ktor.websocket.Frame
-import io.ktor.websocket.readText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.random.Random
 
 /**
  * Holds the quiet socket to Glorp's server for the length of a movie night
@@ -73,34 +61,7 @@ class VoteListener : Service() {
         AppLog.note("movienight", "listening until ${options.nightUntil}")
         val client = createHttpClient()
         try {
-            var attempts = 0
-            while (scope.isActive && now() < options.nightUntil && options.votes) {
-                attempts++
-                var opened = 0L
-                try {
-                    client.webSocket(urlString = votesSocketUrl(server), request = { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }) {
-                        opened = now()
-                        for (frame in incoming) {
-                            if (frame !is Frame.Text) continue
-                            when (val message = parseVoteMessage(frame.readText())) {
-                                is VoteMessage.Opened -> heard(options, message.vote)
-                                is VoteMessage.State -> {
-                                    options.nightUntil = message.state.nightUntil.takeIf { it > 0 } ?: options.nightUntil
-                                    message.state.open.forEach { heard(options, it) }
-                                }
-                                null -> Unit
-                            }
-                            if (now() >= options.nightUntil) break
-                        }
-                    }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.note("movienight", "socket dropped", e)
-                }
-                if (opened > 0 && now() - opened > 5_000) attempts = 0
-                delay(retryDelay(attempts, Random::nextDouble))
-            }
+            holdVoteSocket(client, server, options) { heard(options, it) }
         } finally {
             client.close()
         }
@@ -178,44 +139,6 @@ class VoteListener : Service() {
         private const val LISTENING_CHANNEL = "movienight.listening"
     }
 }
-
-/**
- * The movie-night part of the background check: asks the server whether a
- * night is on (telling any vote that's open right now), and starts the
- * listener, or offers it where Android won't let it start on its own.
- * Once or twice a day, it also reads dinkdonk.mov's schedule and books a
- * reminder before each session in the next day and a half.
- */
-internal suspend fun movieNightCheck(context: Context, client: HttpClient) {
-    val prefs = SharedChatPrefs(context)
-    val options = NotifyOptions(prefs, ChatSettings(prefs)).movieNight
-    val now = System.currentTimeMillis()
-    val server = prefs.get(MovieNightOptions.SERVER)
-    if (options.votes && server != null) {
-        askMovieNight(client, server)?.let { state ->
-            options.nightUntil = state.nightUntil
-            state.open.filter { options.firstTime(it) }.forEach { Notifier.post(context, voteAlert(it)) }
-            if (state.nightUntil > now && !VoteListener.running && !VoteListener.start(context)) {
-                // Offered once per night.
-                if (prefs.get(OFFERED) != state.nightUntil.toString()) {
-                    prefs.put(OFFERED, state.nightUntil.toString())
-                    Notifier.post(context, movieNightOn())
-                }
-            }
-        }
-    }
-    if (options.reminders && now - (prefs.get(SCHEDULE_READ)?.toLongOrNull() ?: 0) > 12 * 60 * 60_000L) {
-        val schedule = runCatching { DinkDonkClient(client).schedule() }.getOrNull() ?: return
-        prefs.put(SCHEDULE_READ, now.toString())
-        val starts = (listOfNotNull(schedule.banner) + schedule.sessions).map { it.start * 1000 }
-            .filter { it > now + 60_000 && it < now + 36 * 60 * 60_000L }.distinct()
-        starts.forEach { MovieNightReminder.book(context, it) }
-        AppLog.note("movienight", "schedule read: ${starts.size} sessions coming")
-    }
-}
-
-private const val OFFERED = "movienight.offered"
-private const val SCHEDULE_READ = "movienight.scheduleRead"
 
 /** A reminder a quarter of an hour before a booked session, by an inexact alarm (no special permission). */
 class MovieNightReminder : BroadcastReceiver() {

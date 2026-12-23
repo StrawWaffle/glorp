@@ -32,6 +32,13 @@ final class Chrome: ObservableObject {
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    // Notifications (IosNotifications.kt): the background check's task and the
+    // notification tap handler must be set before launching finishes.
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        IosNotifications.shared.launch()
+        return true
+    }
+
     // Full screen is sideways only, either way up; otherwise as Info.plist allows.
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         if SystemChrome.shared.fullscreen { return .landscape }

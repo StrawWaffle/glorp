@@ -49,6 +49,9 @@ internal object NowPlayingCenter {
     private var artworkUrl: String? = null
     private var artwork: MPMediaItemArtwork? = null
 
+    /** Whether the attached native player is playing (with the app off screen, chat then stays connected). */
+    val playing: Boolean get() = (player?.rate ?: 0f) > 0f
+
     fun attach(player: AVPlayer) {
         detach(this.player)
         this.player = player
