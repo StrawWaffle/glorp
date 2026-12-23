@@ -43,7 +43,7 @@ internal class Findable(
 )
 
 /** Rows that show only on some devices or in some states. */
-internal enum class Needs { Looks, Radio, ControlC, SyncConnected, UpdateCheck, TestVersions }
+internal enum class Needs { Looks, Radio, ControlC, SyncConnected, UpdateCheck, TestVersions, ShareTarget }
 
 private fun look(title: String, detail: String?, words: String = "", needs: Needs? = null) = Findable(SettingsSection.Look, title, detail, words, needs)
 private fun chat(title: String, detail: String?, words: String = "") = Findable(SettingsSection.Chat, title, detail, words)
@@ -120,7 +120,7 @@ internal val SETTINGS_INDEX: List<Findable> = listOf(
     uploads("Upload to", "Which site keeps your pictures", "host catbox litterbox controlc previewed delete size userhash account", under = "Upload pictures"),
     uploads("Keep uploads for", "How long the site keeps them before deleting them", "expiry delete hours days litterbox", under = "Upload pictures"),
     uploads("ControlC keeps them for", null, "expiry delete", needs = Needs.ControlC, under = "Upload pictures"),
-    uploads("Upload pictures shared to Glorp", "Puts Glorp in your phone's share menu for pictures", "share menu", under = "Upload pictures"),
+    uploads("Upload pictures shared to Glorp", "Puts Glorp in your phone's share menu for pictures", "share menu", needs = Needs.ShareTarget, under = "Upload pictures"),
     uploads("Show the picture button", "Beside the message box", "upload button images photos"),
 
     player("Data saver on mobile data", "On mobile data, streams open in standard definition, and DGG Radio doesn't look up the next track ahead", "data mobile cellular quality sd bandwidth radio", Needs.Radio),

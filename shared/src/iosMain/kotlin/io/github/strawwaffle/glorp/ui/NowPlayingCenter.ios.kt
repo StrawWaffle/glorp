@@ -17,6 +17,7 @@ import platform.AVFoundation.replaceCurrentItemWithPlayerItem
 import platform.AVFoundation.pause
 import platform.AVFoundation.play
 import platform.AVFoundation.rate
+import platform.AVFoundation.seekToTime
 import platform.Foundation.NSData
 import platform.Foundation.NSNumber
 import platform.Foundation.NSURL
@@ -47,6 +48,9 @@ internal object NowPlayingCenter {
     private val targets = ArrayList<Pair<MPRemoteCommand, Any>>()
     private var artworkUrl: String? = null
     private var artwork: MPMediaItemArtwork? = null
+
+    /** Whether the attached native player is playing (with the app off screen, chat then stays connected). */
+    val playing: Boolean get() = (player?.rate ?: 0f) > 0f
 
     fun attach(player: AVPlayer) {
         detach(this.player)
@@ -85,6 +89,10 @@ internal object NowPlayingCenter {
         val url = NSURL.URLWithString(playable.hlsUrl) ?: return false
         val options: Map<Any?, Any?>? = playable.headers.takeIf { it.isNotEmpty() }?.let { mapOf("AVURLAssetHTTPHeaderFieldsKey" to it) }
         player.replaceCurrentItemWithPlayerItem(AVPlayerItem(asset = AVURLAsset(uRL = url, options = options)))
+        // A DGG Radio track from where the station is in it, as the on-screen player starts it.
+        playable.startSeconds?.takeIf { !playable.live && it > 0 }?.let {
+            player.seekToTime(platform.CoreMedia.CMTimeMakeWithSeconds(it.toDouble(), 600))
+        }
         player.play()
         io.github.strawwaffle.glorp.diag.AppLog.note("player", "switched in the background to ${playable.key ?: "a stream"}")
         return true

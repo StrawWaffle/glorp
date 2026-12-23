@@ -11,12 +11,18 @@ why SideStore, installing, what to test.
 What works so far: chat (reading, emotes, the menu, settings, kept between
 launches), signing in (the site's login page inside the app, as on Android;
 the login kept in the Keychain), sync, Menu → Report a problem, and streams:
-Kick and Twitch (HLS) and MP4 in AVPlayer, with full screen, picture in
-picture and sound in the background; everything else, YouTube included, in
-the platform's web player (WKWebView). Not yet: notifications, picture
-uploads, update checks inside the app (SideStore does that), YouTube through
-the Grayjay plugin (iOS doesn't check plugin signatures yet, so none is
-fetched).
+Kick and Twitch (HLS), YouTube live streams (HLS, through FUTO's Grayjay
+plugin) and MP4 in AVPlayer, with full screen, picture in picture and sound
+in the background; everything else in the platform's web player (WKWebView),
+YouTube's recordings included: YouTube sends their picture and sound as
+separate files, which ExoPlayer puts together on Android and AVPlayer can't.
+A YouTube link with a start time, or a video the plugin has already called a
+recording, opens the web player straight away; any other YouTube video waits
+for the plugin first (a few seconds the first time, while it's fetched and
+started). DGG Radio's Listen plays here too (see For developers), pictures
+upload from the photo picker, notifications are local ones (see below), and
+the app looks daily for a newer test build. Not yet: sharing a picture to
+Glorp from another app (the share sheet).
 
 A crash in Glorp's Kotlin code, or an Objective-C exception nothing catches,
 is saved and offered for a report on the next start. A crash deeper down
@@ -69,6 +75,56 @@ once, to pair the phone).
 
 AltStore (https://altstore.io) works the same way with AltServer on a
 computer.
+
+## Notifications
+
+SideStore's free signing has no push notifications (Apple's push service
+needs the paid developer program), so every notification is a local one the
+app posts itself (`notify/IosNotifications.kt`), with the same settings as on
+Android (Settings → Notifications):
+
+- **While chat is connected** (on screen, in picture in picture, or with a
+  stream playing in the background): whispers and mentions notify as they
+  arrive, and so do bigscreen's hosts and pile-ons and movie-night votes heard
+  in chat. With a stream playing (AVPlayer) chat stays connected off screen,
+  as on Android; otherwise iOS suspends the app soon after it leaves the
+  screen and chat closes.
+- **With Glorp closed**: the same background check as Android's
+  (`notify/BackgroundCheck.kt`, shared), as a BGAppRefreshTask
+  (`io.github.strawwaffle.glorp.check`, in Info.plist's
+  `BGTaskSchedulerPermittedIdentifiers`, with the `fetch` background mode).
+  "Look every" is only the soonest Glorp asks for: iOS decides when it runs,
+  from how often the app is used, often hours apart; never once the app is
+  swiped away in the app switcher, nor with Background App Refresh off. Each
+  look is one small request per kind turned on and nothing runs between looks.
+- **Movie nights**: votes are listened for (the server's quiet socket) only
+  while Glorp runs, on screen or playing a stream; there's no foreground
+  service. A background check that finds a night on posts "Movie night is on"
+  once; tapping it opens Glorp, which then listens. Reminders before booked
+  sessions are booked with iOS ahead of time, so they come on time.
+- Tapping a notification opens what Android opens (the stream, the
+  whisper, the chat around a mention); a vote opens dinkdonk.mov. A reminder
+  or "Movie night is on" (Android's "Listen for votes" button) opens Glorp,
+  which then listens.
+  With Glorp on screen a notification still shows as a banner, as Android's
+  does. Sound and banners are set in iOS's settings for Glorp (one set for
+  every kind; iOS has no channels).
+- `iosApp/`'s `AppDelegate` calls `IosNotifications.launch()` in
+  `didFinishLaunching`: iOS refuses a background task's handler registered
+  later, and a tap that launched the app goes to the delegate set by then.
+
+## Update checks
+
+Once a day (Settings → Updates, "Check for updates") the app reads the
+SideStore source, https://strawwaffle.dev/dl/glorp-ios/source.json
+(`update/SideStoreSource.kt`), and offers a build whose number is higher than
+its own CFBundleVersion at the top of the menu. Tapping it opens SideStore
+(`sidestore://`, the URL scheme in SideStore's own Info.plist), where the
+update is under My Apps; only SideStore can sign the new build. Without
+SideStore (AltStore) it says to update there by hand. Nothing is counted: the
+API's `/latest` and `/stats` know only `android` and `userscript`, so the
+check sends no count and the note on counting doesn't show; the source is a
+plain download. There are no test versions to switch to.
 
 ## Reporting a problem
 
@@ -141,8 +197,43 @@ or copy the report so you can send it another way.
 - Mentions' sound (`notify/Chime.ios.kt`): the chime's samples as a WAV in the
   temporary folder, played as a system sound, so it mixes with the stream and
   keeps quiet on silent. Video links: .mp4 and Imgur play in AVPlayer; .webm
-  links get no tile (AVPlayer can't play WebM). DGG Radio has no Listen yet:
-  its tracks play through the Grayjay plugins, which iOS doesn't run.
+  links get no tile (AVPlayer can't play WebM). DGG Radio's Listen plays each
+  track in AVPlayer through the Grayjay plugins, sound only: SoundCloud's as
+  HLS (AAC), YouTube's as its AAC file (`audio/mp4`, itag 140; never Opus in
+  WebM, which AVPlayer can't play), with the track's artwork in the player
+  and on the lock screen. It plays on with the app left, whatever "sound in
+  the background" says, and the next track is swapped into the same player
+  off screen. There's no "sound only" setting: without DASH a YouTube track
+  can't have its picture. A track with no AAC file plays the station's page
+  in the web player instead.
+- Picture uploads (`upload/PhotoPicker.ios.kt`, `IosPictures`): the picture
+  button opens the system's photo picker (PHPicker: pictures only, one at a
+  time, no photo library permission, since it runs outside the app), shown
+  over whatever is on top of the window. It hands back the file as kept
+  (`preferredAssetRepresentationMode` current): JPEG, PNG, GIF and WebP go to
+  the common code as they are; HEIC (the camera's) and other kinds are made a
+  JPEG, or PNG with transparency, by `convertPicture`. Decoding is ImageIO's,
+  downsampled while decoding to at most 16 MP, as on Android; turning a
+  picture upright by its EXIF and the recent uploads' thumbnails are drawn
+  with UIKit (`upload/PictureCodec.ios.kt`). The common code then strips
+  every picture as on Android. Not in the share sheet: that needs a share
+  extension (a second target with an app group), so the "Upload pictures
+  shared to Glorp" setting isn't shown on iOS (`PicturePlatform.canShare`).
+  ControlC's nudity check (`upload/NudityCheck.ios.kt`) runs Android's page
+  and model (androidApp's `assets/controlc`, bundled as the app's `controlc`
+  folder by a folder reference in the Xcode project) in a WKWebView made for
+  each check, served from the app's own `glorp-scan://` scheme; a GIF needs
+  WebKit's ImageDecoder, and without it the check refuses. ControlC itself
+  is still closed to Glorp (`ControlC.OPEN`), on every platform.
+- The plugins (`grayjay/`) run on iOS as on Android: FUTO's YouTube and
+  SoundCloud plugins, downloaded at run time and checked against their
+  signatures (SHA512withRSA with Security.framework, `Signature.ios.kt`; the
+  X.509 key is read as DER into the PKCS#1 key `SecKeyCreateWithData` takes,
+  `SpkiDer.kt`, `:grayjay:iosSimulatorArm64Test` checks it with a key of our
+  own). QuickJS runs on a thread with a 16 MB stack (`video/JsThread.ios.kt`):
+  iOS gives other threads 512 KB, too little for the plugins. The engine
+  (about 50 MB) is loaded on the first lookup and let go after 3 idle minutes,
+  or at once on iOS's memory warning.
 - Upright, the message box's background goes on under the home indicator;
   its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the

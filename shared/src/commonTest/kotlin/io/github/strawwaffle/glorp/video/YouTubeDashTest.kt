@@ -45,6 +45,16 @@ class YouTubeDashTest {
     }
 
     @Test
+    fun withoutDashTheSoundIsItsAacFileNeverOpus() {
+        assertEquals(140, ytAudioFile(details)?.itag)
+        // The original track where there are dubs, else the highest bitrate.
+        val dubbed = details.copy(audio = details.audio + source(139, "audio/mp4", "mp4a.40.5", original = true))
+        assertEquals(139, ytAudioFile(dubbed)?.itag)
+        assertEquals(141, ytAudioFile(details.copy(audio = details.audio + source(141, "audio/mp4", "mp4a.40.2")))?.itag)
+        assertNull(ytAudioFile(details.copy(audio = details.audio.filter { it.container == "audio/webm" })))
+    }
+
+    @Test
     fun headersDropTe() {
         assertEquals(mapOf("User-Agent" to "client/1"), ytHeaders(details))
     }

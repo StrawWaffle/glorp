@@ -13,6 +13,7 @@ import io.github.strawwaffle.glorp.diag.IosDiagnostics
 import io.github.strawwaffle.glorp.ui.IosKeyboard
 import io.github.strawwaffle.glorp.ui.KeyboardLog
 import io.github.strawwaffle.glorp.ui.SystemChrome
+import io.github.strawwaffle.glorp.update.iosUpdates
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -29,6 +30,9 @@ import platform.UIKit.UIViewController
  * runs the site's login in a WKWebView (SiteLogin.ios.kt); the login and the
  * tokens are kept in the Keychain, settings in the user defaults. Problem
  * reports and settings sync go to the Glorp API (`glorp.apiUrl`, see [IosBuild]).
+ * Pictures are picked with PHPicker (upload/PhotoPicker.ios.kt).
+ * Notifications are local ([io.github.strawwaffle.glorp.notify.IosNotifications], started
+ * by iosApp/'s app delegate), and the update check reads SideStore's source ([iosUpdates]).
  */
 fun MainViewController(): UIViewController {
     Crashes.install(IosDiagnostics.version)
@@ -40,9 +44,22 @@ fun MainViewController(): UIViewController {
     }
     KeyboardLog.install()
     IosKeyboard.install()
+    // iOS's memory warning: what holds memory it can get back cheaply (the idle
+    // plugin engine, emote pictures) lets go, as on Android's onTrimMemory.
+    // One observer, called only when iOS warns.
+    platform.Foundation.NSNotificationCenter.defaultCenter.addObserverForName(
+        platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification, null, platform.Foundation.NSOperationQueue.mainQueue,
+    ) { _ ->
+        val active = platform.UIKit.UIApplication.sharedApplication.applicationState == platform.UIKit.UIApplicationState.UIApplicationStateActive
+        io.github.strawwaffle.glorp.diag.Memory.trim(if (active) io.github.strawwaffle.glorp.diag.Memory.Trim.RunningLow else io.github.strawwaffle.glorp.diag.Memory.Trim.Background)
+    }
     val api = IosBuild.API_URL.ifBlank { null }
     val prefs = UserDefaultsChatPrefs()
     val frames = chatDemo(prefs)
+    // Where the background check asks for mentions and movie nights (see IosNotifications).
+    prefs.put(io.github.strawwaffle.glorp.notify.NotifyOptions.SERVER, api)
+    prefs.put(io.github.strawwaffle.glorp.notify.MovieNightOptions.SERVER, api)
+    val updates = iosUpdates(prefs, IosDiagnostics.version)
     // The layouts make room for the keyboard themselves (keyboardPadding, from
     // UIKit's keyboard notifications: see IosKeyboard), as on Android.
     // Compose's default here also slid the whole view up to uncover the message box:
@@ -55,12 +72,16 @@ fun MainViewController(): UIViewController {
             prefs = prefs,
             devFrames = frames,
             diagnostics = IosDiagnostics,
+            notify = io.github.strawwaffle.glorp.notify.IosNotifications.controls,
+            updates = updates,
             syncServer = api,
             syncTokens = KeychainSecretStore("sync-token"),
             radioTokens = KeychainSecretStore("radio-token"),
             controlcTokens = KeychainSecretStore("controlc-token"),
             uploadDeleteLinks = KeychainSecretStore("upload-delete-links"),
             uploadAccounts = KeychainSecretStore("upload-accounts"),
+            // The photo picker (PHPicker); no share sheet entry on iOS.
+            pictures = io.github.strawwaffle.glorp.upload.IosPictures,
             appVersion = IosDiagnostics.version,
         )
     }

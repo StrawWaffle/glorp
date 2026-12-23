@@ -123,6 +123,8 @@ fun SettingsScreen(
     onTextScale: (Float) -> Unit = {},
     /** Whether Glorp checks for updates by itself; null in builds that don't update themselves. */
     updateCheck: Boolean? = null,
+    /** Whether the update check counts the version (not on iOS, where it only reads SideStore's source). */
+    updateCounts: Boolean = true,
     onUpdateCheck: (Boolean) -> Unit = {},
     testVersions: Boolean? = null,
     onTestVersions: (Boolean) -> Unit = {},
@@ -132,6 +134,8 @@ fun SettingsScreen(
     onSyncSignIn: (String) -> Unit = {},
     /** Uploading pictures; null where the platform has no photo picker. */
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
+    /** Whether the platform can put Glorp in its share menu (not on iOS). */
+    shareTarget: Boolean = true,
     /** The ControlC account, one of the upload hosts. */
     controlc: io.github.strawwaffle.glorp.upload.ControlC? = null,
     /** The last uploads on this phone. */
@@ -169,6 +173,7 @@ fun SettingsScreen(
         if (sync?.connected == true) add(Needs.SyncConnected)
         if (updateCheck != null) add(Needs.UpdateCheck)
         if (testVersions != null) add(Needs.TestVersions)
+        if (shareTarget) add(Needs.ShareTarget)
     }
     val results = if (section == null && query.isNotBlank()) {
         searchSettings(query).filter { it.section in sections && (it.needs == null || it.needs in present) }
@@ -534,7 +539,7 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Uploads && uploads != null) {
-            item { UploadSettingsPage(uploads, controlc, recentUploads, hostAccounts) }
+            item { UploadSettingsPage(uploads, controlc, recentUploads, hostAccounts, shareTarget) }
         }
 
         if (section == SettingsSection.Player) {
@@ -597,8 +602,8 @@ fun SettingsScreen(
         }
         }
         if (section == SettingsSection.Updates && updateCheck != null) {
-            item { SwitchRow("Check for updates", UPDATE_NOTE, updateCheck, onUpdateCheck) }
-            item { StatsLink(Modifier.padding(start = 16.dp, end = 16.dp)) }
+            item { SwitchRow("Check for updates", if (updateCounts) UPDATE_NOTE else UPDATE_NOTE_UNCOUNTED, updateCheck, onUpdateCheck) }
+            if (updateCounts) item { StatsLink(Modifier.padding(start = 16.dp, end = 16.dp)) }
         }
         if (section == SettingsSection.Updates && testVersions != null) {
             item {
@@ -878,11 +883,17 @@ private fun NotificationSettings(
     var pileOnAt by remember { mutableStateOf(bigscreen.pileOnAt) }
     val movieNight = options.movieNight
     var votes by remember { mutableStateOf(movieNight.votes) }
+    // iOS decides by itself when the background check runs, and has no foreground service.
+    val ios = notify.platform == io.github.strawwaffle.glorp.notify.NotifyPlatform.Ios
+    val system = if (ios) "iOS" else "Android"
     var reminders by remember { mutableStateOf(movieNight.reminders) }
     Column {
         Text(
             "In picture in picture, full screen, or playing with the screen off, whispers and mentions notify as they arrive. " +
-                "With Glorp open, a whisper shows as a banner instead. When Glorp is closed, it checks the site as often as you choose below.",
+                "With Glorp open, a whisper shows as a banner instead. " +
+                if (ios) "When Glorp is closed, iOS lets it check the site now and then: iOS decides when, often hours apart, " +
+                    "and not at all once Glorp is swiped away in the app switcher."
+                else "When Glorp is closed, it checks the site as often as you choose below.",
             color = Palette.TextDim,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
@@ -917,7 +928,9 @@ private fun NotificationSettings(
         SettingsHeading("Movie nights (dinkdonk.mov)")
         SwitchRow(
             "A poll or rating opens",
-            "They close after about 3 minutes. During a movie night Glorp keeps a small connection to its server " +
+            if (ios) "They close after about 3 minutes. During a movie night, while Glorp is open or playing a stream, it keeps " +
+                "a small connection to its server for them. With chat open, chat's announcement does it"
+            else "They close after about 3 minutes. During a movie night Glorp keeps a small connection to its server " +
                 "for them, and Android shows a notification while it listens. With chat open, chat's announcement does it",
             votes,
         ) { on -> turn(on) { movieNight.setVotes(on); votes = on } }
@@ -940,7 +953,8 @@ private fun NotificationSettings(
         ) { on -> turn(on) { settings.setBool("notificationwhisper", on) } }
         Choices(
             "Look every",
-            "Sooner means more checks: one small request per kind turned on. Under 15 minutes, Android may wait longer while the phone sleeps",
+            if (ios) "The soonest Glorp asks iOS for the next look: one small request per kind turned on. iOS decides when, often much later"
+            else "Sooner means more checks: one small request per kind turned on. Under 15 minutes, Android may wait longer while the phone sleeps",
             NotifyOptions.INTERVALS,
             interval,
             label = { if (it < 60) "$it min" else "${it / 60} h" },
@@ -949,11 +963,15 @@ private fun NotificationSettings(
             Modifier.found("Sound and vibration").fillMaxWidth().heightIn(min = 56.dp).clickable { notify.openSystemSettings() }.padding(horizontal = 16.dp, vertical = 8.dp),
         ) {
             Text("Sound and vibration", color = Palette.White, fontSize = 15.sp)
-            Text("Android's settings for each kind set its sound and vibration, or silence it or turn it off", color = Palette.TextDim, fontSize = 12.sp)
+            Text(
+                if (ios) "iOS's settings for Glorp's notifications: sounds, banners, or turn them off"
+                else "Android's settings for each kind set its sound and vibration, or silence it or turn it off",
+                color = Palette.TextDim, fontSize = 12.sp,
+            )
         }
         if (options.any && !permitted) {
             Text(
-                "Android is blocking Glorp's notifications. Tap to allow them.",
+                "$system is blocking Glorp's notifications. Tap to allow them.",
                 color = Palette.Orange,
                 fontSize = 13.sp,
                 modifier = Modifier.fillMaxWidth().clickable { notify.ask { permitted = it; onChanged() } }.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1292,6 +1310,7 @@ private fun UploadSettingsPage(
     controlc: io.github.strawwaffle.glorp.upload.ControlC?,
     recent: io.github.strawwaffle.glorp.upload.RecentUploads?,
     accounts: io.github.strawwaffle.glorp.upload.UploadAccounts?,
+    shareTarget: Boolean,
 ) {
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
@@ -1360,7 +1379,8 @@ private fun UploadSettingsPage(
             }
             // Hosts with an optional account (catbox): its key, kept on this phone only.
             if (accounts != null) for (h in hosts.filter { it.account != null }) HostAccountKey(h, accounts)
-            SwitchRow(
+            // Not on iOS: it would need a share extension, which Glorp doesn't have.
+            if (shareTarget) SwitchRow(
                 "Upload pictures shared to Glorp",
                 "Puts Glorp in your phone's share menu for pictures. A shared picture opens the same prompt",
                 uploads.shareTarget,

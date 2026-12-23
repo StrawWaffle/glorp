@@ -250,7 +250,7 @@ fun GlorpApp(
         val inbox by chat.inbox.collectAsStateWithLifecycle()
         val update = updates?.state?.collectAsStateWithLifecycle()?.value
         LaunchedEffect(updates) { updates?.check() }
-        var testVersions by remember(updates) { mutableStateOf(updates?.testVersions) }
+        var testVersions by remember(updates) { mutableStateOf(updates?.takeIf { it.hasTestVersions }?.testVersions) }
         var updateCheck by remember(updates) { mutableStateOf(updates?.checking) }
         // Once, until answered: what the update check sends, and the switch to stop it.
         var updateNote by remember(updates) { mutableStateOf(updates?.noteDue == true) }
@@ -768,6 +768,7 @@ fun GlorpApp(
                             update = update,
                             onCheckUpdate = { updates?.check(force = true) },
                             onInstallUpdate = { updates?.install(it) },
+                            updateOffer = { release -> updates?.offer(release) ?: ("Glorp ${release.version}" to "") },
                             onReport = diagnostics?.let { { screen = "report" } },
                             updateNote = updateNote,
                             onUpdateNote = { off ->
@@ -826,6 +827,7 @@ fun GlorpApp(
                             textScale = textScale,
                             onTextScale = { textScale = it; prefs.put(TEXT_SCALE, it.toString()) },
                             updateCheck = updateCheck,
+                            updateCounts = updates?.countsVersions != false,
                             onUpdateCheck = { on ->
                                 updateCheck = on
                                 updates?.checking = on
@@ -836,6 +838,7 @@ fun GlorpApp(
                             sync = sync.takeIf { it.available },
                             onSyncSignIn = { syncPage = it },
                             uploads = uploadSettings.takeIf { pictures != null },
+                            shareTarget = pictures?.canShare == true,
                             controlc = controlc,
                             recentUploads = recentUploads,
                             hostAccounts = hostAccounts,

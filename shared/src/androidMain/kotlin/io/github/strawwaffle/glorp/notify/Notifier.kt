@@ -20,7 +20,6 @@ import io.github.strawwaffle.glorp.auth.Session
 import io.github.strawwaffle.glorp.chat.ChatSettings
 import io.github.strawwaffle.glorp.chat.SharedChatPrefs
 import io.github.strawwaffle.glorp.net.createHttpClient
-import io.github.strawwaffle.glorp.site.Site
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -83,31 +82,27 @@ object Notifier {
 
     suspend fun check(context: Context) {
         val prefs = SharedChatPrefs(context)
-        val options = NotifyOptions(prefs, ChatSettings(prefs))
-        if (!options.any) return
+        if (!NotifyOptions(prefs, ChatSettings(prefs)).any) return
         // Notifications turned off in Android: nothing could be shown, so
         // don't ask the site (and leave what's unseen for when they're back).
         if (!permitted(context) || context.getSystemService(android.app.NotificationManager::class.java)?.areNotificationsEnabled() == false) return
         // The running app leaves the site and who is signed in (see ChatViewModel).
-        val origin = prefs.get(NotifyOptions.ORIGIN) ?: return
+        if (prefs.get(NotifyOptions.ORIGIN) == null) return
         val cookies = KeystoreSessionStore(context).load() as? Session.Cookies
         val client = createHttpClient()
         try {
-            val site = Site.guess(origin)
-            val alerts = AlertCheck(
-                client, site, prefs, options, cookies, prefs.get(NotifyOptions.NICK), prefs.get(NotifyOptions.SERVER),
-                // Bigscreen: a few seconds on the site's live socket, signed out.
-                liveSnapshot = { io.github.strawwaffle.glorp.site.LiveSocket(client, site).snapshot() },
-            ).run { found ->
-                // While chat is connected it has already told of whispers and mentions; going live
-                // and bigscreen it never does (bigscreen's memory is shared, so nothing repeats).
-                if (permitted(context)) found.filter { !liveChat || it.kind == Alert.Kind.Live || it.kind == Alert.Kind.Bigscreen }.forEach { post(context, it) }
-            }
-            AppLog.note("notify", "background check: ${alerts.size} new")
-            runCatching { movieNightCheck(context, client) }.onFailure { AppLog.note("movienight", "check failed", it) }
+            backgroundCheck(client, prefs, cookies, platform(context))
         } finally {
             client.close()
         }
+    }
+
+    /** What the shared check ([backgroundCheck]) does through Android. */
+    private fun platform(context: Context) = object : CheckPlatform {
+        override fun post(alert: Alert) { if (permitted(context)) post(context, alert) }
+        override val liveChat: Boolean get() = Notifier.liveChat
+        override fun listenForVotes(): Boolean = VoteListener.running || VoteListener.start(context)
+        override fun remindAt(start: Long) = MovieNightReminder.book(context, start)
     }
 
     fun post(context: Context, alert: Alert) {

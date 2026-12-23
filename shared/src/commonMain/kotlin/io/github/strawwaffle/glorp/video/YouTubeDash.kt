@@ -94,6 +94,19 @@ internal fun ytDashManifest(details: YtDetails, audioOnly: Boolean = false): Str
 }
 
 /**
+ * A recording's sound as one file a player without DASH can play as it is:
+ * AAC in MP4 (`audio/mp4`, `mp4a`, itag 140), the original track where there
+ * are dubs, the highest bitrate. Never Opus in WebM, which AVPlayer can't
+ * play. Null when there's none.
+ */
+internal fun ytAudioFile(details: YtDetails): YtSource? {
+    val aac = details.audio.filter {
+        it.url != null && it.container == "audio/mp4" && it.codec?.startsWith("mp4a") == true
+    }
+    return aac.filter { it.original }.ifEmpty { aac }.maxByOrNull { it.bitrate ?: 0 }
+}
+
+/**
  * The headers to send with every request for a recording's files: the
  * plugin's, less the hop-by-hop `TE` that HTTP stacks set for themselves.
  */
