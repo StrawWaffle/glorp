@@ -107,8 +107,8 @@ jobs:
       - name: Shared framework
         run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain
 
-      - name: Shared tests on the simulator
-        run: ./gradlew :shared:iosSimulatorArm64Test --console=plain
+      - name: Shared and grayjay tests on the simulator
+        run: ./gradlew :shared:iosSimulatorArm64Test :grayjay:iosSimulatorArm64Test --console=plain
 
       - name: App for the simulator
         run: |

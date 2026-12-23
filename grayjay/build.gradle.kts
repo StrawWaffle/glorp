@@ -57,8 +57,11 @@ kotlin {
                 implementation(libs.okio)
             }
         }
-        jvmTest.dependencies {
+        // Common tests also run on the iOS simulator (:grayjay:iosSimulatorArm64Test), through Security.framework.
+        commonTest.dependencies {
             implementation(libs.kotlin.test)
+        }
+        jvmTest.dependencies {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.coroutines.test)
         }

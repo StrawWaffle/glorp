@@ -66,6 +66,26 @@ class SignatureTest {
         assertFalse(verifyScript(config(sign(script), null), script, trustedKey = publicKey))
     }
 
+    /** The DER reader iOS hands to Security.framework, against Java's own reading of FUTO's key and fresh ones. */
+    @Test
+    fun theRsaPublicKeyIsJavasModulusAndExponent() {
+        for (spki in listOf(Base64.getDecoder().decode(FUTO_PUBLIC_KEY), keys.public.encoded)) {
+            val java = java.security.KeyFactory.getInstance("RSA")
+                .generatePublic(java.security.spec.X509EncodedKeySpec(spki)) as java.security.interfaces.RSAPublicKey
+            val pkcs1 = rsaPublicKeyOfSpki(spki) ?: error("not read")
+            // RSAPublicKey ::= SEQUENCE { INTEGER n, INTEGER e }, written out again from Java's numbers.
+            fun der(tag: Int, body: ByteArray): ByteArray {
+                val n = body.size
+                val len = if (n < 0x80) byteArrayOf(n.toByte()) else byteArrayOf(0x82.toByte(), (n shr 8).toByte(), n.toByte())
+                return byteArrayOf(tag.toByte()) + len + body
+            }
+            val expected = der(0x30, der(0x02, java.modulus.toByteArray()) + der(0x02, java.publicExponent.toByteArray()))
+            assertEquals(expected.toList(), pkcs1.toList())
+        }
+        val ec = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        assertEquals(null, rsaPublicKeyOfSpki(ec.public.encoded))
+    }
+
     @Test
     fun resolvesTheScriptUrlAgainstTheSourceUrl() {
         val configUrl = "https://plugins.grayjay.app/Youtube/YoutubeConfig.json"
