@@ -47,6 +47,11 @@ workflows:
           echo "OUT=$CM_BUILD_DIR/out" >> "$CM_ENV"
           mkdir -p out
           echo "Glorp $VERSION build $BUILD, commit $CM_COMMIT"
+          # The release framework's link (the plugin engine and all) ran out of
+          # the project's 3 GB heap on 23 Dec; the Mac has room for more, and
+          # ~/.gradle/gradle.properties wins over the project's.
+          mkdir -p ~/.gradle
+          echo "org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8" >> ~/.gradle/gradle.properties
 
       - name: Unsigned .ipa
         script: |
