@@ -20,6 +20,10 @@ import androidx.compose.ui.unit.sp
 const val UPDATE_NOTE = "Glorp checks once a day for a newer version, and that check counts which version you're on. " +
     "Nothing else is sent: no ID, no address. The counts are public."
 
+/** The same, where the check counts nothing (iPhone builds read SideStore's source from strawwaffle.dev). */
+const val UPDATE_NOTE_UNCOUNTED = "Glorp checks once a day whether a newer test build is out, by reading the list SideStore reads. " +
+    "The request says nothing about you or your version, and nothing is counted. Updates install through SideStore."
+
 /** Where the counts are. */
 const val STATS_URL = "https://strawwaffle.dev/glorp/stats/"
 

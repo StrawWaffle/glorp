@@ -13,10 +13,10 @@ launches), signing in (the site's login page inside the app, as on Android;
 the login kept in the Keychain), sync, Menu → Report a problem, and streams:
 Kick and Twitch (HLS) and MP4 in AVPlayer, with full screen, picture in
 picture and sound in the background; everything else, YouTube included, in
-the platform's web player (WKWebView). Not yet: notifications, picture
-uploads, update checks inside the app (SideStore does that), YouTube through
-the Grayjay plugin (iOS doesn't check plugin signatures yet, so none is
-fetched).
+the platform's web player (WKWebView), notifications (local ones only: see
+below) and a daily look for a newer test build. Not yet: picture uploads,
+YouTube through the Grayjay plugin (iOS doesn't check plugin signatures yet,
+so none is fetched).
 
 A crash in Glorp's Kotlin code, or an Objective-C exception nothing catches,
 is saved and offered for a report on the next start. A crash deeper down
@@ -69,6 +69,56 @@ once, to pair the phone).
 
 AltStore (https://altstore.io) works the same way with AltServer on a
 computer.
+
+## Notifications
+
+SideStore's free signing has no push notifications (Apple's push service
+needs the paid developer program), so every notification is a local one the
+app posts itself (`notify/IosNotifications.kt`), with the same settings as on
+Android (Settings → Notifications):
+
+- **While chat is connected** (on screen, in picture in picture, or with a
+  stream playing in the background): whispers and mentions notify as they
+  arrive, and so do bigscreen's hosts and pile-ons and movie-night votes heard
+  in chat. With a stream playing (AVPlayer) chat stays connected off screen,
+  as on Android; otherwise iOS suspends the app soon after it leaves the
+  screen and chat closes.
+- **With Glorp closed**: the same background check as Android's
+  (`notify/BackgroundCheck.kt`, shared), as a BGAppRefreshTask
+  (`io.github.strawwaffle.glorp.check`, in Info.plist's
+  `BGTaskSchedulerPermittedIdentifiers`, with the `fetch` background mode).
+  "Look every" is only the soonest Glorp asks for: iOS decides when it runs,
+  from how often the app is used, often hours apart; never once the app is
+  swiped away in the app switcher, nor with Background App Refresh off. Each
+  look is one small request per kind turned on and nothing runs between looks.
+- **Movie nights**: votes are listened for (the server's quiet socket) only
+  while Glorp runs, on screen or playing a stream; there's no foreground
+  service. A background check that finds a night on posts "Movie night is on"
+  once; tapping it opens Glorp, which then listens. Reminders before booked
+  sessions are booked with iOS ahead of time, so they come on time.
+- Tapping a notification opens what Android opens (the stream, the
+  whisper, the chat around a mention); a vote opens dinkdonk.mov. A reminder
+  or "Movie night is on" (Android's "Listen for votes" button) opens Glorp,
+  which then listens.
+  With Glorp on screen a notification still shows as a banner, as Android's
+  does. Sound and banners are set in iOS's settings for Glorp (one set for
+  every kind; iOS has no channels).
+- `iosApp/`'s `AppDelegate` calls `IosNotifications.launch()` in
+  `didFinishLaunching`: iOS refuses a background task's handler registered
+  later, and a tap that launched the app goes to the delegate set by then.
+
+## Update checks
+
+Once a day (Settings → Updates, "Check for updates") the app reads the
+SideStore source, https://strawwaffle.dev/dl/glorp-ios/source.json
+(`update/SideStoreSource.kt`), and offers a build whose number is higher than
+its own CFBundleVersion at the top of the menu. Tapping it opens SideStore
+(`sidestore://`, the URL scheme in SideStore's own Info.plist), where the
+update is under My Apps; only SideStore can sign the new build. Without
+SideStore (AltStore) it says to update there by hand. Nothing is counted: the
+API's `/latest` and `/stats` know only `android` and `userscript`, so the
+check sends no count and the note on counting doesn't show; the source is a
+plain download. There are no test versions to switch to.
 
 ## Reporting a problem
 

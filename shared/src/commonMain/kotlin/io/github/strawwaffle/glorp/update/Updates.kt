@@ -19,13 +19,15 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlin.time.Clock
 
-/** A release with an APK to install, from Glorp's list of releases (docs/RELEASES.md). */
+/** A release with an APK to install, from Glorp's list of releases (docs/RELEASES.md), or an iPhone build. */
 data class Release(
     val version: String,
     val apkUrl: String,
     /** The APK's SHA-256 as hex, from the list of releases. */
     val sha256: String?,
     val page: String,
+    /** The build number (iPhone builds, CFBundleVersion); null on Android. */
+    val build: Int? = null,
 )
 
 /** Where an update is at, for the menu to show. */
@@ -48,6 +50,42 @@ sealed interface UpdateState {
 interface Installer {
     /** Downloads [release], checks its SHA-256 and starts the install, reporting progress in percent. */
     suspend fun install(release: Release, progress: (Int) -> Unit): UpdateState
+
+    /** Whether [install] downloads (and so shows progress); not where another app installs it. */
+    val downloads: Boolean get() = true
+
+    /** What the menu says of [release] while it's on offer: a title, and a line under it. */
+    fun offer(release: Release): Pair<String, String> =
+        "Update to Glorp ${release.version}" to "Downloads from strawwaffle.dev and asks Android to install it"
+}
+
+/**
+ * Where a platform's builds are listed, and how to read the list: Android's
+ * releases.json ([AndroidReleases]), or the iPhone builds' SideStore source
+ * ([SideStoreSource]).
+ */
+interface ReleaseFeed {
+    val url: String
+
+    /** Whether this platform's check counts its version on the API (the API counts only Android's and the userscript's). */
+    val counted: Boolean
+
+    /** Whether the list has test versions to offer (Settings → Updates, "Get test versions"). */
+    val hasTestVersions: Boolean
+
+    /** The newest release in [json]; test versions only when [tests]. Throws on a list it can't read. */
+    fun newest(json: String, tests: Boolean): Release?
+
+    /** Whether [release] is later than what runs, [current]. */
+    fun isNewer(release: Release, current: String): Boolean = isNewer(release.version, current)
+}
+
+/** Android's releases: strawwaffle.dev's releases.json with an APK and its SHA-256 (docs/RELEASES.md). */
+object AndroidReleases : ReleaseFeed {
+    override val url = Updates.RELEASES_URL
+    override val counted = true
+    override val hasTestVersions = true
+    override fun newest(json: String, tests: Boolean) = newestRelease(json, url, tests)
 }
 
 /**
@@ -74,6 +112,8 @@ class Updates(
     private val counts: Boolean = false,
     /** Today's UTC day, as days since 1970-01-01; for tests. */
     private val today: () -> Long = { utcDay(Clock.System.now().toEpochMilliseconds()) },
+    /** Where this platform's builds are listed. */
+    private val feed: ReleaseFeed = AndroidReleases,
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state.asStateFlow()
@@ -108,8 +148,17 @@ class Updates(
             }
         }
 
+    /** Whether the check counts this platform's version; where it never does, there's no note on counting. */
+    val countsVersions: Boolean get() = feed.counted
+
+    /** Whether there are test versions to offer. */
+    val hasTestVersions: Boolean get() = feed.hasTestVersions
+
+    /** The menu's words for [release] on offer. */
+    fun offer(release: Release): Pair<String, String> = installer.offer(release)
+
     /** Whether the note on what the check sends is still to be shown (once, until answered). */
-    val noteDue: Boolean get() = prefs.get(NOTE_SEEN) == null
+    val noteDue: Boolean get() = feed.counted && prefs.get(NOTE_SEEN) == null
 
     /** The note was answered: OK, or [off] for "Turn off". */
     fun noteAnswered(off: Boolean) {
@@ -129,8 +178,9 @@ class Updates(
             // Still offer what the last check found, without asking again.
             prefs.get(FOUND)?.let { found ->
                 runCatching { chatJson.decodeFromString<Saved>(found) }.getOrNull()
-                    ?.takeIf { isNewer(it.version, currentVersion) }
-                    ?.let { _state.value = UpdateState.Available(Release(it.version, it.apkUrl, it.sha256, it.page)) }
+                    ?.let { Release(it.version, it.apkUrl, it.sha256, it.page, it.build) }
+                    ?.takeIf { feed.isNewer(it, currentVersion) }
+                    ?.let { _state.value = UpdateState.Available(it) }
             }
             return
         }
@@ -138,16 +188,16 @@ class Updates(
         _state.value = UpdateState.Checking
         scope.launch {
             // Nothing is counted until the note saying so has been seen and answered.
-            val list = releaseList(count = counts && checking && !noteDue)
-            val read = list?.let { runCatching { newestRelease(it, RELEASES_URL, tests = testVersions) } }
+            val list = releaseList(count = counts && feed.counted && checking && !noteDue)
+            val read = list?.let { runCatching { feed.newest(it, tests = testVersions && feed.hasTestVersions) } }
             if (read == null || read.isFailure) {
                 _state.value = if (force) UpdateState.Failed(null, "Couldn't reach strawwaffle.dev. Try again later.") else UpdateState.Idle
                 return@launch
             }
             val release = read.getOrNull()
             prefs.put(CHECKED, now.toString())
-            if (release != null && isNewer(release.version, currentVersion)) {
-                prefs.put(FOUND, chatJson.encodeToString(Saved.serializer(), Saved(release.version, release.apkUrl, release.sha256, release.page)))
+            if (release != null && feed.isNewer(release, currentVersion)) {
+                prefs.put(FOUND, chatJson.encodeToString(Saved.serializer(), Saved(release.version, release.apkUrl, release.sha256, release.page, release.build)))
                 _state.value = UpdateState.Available(release)
             } else {
                 prefs.put(FOUND, null)
@@ -158,7 +208,7 @@ class Updates(
 
     fun install(release: Release) {
         if (_state.value is UpdateState.Downloading) return
-        _state.value = UpdateState.Downloading(release, 0)
+        if (installer.downloads) _state.value = UpdateState.Downloading(release, 0)
         scope.launch {
             _state.value = installer.install(release) { _state.value = UpdateState.Downloading(release, it) }
         }
@@ -188,7 +238,7 @@ class Updates(
     private suspend fun releaseList(count: Boolean): String? {
         if (count) countVersion()
         return try {
-            val response = client.get(RELEASES_URL) { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
+            val response = client.get(feed.url) { header(HttpHeaders.UserAgent, ChatSocket.USER_AGENT) }
             if (response.status.isSuccess()) response.bodyAsText() else null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -198,7 +248,7 @@ class Updates(
     }
 
     @Serializable
-    private class Saved(val version: String, val apkUrl: String, val sha256: String?, val page: String)
+    private class Saved(val version: String, val apkUrl: String, val sha256: String?, val page: String, val build: Int? = null)
 
     companion object {
         /** The list of releases; the APKs are beside it (docs/RELEASES.md). */

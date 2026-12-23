@@ -28,9 +28,11 @@ import kotlin.time.Instant
 /**
  * What the platform does for notifications: asking for permission, keeping
  * the background check in step with the options, and its own settings for
- * each kind's sound. Null where there are no notifications yet (iOS).
+ * each kind's sound.
  */
 interface NotifyControls {
+    /** Whose rules the background check follows, for the settings' words. */
+    val platform: NotifyPlatform get() = NotifyPlatform.Android
     val permitted: Boolean
     fun ask(onResult: (Boolean) -> Unit)
     /** The options changed: schedule, move or cancel the check. */
@@ -43,9 +45,16 @@ interface NotifyControls {
      * [catchUp]: connected again off screen, so first look for what came while it was down.
      */
     fun setLive(connected: Boolean, catchUp: Boolean = false) {}
-    /** A movie night is on: listen for its votes (on Android, a foreground service), while the app may start it. */
+    /** A movie night is on: listen for its votes (on Android, a foreground service; on iOS, while the app runs), while the app may start it. */
     fun listenForVotes() {}
 }
+
+/**
+ * Android runs the background check when asked (JobScheduler) and listens for
+ * movie-night votes in a foreground service; iOS decides by itself when an
+ * app may look (BGAppRefreshTask) and has no such service.
+ */
+enum class NotifyPlatform { Android, Ios }
 
 /** Where a tapped notification asked the app to go (an [Alert.open]), until the app takes it. */
 object OpenRequests {

@@ -445,6 +445,10 @@
   sends to `POST /report` only when "Send to Glorp" is pressed; GitHub and
   Copy stay as the other ways. Never add an ID or anything else to these
   requests: the wording people were shown says there's nothing else.
+  iPhone builds read only the SideStore source (`update/SideStoreSource.kt`)
+  and count nothing (the API counts only `android` and `userscript`), so they
+  show no note on counting; counting them would need the server, `/stats` and
+  `pages/stats/` first.
 - Notices (`notice/Notices.kt`, `ui/NoticeCard.kt`, the userscript's "Notices"
   block; docs/NOTICES.md): announcements in `pages/notices.json`, read from
   https://strawwaffle.dev/glorp/notices.json with a plain GET (nothing sent) at
