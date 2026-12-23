@@ -5,7 +5,8 @@
 #
 # Started by hand only (no triggers: the free plan has 500 Mac minutes a
 # month): scripts/ios-build.sh, or Start new build in Codemagic.
-# `--no-publish` there (PUBLISH=no) builds and tests without publishing.
+# `--no-publish` there (PUBLISH=no) builds and tests without publishing;
+# `--shots` (SHOTS=yes) also takes screenshots with made-up chat into out/shots.
 #
 # The same steps as .github/workflows/ios.yml, which waits for GitHub; one Mac
 # here does both of its jobs. Its sideways tap test (idb) is left out to keep
@@ -120,6 +121,48 @@ workflows:
           xcrun simctl shutdown all || true
           grep -q "Glorp app: started" "$OUT/app-run1.log"
           grep -q "Crash test" "$OUT/last-crash.txt"
+
+      - name: Screenshots with made-up chat (SHOTS=yes)
+        script: |
+          set -e
+          if [ "${SHOTS:-}" != yes ]; then echo "SHOTS not set: no screenshots"; exit 0; fi
+          # For the homepage: chat shows only scripts/screenshots/frames.py's
+          # invented lines (GLORP_CHAT_DEMO, MainViewController.kt's chatDemo),
+          # though emotes still load from destiny.gg.
+          python3 scripts/screenshots/frames.py "$OUT/frames"
+          mkdir -p "$OUT/shots"
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in devices if "iOS" in k), reverse=True)
+          print(next(d["udid"] for k in ios for d in devices[k] if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar booted override --time 9:41 --dataNetwork wifi --wifiMode active --wifiBars 3 \
+            --cellularMode active --cellularBars 4 --batteryState charged --batteryLevel 100
+          id=io.github.strawwaffle.glorp
+          sup="$(xcrun simctl get_app_container booted $id data)/Library/Application Support"
+          mkdir -p "$sup"
+          rm -f "$sup/last-crash.txt"
+          # shot <name> <scene> <theme> <seconds> [VAR=value for the app]
+          shot() {
+            xcrun simctl terminate booted $id 2>/dev/null || true
+            sleep 2
+            cp "$OUT/frames/$2" "$sup/dev-frames"
+            env SIMCTL_CHILD_GLORP_CHAT_DEMO=1 SIMCTL_CHILD_GLORP_THEME="$3" ${5:+SIMCTL_CHILD_$5} \
+              xcrun simctl launch --stdout="$OUT/shots/$1.log" --stderr="$OUT/shots/$1.log" booted $id
+            sleep "$4"
+            xcrun simctl io booted screenshot "$OUT/shots/$1.png"
+          }
+          shot chat-glorp main Glorp 40
+          shot chat-glorp-light main GlorpLight 30
+          shot chat-destiny main Destiny 30
+          shot chat-streams others Glorp 30
+          shot chat-sideways main Glorp 40 GLORP_TEST_LANDSCAPE=1
+          xcrun simctl terminate booted $id || true
+          xcrun simctl shutdown all || true
+          grep -h "chat demo" "$OUT"/shots/*.log || echo "the app never said it read the frames"
+          ls -l "$OUT/shots"
 
       - name: Publish to strawwaffle.dev/dl/glorp-ios/
         script: |
