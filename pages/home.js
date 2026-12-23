@@ -138,14 +138,17 @@
   function setUpPicker(pick) {
     var panels = document.querySelectorAll(".get[data-device]");
     var buttons = pick.querySelectorAll("button[data-device]");
+    // Parts of the page about one device only (the battery tests are the Android app's).
+    var only = document.querySelectorAll("[data-for]");
     function choose(device) {
       Array.prototype.forEach.call(panels, function (p) { p.hidden = p.getAttribute("data-device") !== device; });
+      Array.prototype.forEach.call(only, function (p) { p.hidden = p.getAttribute("data-for") !== device; });
       Array.prototype.forEach.call(buttons, function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-device") === device)); });
     }
     var ua = navigator.userAgent;
     var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
     var hash = location.hash.slice(1);
-    var start = hash === "app" ? "android" : hash === "userscript" ? "computer" : hash === "iphone" ? "iphone"
+    var start = hash === "app" || hash === "battery" ? "android" : hash === "userscript" ? "computer" : hash === "iphone" ? "iphone"
       : ios ? "iphone" : /Android/.test(ua) ? "android" : "computer";
     Array.prototype.forEach.call(buttons, function (b) {
       b.addEventListener("click", function () { choose(b.getAttribute("data-device")); });

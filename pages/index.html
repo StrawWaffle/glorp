@@ -10,9 +10,9 @@
 <link rel="preload" href="fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/gaegu-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="signin/style.css?v=4">
-<link rel="stylesheet" href="home.css?v=13">
+<link rel="stylesheet" href="home.css?v=14">
 <script src="theme.js?v=2"></script>
-<script src="home.js?v=3" defer></script>
+<script src="home.js?v=4" defer></script>
 </head>
 <body class="site" data-home>
 <nav class="topbar" aria-label="Glorp's pages">
@@ -87,8 +87,8 @@
     </section>
   </section>
 
-  <section class="stats" aria-label="In short">
-    <a href="#battery"><div class="fig">13% less</div><div class="lab">power than destiny.gg in Chrome, chat alone</div></a>
+  <section class="stats" aria-label="The Android app in short" data-for="android">
+    <a href="#battery"><div class="fig">13% less</div><div class="lab">power than destiny.gg in Chrome, for chat in the Android app</div></a>
     <a href="#battery"><div class="fig">10&ndash;22% less</div><div class="lab">with a stream playing</div></a>
     <div><div class="fig">6 themes</div><div class="lab">in the app and the userscript</div></div>
   </section>
@@ -113,7 +113,8 @@
     </section>
   </div>
 
-  <h2 class="center" id="battery">Lighter than a browser tab</h2>
+  <div data-for="android">
+  <h2 class="center" id="battery">The Android app is lighter than a browser tab</h2>
   <p class="center">A tab runs the whole website. Glorp only does what chat needs: the connection closes when you leave, only the lines on screen get drawn, and the screen stays awake only while video plays. On our tablet that showed in every test.</p>
   <section class="panel" aria-label="Power drawn on the tablet">
     <div class="legend"><span><i class="k-chrome"></i>destiny.gg in Chrome</span><span><i class="k-glorp"></i>Glorp</span><span><i class="k-base"></i>The darker part: the screen on with nothing running (2021 mW)</span></div>
@@ -159,6 +160,7 @@
       <p>Glorp's player is bigger than the site's, so we also ran each app at the other's size. At the same size, Glorp still drew 13&ndash;23% less on the tablet.</p>
       <p><a href="https://github.com/StrawWaffle/glorp/blob/main/docs/BATTERY.md">The full method and numbers</a></p>
     </section>
+  </div>
   </div>
 
   <div class="pair">

@@ -315,6 +315,7 @@ body.site .theme-switch { position: static; }
 .pick button[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); box-shadow: 0 3px 0 var(--primary-shadow); }
 .get { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 34px; align-items: center; text-align: left; }
 .get[hidden] { display: none; }
+[data-for][hidden] { display: none; }
 .get + .get { margin-top: 20px; }
 .get h2 { font-size: 34px; }
 .get .shot { margin: 0; text-align: center; }
