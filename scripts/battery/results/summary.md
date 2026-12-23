@@ -11,7 +11,7 @@ of their own: the apps lay out differently, so they aren't the same test.
 
 | scenario | steps | median %/h | spread (IQR) | median mW | chat/min | warm %/h |
 |---|---|---|---|---|---|---|
-| base | 4 | 5.33 | 4.90-6.18 | - | 71 | 6.05 |
+| base | 7 | 5.17 | 4.84-5.57 | - | 83 | 5.88 |
 | chrome-chat | 6 | 7.60 | 6.45-8.50 | - | 25 | 7.96 |
 | chrome-kick | 6 | 10.68 | 9.67-11.36 | - | 38 | 10.88 |
 | chrome-rumble | 4 | 9.30 | 8.40-9.98 | - | 51 | 9.82 |
@@ -29,7 +29,6 @@ Left out (playback check failed): 6 steps: S002-20261221-0827 step 8 chrome-yt, 
 
 | scenario | steps | median %/h | spread (IQR) | median mW | chat/min | warm %/h |
 |---|---|---|---|---|---|---|
-| base | 3 | 5.17 | - | - | 83 | 5.73 |
 | chrome-chat | 1 | 9.70 | - | - | 114 | 10.11 |
 | chrome-kick | 1 | 11.15 | - | - | 50 | 11.73 |
 | chrome-rumble | 1 | 9.73 | - | - | 27 | 9.33 |

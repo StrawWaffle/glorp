@@ -142,6 +142,15 @@ def main():
     if not all_steps:
         print("no results yet")
         return
+    # The home screen is the home screen whichever way the device is held (the
+    # Beam's is always portrait): base steps go with the device's usual way.
+    for dev in {s["device"] for s in all_steps}:
+        ways = [s["orientation"] for s in all_steps if s["device"] == dev and s["scenario"] != "base" and s["orientation"]]
+        if ways:
+            usual = max(set(ways), key=ways.count)
+            for s in all_steps:
+                if s["device"] == dev and s["scenario"] == "base":
+                    s["orientation"] = usual
     keys = ["session", "device", "step", "scenario", "part", "level", "start", "seconds", "pct_per_hour",
             "mean_ma", "mean_mw", "chat_per_min", "temp_c", "video_decoders", "ok", "orientation"]
     with open(ROOT / "steps.csv", "w", newline="") as f:

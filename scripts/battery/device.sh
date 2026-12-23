@@ -136,7 +136,17 @@ start_scenario() {
 
 # Video decoders in use (Chrome plays bigscreen's embeds muted, so audio
 # players don't show it; a decoder does, for both apps).
-decoders() { dumpsys media.resource_manager | sed -n '/Processes:/,/Events logs/p' | grep -c 'non-secure-codec/video-codec'; }
+# Only those of a live process: the list keeps a decoder of a player that was
+# force-stopped mid-stream (the Beam, 22 Dec 2026: a dead Chrome's decoder on
+# the home screen, steps that would have read as playing).
+decoders() {
+  dumpsys media.resource_manager | sed -n '/Processes:/,/Events logs/p' | while read -r a b rest; do
+    case $a in
+      Pid:) p=$b ;;
+      non-secure-codec/video-codec*) [ -d /proc/$p ] && echo $p ;;
+    esac
+  done | grep -c .
+}
 clicked() { if [ -e $OUT/click ]; then echo no; else echo yes; fi; }
 
 N=0; for s in $ORDER; do N=$((N + 1)); done

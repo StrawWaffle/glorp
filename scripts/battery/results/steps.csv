@@ -1,6 +1,6 @@
 session,device,step,scenario,part,level,start,seconds,pct_per_hour,mean_ma,mean_mw,chat_per_min,temp_c,video_decoders,ok,orientation
-S001-20261221-0432,beam,0,base,warm,4171,1797827306,532,6.767,,,60.5,24.7,0,yes,portrait
-S001-20261221-0432,beam,1,base,steady,4128,1797827838,773,4.657,,,82.7,24.5,0,yes,portrait
+S001-20261221-0432,beam,0,base,warm,4171,1797827306,532,6.767,,,60.5,24.7,0,yes,landscape
+S001-20261221-0432,beam,1,base,steady,4128,1797827838,773,4.657,,,82.7,24.5,0,yes,landscape
 S001-20261221-0432,beam,2,chrome-rumble,warm,4085,1797828611,467,7.709,,,60.5,24.5,1,yes,landscape
 S001-20261221-0432,beam,3,chrome-rumble,steady,4042,1797829078,438,8.219,,,70.3,25.1,1,yes,landscape
 S001-20261221-0432,beam,4,glorp-rumble,warm,3999,1797829516,385,9.351,,,47.8,25.5,1,yes,landscape
@@ -183,8 +183,8 @@ S005-20261221-2152,beam,4,chrome-chat,warm,4085,1797897621,356,10.112,,,125.2,29
 S005-20261221-2152,beam,5,chrome-chat,steady,4042,1797897977,371,9.704,,,114.0,29.1,0,yes,portrait
 S005-20261221-2152,beam,6,glorp-chat,warm,3999,1797898348,451,7.982,,,110.4,28.8,0,yes,portrait
 S005-20261221-2152,beam,7,glorp-chat,steady,3956,1797898799,467,7.709,,,100.9,28.4,0,yes,portrait
-S005-20261221-2152,beam,8,base,warm,3913,1797899266,628,5.732,,,132.1,28.0,0,yes,portrait
-S005-20261221-2152,beam,9,base,steady,3870,1797899894,662,5.438,,,88.0,27.5,0,yes,portrait
+S005-20261221-2152,beam,8,base,warm,3913,1797899266,628,5.732,,,132.1,28.0,0,yes,landscape
+S005-20261221-2152,beam,9,base,steady,3870,1797899894,662,5.438,,,88.0,27.5,0,yes,landscape
 S005-20261221-2152,beam,10,chrome-rumble,warm,3827,1797900556,483,7.453,,,88.6,27.2,0,NO,portrait
 S005-20261221-2152,beam,11,chrome-rumble,steady,3784,1797901039,486,7.407,,,84.8,27.4,0,NO,portrait
 S005-20261221-2152,beam,12,glorp-rumble,warm,3741,1797901525,338,10.651,,,74.0,27.6,1,yes,portrait
@@ -275,8 +275,8 @@ S007-20261222-0720,beam,8,chrome-chat,warm,3913,1797932522,452,7.965,,,7.8,29.9,
 S007-20261222-0720,beam,9,chrome-chat,steady,3870,1797932974,499,7.214,,,12.1,29.3,0,yes,landscape
 S007-20261222-0720,beam,10,glorp-chat,warm,3827,1797933473,549,6.557,,,16.9,28.8,0,yes,landscape
 S007-20261222-0720,beam,11,glorp-chat,steady,3784,1797934022,564,6.383,,,12.3,28.5,0,yes,landscape
-S007-20261222-0720,beam,12,base,warm,3741,1797934586,677,5.318,,,13.6,28.2,0,yes,portrait
-S007-20261222-0720,beam,13,base,steady,3698,1797935263,696,5.172,,,15.6,27.9,0,yes,portrait
+S007-20261222-0720,beam,12,base,warm,3741,1797934586,677,5.318,,,13.6,28.2,0,yes,landscape
+S007-20261222-0720,beam,13,base,steady,3698,1797935263,696,5.172,,,15.6,27.9,0,yes,landscape
 S007-20261222-0720,beam,14,chrome-rumble,warm,3655,1797935959,386,9.326,,,16.0,27.9,1,yes,portrait
 S007-20261222-0720,beam,15,chrome-rumble,steady,3612,1797936345,370,9.73,,,27.2,28.4,1,yes,portrait
 S007-20261222-0720,beam,16,glorp-rumble,warm,3569,1797936715,323,11.146,,,22.8,28.8,1,yes,landscape

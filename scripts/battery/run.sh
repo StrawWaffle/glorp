@@ -36,7 +36,18 @@ a() { local d=$1; shift; "$ADB" -s "$d" "$@"; }
 sh_on() { local d=$1; shift; "$ADB" -s "$d" shell "$@" | tr -d '\r'; }
 
 # status: 2 charging, 3 discharging, 4 not charging, 5 full
-batt() { sh_on "$1" dumpsys battery | awk -F': ' -v k="$2" '$1 ~ "^ +"k"$" {print $2; exit}'; }
+# Never fails: a device that's gone for a moment reads as nothing (an adb
+# server restart once dropped the tablet mid-charge, and the failed read
+# ended the whole run under set -e, 22 Dec 2026).
+batt() { { sh_on "$1" dumpsys battery | awk -F': ' -v k="$2" '$1 ~ "^ +"k"$" {print $2; exit}'; } 2>/dev/null || true; }
+
+# Wireless devices again, if a restarted adb server forgot them.
+reconnect() {
+  local d
+  for d in "${DEVICES[@]}"; do
+    case $d in *:*) [ "$(a "$d" get-state 2>/dev/null)" = device ] || "$ADB" connect "$d" >/dev/null 2>&1 || true ;; esac
+  done
+}
 
 # Is the device on its charger? Any of AC/USB/wireless powered. The Beam
 # reports its charger as AC at first, then as USB; its data port to the PC
@@ -149,14 +160,13 @@ tidy_chrome() {
 # "click" file; press it through DevTools and delete the file. Logged either way.
 serve_clicks() {
   local name=$1 d port out
+  reconnect
   for d in "${DEVICES[@]}"; do
-    # A restarted adb server forgets wireless devices (22 Dec 2026, mid-session).
-    case $d in *:*) [ "$(a "$d" get-state 2>/dev/null)" = device ] || "$ADB" connect "$d" >/dev/null 2>&1 || true ;; esac
     sh_on "$d" "[ -e $DDIR/$name/click ] && echo y" | grep -q y || continue
     port=$(cdp_port "$d")
     a "$d" forward tcp:"$port" localabstract:chrome_devtools_remote >/dev/null
     # What the step asks: "play" (press the player), or "big WxH [press]".
-    local ask; ask=$(sh_on "$d" "cat $DDIR/$name/click" | head -1)
+    local ask; ask=$(sh_on "$d" "cat $DDIR/$name/click" | head -1) || true
     case $ask in big*) ;; *) ask=play ;; esac
     # shellcheck disable=SC2086
     if out=$(node "$HERE/chrome.mjs" "$port" $ask 2>&1); then
@@ -206,6 +216,7 @@ wait_full() {
   local at100=0
   while :; do
     local all=1 top=1 stalled=0
+    reconnect
     for d in "${DEVICES[@]}"; do
       local st lv cc; st=$(batt "$d" status); lv=$(batt "$d" level); cc=$(batt "$d" "Charge counter")
       # The Beam can stop charging at 96-97 % while showing 100 and "not

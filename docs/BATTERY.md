@@ -95,7 +95,9 @@ When one ends, find another: Twitch's GQL `searchStreams` and Kick's
    decoders in use (`dumpsys media.resource_manager`; audio players don't show
    Chrome's muted ones, and Android 8 lists their history) and saves a
    screenshot. A stream scenario without a decoder, or a chat-only one with
-   one, is left out of the summary.
+   one, is left out of the summary. Only decoders of a live process count:
+   the list keeps one from a player force-stopped mid-stream (on the Beam a
+   dead Chrome's decoder failed two home-screen steps, 22 Dec 2026).
 10. **The tablet measures power directly.** Its `/sys/class/power_supply/battery`
    is readable from adb, so every second gives current and voltage. Its mean
    mW per step is a second, finer measure next to the percent timing, and
@@ -247,14 +249,61 @@ devices keep measuring without the PC either way; only the presses need it.
 - Chrome opens a new tab for each visit; the old ones stay unloaded in the
   background. `run.sh session` closes all but four before each session
   (fewer gives the Beam the small layout, above).
-- Player size, on the Beam: in landscape Chrome's bigscreen gives the player
-  194x109 CSS px (about 585x330 screen px) beside chat, where Glorp's player
-  fills about 960x780, some four times the area (step screenshots, session
-  6). A bigger picture costs more to scale and compose, which may be why
-  Glorp's streams came out 1-1.5 %/h higher there (below); not separated
-  from the apps' own cost yet. On the tablet Glorp's player is bigger too,
-  about 1290x735 against Chrome's 1005x570 (1.6 times the area), and Glorp
-  still drew less there.
+- Player size: Glorp's player is bigger than Chrome's on bigscreen, some
+  four times the area on the Beam and 1.6 times on the tablet. The size run
+  (below) found that this explains little of the difference.
+
+## The player-size run
+
+`size.conf` runs each app at its own player size and at the other's, on
+Twitch and Rumble, 9 visits of 2 steps per session (results in
+`results-size/`):
+
+- `glorp-small-*`: Glorp with chat so wide its player is Chrome's size. Dev
+  builds take `--es chat-width <dp|default>` and `--es chat-over 1|0` (chat
+  over the video or beside it, beside being the default); the runner passes
+  both on every Glorp launch, so a setting left on the device doesn't carry.
+- `chrome-big-*`: Chrome's player made Glorp's size by `chrome.mjs big WxH`
+  (fixed at the left, over the page; its parents lifted so the header and
+  chat don't cover it).
+
+Sizes, measured on the devices (screen px): Beam, Glorp 1344x765, made
+small 576x324, Chrome 585x330, made big 1344x756; tablet, Glorp 1290x735,
+made small 1011x570, Chrome 1010x568, made big 1290x726. On the Beam chat
+can take at most 70 % of the screen, which is what leaves 576 px.
+
+22-23 Dec 2026, four sessions, 4 steady steps each (the Beam's home screen
+3), medians:
+
+| scenario | tablet mW | Beam %/h |
+|---|---|---|
+| home screen | 2091 | 5.7 |
+| Glorp, Twitch | 2769 | 10.4 |
+| Glorp made small, Twitch | 2737 | 11.1 |
+| Chrome, Twitch | 3163 | 10.0 |
+| Chrome made big, Twitch | 3225 | 11.1 |
+| Glorp, Rumble | 2651 | 10.8 |
+| Glorp made small, Rumble | 2619 | 11.0 |
+| Chrome, Rumble | 3403 | 10.3 |
+| Chrome made big, Rumble | 3164 | 10.1 |
+
+- Tablet: size changes little. Glorp small drew 30 mW less than Glorp at its
+  own size; Chrome big 60 mW more on Twitch and 240 less on Rumble (noise
+  at this count). At the same size Glorp drew 400-800 mW less than Chrome:
+  Glorp small against Chrome, 13-23 % less; Glorp against Chrome big, 14-16 %
+  less.
+- Beam: all eight stream scenarios lie within 1.2 %/h of each other, about
+  their own spread (IQR around 1 %/h), and shrinking Glorp's player didn't
+  lower it. With chat beside the video (the default; the main run's Beam had
+  chat over it), Glorp came out 0.5 %/h above Chrome on both streams, half
+  the main run's gap. Percent steps can't separate the two apps there.
+- So picture size doesn't explain the Beam's result; the Beam's timing is
+  too coarse to tell Glorp and Chrome apart with a stream, and the tablet,
+  which measures power, shows Glorp cheaper at either size.
+- The tablet's %/h here run higher than in the main run (its home screen
+  12.4 against 10.0), though its mW are about the same: 18 steps from full
+  cover only 99-82 %, and the percent scale isn't even. Compare %/h within
+  a run.
 
 ## Earlier results
 
@@ -277,7 +326,9 @@ devices keep measuring without the PC either way; only the presses need it.
   Kick highest). Beam (landscape, 6 steps unless said): Glorp lower for chat
   only, equal on Kick, 1.1-1.5 %/h higher on YouTube, Twitch and Rumble; the
   spreads (IQR) overlap for YouTube and Twitch, not for Rumble. Its portrait
-  steps (session 5, part of 7) are reported apart. The tablet's numbers are
+  steps (session 5, part of 7) are reported apart. The Beam's Glorp had
+  "chat over the video" on (not the default) throughout this run; the
+  picture is the same size either way (1368x774 against 1344x765). The tablet's numbers are
   the firmer: it measures power, and percent steps on the Beam are coarse.
   Lost steps: the Beam's Chrome YouTube and Rumble presses failed in
   sessions 2, 3 and 5 (the small layout; in portrait, the page scrolled),
