@@ -109,7 +109,18 @@ class Resolver(
     private val client: HttpClient,
     private val youtube: YouTubePlugin? = null,
     private val soundcloud: SoundCloudPlugin? = null,
+    /** What the platform's player plays: without DASH (AVPlayer, iOS), YouTube's recordings go to its web player. */
+    formats: Set<Playable.Format> = io.github.strawwaffle.glorp.ui.nativeFormats,
 ) {
+    private val dash = Playable.Format.Dash in formats
+
+    /**
+     * Without DASH: videos the plugin said were recordings, so the next look
+     * goes straight to the web player instead of loading the plugin again
+     * only to find that out. The last few ids, a few hundred bytes.
+     */
+    private val recordings = LinkedHashSet<String>()
+
     suspend fun resolve(embed: Embed): Resolution = try {
         when (embed.platform) {
             "kick" -> kick(embed.id)
@@ -222,15 +233,28 @@ class Resolver(
      * Recordings come back as separate files for each quality and for the
      * audio, which become one DASH manifest; their requests are rewritten as
      * the plugin's request modifier does (see YouTubeRanges on Android).
+     *
+     * AVPlayer (iOS) plays the HLS but can't put separate picture and sound
+     * files together, and the plugin offers no recording in one file or as
+     * HLS, so there a recording plays in YouTube's web player. A link with a
+     * start time is a recording, and one seen before is remembered: neither
+     * waits for the plugin.
      */
     private suspend fun youtube(id: String, startSeconds: Int?): Resolution {
         val plugin = youtube ?: return Resolution.Web
         if (!Regex("[A-Za-z0-9_-]{11}").matches(id)) return Resolution.Web
+        if (!dash && (startSeconds != null || id in recordings)) return Resolution.Web
         val details = plugin.details(id) ?: return Resolution.Web
         val live = details.live?.url
         if (details.isLive) {
             // Its HLS playlist reaches an hour back; YouTube's DVR, when found, twelve.
             return if (live != null) Resolution.Native(Playable(live, details.name, live = true, recording = { YouTubeDvr.find(client, id) })) else Resolution.Web
+        }
+        if (!dash) {
+            recordings.remove(id)
+            recordings.add(id)
+            while (recordings.size > 50) recordings.remove(recordings.first())
+            return Resolution.Web
         }
         val manifest = ytDashManifest(details) ?: return Resolution.Web
         return Resolution.Native(
@@ -249,7 +273,9 @@ class Resolver(
     /**
      * A DGG Radio track (see [RadioTracks]), from where the station is in it:
      * YouTube's through its plugin, sound only unless the picture is wanted;
-     * SoundCloud's through its own plugin (an HLS playlist of AAC). Found
+     * SoundCloud's through its own plugin (an HLS playlist of AAC). Without
+     * DASH (iOS) a YouTube track is always sound only, its AAC file as it is
+     * (see [ytAudioFile]). Found
      * ahead for the next track, so only the start point is worked out here.
      * Anything else plays the station's own page in the web player.
      */
@@ -260,8 +286,13 @@ class Resolver(
             "youtube" -> {
                 val plugin = youtube ?: return Resolution.Web
                 val details = plugin.details(item.media.providerMediaId) ?: return Resolution.Web
-                val manifest = ytDashManifest(details, audioOnly = RadioTracks.audioOnly) ?: return Resolution.Web
-                Playable(dataUri("application/dash+xml", manifest), item.media.title, live = false, format = Playable.Format.Dash, headers = ytHeaders(details), key = "radio/$id")
+                if (!dash) {
+                    val file = ytAudioFile(details) ?: return Resolution.Web
+                    Playable(file.url!!, item.media.title, live = false, format = Playable.Format.Mp4, headers = ytHeaders(details), key = "radio/$id")
+                } else {
+                    val manifest = ytDashManifest(details, audioOnly = RadioTracks.audioOnly) ?: return Resolution.Web
+                    Playable(dataUri("application/dash+xml", manifest), item.media.title, live = false, format = Playable.Format.Dash, headers = ytHeaders(details), key = "radio/$id")
+                }
             }
             "soundcloud" -> {
                 val plugin = soundcloud ?: return Resolution.Web
@@ -289,6 +320,8 @@ class Resolver(
             return Resolution.Native(Playable(playlist, item.title, live = false, startSeconds = saved ?: start, key = key))
         }
         val stream = item.stream ?: return Resolution.Web
+        // A YouTube upload is a recording: no use asking the plugin where DASH can't play (iOS).
+        if (!dash) return Resolution.Web
         val found = youtube(stream.id, embed.startSeconds)
         return if (found is Resolution.Native) Resolution.Native(found.playable.copy(key = key, startSeconds = saved ?: found.playable.startSeconds)) else found
     }

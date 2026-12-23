@@ -283,7 +283,7 @@ class ChatViewModel(
         io.github.strawwaffle.glorp.community.DvrReplays.picked(embed)
     }
 
-    // Where plugins' signatures can't be checked yet (iOS), YouTube plays in its web player.
+    // Where plugins' signatures can't be checked, none is fetched: YouTube plays in its web player.
     private val youtube = if (io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked) YouTubePlugin(client, ::createPluginHttpClient, viewModelScope) else null
     private val soundcloud = if (io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked) io.github.strawwaffle.glorp.video.SoundCloudPlugin(client, ::createPluginHttpClient, viewModelScope) else null
     private val resolver = Resolver(client, youtube, soundcloud)

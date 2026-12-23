@@ -67,8 +67,10 @@ workflows:
       - name: Shared framework for the simulator
         script: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64 --console=plain
 
-      - name: Shared tests on the simulator
-        script: ./gradlew :shared:iosSimulatorArm64Test --console=plain
+      # grayjay's tests check a plugin signature through Security.framework
+      # (a key of our own, no plugin); its iOS code is already built above.
+      - name: Shared and grayjay tests on the simulator
+        script: ./gradlew :shared:iosSimulatorArm64Test :grayjay:iosSimulatorArm64Test --console=plain
 
       - name: App for the simulator
         script: |

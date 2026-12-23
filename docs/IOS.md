@@ -11,13 +11,17 @@ why SideStore, installing, what to test.
 What works so far: chat (reading, emotes, the menu, settings, kept between
 launches), signing in (the site's login page inside the app, as on Android;
 the login kept in the Keychain), sync, Menu → Report a problem, and streams:
-Kick and Twitch (HLS) and MP4 in AVPlayer, with full screen, picture in
-picture and sound in the background; everything else, YouTube included, in
-the platform's web player (WKWebView), and picture uploads from the photo
-picker. Not yet: notifications, sharing a picture to Glorp from another app
-(the share sheet), update checks inside the app (SideStore does that),
-YouTube through the Grayjay plugin (iOS doesn't check plugin signatures yet,
-so none is fetched).
+Kick and Twitch (HLS), YouTube live streams (HLS, through FUTO's Grayjay
+plugin) and MP4 in AVPlayer, with full screen, picture in picture and sound
+in the background; everything else in the platform's web player (WKWebView),
+YouTube's recordings included: YouTube sends their picture and sound as
+separate files, which ExoPlayer puts together on Android and AVPlayer can't.
+A YouTube link with a start time, or a video the plugin has already called a
+recording, opens the web player straight away; any other YouTube video waits
+for the plugin first (a few seconds the first time, while it's fetched and
+started). DGG Radio's Listen plays here too (see For developers), and pictures upload
+from the photo picker. Not yet: notifications, sharing a picture to Glorp from
+another app (the share sheet), update checks inside the app (SideStore does that).
 
 A crash in Glorp's Kotlin code, or an Objective-C exception nothing catches,
 is saved and offered for a report on the next start. A crash deeper down
@@ -142,8 +146,15 @@ or copy the report so you can send it another way.
 - Mentions' sound (`notify/Chime.ios.kt`): the chime's samples as a WAV in the
   temporary folder, played as a system sound, so it mixes with the stream and
   keeps quiet on silent. Video links: .mp4 and Imgur play in AVPlayer; .webm
-  links get no tile (AVPlayer can't play WebM). DGG Radio has no Listen yet:
-  its tracks play through the Grayjay plugins, which iOS doesn't run.
+  links get no tile (AVPlayer can't play WebM). DGG Radio's Listen plays each
+  track in AVPlayer through the Grayjay plugins, sound only: SoundCloud's as
+  HLS (AAC), YouTube's as its AAC file (`audio/mp4`, itag 140; never Opus in
+  WebM, which AVPlayer can't play), with the track's artwork in the player
+  and on the lock screen. It plays on with the app left, whatever "sound in
+  the background" says, and the next track is swapped into the same player
+  off screen. There's no "sound only" setting: without DASH a YouTube track
+  can't have its picture. A track with no AAC file plays the station's page
+  in the web player instead.
 - Picture uploads (`upload/PhotoPicker.ios.kt`, `IosPictures`): the picture
   button opens the system's photo picker (PHPicker: pictures only, one at a
   time, no photo library permission, since it runs outside the app), shown
@@ -163,6 +174,15 @@ or copy the report so you can send it another way.
   each check, served from the app's own `glorp-scan://` scheme; a GIF needs
   WebKit's ImageDecoder, and without it the check refuses. ControlC itself
   is still closed to Glorp (`ControlC.OPEN`), on every platform.
+- The plugins (`grayjay/`) run on iOS as on Android: FUTO's YouTube and
+  SoundCloud plugins, downloaded at run time and checked against their
+  signatures (SHA512withRSA with Security.framework, `Signature.ios.kt`; the
+  X.509 key is read as DER into the PKCS#1 key `SecKeyCreateWithData` takes,
+  `SpkiDer.kt`, `:grayjay:iosSimulatorArm64Test` checks it with a key of our
+  own). QuickJS runs on a thread with a 16 MB stack (`video/JsThread.ios.kt`):
+  iOS gives other threads 512 KB, too little for the plugins. The engine
+  (about 50 MB) is loaded on the first lookup and let go after 3 idle minutes,
+  or at once on iOS's memory warning.
 - Upright, the message box's background goes on under the home indicator;
   its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the

@@ -29,7 +29,7 @@ import platform.Foundation.NSError
 import platform.Foundation.NSURL
 import platform.darwin.NSObject
 
-/** AVPlayer plays HLS and MP4; DASH (YouTube's recordings) goes to the web player. */
+/** AVPlayer plays HLS and MP4; DASH (YouTube's recordings) goes to the web player, and DGG Radio's YouTube tracks come as their AAC file. */
 internal actual val nativeFormats: Set<Playable.Format> = setOf(Playable.Format.Hls, Playable.Format.Mp4)
 
 /**
@@ -42,7 +42,9 @@ internal actual val nativeFormats: Set<Playable.Format> = setOf(Playable.Format.
 @OptIn(ExperimentalForeignApi::class)
 @Composable
 internal actual fun NativePlayer(playable: Playable, modifier: Modifier, reload: () -> Unit) {
-    val background by rememberUpdatedState(LocalBackgroundAudio.current)
+    // A DGG Radio track is sound only: it plays on with the app left, as on Android.
+    val radio = playable.key?.startsWith(io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM + "/") == true
+    val background by rememberUpdatedState(LocalBackgroundAudio.current || radio)
     val pip = remember { PipWatch() }
     val controller = remember(playable.hlsUrl) {
         AVPlayerViewController().apply {
