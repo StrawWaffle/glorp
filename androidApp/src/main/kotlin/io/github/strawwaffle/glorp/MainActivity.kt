@@ -156,6 +156,14 @@ class MainActivity : ComponentActivity() {
                 if (w == "default") chatPrefs.remove("sideways.chat.width") else w.toFloatOrNull()?.let { chatPrefs.putString("sideways.chat.width", it.toString()) }
             }
             i.getStringExtra("chat-over")?.let { chatPrefs.putString("chat.over.video", (it == "1").toString()) }
+            // `files/dev-prefs.json`, {"<key>": "<value>" or null}: settings set before the app
+            // reads them, for screenshots (scripts/screenshots/). Read once, then deleted.
+            getExternalFilesDir(null)?.resolve("dev-prefs.json")?.takeIf { it.exists() }?.let { f ->
+                runCatching { org.json.JSONObject(f.readText()) }.getOrNull()?.let { o ->
+                    o.keys().forEach { k -> if (o.isNull(k)) chatPrefs.remove(k) else chatPrefs.putString(k, o.getString(k)) }
+                }
+                f.delete()
+            }
             chatPrefs.commit()
         }
         val frames = if (BuildConfig.DEV_IMPORT) devFrames() else emptyList()
@@ -182,6 +190,7 @@ class MainActivity : ComponentActivity() {
             demo.nukes = i.getStringExtra("demo-nuke")?.let { listOf(io.github.strawwaffle.glorp.chat.Nuke(it, "mute", "10m")) }
             demo.mutelinks = i.getStringExtra("demo-mutelinks")?.let { io.github.strawwaffle.glorp.chat.Mutelinks("on", null, it) }
             demo.syncNick = i.getStringExtra("sync-demo")
+            demo.anyPictures = i.getStringExtra("demo-any-pictures") == "1"
             // Made-up DGG Radio and polecat.me answers, for screenshots (kept, unlike dev-frames).
             getExternalFilesDir(null)?.resolve("dev-answers.json")?.takeIf { it.exists() }?.let { demo.loadAnswers(it.readText()) }
         }

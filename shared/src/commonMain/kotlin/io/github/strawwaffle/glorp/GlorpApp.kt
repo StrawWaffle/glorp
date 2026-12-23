@@ -497,7 +497,7 @@ fun GlorpApp(
         val inlinePictures = remember(chat) { io.github.strawwaffle.glorp.ui.InlinePictures(chat.http, platformContext) }
         val chatOptions = chat.input.options
         val inlineOptions = io.github.strawwaffle.glorp.site.InlineOptions(
-            on = chatOptions.inlinePictures, nsfw = chatOptions.inlineNsfw, nsfl = chatOptions.inlineNsfl, anyHost = settings.previewAllImages,
+            on = chatOptions.inlinePictures, nsfw = chatOptions.inlineNsfw, nsfl = chatOptions.inlineNsfl, anyHost = settings.previewAllImages || io.github.strawwaffle.glorp.chat.DevDemo.anyPictures,
             videos = chatOptions.videos, youtube = chatOptions.youtubeCards, reddit = chatOptions.redditCards, redditText = chatOptions.redditText,
         )
         androidx.compose.runtime.SideEffect {

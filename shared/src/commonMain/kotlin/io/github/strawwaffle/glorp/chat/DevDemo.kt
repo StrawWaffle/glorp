@@ -11,6 +11,9 @@ package io.github.strawwaffle.glorp.chat
  *   stand in for vyneer.me's lists, which aren't asked.
  * - [syncNick] (`--es sync-demo Nick`): Settings → Sync shows this device as
  *   connected as that nick. Nothing is sent: there's no token.
+ * - [anyPictures] (`--es demo-any-pictures 1`): pictures from any site show under
+ *   their messages, as with the site's "preview pictures from any site", without
+ *   changing the account's chat settings.
  * - [answers] (`files/dev-answers.json`, `{"<part of the address>": <JSON>}`):
  *   DGG Radio's, the Glorp API's chat logs' and polecat.me's reads answered with made-up data instead of
  *   asking them; their writes do nothing. The longest matching part wins.
@@ -20,6 +23,7 @@ object DevDemo {
     var nukes: List<Nuke>? = null
     var mutelinks: Mutelinks? = null
     var syncNick: String? = null
+    var anyPictures = false
     var answers: Map<String, String> = emptyMap()
 
     /** [answers] from the file's text; nothing when it can't be read. */
