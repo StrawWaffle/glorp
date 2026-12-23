@@ -317,16 +317,17 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
             Column(Modifier.padding(top = 12.dp)) {
                 // One line: it scrolls sideways rather than wrapping when the screen (or the font) is too narrow.
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Tracks play through the YouTube and SoundCloud plugins, which iOS doesn't run
-                    // yet; there each track would fall back to the station's page, loaded again
-                    // every track, so Listen waits for them.
+                    // Tracks play through the YouTube and SoundCloud plugins; where they can't run
+                    // each track would fall back to the station's page, loaded again every track,
+                    // so there's no Listen there.
                     if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
                     else if (listenHere) Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
                     if (s != null) Button("Add", GlorpIcons.Plus, primary = false, onClick = ::toSearch)
                     station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
                 }
                 Text(
-                    if (!listenHere) "Listening here isn't on iPhone yet."
+                    if (!listenHere) "Listening here isn't available on this device."
+                    else if (!tracksWithPicture) "Listen plays each track here, sound only."
                     else if (radio.soundOnly) "Listen plays each track here, sound only (Settings, Player)." else "Listen plays each track here, with its picture.",
                     color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                 )
@@ -662,7 +663,8 @@ internal fun RadioSettings(radio: Radio) {
         radio.dataSaver,
         radio::dataSaver,
     )
-    SwitchRow(
+    // Where the player has no DASH (iOS), YouTube tracks are sound only anyway.
+    if (tracksWithPicture) SwitchRow(
         "DGG Radio: sound only",
         "Listen plays each track's sound without its picture: about 1 MB a minute instead of many. SoundCloud tracks are sound only either way. From the next track",
         radio.soundOnly,
@@ -684,5 +686,12 @@ internal fun RadioSettings(radio: Radio) {
     )
 }
 
-/** Whether Listen can play the station's tracks here: through the Grayjay plugins (not on iOS yet). */
+/** Whether Listen can play the station's tracks here: through the Grayjay plugins, which run where their signatures are checked. */
 private val listenHere: Boolean get() = io.github.strawwaffle.glorp.grayjay.pluginSignaturesChecked
+
+/**
+ * Whether a YouTube track can play with its picture: YouTube sends picture
+ * and sound apart, which only a DASH player puts together (not AVPlayer, so
+ * not on iOS, where tracks are sound only).
+ */
+private val tracksWithPicture: Boolean get() = io.github.strawwaffle.glorp.video.Playable.Format.Dash in nativeFormats

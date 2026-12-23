@@ -167,7 +167,8 @@ private fun Player(embed: Embed, playerUrl: String, origin: String, resolve: sus
             NativePlayer(found.playable, Modifier.fillMaxSize().background(Color.Black), reload = { lookups++ })
             // A DGG Radio track as sound only: its artwork and name where the picture would be.
             val radioItem = io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)
-            if (radioItem != null && (io.github.strawwaffle.glorp.video.RadioTracks.audioOnly || radioItem.media.provider == "soundcloud")) {
+            // Without DASH (iOS) every track is sound only.
+            if (radioItem != null && (io.github.strawwaffle.glorp.video.RadioTracks.audioOnly || radioItem.media.provider == "soundcloud" || Playable.Format.Dash !in nativeFormats)) {
                 RadioArtwork(embed, Modifier.fillMaxSize())
             }
         }

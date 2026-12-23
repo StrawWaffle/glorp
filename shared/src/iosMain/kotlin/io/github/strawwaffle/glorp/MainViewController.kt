@@ -40,6 +40,15 @@ fun MainViewController(): UIViewController {
     }
     KeyboardLog.install()
     IosKeyboard.install()
+    // iOS's memory warning: what holds memory it can get back cheaply (the idle
+    // plugin engine, emote pictures) lets go, as on Android's onTrimMemory.
+    // One observer, called only when iOS warns.
+    platform.Foundation.NSNotificationCenter.defaultCenter.addObserverForName(
+        platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification, null, platform.Foundation.NSOperationQueue.mainQueue,
+    ) { _ ->
+        val active = platform.UIKit.UIApplication.sharedApplication.applicationState == platform.UIKit.UIApplicationState.UIApplicationStateActive
+        io.github.strawwaffle.glorp.diag.Memory.trim(if (active) io.github.strawwaffle.glorp.diag.Memory.Trim.RunningLow else io.github.strawwaffle.glorp.diag.Memory.Trim.Background)
+    }
     val api = IosBuild.API_URL.ifBlank { null }
     val prefs = UserDefaultsChatPrefs()
     val frames = chatDemo(prefs)
