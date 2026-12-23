@@ -115,11 +115,11 @@ private class PickerDelegate(private val done: (PickedPicture?) -> Unit) : NSObj
         }
     }
 
-    private companion object {
-        /** JPEG, PNG, GIF, WebP: read by the common code as they are. */
-        val AS_THEY_ARE = listOf("public.jpeg", "public.png", "com.compuserve.gif", "org.webmproject.webp")
-
-        /** What the camera and other apps keep, made a JPEG or PNG by convertPicture (ImageIO). */
-        val OTHER_PICTURES = listOf("public.heic", "public.heif", "public.avif", "public.tiff", "com.microsoft.bmp")
-    }
 }
+
+// Top level: a Kotlin subclass of an Objective-C class can't have a companion with fields.
+/** JPEG, PNG, GIF, WebP: read by the common code as they are. */
+private val AS_THEY_ARE = listOf("public.jpeg", "public.png", "com.compuserve.gif", "org.webmproject.webp")
+
+/** What the camera and other apps keep, made a JPEG or PNG by convertPicture (ImageIO). */
+private val OTHER_PICTURES = listOf("public.heic", "public.heif", "public.avif", "public.tiff", "com.microsoft.bmp")
