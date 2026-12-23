@@ -9,22 +9,40 @@
 <meta name="description" content="How to install Glorp, an unofficial destiny.gg chat app, on an iPhone or iPad with SideStore, and why it works this way.">
 <link rel="icon" href="../glorp.png">
 <link rel="stylesheet" href="../signin/style.css?v=4">
-<link rel="stylesheet" href="../home.css?v=10">
-<script src="../theme.js"></script>
+<link rel="stylesheet" href="../home.css?v=13">
+<script src="../theme.js?v=2"></script>
 <script src="latest.js?v=1" defer></script>
 </head>
-<body>
+<body class="site">
+<nav class="topbar" aria-label="Glorp's pages">
+  <div class="topbar-in">
+    <a class="brand" href=".././"><img src="../glorp.png" width="218" height="256" alt="">Glorp</a>
+    <div class="tabs"><a href=".././">Home</a><a href="../android/">Android</a><a href="../userscript/">Userscript</a><a href="../ios/" aria-current="page">iPhone</a></div>
+    <div class="end"><a href="../releases/">Releases</a><a href="https://github.com/StrawWaffle/glorp">GitHub</a><span data-theme-slot></span></div>
+    <details class="menu">
+      <summary aria-label="Menu"><i></i><i></i><i></i></summary>
+      <div class="sheet">
+      <a class="item" href=".././">Home <span>the start</span></a>
+      <a class="item" href="../android/">Android <span>the app</span></a>
+      <a class="item" href="../userscript/">Userscript <span>for the browser</span></a>
+      <a class="item" href="../ios/" aria-current="page">iPhone <span>you’re here</span></a>
+      <a class="item" href="../releases/">Releases <span>every Android version</span></a>
+      <div class="small"><a href="https://github.com/StrawWaffle/glorp">GitHub</a><a href="/privacy/#glorp">Privacy</a><span data-theme-slot></span></div>
+      </div>
+    </details>
+  </div>
+</nav>
 <main class="wide">
-  <header class="intro">
+  <header class="page-top">
     <img src="../glorp.png" width="218" height="256" alt="Glorp, a green furry alien with antennae" class="mascot">
     <div>
       <h1>Glorp on iPhone</h1>
-      <p class="lede">Glorp is a destiny.gg chat app. The iPhone and iPad version is the same app as on <a href="../">Android</a>, and it's in early testing. It isn't in the App Store: you install it yourself with a free app called SideStore. This page explains how, and why it has to be done this way.</p>
+      <p class="lede">Glorp is a destiny.gg chat app. The iPhone and iPad version is the same app as on <a href="../android/">Android</a>, and it's in early testing. It isn't in the App Store: you install it yourself with a free app called SideStore. This page explains how, and why it has to be done this way.</p>
       <p class="quiet">Glorp is an unofficial community app, not affiliated with destiny.gg or Destiny.</p>
     </div>
   </header>
 
-  <section class="panel">
+  <section class="panel" id="status">
     <h2>Where things stand</h2>
     <p>The first testers have it running on an iPhone and an iPad, and each Android release now gets an iPhone build too. Here's what to expect.</p>
     <ul class="checks">
@@ -141,7 +159,33 @@
     <p>If the app closes and offers nothing on the next start, the crash happened outside Glorp's own code, so say what you were doing. You can also open an issue on <a href="https://github.com/StrawWaffle/glorp/issues">GitHub</a>.</p>
   </section>
 
-  <p class="quiet"><a href="../">Back to Glorp</a></p>
 </main>
+<footer class="sitefoot">
+  <div class="cols">
+    <div>
+      <a class="brand" href=".././"><img src="../glorp.png" width="218" height="256" alt="">Glorp</a>
+      <p>A free community project, not affiliated with destiny.gg or Destiny. Neither of them makes it.</p>
+      <p>Free for non-commercial use (PolyForm Noncommercial 1.0.0). Set in Nunito and Gaegu, under the SIL Open Font License.</p>
+    </div>
+    <div><h2>Get it</h2><ul>
+      <li><a href="../android/">Android</a></li>
+      <li><a href="../userscript/">Userscript</a></li>
+      <li><a href="../ios/">iPhone and iPad</a></li>
+      <li><a href="../releases/">Releases</a></li>
+    </ul></div>
+    <div><h2>About</h2><ul>
+      <li><a href="../#battery">Battery tests</a></li>
+      <li><a href="/privacy/#glorp">Privacy</a></li>
+      <li><a href="../stats/">Usage counts</a></li>
+      <li><a href="../#problems">Problems and ideas</a></li>
+    </ul></div>
+    <div><h2>Elsewhere</h2><ul>
+      <li><a href="https://github.com/StrawWaffle/glorp">Code on GitHub</a></li>
+      <li><a href="https://strawwaffle.dev/dgg-radio/">DGG Radio</a></li>
+      <li><a href="../#thanks">Thanks to</a></li>
+    </ul></div>
+  </div>
+</footer>
 </body>
 </html>
+

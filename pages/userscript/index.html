@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'">
+<title>The Glorp userscript, more in destiny.gg chat in your browser</title>
+<meta name="description" content="The Glorp userscript for destiny.gg in a browser: chat over the stream on bigscreen, themes for the whole site, DGG Radio&#x27;s card, mentions and log search, link titles, pictures in chat, warnings before you send, its own Kick and AngelThump players, settings sync with the Android app.">
+<link rel="icon" href="../glorp.png">
+<link rel="preload" href="../fonts/nunito-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="../fonts/gaegu-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../signin/style.css?v=4">
+<link rel="stylesheet" href="../home.css?v=13">
+<script src="../theme.js?v=2"></script>
+<script src="../home.js?v=3" defer></script>
+</head>
+<body class="site">
+<nav class="topbar" aria-label="Glorp's pages">
+  <div class="topbar-in">
+    <a class="brand" href=".././"><img src="../glorp.png" width="218" height="256" alt="">Glorp</a>
+    <div class="tabs"><a href=".././">Home</a><a href="../android/">Android</a><a href="../userscript/" aria-current="page">Userscript</a><a href="../ios/">iPhone</a></div>
+    <div class="end"><a href="../releases/">Releases</a><a href="https://github.com/StrawWaffle/glorp">GitHub</a><span data-theme-slot></span></div>
+    <details class="menu">
+      <summary aria-label="Menu"><i></i><i></i><i></i></summary>
+      <div class="sheet">
+      <a class="item" href=".././">Home <span>the start</span></a>
+      <a class="item" href="../android/">Android <span>the app</span></a>
+      <a class="item" href="../userscript/" aria-current="page">Userscript <span>you’re here</span></a>
+      <a class="item" href="../ios/">iPhone <span>testing</span></a>
+      <a class="item" href="../releases/">Releases <span>every Android version</span></a>
+      <div class="small"><a href="https://github.com/StrawWaffle/glorp">GitHub</a><a href="/privacy/#glorp">Privacy</a><span data-theme-slot></span></div>
+      </div>
+    </details>
+  </div>
+</nav>
+<main class="wide">
+  <header class="page-top">
+    <img src="../glorp.png" width="218" height="256" alt="Glorp, a green furry alien with antennae" class="mascot">
+    <div>
+      <h1>The Glorp userscript</h1>
+      <p class="lede">For destiny.gg in a browser on a computer. It adds Glorp's own features to the site's chat and bigscreen, and the site does the rest. It shares its settings with the <a href="../android/">Android app</a>.</p>
+      <div class="actions"><a class="button primary" href="glorp.user.js">Install the userscript</a></div>
+    </div>
+  </header>
+
+  <section class="panel" id="install">
+    <h2>Installing it</h2>
+    <ol class="steps">
+      <li><p>Install a userscript manager: <a href="https://www.tampermonkey.net/">Tampermonkey</a> or <a href="https://violentmonkey.github.io/">Violentmonkey</a>.</p></li>
+      <li><p>Open <a href="glorp.user.js">glorp.user.js</a> and let the manager install it.</p>
+        <div class="copybox"><code>https://strawwaffle.dev/glorp/userscript/glorp.user.js</code><button type="button" data-copy="https://strawwaffle.dev/glorp/userscript/glorp.user.js" hidden>Copy</button></div></li>
+      <li><p>Reload destiny.gg. The Glorp button in chat's bar has the settings, and chat tells you when there's a new version.</p></li>
+    </ol>
+  </section>
+
+  <h2 class="group">On bigscreen</h2>
+
+  <section class="panel" id="chat-over">
+    <h3>Chat over the stream</h3>
+    <p>On bigscreen in the site's Cinema Mode, one button beside Popout puts chat over the stream's edge. Every line has a dark outline, so it reads on a bright picture, and a slider sets the shade behind chat from none to 85%. The message box, the bar and the embed list fade until your mouse is on chat, a new whisper still shows, and the site's swap and resize still work.</p>
+    <p>Chat can float too: move it by its bar and size it from any edge. Hold Alt and clicks go through chat to the player under it.</p>
+    <figure class="switch wide" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="over-shade">Behind chat</span><div role="group" aria-labelledby="over-shade" data-group="shade">
+          <button type="button" data-value="clear" aria-pressed="false">Clear</button>
+          <button type="button" data-value="medium" aria-pressed="true">35%</button>
+          <button type="button" data-value="dark" aria-pressed="false">65%</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/over-browser-medium.webp" width="1200" height="675" alt="The userscript on bigscreen in the site&#x27;s Cinema Mode: chat over the left of the stream, 35% dark behind it"></div>
+      <ul class="shots" hidden>
+      <li data-key="shade=medium" data-src="../img/over-browser-medium.webp" data-w="1200" data-h="675" data-alt="The userscript on bigscreen in the site&#x27;s Cinema Mode: chat over the left of the stream, 35% dark behind it"></li>
+      <li data-key="shade=clear" data-src="../img/over-browser-clear.webp" data-w="1200" data-h="675" data-alt="The userscript on bigscreen in the site&#x27;s Cinema Mode: chat over the left of the stream, nothing behind it"></li>
+      <li data-key="shade=dark" data-src="../img/over-browser-dark.webp" data-w="1200" data-h="675" data-alt="The userscript on bigscreen in the site&#x27;s Cinema Mode: chat over the left of the stream, 65% dark behind it"></li>
+      </ul>
+    </figure>
+  </section>
+
+  <section class="panel" id="radio">
+    <h3>DGG Radio</h3>
+    <p>What's playing on <a href="https://strawwaffle.dev/dgg-radio/">DGG Radio</a>, the main station or another one you pick, in a small card you can drag anywhere on the page, over the stream too: vote on the track, save it to your playlists, add a song by link or by search in the Queue, and see who's listening (a &#9834; after their names in chat). Listening happens on DGG Radio itself, and the card controls its tab. It signs in with your own DGG Radio account.</p>
+    <figure class="switch wide" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="radio-view">Show</span><div role="group" aria-labelledby="radio-view" data-group="view">
+          <button type="button" data-value="card" aria-pressed="true">The card</button>
+          <button type="button" data-value="queue" aria-pressed="false">The Queue</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/radio-card.webp" width="1200" height="675" alt="Bigscreen with the userscript: chat over the left of the stream, and DGG Radio&#x27;s card in the bottom right corner with the track playing, votes, save and the Queue" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="view=card" data-src="../img/radio-card.webp" data-w="1200" data-h="675" data-alt="Bigscreen with the userscript: chat over the left of the stream, and DGG Radio&#x27;s card in the bottom right corner with the track playing, votes, save and the Queue"></li>
+      <li data-key="view=queue" data-src="../img/radio-queue.webp" data-w="1200" data-h="675" data-alt="DGG Radio&#x27;s Queue over the page, with tabs for Up next, Your queue and Played before, and the next two tracks"></li>
+      </ul>
+    </figure>
+  </section>
+
+  <section class="panel" id="players-us">
+    <h3>Kick and AngelThump players</h3>
+    <p>On bigscreen, and wherever their players are embedded, Glorp's own controls take the place of Kick's and AngelThump's: the channel and the stream's title along the top, play, sound, how far behind live it is, settings and fullscreen along the bottom. They show while the mouse moves over the player and go as soon as it stops or leaves. In fullscreen, Space or K, M, F and the arrows work as keys; outside it, what you type after clicking the player goes to chat. In a smaller player, such as one watched alongside the main stream, the controls slim down to what fits.</p>
+    <ul class="checks">
+      <li><b>Catching up with live.</b> A stream that falls behind plays a little faster until it's back, as in the app: faster the further behind, never running its buffer dry. Up to how fast, and from how far behind, is under Bigscreen's stream in the settings.</li>
+      <li><b>Kick: rewind and pause.</b> A timeline back to the start of the broadcast, with Kick's picture of each minute as you hover it. Paused while live, play goes on from where you paused, and Catch up (to 3&times;) or Live gets you back. A quality you pick stays picked.</li>
+      <li><b>Kick: screenshots and clips.</b> A screenshot to save, copy or upload; a clip of up to 10 minutes, marked on a strip of the minutes before you pressed it, made in your browser from Kick's own recording into an MP4 to save or upload. Uploads go through Glorp's usual upload, which leaves the link in your message box.</li>
+      <li><b>LWOD chapters</b> on Destiny's stream, from the Last Week on Destiny sheet: the timeline in the colours of what he's doing, and a list to jump to, as its volunteers write them.</li>
+      <li><b>Linkers: the same player.</b> In Linkers' embed on bigscreen, Glorp plays the stream with the controls, timeline, rewinding and saving while paused it has on AngelThump.</li>
+      <li><b>AngelThump: rewind and pause.</b> A timeline back through what the player has kept (a few minutes), with a picture of the moment as you hover it. Turn on saving while paused in the settings and a pause keeps the stream coming, so play goes on from where you paused, and the saved part is on the timeline too. It can be saved in memory or on disk, with one limit for every player saving. Catch up or Live gets you back.</li>
+      <li><b>AngelThump: which server.</b> AngelThump's own pick, the fastest of its servers for you, or one by hand.</li>
+      <li><b>Kickstiny or AngelThump Edge Picker installed?</b> Glorp leaves that player to it, and says so once in chat.</li>
+    </ul>
+  </section>
+
+  <section class="panel" id="bigscreen">
+    <h3>More on bigscreen</h3>
+    <ul class="checks">
+      <li><b>Several streams at once.</b> "Watch alongside" in a stream's &hellip; menu plays it beside the main one, up to three more, in a strip, a grid or floating anywhere on the page, with sound from one or all of them.</li>
+      <li><b>Destiny on Kick</b> when he's live, and streams you pick that open by themselves while he isn't.</li>
+      <li><b>Chat meets the stream's edge</b> on common screen sizes instead of leaving a black band between them. An experimental glow or blur can fill the space around a stream that doesn't fit, made from the platform's preview picture.</li>
+    </ul>
+  </section>
+
+  <h2 class="group">In chat</h2>
+
+  <div class="pair">
+    <section class="panel card" id="themes">
+      <h3>Six themes</h3>
+      <p>Glorp's green in dark and light, destiny.gg's colours from a few years back, and Aerith's light and dark, with her round buttons and glowing message box. They recolour the whole site, not only chat. The destiny.gg choice leaves the site as it is, and still tells the app which theme you picked.</p>
+    <figure class="switch tall" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="themes-theme">Theme</span><div role="group" aria-labelledby="themes-theme" data-group="theme">
+          <button type="button" data-value="glorp-dark" aria-pressed="true">Glorp dark</button>
+          <button type="button" data-value="glorp-light" aria-pressed="false">Glorp light</button>
+          <button type="button" data-value="destiny" aria-pressed="false">destiny.gg</button>
+          <button type="button" data-value="destiny-classic" aria-pressed="false">destiny.gg (classic)</button>
+          <button type="button" data-value="aerith-light" aria-pressed="false">Aerith light</button>
+          <button type="button" data-value="aerith-dark" aria-pressed="false">Aerith dark</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/theme-us-glorp-dark.webp" width="540" height="1061" alt="destiny.gg&#x27;s chat with the userscript, theme Glorp dark" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="theme=glorp-dark" data-src="../img/theme-us-glorp-dark.webp" data-w="540" data-h="1061" data-alt="destiny.gg&#x27;s chat with the userscript, theme Glorp dark"></li>
+      <li data-key="theme=glorp-light" data-src="../img/theme-us-glorp-light.webp" data-w="540" data-h="1061" data-alt="destiny.gg&#x27;s chat with the userscript, theme Glorp light"></li>
+      <li data-key="theme=destiny" data-src="../img/theme-us-destiny.webp" data-w="540" data-h="1061" data-alt="destiny.gg&#x27;s chat with the userscript, left as the site draws it"></li>
+      <li data-key="theme=destiny-classic" data-src="../img/theme-us-destiny-classic.webp" data-w="540" data-h="1061" data-alt="destiny.gg&#x27;s chat with the userscript, theme destiny.gg (classic)"></li>
+      <li data-key="theme=aerith-light" data-src="../img/theme-us-aerith-light.webp" data-w="540" data-h="1061" data-alt="destiny.gg&#x27;s chat with the userscript, theme Aerith light"></li>
+      <li data-key="theme=aerith-dark" data-src="../img/theme-us-aerith-dark.webp" data-w="540" data-h="1061" data-alt="destiny.gg&#x27;s chat with the userscript, theme Aerith dark"></li>
+      </ul>
+    </figure>
+    </section>
+
+    <section class="panel card" id="link-titles">
+      <h3>Links show their title</h3>
+      <p>A link reads as what it points to, with the site's icon: a YouTube video's title and channel, and the time it starts from; a Reddit or X post; a SoundCloud or Spotify track; a Vimeo, TikTok, Rumble or Kick video. Off until you turn it on in the settings, under Chat: each title is asked of the link's site, which then sees your IP address.</p>
+    <figure class="switch tall" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="titles-titles">Titles</span><div role="group" aria-labelledby="titles-titles" data-group="titles">
+          <button type="button" data-value="on" aria-pressed="true">On</button>
+          <button type="button" data-value="off" aria-pressed="false">Off</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/titles-us-on.webp" width="540" height="1061" alt="Chat with the userscript, links shown as their titles: a YouTube video from 2:05, a Reddit post, an X post, a SoundCloud and a Spotify track, a Vimeo video" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="titles=on" data-src="../img/titles-us-on.webp" data-w="540" data-h="1061" data-alt="Chat with the userscript, links shown as their titles: a YouTube video from 2:05, a Reddit post, an X post, a SoundCloud and a Spotify track, a Vimeo video"></li>
+      <li data-key="titles=off" data-src="../img/titles-us-off.webp" data-w="540" data-h="1061" data-alt="The same chat with the userscript, titles off: the plain links"></li>
+      </ul>
+    </figure>
+    </section>
+  </div>
+
+  <div class="pair">
+    <section class="panel card" id="pictures">
+      <h3>Pictures, videos and cards in chat</h3>
+      <p class="where">Off until you turn it on</p>
+      <p>A picture or an X post shows under its message, so you can see it without leaving chat. Spoilers never show, and NSFW and NSFL ones only if you say so. Pictures come from imgur, catbox and the like, or from any site if you turn on chat's own "Preview pictures from any site".</p>
+      <p>Click one to see it large. The viewer zooms and pans, and pages through the other pictures in chat. Video links show as a tile that plays in the viewer, and YouTube and Reddit links as cards. A video is only downloaded when you play it.</p>
+    <figure class="switch tall" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="pictures-view">Pictures</span><div role="group" aria-labelledby="pictures-view" data-group="view">
+          <button type="button" data-value="on" aria-pressed="true">On</button>
+          <button type="button" data-value="off" aria-pressed="false">Off</button>
+          <button type="button" data-value="open" aria-pressed="false">Opened</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/pictures-us-on.webp" width="540" height="1061" alt="Chat with the userscript, an X post and a picture shown under their messages" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="view=on" data-src="../img/pictures-us-on.webp" data-w="540" data-h="1061" data-alt="Chat with the userscript, an X post and a picture shown under their messages"></li>
+      <li data-key="view=off" data-src="../img/pictures-us-off.webp" data-w="540" data-h="1061" data-alt="The same chat with the userscript, pictures off: only the links"></li>
+      <li data-key="view=open" data-src="../img/pictures-us-open.webp" data-w="540" data-h="1061" data-alt="The picture opened large over the page by the userscript"></li>
+      </ul>
+    </figure>
+    </section>
+
+    <section class="panel card" id="warnings">
+      <h3>Warnings before you send</h3>
+      <p>Glorp follows the chat bot's answers in chat to know which words are nuked and whether mutelinks is on, with vyneer's lists as the fallback. If the message you're writing would get you muted, a red bar says why, and pressing send asks again first.</p>
+      <p>Your own alert words work the same way, for a word you'd rather not send by accident.</p>
+    <figure class="switch tall" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="warn-warn">Warning</span><div role="group" aria-labelledby="warn-warn" data-group="warn">
+          <button type="button" data-value="nuke" aria-pressed="true">Nuke</button>
+          <button type="button" data-value="mutelinks" aria-pressed="false">Mutelinks</button>
+          <button type="button" data-value="alert" aria-pressed="false">Alert word</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/warn-us-nuke.webp" width="540" height="1061" alt="The userscript: a red bar over the message box says &quot;pineapple&quot; is nuked, a 10 minute mute" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="warn=nuke" data-src="../img/warn-us-nuke.webp" data-w="540" data-h="1061" data-alt="The userscript: a red bar over the message box says &quot;pineapple&quot; is nuked, a 10 minute mute"></li>
+      <li data-key="warn=mutelinks" data-src="../img/warn-us-mutelinks.webp" data-w="540" data-h="1061" data-alt="The userscript: a red bar says mutelinks is on while the message has a link"></li>
+      <li data-key="warn=alert" data-src="../img/warn-us-alert.webp" data-w="540" data-h="1061" data-alt="The userscript: a red bar says &quot;spoiler&quot; is one of your alert words"></li>
+      </ul>
+    </figure>
+    </section>
+  </div>
+
+  <div class="pair">
+    <section class="panel card" id="other-streams">
+      <h3>Chat from other streams</h3>
+      <p>When chat is split between streams, show everyone, dim the people watching something else, or hide them: Hide is a third step on the site's eye button.</p>
+      <p>You can also pick one stream with the &hellip; beside it in bigscreen's list: hide, highlight or show only the chat of people watching it. A highlight comes in a colour you choose, and the stream gets a matching mark in the list. Whispers and lines that mention you always show. Hidden phrases and hidden flair icons are there too.</p>
+    <figure class="switch tall" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="others-others">Other streams</span><div role="group" aria-labelledby="others-others" data-group="others">
+          <button type="button" data-value="show" aria-pressed="true">Show</button>
+          <button type="button" data-value="dim" aria-pressed="false">Dim</button>
+          <button type="button" data-value="hide" aria-pressed="false">Hide</button>
+          <button type="button" data-value="per" aria-pressed="false">Per stream</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/others-us-show.webp" width="540" height="1121" alt="Chat with the userscript; lines from people watching another stream are shown as usual" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="others=show" data-src="../img/others-us-show.webp" data-w="540" data-h="1121" data-alt="Chat with the userscript; lines from people watching another stream are shown as usual"></li>
+      <li data-key="others=dim" data-src="../img/others-us-dim.webp" data-w="540" data-h="1121" data-alt="Chat with the userscript; lines from people watching another stream are dimmed"></li>
+      <li data-key="others=hide" data-src="../img/others-us-hide.webp" data-w="540" data-h="1121" data-alt="Chat with the userscript; lines from people watching another stream are hidden"></li>
+      <li data-key="others=per" data-src="../img/streams-us.webp" data-w="600" data-h="1180" data-alt="Chat with the userscript, two streams highlighted: lines from people watching one have a blue wash, the other&#x27;s an orange one"></li>
+      </ul>
+    </figure>
+    </section>
+
+    <section class="panel card" id="uploads">
+      <h3>Posting pictures</h3>
+      <p class="where">Off until you turn it on</p>
+      <p>Paste a picture into the message box, pick one with the paperclip in it, or drop a picture or a WebM or MP4 video on chat; a video can be cut to a part and have its sound taken out first. Its location, camera details and other hidden data are removed first, you see where it's going, and the link lands in your message for you to send.</p>
+      <p>Recent uploads lists your last 20, kept in that browser only.</p>
+    <figure class="switch tall"><div class="stage"><img src="../img/upload-us-recent.webp" width="540" height="1060" alt="The userscript&#x27;s Uploads settings: recent uploads on img.fish and put.icu with Delete, i.nuuls.com and catbox.moe ones that can&#x27;t be deleted" loading="lazy"></div></figure>
+    </section>
+  </div>
+
+  <div class="pair">
+    <section class="panel card" id="name-icons">
+      <h3>Name icons and tags</h3>
+      <p>Put an emoji before someone's name that only you see, from the Name icons menu or the menu on a name. Chat's own tags are there as well, with a colour and a note.</p>
+    <figure class="switch tall"><div class="stage"><img src="../img/icons-us.webp" width="540" height="1061" alt="The userscript&#x27;s Name icons menu: icons before three names, with a form to add more" loading="lazy"></div></figure>
+    </section>
+
+    <section class="panel card" id="tools">
+      <h3>Mentions, log search and links</h3>
+      <ul class="checks">
+        <li><b>Mentions</b>: every message naming you, or anyone, from polecat.me.</li>
+        <li><b>Chat log search</b>: by name, words or both, from rustlesearch.dev.</li>
+        <li><b>Conversation</b>: the chat between two times, for everyone or a few names, from polecat.me.</li>
+        <li><b>Links</b>: the pictures and links posted in chat, newest or most reacted to, from Pizza's linkers.ooo.</li>
+        <li><b>Schedule and Movies</b>: Destiny's calendar and dinkdonk.mov's movie nights and watch log, with votes pinned over chat while they're open.</li>
+        <li><b>Your latest mention</b> stays at the top of chat until you close it.</li>
+      </ul>
+      <p>They share one window. Click any line to see the chat around it, then "Just these two" to follow a back-and-forth. Names are suggested as you type, and each list reads either way up. On bigscreen, while chat is beside the stream, the window floats over the stream: drag its bar to move it, its edges to size it.</p>
+    <figure class="switch tall"><div class="stage"><img src="../img/finder-us.webp" width="600" height="1180" alt="The userscript&#x27;s window over chat, with tabs for Mentions, Log search, Conversation, Links, Schedule and Movies: three messages naming Kettle" loading="lazy"></div></figure>
+    </section>
+  </div>
+
+  <h2 class="group">Your settings</h2>
+
+  <section class="panel" id="settings-us">
+    <h3>Settings over the page</h3>
+    <p>The settings open over the whole page, with the sections on the left and a search box that finds a setting by what it does. In a narrow chat they're a list, one section at a time.</p>
+    <ul class="checks">
+      <li><b>destiny.gg's own chat settings are in there too</b>, found by the same search: show time, flairs, NSFW, highlights and the rest, saved by the site as from its own menu. Plus the time format and the people you ignore, which the site's menu doesn't have.</li>
+      <li><b>Only on this device.</b> Any setting that follows your account can be kept to one browser instead, from the &hellip; beside it.</li>
+      <li><b>Glorp's buttons under chat</b> can each be hidden, if you use something else for that job.</li>
+      <li><b>Rainbow names</b> can play twice and then hold, which keeps chat lighter on slower computers.</li>
+    </ul>
+    <figure class="switch wide" data-switch>
+      <div class="opts" hidden>
+      <div class="opt"><span class="opt-name" id="settings-view">Show</span><div role="group" aria-labelledby="settings-view" data-group="view">
+          <button type="button" data-value="chat" aria-pressed="true">Chat</button>
+          <button type="button" data-value="look" aria-pressed="false">Appearance</button>
+      </div></div>
+      </div>
+      <div class="stage"><img src="../img/settings-us-chat.webp" width="1200" height="698" alt="The userscript&#x27;s settings open at Chat: movie-night votes, where Mentions and Log search open, the latest mention, link titles, warnings, rainbow names, the mention sound and its volume, and which of Glorp&#x27;s buttons show" loading="lazy"></div>
+      <ul class="shots" hidden>
+      <li data-key="view=chat" data-src="../img/settings-us-chat.webp" data-w="1200" data-h="698" data-alt="The userscript&#x27;s settings open at Chat: movie-night votes, where Mentions and Log search open, the latest mention, link titles, warnings, rainbow names, the mention sound and its volume, and which of Glorp&#x27;s buttons show"></li>
+      <li data-key="view=look" data-src="../img/settings-us-wide.webp" data-w="1200" data-h="698" data-alt="The userscript&#x27;s settings over the page: sections on the left, Appearance open with the look profile Browser, the theme and the colours for mentions and greentext"></li>
+      </ul>
+    </figure>
+  </section>
+
+  <div class="pair">
+    <section class="panel card" id="looks">
+      <h3>Look profiles</h3>
+      <p>The theme, the colour of lines that mention you and the colour of greentext belong to a look profile, such as "Browser" or "Phone and tablet". Each device picks one, so your desktop can look different from your phone while both stay in sync. Make your own, up to ten, under Appearance.</p>
+      <p>A <b>sound when someone mentions you</b> is there too, off until you turn it on, with its own volume.</p>
+    </section>
+
+    <section class="panel card" id="sync">
+      <h3>Settings that follow you</h3>
+      <p>Sync signs in with your destiny.gg account and keeps Glorp's own settings the same in every browser you use and in the <a href="../android/">app</a>: look profiles, name icons, hidden phrases and flairs, alert words, the latest mention, link titles, other streams and per-stream rules, pictures, warnings, uploads and the mention sound. They go through Glorp's server, which can read them.</p>
+    <figure class="switch tall"><div class="stage"><img src="../img/settings-us.webp" width="600" height="1180" alt="The userscript&#x27;s settings in a narrow chat, open at Sync: what syncs, and a Sync with destiny.gg button" loading="lazy"></div></figure>
+    </section>
+  </div>
+</main>
+<footer class="sitefoot">
+  <div class="cols">
+    <div>
+      <a class="brand" href=".././"><img src="../glorp.png" width="218" height="256" alt="">Glorp</a>
+      <p>A free community project, not affiliated with destiny.gg or Destiny. Neither of them makes it.</p>
+      <p>Free for non-commercial use (PolyForm Noncommercial 1.0.0). Set in Nunito and Gaegu, under the SIL Open Font License.</p>
+    </div>
+    <div><h2>Get it</h2><ul>
+      <li><a href="../android/">Android</a></li>
+      <li><a href="../userscript/">Userscript</a></li>
+      <li><a href="../ios/">iPhone and iPad</a></li>
+      <li><a href="../releases/">Releases</a></li>
+    </ul></div>
+    <div><h2>About</h2><ul>
+      <li><a href="../#battery">Battery tests</a></li>
+      <li><a href="/privacy/#glorp">Privacy</a></li>
+      <li><a href="../stats/">Usage counts</a></li>
+      <li><a href="../#problems">Problems and ideas</a></li>
+    </ul></div>
+    <div><h2>Elsewhere</h2><ul>
+      <li><a href="https://github.com/StrawWaffle/glorp">Code on GitHub</a></li>
+      <li><a href="https://strawwaffle.dev/dgg-radio/">DGG Radio</a></li>
+      <li><a href="../#thanks">Thanks to</a></li>
+    </ul></div>
+  </div>
+</footer>
+</body>
+</html>

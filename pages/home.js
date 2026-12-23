@@ -132,9 +132,65 @@
     h.appendChild(b);
   }
 
+
+  // Home's device picker: shows the panel for one device, picked from the
+  // browser at first. Without this script all three panels show.
+  function setUpPicker(pick) {
+    var panels = document.querySelectorAll(".get[data-device]");
+    var buttons = pick.querySelectorAll("button[data-device]");
+    function choose(device) {
+      Array.prototype.forEach.call(panels, function (p) { p.hidden = p.getAttribute("data-device") !== device; });
+      Array.prototype.forEach.call(buttons, function (b) { b.setAttribute("aria-pressed", String(b.getAttribute("data-device") === device)); });
+    }
+    var ua = navigator.userAgent;
+    var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    var hash = location.hash.slice(1);
+    var start = hash === "app" ? "android" : hash === "userscript" ? "computer" : hash === "iphone" ? "iphone"
+      : ios ? "iphone" : /Android/.test(ua) ? "android" : "computer";
+    Array.prototype.forEach.call(buttons, function (b) {
+      b.addEventListener("click", function () { choose(b.getAttribute("data-device")); });
+    });
+    choose(start);
+    pick.hidden = false;
+  }
+
+  // Copy buttons beside an address.
+  function setUpCopy(b) {
+    var timer;
+    b.addEventListener("click", function () {
+      function say(words) {
+        b.textContent = words;
+        clearTimeout(timer);
+        timer = setTimeout(function () { b.textContent = "Copy"; }, 1800);
+      }
+      copyText(b.getAttribute("data-copy")).then(function () { say("Copied"); }, function () { say("Couldn't copy"); });
+    });
+    b.hidden = false;
+  }
+
+  // Links to the old one-page home's sections go to the page that has them now.
+  var MOVED = {
+    "chat-over": "android/", themes: "android/", "link-titles": "android/", pictures: "android/",
+    warnings: "android/", "other-streams": "android/", uploads: "android/", "name-icons": "android/",
+    tools: "android/", radio: "android/", looks: "android/", streams: "android/", sideways: "android/",
+    previews: "android/", notifications: "android/", "sign-in": "android/",
+    "settings-us": "userscript/", "players-us": "userscript/", bigscreen: "userscript/", "as-it-is": ""
+  };
+  function moved() {
+    if (!document.body.hasAttribute("data-home")) return false;
+    var id = location.hash.slice(1);
+    if (!Object.prototype.hasOwnProperty.call(MOVED, id) || document.getElementById(id)) return false;
+    location.replace(MOVED[id] ? MOVED[id] + "#" + id : "#faq");
+    return true;
+  }
+
   function start() {
+    if (moved()) return;
     Array.prototype.forEach.call(document.querySelectorAll("figure[data-switch]"), setUp);
-    Array.prototype.forEach.call(document.querySelectorAll("section.panel[id]"), addLink);
+    Array.prototype.forEach.call(document.querySelectorAll("section.panel[id]:not(.get)"), addLink);
+    var pick = document.querySelector(".pick");
+    if (pick) setUpPicker(pick);
+    Array.prototype.forEach.call(document.querySelectorAll("button[data-copy]"), setUpCopy);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
