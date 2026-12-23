@@ -836,6 +836,7 @@ fun GlorpApp(
                             sync = sync.takeIf { it.available },
                             onSyncSignIn = { syncPage = it },
                             uploads = uploadSettings.takeIf { pictures != null },
+                            shareTarget = pictures?.canShare == true,
                             controlc = controlc,
                             recentUploads = recentUploads,
                             hostAccounts = hostAccounts,
