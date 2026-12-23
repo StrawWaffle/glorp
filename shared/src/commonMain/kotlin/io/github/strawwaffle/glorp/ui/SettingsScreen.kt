@@ -132,6 +132,8 @@ fun SettingsScreen(
     onSyncSignIn: (String) -> Unit = {},
     /** Uploading pictures; null where the platform has no photo picker. */
     uploads: io.github.strawwaffle.glorp.upload.UploadSettings? = null,
+    /** Whether the platform can put Glorp in its share menu (not on iOS). */
+    shareTarget: Boolean = true,
     /** The ControlC account, one of the upload hosts. */
     controlc: io.github.strawwaffle.glorp.upload.ControlC? = null,
     /** The last uploads on this phone. */
@@ -169,6 +171,7 @@ fun SettingsScreen(
         if (sync?.connected == true) add(Needs.SyncConnected)
         if (updateCheck != null) add(Needs.UpdateCheck)
         if (testVersions != null) add(Needs.TestVersions)
+        if (shareTarget) add(Needs.ShareTarget)
     }
     val results = if (section == null && query.isNotBlank()) {
         searchSettings(query).filter { it.section in sections && (it.needs == null || it.needs in present) }
@@ -534,7 +537,7 @@ fun SettingsScreen(
         }
 
         if (section == SettingsSection.Uploads && uploads != null) {
-            item { UploadSettingsPage(uploads, controlc, recentUploads, hostAccounts) }
+            item { UploadSettingsPage(uploads, controlc, recentUploads, hostAccounts, shareTarget) }
         }
 
         if (section == SettingsSection.Player) {
@@ -1292,6 +1295,7 @@ private fun UploadSettingsPage(
     controlc: io.github.strawwaffle.glorp.upload.ControlC?,
     recent: io.github.strawwaffle.glorp.upload.RecentUploads?,
     accounts: io.github.strawwaffle.glorp.upload.UploadAccounts?,
+    shareTarget: Boolean,
 ) {
     var explaining by remember { mutableStateOf(false) }
     if (explaining) {
@@ -1360,7 +1364,8 @@ private fun UploadSettingsPage(
             }
             // Hosts with an optional account (catbox): its key, kept on this phone only.
             if (accounts != null) for (h in hosts.filter { it.account != null }) HostAccountKey(h, accounts)
-            SwitchRow(
+            // Not on iOS: it would need a share extension, which Glorp doesn't have.
+            if (shareTarget) SwitchRow(
                 "Upload pictures shared to Glorp",
                 "Puts Glorp in your phone's share menu for pictures. A shared picture opens the same prompt",
                 uploads.shareTarget,

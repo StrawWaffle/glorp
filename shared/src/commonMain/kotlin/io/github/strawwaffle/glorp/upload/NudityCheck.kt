@@ -19,7 +19,7 @@ interface NudityCheck {
     suspend fun check(bytes: ByteArray, mime: String): NudityResult
 }
 
-/** The platform's check: a hidden web view on Android; on iOS, a stub that refuses for now. */
+/** The platform's check: a hidden web view (WebView on Android, WKWebView on iOS) with the same page and model. */
 expect fun nudityCheck(): NudityCheck
 
 /** nsfwjs's five classes, each 0 to 1. */

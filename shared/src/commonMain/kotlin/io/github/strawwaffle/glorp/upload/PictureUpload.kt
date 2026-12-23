@@ -14,13 +14,16 @@ import kotlinx.coroutines.withContext
 
 /**
  * What the platform does for uploads: its photo picker and its share sheet.
- * Android's is in MainActivity; null where there's none yet (iOS).
+ * Android's is in MainActivity, iOS's is `IosPictures` (iosMain).
  */
 interface PicturePlatform {
     /** Opens the system's photo picker; null when nothing was picked. */
     fun pick(onPicked: (PickedPicture?) -> Unit)
 
-    /** Puts Glorp in the system's share sheet for pictures, or takes it out. */
+    /** Whether Glorp can be in the system's share sheet for pictures (not on iOS: no share extension). */
+    val canShare: Boolean get() = true
+
+    /** Puts Glorp in the system's share sheet for pictures, or takes it out; nothing where [canShare] is false. */
     fun setShareTarget(on: Boolean)
 }
 

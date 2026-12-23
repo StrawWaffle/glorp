@@ -29,6 +29,7 @@ import platform.UIKit.UIViewController
  * runs the site's login in a WKWebView (SiteLogin.ios.kt); the login and the
  * tokens are kept in the Keychain, settings in the user defaults. Problem
  * reports and settings sync go to the Glorp API (`glorp.apiUrl`, see [IosBuild]).
+ * Pictures are picked with PHPicker (upload/PhotoPicker.ios.kt).
  */
 fun MainViewController(): UIViewController {
     Crashes.install(IosDiagnostics.version)
@@ -61,6 +62,8 @@ fun MainViewController(): UIViewController {
             controlcTokens = KeychainSecretStore("controlc-token"),
             uploadDeleteLinks = KeychainSecretStore("upload-delete-links"),
             uploadAccounts = KeychainSecretStore("upload-accounts"),
+            // The photo picker (PHPicker); no share sheet entry on iOS.
+            pictures = io.github.strawwaffle.glorp.upload.IosPictures,
             appVersion = IosDiagnostics.version,
         )
     }

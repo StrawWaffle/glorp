@@ -13,10 +13,11 @@ launches), signing in (the site's login page inside the app, as on Android;
 the login kept in the Keychain), sync, Menu → Report a problem, and streams:
 Kick and Twitch (HLS) and MP4 in AVPlayer, with full screen, picture in
 picture and sound in the background; everything else, YouTube included, in
-the platform's web player (WKWebView). Not yet: notifications, picture
-uploads, update checks inside the app (SideStore does that), YouTube through
-the Grayjay plugin (iOS doesn't check plugin signatures yet, so none is
-fetched).
+the platform's web player (WKWebView), and picture uploads from the photo
+picker. Not yet: notifications, sharing a picture to Glorp from another app
+(the share sheet), update checks inside the app (SideStore does that),
+YouTube through the Grayjay plugin (iOS doesn't check plugin signatures yet,
+so none is fetched).
 
 A crash in Glorp's Kotlin code, or an Objective-C exception nothing catches,
 is saved and offered for a report on the next start. A crash deeper down
@@ -143,6 +144,25 @@ or copy the report so you can send it another way.
   keeps quiet on silent. Video links: .mp4 and Imgur play in AVPlayer; .webm
   links get no tile (AVPlayer can't play WebM). DGG Radio has no Listen yet:
   its tracks play through the Grayjay plugins, which iOS doesn't run.
+- Picture uploads (`upload/PhotoPicker.ios.kt`, `IosPictures`): the picture
+  button opens the system's photo picker (PHPicker: pictures only, one at a
+  time, no photo library permission, since it runs outside the app), shown
+  over whatever is on top of the window. It hands back the file as kept
+  (`preferredAssetRepresentationMode` current): JPEG, PNG, GIF and WebP go to
+  the common code as they are; HEIC (the camera's) and other kinds are made a
+  JPEG, or PNG with transparency, by `convertPicture`. Decoding is ImageIO's,
+  downsampled while decoding to at most 16 MP, as on Android; turning a
+  picture upright by its EXIF and the recent uploads' thumbnails are drawn
+  with UIKit (`upload/PictureCodec.ios.kt`). The common code then strips
+  every picture as on Android. Not in the share sheet: that needs a share
+  extension (a second target with an app group), so the "Upload pictures
+  shared to Glorp" setting isn't shown on iOS (`PicturePlatform.canShare`).
+  ControlC's nudity check (`upload/NudityCheck.ios.kt`) runs Android's page
+  and model (androidApp's `assets/controlc`, bundled as the app's `controlc`
+  folder by a folder reference in the Xcode project) in a WKWebView made for
+  each check, served from the app's own `glorp-scan://` scheme; a GIF needs
+  WebKit's ImageDecoder, and without it the check refuses. ControlC itself
+  is still closed to Glorp (`ControlC.OPEN`), on every platform.
 - Upright, the message box's background goes on under the home indicator;
   its content stays above it.
 - iOS code: `shared/src/iosMain` (`MainViewController.kt`; `diag/` for the
