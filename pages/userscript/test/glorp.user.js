@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.30-test.2
+// @version      4.30
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -14,7 +14,7 @@
 // @grant        GM_registerMenuCommand
 // @grant        GM_addValueChangeListener
 // @require      https://strawwaffle.dev/glorp/userscript/vendor/hls-1.7.4.js#sha256=af260167fc80bf2ae91f408e041733b3ea569cf0455e459fb6e077a509011a1d
-// @require      https://strawwaffle.dev/glorp/userscript/test/radio-card-be59c28baca567ae2dffa2454993fb8f15b349fd.js#sha256=03a3a76185f9d39e1eda867f89fbd455b62a519001cfc49bce7c6acdf55610bc
+// @require      https://strawwaffle.dev/dgg-radio/card/v/be59c28baca567ae2dffa2454993fb8f15b349fd.js#sha256=03a3a76185f9d39e1eda867f89fbd455b62a519001cfc49bce7c6acdf55610bc
 // @connect      glorp-api.strawwaffle.dev
 // @connect      radio-api.strawwaffle.dev
 // @connect      strawwaffle.dev

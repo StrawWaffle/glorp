@@ -63,12 +63,12 @@ function load(opts = {}) {
   const MIME = { JPEG: "image/jpeg", PNG: "image/png", WebM: "video/webm", MP4: "video/mp4" };
   const EXT = { JPEG: "jpg", PNG: "png", WebM: "webm", MP4: "mp4" };
   const sizeText = (n) => Math.round(n / 1048576) + " MB";
-  const api = new Function("GM", "get", "MIME", "EXT", "UPLOAD_MAX", "CONTROLC_OPEN", "sizeText", "diag", "ccTime", "ccTimeLabel", "state", "save",
+  const api = new Function("GM", "get", "MIME", "EXT", "UPLOAD_MAX", "CONTROLC_OPEN", "sizeText", "diag", "ccTime", "ccTimeLabel", "state", "save", "asMarkdown",
     block + "\nreturn { UPLOAD_HOST_FILE, uploadHost, uploadHosts, hostUsable, uploadHostId, hostExpiry, uploadExpiry, keptMs, hostLimit, nextHost, hostTags, hostLine," +
       " readUploadAnswer, uploadName, uploadForm, uploadPicture, hostsSwitches, loadHostsRemote, checkHostsRemote, takeOutLink, HOSTS_KEY, HOSTS_URL," +
-      " accountKeyOk, readDeleteAnswer, deleteUpload, deleteWithSecret, hostKey, setHostKey, localForReport, hostDirect, defaultHostId };",
+      " accountKeyOk, readDeleteAnswer, deleteUpload, deleteWithSecret, hostKey, setHostKey, localForReport, hostDirect, defaultHostId, hostTakes, uploadKind, hostPrivacy };",
   )(GM, get, MIME, EXT, 50 * 1024 * 1024, !!opts.controlcOpen, sizeText, (a, t) => log.push(a + ": " + t), () => 3600, () => "1 hour",
-    state, () => { saves++; });
+    state, () => { saves++; }, (pic) => "```\n" + pic.text + "\n```");
   return Object.assign(api, { store, requests, log, settings, state, saves: () => saves });
 }
 
@@ -139,12 +139,73 @@ test("the host picked: unknown, gone and closed ones read as the file's userscri
 
 test("the hosts offered: the default first, then as the file has them", () => {
   const t = load();
-  assert.deepStrictEqual(t.uploadHosts().map((h) => h.id), ["imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox", "controlc", "femboy"]);
+  assert.deepStrictEqual(t.uploadHosts().map((h) => h.id), ["imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox", "rentry", "vocaroo", "controlc", "femboy"]);
   for (const id of ["imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox"]) assert.strictEqual(t.hostUsable(t.uploadHost(id)), true, id);
   assert.strictEqual(t.hostDirect(t.uploadHost("puticu")), true);
   assert.strictEqual(t.hostDirect(t.uploadHost("controlc")), false);
   const dvrOnly = Object.assign({}, t.uploadHost("nuuls"), { for: ["dvr"] });
   assert.strictEqual(t.hostUsable(dvrOnly), false, "a host not for the userscript isn't offered");
+});
+
+test("text goes to Rentry, sound to a host that takes it", async () => {
+  const t = load();
+  assert.strictEqual(t.nextHost("imgfish", "text", 1000).id, "rentry", "made for text, so ahead of put.icu");
+  assert.strictEqual(t.nextHost("imgfish", "text", 500000).id, "puticu", "too long for Rentry");
+  assert.strictEqual(t.nextHost("nuuls", "audio", 1000).id, "vocaroo", "made for sound");
+  assert.strictEqual(t.nextHost("catbox", "picture", 1000).id, "imgfish", "Rentry never gets a picture");
+  assert.strictEqual(load({ settings: { uploadHost: "rentry" } }).uploadHostId(), "imgfish", "nor is it anyone's usual host");
+  assert(t.hostTakes(t.uploadHost("imgfish"), "audio"));
+  assert(/ not previewed in chat$/.test(t.hostLine(t.uploadHost("catbox"), null, "audio")), "chat previews no sound");
+  assert.strictEqual(t.uploadName({ audio: true, format: "MP4" }), "audio.mp4");
+  assert.strictEqual(t.uploadKind({ text: "" }), "text");
+});
+
+test("Vocaroo: in pieces, then finished, then ready; deleted by its key", async () => {
+  const SOUND = { audio: true, format: "MP3", bytes: new Uint8Array(250000).fill(1) };
+  let looks = 0;
+  const t = load({ server: (o) => /\/chunk\/\d+$/.test(o.url) ? [200, ""] : /\/finalize$/.test(o.url) ? [200, '{"status":0,"mediaId":"1h095QVShjfV","ownerToken":"tok3n"}']
+    : /\/status\/1h095QVShjfV$/.test(o.url) ? [200, '{"status":' + (++looks < 2 ? 1 : 0) + "}"] : [404, ""] });
+  const h = t.uploadHost("vocaroo"), sent = [];
+  assert.strictEqual(t.hostUsable(h), true);
+  assert.deepStrictEqual(await t.uploadPicture(SOUND, h, { progress: (n) => sent.push(n) }).promise, { link: "https://vocaroo.com/1h095QVShjfV", deleteSecret: "tok3n" });
+  assert.deepStrictEqual(sent, [100000, 200000, 250000]);
+  const urls = t.requests.map((r) => r.o.url.replace(/upload\/[0-9A-Za-z]{22}\//, "upload/ID/"));
+  assert.deepStrictEqual(urls.slice(0, 4), [0, 1, 2].map((n) => h.endpoint + "/ID/chunk/" + n).concat(h.endpoint + "/ID/finalize"));
+  assert.strictEqual(new Set(t.requests.slice(0, 4).map((r) => r.o.url.split("/upload/")[1].split("/")[0])).size, 1, "one ID for all of it");
+  assert(t.requests.every((r) => r.o.anonymous === true));
+  const bad = load({ server: (o) => /finalize$/.test(o.url) ? [200, '{"status":1}'] : [200, ""] });
+  await assert.rejects(bad.uploadPicture(SOUND, h).promise, /didn't send back a link/);
+  const down = load({ server: () => [503, ""] });
+  await assert.rejects(down.uploadPicture(SOUND, h).promise, /HTTP 503/);
+  assert.strictEqual(down.requests.length, 1, "stops at the first refusal");
+  const stop = load({}), job = stop.uploadPicture(SOUND, h);
+  job.abort();
+  await assert.rejects(job.promise, (e) => e.canceled === true);
+  const del = load({ server: () => [200, '{"status":0}'] });
+  await del.deleteWithSecret(h, { link: "https://vocaroo.com/1h095QVShjfV", del: "tok3n" });
+  assert.deepStrictEqual([del.requests[0].o.method, del.requests[0].o.url], ["POST", "https://vocaroo.com/apps/main-api/delete/1h095QVShjfV/tok3n"]);
+  await assert.rejects(load({ server: () => [200, '{"status":1}'] }).deleteWithSecret(h, { link: "https://vocaroo.com/1h095QVShjfV", del: "tok3n" }), /didn't delete it/);
+});
+
+test("Rentry: the text in a form field, its own status read, deleted by its edit code", async () => {
+  const PASTE = { text: "hello", bytes: new Uint8Array([104, 105]), format: "TXT" };
+  const body = JSON.stringify({ status: "200", content: "OK", url: "https://rentry.co/ab12cd", edit_code: "Xy9&z" });
+  const t = load({ server: () => [200, body] }), h = t.uploadHost("rentry");
+  const got = await t.uploadPicture(PASTE, h).promise;
+  assert.deepStrictEqual(got, { link: "https://rentry.co/ab12cd", deleteSecret: "Xy9&z" });
+  assert.strictEqual(t.requests.length, 1, "a page, not the file: nothing to measure after");
+  assert.strictEqual(t.requests[0].o.data.get("text"), "```\nhello\n```");
+  assert.strictEqual(t.requests[0].o.anonymous, true);
+  const slow = load({ server: () => [200, JSON.stringify({ status: "429", content: "Too many" })] });
+  await assert.rejects(slow.uploadPicture(PASTE, h).promise, /HTTP 429/);
+  const del = load({ server: () => [200, JSON.stringify({ status: "200", content: "OK" })] });
+  await del.deleteWithSecret(h, { link: got.link, del: got.deleteSecret });
+  const o = del.requests[0].o;
+  assert.deepStrictEqual([o.method, o.url, o.data], ["POST", "https://rentry.co/api/delete/ab12cd", "edit_code=Xy9%26z"]);
+  const no = load({ server: () => [200, JSON.stringify({ status: "400", content: "Invalid edit code." })] });
+  await assert.rejects(no.deleteWithSecret(h, { link: got.link, del: "wrong" }), /didn't delete it \(400\)/);
+  await assert.rejects(no.deleteWithSecret(h, { link: "https://evil.example/ab12cd", del: "Xy9" }), /can't be deleted from here/);
+  assert.strictEqual(no.requests.length, 1, "nothing asked of another site");
 });
 
 test("kappalol.com: the file's extension added to its link, deleted by its key in a query", async () => {

@@ -198,6 +198,11 @@
   other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
+- Places in the strip, side and grid layouts: each player, bigscreen's `#embed` too, has a
+  `--glorp-area` (`multiPlaces`), so dragging one by its bar onto another swaps them
+  (`multiOrder`, this browser) without loading either again. `multiGrid` picks the grid's
+  columns for the biggest pictures and puts the first of three across the top; its lines
+  size columns and rows (`state.local.multiGrid`, dropped when the number of players changes).
 - Glorp in the stream players (the userscript's "Stream players" blocks): it
   also matches `player.kick.com` and `player.angelthump.com`, the frames
   bigscreen plays Kick and AngelThump in, and there returns early after
@@ -393,6 +398,36 @@
   script with `@version 3.45-test.N` and the test address as its update URL
   (same name, so installing it replaces Glorp and keeps its settings). Published
   only by adding that file to `main`; the real script stays as it is.
+- Which lines chat keeps (the page script in the userscript's "Runs" block, `trim`): chat-gui
+  trims main chat to `maxlines` by all its lines, hidden ones too, so Glorp's hiding used to
+  push out the few lines left showing; scrolled up it didn't trim at all. Glorp replaces the
+  main window's `cleanupThrottle`: the newest `maxlines` lines shown and as many hidden ones,
+  or, scrolled up, four times that (1000 at least) with the view held still. Each message
+  leaves chat-gui's list with its line. Everything Glorp hides goes through
+  `hidingSelectors()`, one list for the CSS and (as `data-glorp-hides` on `<html>`) the trim:
+  a new way of hiding lines belongs there. The names in an emote combo come from the same
+  list, asked for on hover (`glorp-combo`).
+- Checks on destiny.gg's own chat page and chat-gui, with chat's sockets answered in the test
+  (`scripts/userscript-test/real-chat.cjs`; nothing goes to chat): `chat-lines-check.cjs`
+  and `upload-kinds-check.cjs`, in the installed Chrome (they play MP3). The other checks
+  need Playwright's own Chromium: in full Chrome `multi-check` and `passthrough-check` fail
+  now and then without anything being wrong.
+- Uploads also take sound files ("Audio cleaning": MP3, WAV, FLAC, Ogg and Opus put together
+  anew from the parts that play, M4A through the MP4 cleaning; `audio.test.cjs`) and text
+  files ("Text files", UTF-8, told by name). A host's `kinds` says what it takes; one that
+  takes a single kind (Rentry, text) is picked by itself in the dialog when the usual host
+  doesn't take the file, and is never the usual host. Rentry's API is its own, documented at
+  github.com/radude/rentry; text goes in a code block so its Markdown leaves it as written.
+  Vocaroo (flow `vocaroo`, sound) has no public API: Glorp uploads as its own page does, in
+  pieces of 100 KB, one after another, and stops at the first refusal; its about and privacy
+  pages said nothing against it on 24 Dec. If it ever objects, `off` in the host file turns it
+  off everywhere. Pastebin wants a developer key per person, so it isn't a host.
+- "Get Imgur another way" (`imgurProxy`, off unless turned on; `imgurMirror`): Imgur's
+  pictures through DuckDuckGo's proxy (up to ~10 MB), its videos from a rimgo mirror, in
+  previews and for links opened from chat (`imgurElsewhere`, `watchImgurLinks`: the link's
+  address is changed only for the click). Only mirrors that hand out video files without a
+  browser check are listed; never get around one's check. Albums stay Imgur's.
+- A 7tv.app link shows its emote's picture (`sevenTv`). 7TV emotes in chat's text: no (owner).
 - Userscript uploads take pictures by paste and pictures or videos (WebM,
   MP4) by paste or by a drop on chat. Videos are never encoded again: the
   "Video cleaning" block blanks the blocks holding location, make, model,

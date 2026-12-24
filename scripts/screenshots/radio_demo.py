@@ -60,7 +60,7 @@ snapshot = {
     "listenerCount": 9, "listeners": {"count": 9, "site": 8, "stream": 1, "nicks": ["Acorn", "MoonPie", "pinecone42"], "watching": ["zebra"]},
     "me": None, "myStationRole": None, "tunedStation": None, "inQueue": False, "queueNotice": None, "addingJob": None,
     "current": current, "previous": None, "currentGenres": None, "queue": queue, "stillHere": None, "myQueue": [], "myNotices": [],
-    "rules": [], "editableRuleIds": [], "selectorStats": [],
+    "settings": {"maxDurationSeconds": 480}, "durationLimit": {"seconds": 480, "people": 11}, "rules": [], "editableRuleIds": [], "selectorStats": [],
 }
 past, t = [], ms - 72_000
 for i in range(1, 21):
