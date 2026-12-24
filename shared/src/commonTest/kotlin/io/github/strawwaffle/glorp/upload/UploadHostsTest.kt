@@ -58,7 +58,7 @@ class UploadHostsTest {
     @Test
     fun theFileIsBuiltIn() {
         assertEquals("imgfish", DEFAULT_HOST)
-        assertEquals(listOf("imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox", "rentry", "controlc", "femboy"), BUILT_IN_HOSTS.map { it.id })
+        assertEquals(listOf("imgfish", "kappa", "puticu", "nuuls", "litterbox", "catbox", "rentry", "vocaroo", "controlc", "femboy"), BUILT_IN_HOSTS.map { it.id })
         val femboy = host("femboy")
         assertTrue(femboy.off)
         assertEquals("gone", femboy.flow)

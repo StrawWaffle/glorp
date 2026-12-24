@@ -198,6 +198,11 @@
   other checks. Buttons after the overlay button in
   `#chat-controls`: the layout, floating chat, and a slider for the background
   behind chat (`overlayShade`).
+- Places in the strip, side and grid layouts: each player, bigscreen's `#embed` too, has a
+  `--glorp-area` (`multiPlaces`), so dragging one by its bar onto another swaps them
+  (`multiOrder`, this browser) without loading either again. `multiGrid` picks the grid's
+  columns for the biggest pictures and puts the first of three across the top; its lines
+  size columns and rows (`state.local.multiGrid`, dropped when the number of players changes).
 - Glorp in the stream players (the userscript's "Stream players" blocks): it
   also matches `player.kick.com` and `player.angelthump.com`, the frames
   bigscreen plays Kick and AngelThump in, and there returns early after
@@ -413,8 +418,16 @@
   takes a single kind (Rentry, text) is picked by itself in the dialog when the usual host
   doesn't take the file, and is never the usual host. Rentry's API is its own, documented at
   github.com/radude/rentry; text goes in a code block so its Markdown leaves it as written.
-  Vocaroo has no public API or terms, and Pastebin wants a developer key per person, so
-  neither is a host.
+  Vocaroo (flow `vocaroo`, sound) has no public API: Glorp uploads as its own page does, in
+  pieces of 100 KB, one after another, and stops at the first refusal; its about and privacy
+  pages said nothing against it on 24 Dec. If it ever objects, `off` in the host file turns it
+  off everywhere. Pastebin wants a developer key per person, so it isn't a host.
+- "Get Imgur another way" (`imgurProxy`, off unless turned on; `imgurMirror`): Imgur's
+  pictures through DuckDuckGo's proxy (up to ~10 MB), its videos from a rimgo mirror, in
+  previews and for links opened from chat (`imgurElsewhere`, `watchImgurLinks`: the link's
+  address is changed only for the click). Only mirrors that hand out video files without a
+  browser check are listed; never get around one's check. Albums stay Imgur's.
+- A 7tv.app link shows its emote's picture (`sevenTv`). 7TV emotes in chat's text: no (owner).
 - Userscript uploads take pictures by paste and pictures or videos (WebM,
   MP4) by paste or by a drop on chat. Videos are never encoded again: the
   "Video cleaning" block blanks the blocks holding location, make, model,

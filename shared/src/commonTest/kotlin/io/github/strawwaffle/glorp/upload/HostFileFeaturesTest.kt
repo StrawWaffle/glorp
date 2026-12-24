@@ -58,7 +58,7 @@ class HostFileFeaturesTest {
     @Test
     fun theAppOffersOnlyHostsForTheApp() {
         val hosts = UploadHosts(MemoryChatPrefs())
-        assertEquals(listOf("rentry"), BUILT_IN_HOSTS.filter { !it.inApp }.map { it.id }, "Rentry takes text, which only the userscript uploads")
+        assertEquals(listOf("rentry", "vocaroo"), BUILT_IN_HOSTS.filter { !it.inApp }.map { it.id }, "for text and sound, which only the userscript uploads")
         assertFalse(hosts.usable(host("rentry")))
         assertFalse(hosts.usable(host("nuuls").copy(forProjects = listOf("dvr"))))
         assertTrue(hosts.usable(host("catbox")))

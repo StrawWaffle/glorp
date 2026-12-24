@@ -9,7 +9,9 @@
 // 2. "strip": the main player across the top, the others in a row under it.
 // 2b. "strip": the line between the main one and the row sizes the row, kept; a double-click puts it back.
 // 2c. "side": the others in a column to the main one's right; the line sizes the column.
-// 3. "grid": all four the same size.
+// 3. "grid": all four the same size; its lines size the columns and rows, kept, put back by a double-click.
+// 3b. "grid" with three: the first across the top, no empty corner.
+// 3c. A player dragged by its bar onto another, the main one too: they swap places, none loads again; kept.
 // 4. "float": over the main one, moved by the bar and sized from the corner, kept.
 // 5. The main stream picked from the list: its own player beside it goes (no double).
 // 6. The speaker on one: it becomes the main stream, the old main takes its place.
@@ -188,6 +190,73 @@ const PLAYER = `<!doctype html><body style="margin:0;background:#036;color:#fff;
     t.forEach((x) => { assert(Math.abs(x.w - m.w) < 2 && Math.abs(x.h - m.h) < 2, "same size: " + JSON.stringify([m, x])); });
     assert(t[0].x > m.x && Math.abs(t[0].y - m.y) < 2 && t[1].y > m.y, "two across, then the next row");
     assert(t[2].src.endsWith("/embed/AAAAAAAAAAA?autoplay=1&playsinline=1&mute=1"), t[2].src);
+  });
+  const lineAt = (axis, at) => page.evaluate(([a, n]) => { const l = document.querySelector('#stream-wrap>.glorp-split[data-axis="' + a + '"][data-at="' + n + '"]'); if (!l) return null; const r = l.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; }, [axis, at]);
+  const dragTo = async (from, x, y) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(x, y, { steps: 6 }); await page.mouse.up(); };
+  // Marks every player's document, so one that loads again is seen.
+  const mark = () => Promise.all(page.frames().slice(1).map((f) => f.evaluate(() => { window.stayed = true; }).catch(() => {})));
+  const stayed = async () => (await Promise.all(page.frames().slice(1).map((f) => f.evaluate(() => window.stayed === true).catch(() => null)))).filter((x) => x !== null);
+  await check("grid: its lines size the columns and rows, kept; a double-click puts them back", async () => {
+    const m = await main(), t = await tiles(), col = await lineAt("col", 1), row = await lineAt("row", 1);
+    assert(col && row && Math.abs(col.x - (m.x + m.w + 2)) < 3 && Math.abs(row.y - (m.y + m.h + 2)) < 3, "in the gaps: " + JSON.stringify([m, col, row]));
+    await dragTo({ x: col.x, y: m.y + 40 }, col.x + 120, m.y + 40);
+    let now = await main();
+    assert(Math.abs(now.w - (m.w + 120)) < 4, "wider: " + JSON.stringify([m, now]));
+    assert(Math.abs((await tiles())[1].w - now.w) < 2, "the one under it too");
+    await dragTo({ x: m.x + 40, y: row.y }, m.x + 40, row.y - 80);
+    now = await main();
+    assert(Math.abs(now.h - (m.h - 80)) < 4, "lower: " + JSON.stringify([m, now]));
+    await dragTo(await lineAt("col", 1), 5000, row.y);
+    assert((await tiles())[0].w > 60, "never dragged shut");
+    await page.reload();
+    await tiles();
+    assert(Math.abs((await main()).h - now.h) < 3, "kept over a reload");
+    const l = await lineAt("row", 1);
+    await page.mouse.dblclick(l.x, l.y);
+    now = await main();
+    assert(Math.abs(now.w - m.w) < 3 && Math.abs(now.h - m.h) < 3, "put back");
+    assert.strictEqual(t.length, 3);
+  });
+  await check("a player dragged onto another swaps places with it, the main one too; none loads again", async () => {
+    const m = await main(), t = await tiles();
+    await mark();
+    const bar = (x) => ({ x: x.x + 40, y: x.y + 8 });
+    await dragTo(bar(t[2]), t[0].x + t[0].w / 2, t[0].y + t[0].h / 2);
+    let now = await tiles();
+    assert(Math.abs(now[2].x - t[0].x) < 2 && Math.abs(now[2].y - t[0].y) < 2 && Math.abs(now[0].x - t[2].x) < 2 && Math.abs(now[0].y - t[2].y) < 2, "the two swapped: " + JSON.stringify([t, now]));
+    await dragTo(bar(now[1]), m.x + m.w / 2, m.y + m.h / 2);
+    const m2 = await main(), n2 = (await tiles())[1];
+    assert(Math.abs(n2.x - m.x) < 2 && Math.abs(n2.y - m.y) < 2, "one in the main one's place");
+    assert(Math.abs(m2.x - now[1].x) < 2 && Math.abs(m2.y - now[1].y) < 2, "and the main one in its");
+    const s = await stayed();
+    assert(s.length >= 3 && s.every(Boolean), "no player loaded again: " + JSON.stringify(s));
+    assert.strictEqual(await page.evaluate(() => document.getElementById("glorp-swap")), null);
+    // The same places in the other layouts: the first is the big one.
+    await local({ multiLayout: "side" });
+    assert((await tiles())[1].w > (await main()).w * 2, "the one in the first place is big beside the others");
+    const line = await lineAt("col", 1), before = (await main()).w;
+    await dragTo(line, line.x - 60, line.y);
+    assert(Math.abs((await main()).w - before - 60) < 4, "and the line still sizes the small ones");
+    await page.reload();
+    await tiles();
+    assert((await tiles())[1].w > (await main()).w * 2, "kept over a reload");
+    // Let go over nothing: nothing changes.
+    const order = await page.evaluate(() => JSON.stringify(glorpTest.state().local.multiOrder));
+    const small = (await tiles())[0];
+    await dragTo(bar(small), 1200, 600); // over chat
+    assert.strictEqual(await page.evaluate(() => JSON.stringify(glorpTest.state().local.multiOrder)), order);
+    await page.evaluate(() => { delete glorpTest.state().local.multiOrder; });
+    await local({ multiLayout: "grid", multiSplit: {} });
+  });
+  await check("grid with three: the first across the top, the others under it, no empty corner", async () => {
+    await page.evaluate(() => glorpTest.setMulti("youtube/AAAAAAAAAAA", false));
+    const m = await main(), t = await tiles(), room = await page.evaluate(() => document.getElementById("stream-wrap").getBoundingClientRect().width);
+    assert.strictEqual(t.length, 2);
+    assert(Math.abs(m.w - room) < 2, "across: " + JSON.stringify([m, room]));
+    assert(Math.abs(t[0].y - t[1].y) < 2 && t[0].y >= m.y + m.h && Math.abs(t[0].w + t[1].w + 4 - room) < 3, "two under it: " + JSON.stringify(t));
+    const col = await lineAt("col", 1);
+    assert(col.y > m.y + m.h && Math.abs(col.x - (t[1].x - 2)) < 3, "the line between those two only");
+    await page.evaluate(() => glorpTest.setMulti("youtube/AAAAAAAAAAA", true));
   });
   await check("float: over the main one, moved by the bar, sized from the corner, kept", async () => {
     await local({ multiLayout: "float" });

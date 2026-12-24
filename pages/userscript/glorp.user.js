@@ -41,6 +41,11 @@
 // @connect      imgur.com
 // @connect      controlc.com
 // @connect      rentry.co
+// @connect      vocaroo.com
+// @connect      upload1.vocaroo.com
+// @connect      rimgo.pussthecat.org
+// @connect      r.opnxng.com
+// @connect      rmgur.com
 // @connect      cdn.jsdelivr.net
 // @connect      vyneer.me
 // @connect      soundcloud.com
@@ -3888,7 +3893,7 @@
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (skip && e.target.closest && e.target.closest(skip)) return;
       var sx = e.clientX, sy = e.clientY, id = e.pointerId, moved = false, root = handle.ownerDocument.documentElement;
-      if (start() === false) return;
+      if (start(e) === false) return;
       function mv(ev) {
         if (ev.pointerId !== id) return;
         if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 4) return;
@@ -4632,13 +4637,16 @@
   //   state.local.multiEmbeds  ["platform/id", ...], MULTI_MAX at most, kept across reloads;
   //   state.local.multiLayout  "strip" (the main one big, the others in a row under it), "side"
   //                            (the others in a column to its right),
-  //                            "grid" (all the same size) or "float" (moved and sized by hand);
+  //                            "grid" (all the same size until its lines are dragged) or "float" (moved and sized by hand);
   //   state.local.multiSound   "one": only the main stream has sound, the others start muted
   //                            (by their address) and the speaker on one makes it the main one;
   //                            "all": every player has its own sound;
   //   state.local.multiPos     { key: { x, y, w } } for "float": where (0-1 of the room left
   //                            over) and how wide (0-1 of the room); its size button steps
   //                            through MULTI_SIZES, and let go near the window's edge, it goes to it;
+  //   state.local.multiOrder   ["main", "platform/id", ...]: who has which place, once a player was
+  //                            dragged onto another (multiOrder);
+  //   state.local.multiGrid    { n, cols, c, r }: "grid" once a line was dragged (multiGrid);
   //   state.local.multiSplit   { strip, side }: how much room the others take (multiShare),
   //                            set by dragging the line between them and the main one.
   // Each is a whole player decoding its stream, so they're few; while the page is stacked
@@ -4689,6 +4697,54 @@
   function multiRadioLoud() { return state.local.multiRadioLoud !== false; }
   /** The channel the DGG Radio card's station streams to ("kick/dggjams"), kept by the frame the card is in; null for none. */
   function radioStreamKey() { var k = state.local.radioStream; return typeof k === "string" && /^[a-z-]+\/[\w.-]{1,64}$/.test(k) ? k : null; }
+  /**
+   * Who has each place in the layouts that aren't floating, "main" (bigscreen's own player) or a
+   * key of [keys]: state.local.multiOrder as far as it still fits, the rest in the list's order.
+   * Place 0 is the big one ("strip", "side") or the first ("grid"). Dragging a player onto
+   * another swaps their places; it's CSS only, so nothing loads again.
+   */
+  function multiOrder(keys) {
+    var had = Array.isArray(state.local.multiOrder) ? state.local.multiOrder : [], all = ["main"].concat(keys);
+    var out = had.filter(function (k, i) { return all.indexOf(k) >= 0 && had.indexOf(k) === i; });
+    if (out.indexOf("main") < 0) out.unshift("main");
+    return out.concat(all.filter(function (k) { return out.indexOf(k) < 0; }));
+  }
+  function setMultiOrder(a, b) {
+    var l = multiOrder(multiBeside()), i = l.indexOf(a), j = l.indexOf(b);
+    if (i < 0 || j < 0 || i === j) return;
+    l[i] = b; l[j] = a;
+    state.local.multiOrder = l;
+    save();
+    diag("multi", a + " and " + b + " swapped places");
+    applyMulti();
+  }
+  /**
+   * The "grid" layout for [n] players in [w] x [h]: { cols, rows, wide, c, r } (c, r: each column's
+   * and row's share). As many columns as give the smallest 16:9 picture the most width; three in
+   * two columns have the first across the top ([wide]), so no corner is empty. [had] is what its
+   * lines were dragged to (state.local.multiGrid), kept while there are as many players; it holds
+   * the columns too, so a resized window doesn't reshuffle them.
+   */
+  function multiGrid(n, w, h, had) {
+    var best = 1, most = -1, cols;
+    for (cols = 1; cols <= n; cols++) {
+      var size = Math.min(w / cols, h / Math.ceil(n / cols) * 16 / 9);
+      if (size > most + 0.5 || (size > most - 0.5 && cols === 2)) { best = cols; most = Math.max(most, size); }
+    }
+    var kept = had && had.n === n && had.cols >= 1 && had.cols <= n ? had : null;
+    cols = kept ? kept.cols : best;
+    var rows = Math.ceil(n / cols), even = function (k) { var a = []; while (k-- > 0) a.push(1); return a; };
+    var shares = function (l, k) { return Array.isArray(l) && l.length === k && l.every(function (x) { return typeof x === "number" && x > 0 && isFinite(x); }) ? l : even(k); };
+    return { n: n, cols: cols, rows: rows, wide: n === 3 && cols === 2, c: shares(kept && kept.c, cols), r: shares(kept && kept.r, rows) };
+  }
+  /** Place [i]'s cell in the layout, as grid-area. */
+  function multiArea(layout, i, others, g) {
+    if (layout === "strip") return i === 0 ? "1 / 1 / 2 / -1" : "2 / " + i + " / 3 / " + (i + 1);
+    if (layout === "side") return i === 0 ? "1 / 1 / " + (others + 1) + " / 2" : i + " / 2 / " + (i + 1) + " / 3";
+    if (g.wide) return i === 0 ? "1 / 1 / 2 / 3" : "2 / " + i + " / 3 / " + (i + 1);
+    var row = Math.floor(i / g.cols) + 1, col = i % g.cols + 1;
+    return row + " / " + col + " / " + (row + 1) + " / " + (col + 1);
+  }
   function multiSplit(key) { var i = key.indexOf("/"); return { platform: key.slice(0, i), id: key.slice(i + 1) }; }
   /**
    * A player's address, as bigscreen makes it (its getEmbedUrl), [muted] by the address where
@@ -4813,6 +4869,8 @@
       if (j < 0) l.push(main);
       l.push(key);
     }
+    // The old main stream takes [key]'s place on screen as well.
+    if (i >= 0 && Array.isArray(state.local.multiOrder)) state.local.multiOrder = state.local.multiOrder.map(function (k) { return k === key ? main : k; });
     var pos = Object.assign({}, state.local.multiPos);
     if (i >= 0 && pos[key]) { pos[main] = pos[key]; state.local.multiPos = pos; }
     state.local.multiEmbeds = l.slice(0, MULTI_MAX + 1);
@@ -4827,25 +4885,27 @@
   }
   var MULTI_CSS =
     "#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid{display:grid !important;gap:4px;place-items:stretch}" +
-    "#stream-wrap.glorp-multi-grid{grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(0,1fr)}" +
+    "#stream-wrap.glorp-multi-grid{grid-template-columns:var(--glorp-cols);grid-template-rows:var(--glorp-grid-rows) auto}" +
     "#stream-wrap.glorp-multi-strip{grid-template-columns:repeat(var(--glorp-n),minmax(0,1fr));grid-template-rows:minmax(0,1fr) minmax(0,var(--glorp-share,24%)) auto}" +
-    "#stream-wrap.glorp-multi-strip>#embed{grid-column:1/-1}" +
     "#stream-wrap.glorp-multi-side{grid-template-columns:minmax(0,1fr) minmax(0,var(--glorp-share,24%));grid-template-rows:repeat(var(--glorp-n),minmax(0,1fr)) auto}" +
-    "#stream-wrap.glorp-multi-side>#embed{grid-column:1;grid-row:1/span var(--glorp-n)}#stream-wrap.glorp-multi-side>.glorp-tile{grid-column:2}" +
-    "#stream-wrap.glorp-multi-grid{grid-template-rows:repeat(var(--glorp-rows,2),minmax(0,1fr)) auto}" +
+    // Each player's place (applyMulti): any of them may have any place.
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>:is(#embed,.glorp-tile){grid-area:var(--glorp-area)}" +
     // Bigscreen's own bar under its player (the title, Subscribe, Donate; outside cinema mode) across
     // the bottom, not in a player's place.
-    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#stream-controls{grid-column:1/-1;order:99}" +
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#stream-controls{grid-column:1/-1;grid-row:-2/-1;order:99}" +
     // The line between the main one and the others, dragged to share the room: out of the grid's
     // flow, put in the gap by multiSplitPlace from where the players are; a grip shows it's there.
     ".glorp-split{display:none;position:absolute;z-index:4;touch-action:none}" +
-    "#stream-wrap.glorp-multi-strip>.glorp-split{display:block;cursor:ns-resize}#stream-wrap.glorp-multi-side>.glorp-split{display:block;cursor:ew-resize}" +
+    ".glorp-split[data-axis=row]{display:block;cursor:ns-resize}.glorp-split[data-axis=col]{display:block;cursor:ew-resize}#stream-wrap.glorp-multi-float>.glorp-split{display:none}" +
+    // A player dragged onto another, to swap places: where it would go.
+    "#glorp-swap{position:fixed;z-index:30;box-sizing:border-box;border:2px solid #fff;border-radius:4px;background:rgba(255,255,255,.18);pointer-events:none}#glorp-swap[hidden]{display:none}" +
+    ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>.glorp-tile>.glorp-tile-bar{cursor:grab}" +
     ".glorp-split::before,.glorp-split::after{content:'';position:absolute;transition:background .12s}" +
     ".glorp-split::before{background:transparent}.glorp-split:is(:hover,.glorp-split-on)::before{background:rgba(255,255,255,.35)}" +
     ".glorp-split::after{border-radius:3px;background:rgba(255,255,255,.45);box-shadow:0 0 0 1px rgba(0,0,0,.5)}.glorp-split:is(:hover,.glorp-split-on)::after{background:#fff}" +
-    "#stream-wrap.glorp-multi-strip>.glorp-split::before{left:0;right:0;top:4px;height:4px}#stream-wrap.glorp-multi-strip>.glorp-split::after{left:50%;top:3px;width:40px;height:6px;margin-left:-20px}" +
-    "#stream-wrap.glorp-multi-side>.glorp-split::before{top:0;bottom:0;left:4px;width:4px}#stream-wrap.glorp-multi-side>.glorp-split::after{top:50%;left:3px;width:6px;height:40px;margin-top:-20px}" +
-    ".stream-panel:not(.stream-panel--theater) #stream-wrap:is(.glorp-multi-strip,.glorp-multi-side){position:relative}" +
+    ".glorp-split[data-axis=row]::before{left:0;right:0;top:4px;height:4px}.glorp-split[data-axis=row]::after{left:50%;top:3px;width:40px;height:6px;margin-left:-20px}" +
+    ".glorp-split[data-axis=col]::before{top:0;bottom:0;left:4px;width:4px}.glorp-split[data-axis=col]::after{top:50%;left:3px;width:6px;height:40px;margin-top:-20px}" +
+    ".stream-panel:not(.stream-panel--theater) #stream-wrap:is(.glorp-multi-strip,.glorp-multi-side,.glorp-multi-grid){position:relative}" +
     ":is(#stream-wrap.glorp-multi-strip,#stream-wrap.glorp-multi-side,#stream-wrap.glorp-multi-grid)>#embed{position:relative !important;inset:auto !important;margin:0 !important;width:100% !important;height:100% !important;" +
       "max-width:none !important;max-height:none !important;aspect-ratio:auto !important;order:0}" +
     ".glorp-tile{position:relative;z-index:3;min-width:0;min-height:0;background:#000}" +
@@ -4930,81 +4990,153 @@
     var layout = multiLayout(), any = keys.length > 0;
     wrap.classList.toggle("glorp-multi-strip", any && layout === "strip");
     wrap.classList.toggle("glorp-multi-side", any && layout === "side");
-    // Not while the line is being dragged (something else redrawing the players mustn't put it back).
-    var dragging = wrap.querySelector(":scope>.glorp-split.glorp-split-on");
-    if ((layout === "strip" || layout === "side") && !dragging) wrap.style.setProperty("--glorp-share", (multiShare(layout) * 100).toFixed(1) + "%");
-    wrap.style.setProperty("--glorp-rows", String(Math.max(1, Math.ceil((keys.length + 1) / 2))));
-    multiSplitLine(wrap);
-    multiSplitPlace(wrap);
     wrap.classList.toggle("glorp-multi-grid", any && layout === "grid");
     wrap.classList.toggle("glorp-multi-float", any && layout === "float");
     wrap.style.setProperty("--glorp-n", String(Math.max(1, keys.length)));
+    // Not while a line is being dragged (something else redrawing the players mustn't put it back).
+    if (!wrap.querySelector(":scope>.glorp-split.glorp-split-on")) {
+      if (layout === "strip" || layout === "side") wrap.style.setProperty("--glorp-share", (multiShare(layout) * 100).toFixed(1) + "%");
+      multiPlaces(wrap, any && layout !== "float" ? layout : null, multiOrder(keys));
+    }
     markOverlayButton();
     placeMultiFloat();
     placeGlow();
   }
-  /**
-   * The line between the main stream and the others ("strip", "side") in the gap between them,
-   * from where they are (bigscreen's own padding and bar around them included).
-   */
-  function multiSplitPlace(wrap) {
-    var line = wrap.querySelector(":scope>.glorp-split"), embed = document.getElementById("embed"), tile = wrap.querySelector(":scope>.glorp-tile");
-    if (!line || !embed || !tile) return;
-    var layout = multiLayout(), w = wrap.getBoundingClientRect(), e = embed.getBoundingClientRect(), t = tile.getBoundingClientRect();
-    var ox = w.left + wrap.clientLeft, oy = w.top + wrap.clientTop, st = line.style;
-    if (layout === "strip") {
-      st.left = (e.left - ox) + "px"; st.width = e.width + "px"; st.height = "12px"; st.top = ((e.bottom + t.top) / 2 - 6 - oy) + "px";
-    } else if (layout === "side") {
-      st.top = (e.top - oy) + "px"; st.height = e.height + "px"; st.width = "12px"; st.left = ((e.right + t.left) / 2 - 6 - ox) + "px";
-    }
+  /** The room the layouts share out in [wrap]: its inside, less bigscreen's own bar under the players. */
+  function multiRoom(wrap) {
+    var cs = getComputedStyle(wrap), bar = document.getElementById("stream-controls"), b = wrap.getBoundingClientRect();
+    var left = b.left + wrap.clientLeft + parseFloat(cs.paddingLeft), top = b.top + wrap.clientTop + parseFloat(cs.paddingTop);
+    var under = bar && bar.parentNode === wrap ? bar.getBoundingClientRect().height : 0;
+    return { left: left, top: top, w: wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+      h: wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - under - MULTI_GAP };
   }
-  /** Once: that line, dragged to share the room (it follows the pointer: the row's or column's size in pixels); a double-click puts it back. */
-  function multiSplitLine(wrap) {
-    if (wrap.querySelector(":scope>.glorp-split")) return;
-    var line = el("div", { "class": "glorp-split", "aria-hidden": "true", title: "Drag to size; double-click to put back" });
+  var MULTI_GAP = 4;
+  function multiPlayer(wrap, who) {
+    return who === "main" ? document.getElementById("embed") : wrap.querySelector(':scope>.glorp-tile[data-key="' + CSS.escape(who) + '"]');
+  }
+  /** Gives each player its place in [layout] (null: none, or floating), and puts a line in every gap that can be dragged. */
+  function multiPlaces(wrap, layout, order) {
+    var room = layout === "grid" ? multiRoom(wrap) : null;
+    var g = room ? multiGrid(order.length, room.w, room.h, state.local.multiGrid) : null;
+    wrap._glorpGrid = g; wrap._glorpOrder = layout ? order : null;
+    if (g) multiTracks(wrap, g);
+    order.forEach(function (who, i) {
+      var p = multiPlayer(wrap, who);
+      if (!p) return;
+      if (layout) p.style.setProperty("--glorp-area", multiArea(layout, i, order.length - 1, g)); else p.style.removeProperty("--glorp-area");
+    });
+    // "axis index": the lines this layout has.
+    var want = [];
+    if (layout === "strip") want.push("row 1");
+    if (layout === "side") want.push("col 1");
+    if (g) { for (var c = 1; c < g.cols; c++) want.push("col " + c); for (var r = 1; r < g.rows; r++) want.push("row " + r); }
+    wrap.querySelectorAll(":scope>.glorp-split").forEach(function (l) {
+      var i = want.indexOf(l.dataset.axis + " " + l.dataset.at);
+      if (i < 0) l.remove(); else want.splice(i, 1);
+    });
+    want.forEach(function (x) { wrap.appendChild(multiSplitLine(wrap, x.split(" ")[0], Number(x.split(" ")[1]))); });
+    multiWatchSize(wrap);
+    multiSplitPlace(wrap);
+  }
+  function multiTracks(wrap, g) {
+    var t = function (l) { return l.map(function (x) { return "minmax(0," + x.toFixed(4) + "fr)"; }).join(" "); };
+    wrap.style.setProperty("--glorp-cols", t(g.c));
+    wrap.style.setProperty("--glorp-grid-rows", t(g.r));
+  }
+  /** Once: the lines kept in their gaps, and the grid's columns fitting, as the page or bigscreen's player changes size. */
+  function multiWatchSize(wrap) {
+    if (wrap._glorpSized || typeof ResizeObserver === "undefined") return;
+    wrap._glorpSized = true;
+    var ro = new ResizeObserver(function () {
+      if (wrap._glorpGrid && !wrap.querySelector(":scope>.glorp-split-on")) {
+        var room = multiRoom(wrap), g = multiGrid(wrap._glorpGrid.n, room.w, room.h, state.local.multiGrid);
+        if (g.cols !== wrap._glorpGrid.cols) { multiPlaces(wrap, "grid", wrap._glorpOrder); return; }
+      }
+      multiSplitPlace(wrap);
+    });
+    ro.observe(wrap);
+    var embed = document.getElementById("embed");
+    if (embed) ro.observe(embed);
+  }
+  /** Each line in the middle of its gap, from where the players on both sides are (bigscreen's own padding and bar around them included). */
+  function multiSplitPlace(wrap) {
+    var order = wrap._glorpOrder, g = wrap._glorpGrid, w = wrap.getBoundingClientRect();
+    if (!order) return;
+    var ox = w.left + wrap.clientLeft, oy = w.top + wrap.clientTop;
+    var box = function (i) { var p = multiPlayer(wrap, order[i]); return p && p.getBoundingClientRect(); };
+    var room = multiRoom(wrap);
+    wrap.querySelectorAll(":scope>.glorp-split").forEach(function (line) {
+      var col = line.dataset.axis === "col", at = Number(line.dataset.at), st = line.style;
+      // The first player past the line, and in the grid where the line starts (under one across the top).
+      var next = box(!g ? 1 : g.wide ? (col ? 2 : 1) : col ? at : at * g.cols);
+      if (!next) return;
+      if (col) { var top = g && g.wide ? next.top : room.top; st.left = (next.left - MULTI_GAP / 2 - 6 - ox) + "px"; st.width = "12px"; st.top = (top - oy) + "px"; st.height = (room.top + room.h - top) + "px"; }
+      else { st.top = (next.top - MULTI_GAP / 2 - 6 - oy) + "px"; st.height = "12px"; st.left = (room.left - ox) + "px"; st.width = room.w + "px"; }
+    });
+  }
+  /**
+   * A line between players, dragged to share the room; a double-click puts it back. In "strip" and
+   * "side" it sizes the row or column of the small ones (multiShare); in "grid" the two columns
+   * or rows it's between ([at]: the one after it), each keeping an eighth of the room at least.
+   */
+  function multiSplitLine(wrap, axis, at) {
+    var line = el("div", { "class": "glorp-split", "data-axis": axis, "data-at": String(at), "aria-hidden": "true", title: "Drag to size; double-click to put back" });
     var layout = null, from = null, frame = 0;
     var share = function (dx, dy) {
       var v = (from.size - (layout === "side" ? dx : dy)) / from.room;
       return Math.min(MULTI_SHARE_MAX, Math.max(MULTI_SHARE_MIN, v));
     };
+    var tracks = function (dx, dy) {
+      var l = from.l.slice(), sum = l.reduce(function (a, b) { return a + b; }, 0), pair = l[at - 1] + l[at];
+      var least = Math.min(pair / 2, sum / 8), v = Math.max(least, Math.min(pair - least, l[at - 1] + (axis === "col" ? dx : dy) / from.room * sum));
+      l[at - 1] = Math.round(v * 1e4) / 1e4; l[at] = Math.round((pair - v) * 1e4) / 1e4;
+      return l;
+    };
     dragFrom(line, null, function () {
       layout = multiLayout();
-      var tile = wrap.querySelector(":scope>.glorp-tile");
-      if ((layout !== "strip" && layout !== "side") || !tile) return false;
-      var cs = getComputedStyle(wrap), t = tile.getBoundingClientRect();
-      // Shares are of the grid's own box (inside bigscreen's padding).
-      from = layout === "side" ? { size: t.width, room: wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }
-        : { size: t.height, room: wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
+      var room = multiRoom(wrap), g = wrap._glorpGrid;
+      if (g) from = { l: axis === "col" ? g.c : g.r, room: axis === "col" ? room.w - (g.cols - 1) * MULTI_GAP : room.h - (g.rows - 1) * MULTI_GAP };
+      else {
+        var small = wrap._glorpOrder && multiPlayer(wrap, wrap._glorpOrder[1]), cs = getComputedStyle(wrap);
+        if (!small) return false;
+        // Shares are of the grid's own box (inside bigscreen's padding).
+        from = layout === "side" ? { size: small.getBoundingClientRect().width, room: wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) }
+          : { size: small.getBoundingClientRect().height, room: wrap.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) };
+      }
       if (!(from.room > 0)) return false;
       line.classList.add("glorp-split-on");
     }, function (dx, dy) {
-      wrap.style.setProperty("--glorp-share", (share(dx, dy) * 100).toFixed(2) + "%");
+      var g = wrap._glorpGrid;
+      if (g) { var next = Object.assign({}, g); next[axis === "col" ? "c" : "r"] = tracks(dx, dy); multiTracks(wrap, next); }
+      else wrap.style.setProperty("--glorp-share", (share(dx, dy) * 100).toFixed(2) + "%");
       if (!frame) frame = requestAnimationFrame(function () { frame = 0; multiSplitPlace(wrap); });
     }, function (gone) {
       line.classList.remove("glorp-split-on");
       if (!gone) return;
-      var all = Object.assign({}, state.local.multiSplit);
-      all[layout] = Math.round(share(gone.dx, gone.dy) * 1000) / 1000;
-      state.local.multiSplit = all;
+      var g = wrap._glorpGrid;
+      if (g) {
+        state.local.multiGrid = { n: g.n, cols: g.cols, c: g.c, r: g.r };
+        state.local.multiGrid[axis === "col" ? "c" : "r"] = tracks(gone.dx, gone.dy);
+      } else {
+        var all = Object.assign({}, state.local.multiSplit);
+        all[layout] = Math.round(share(gone.dx, gone.dy) * 1000) / 1000;
+        state.local.multiSplit = all;
+      }
       save();
-      diag("multi", layout + " share " + all[layout]);
+      diag("multi", layout + " sized");
       applyMulti();
     });
     line.addEventListener("dblclick", function () {
-      var all = Object.assign({}, state.local.multiSplit);
-      delete all[multiLayout()];
-      state.local.multiSplit = all;
+      if (wrap._glorpGrid) delete state.local.multiGrid;
+      else {
+        var all = Object.assign({}, state.local.multiSplit);
+        delete all[multiLayout()];
+        state.local.multiSplit = all;
+      }
       save();
       applyMulti();
     });
-    wrap.appendChild(line);
-    // Kept in the gap as the page or bigscreen's player changes size.
-    if (typeof ResizeObserver !== "undefined") {
-      var ro = new ResizeObserver(function () { multiSplitPlace(wrap); });
-      ro.observe(wrap);
-      var embed = document.getElementById("embed");
-      if (embed) ro.observe(embed);
-    }
+    return line;
   }
   /** Which of MULTI_SIZES floating player [key] is nearest (by its kept width, else the default 0.28). */
   function multiSizeAt(key) {
@@ -5093,10 +5225,35 @@
       sizeLabel();
     };
     var clamp = function (v, lo, hi) { return Math.round(Math.min(Math.max(v, lo), Math.max(lo, hi))); };
-    dragFrom(bar, "button,input", begin, function (dx, dy) {
+    // In the other layouts the bar drags it onto another player, bigscreen's own too, to swap places.
+    var swap = null;
+    dragFrom(bar, "button,input", function (e) {
+      if (multiLayout() === "float") { swap = null; return begin(); }
+      var wrap = tile.parentNode;
+      if (!wrap || !wrap._glorpOrder) return false;
+      swap = { x: e.clientX, y: e.clientY, wrap: wrap, to: null, mark: null };
+    }, function (dx, dy) {
+      if (swap) {
+        if (!swap.mark) { swap.mark = el("div", { id: "glorp-swap", hidden: "" }); document.body.appendChild(swap.mark); }
+        var x = swap.x + dx, y = swap.y + dy, at = null;
+        swap.to = swap.wrap._glorpOrder.filter(function (who) {
+          var p = who !== key && multiPlayer(swap.wrap, who), b = p && p.getBoundingClientRect();
+          if (!b || x < b.left || x > b.right || y < b.top || y > b.bottom) return false;
+          at = b;
+          return true;
+        })[0] || null;
+        swap.mark.hidden = !swap.to;
+        if (at) { swap.mark.style.left = at.left + "px"; swap.mark.style.top = at.top + "px"; swap.mark.style.width = at.width + "px"; swap.mark.style.height = at.height + "px"; }
+        return;
+      }
       tile.style.setProperty("--glorp-tx", clamp(from.x + dx, 0, room.width - from.w) + "px");
       tile.style.setProperty("--glorp-ty", clamp(from.y + dy, 0, room.height - from.w * 9 / 16) + "px");
-    }, done);
+    }, function (gone) {
+      if (!swap) { done(gone); return; }
+      if (swap.mark) swap.mark.remove();
+      if (gone && swap.to) setMultiOrder(key, swap.to);
+      swap = null;
+    });
     dragFrom(grip, null, begin, function (dx) {
       var w = clamp(from.w + dx, 160, Math.min(room.width - from.x, (room.height - from.y) * 16 / 9));
       tile.style.setProperty("--glorp-tw", w + "px");
@@ -8049,7 +8206,7 @@
   // ---- Upload host file: pages/upload-hosts.json as it is (upload-hosts.test.cjs --write copies it)
   var UPLOAD_HOST_FILE = {
     "format": 1,
-    "about": "Where Glorp (app and userscript) and DGG DVR upload. The source of truth for all three: the app builds it in, the userscript and dgg-dvr carry copies checked against it. Published at https://strawwaffle.dev/glorp/upload-hosts.json, which clients read only to turn a built-in host off (off, offNote), never to add or change where uploads go. Plan: plans/upload-hosts/PLAN.md in the strawwaffle folder. `defaults` names each project's default host. Each host's `for` lists the projects that offer it (app, userscript, dvr). `flow`: `form` = multipart POST of `fields` plus the file in `fileField`; `put` = the file as the raw body of a PUT to `endpoint`, its expiry in the `expiryHeader` header; `controlc` and `gone` are special. `headers` are sent with the upload as they are. `answer`: `text` (the body is the link) or `json:<path>` (numbers index lists, files.0.url). `directPrefix` is put in front of the returned link's path. `delete`: how one upload is deleted later without an account: `from` reads a secret from the upload's answer (kept on the device with that upload, never synced); kind `url` = request that URL with `method`; kind `key` = request the upload's page link (read with `linkFrom`, else the link) with `method` and the secret in the `header` header; `urlHosts` limits where a kind `url` delete may go; kind `query` = request `url` with `method` and the secret in its `param` query parameter. kind `code` = request `url` plus the upload's page name with `method` and the secret in the `param` form field (the userscript only). `kinds`: picture, video, audio, text (the app and DGG DVR send pictures and videos). `textField`: the host takes text itself, in that form field, not a file. `statusFrom`: where the answer says how it went, for a host that answers 200 to everything (anything but 200 there is a failure). `linkHasExtension`: false when the host's links have no file extension; the uploader then adds the file's own (the host serves the file at either). `account` describes an optional key the person pastes in (kept on their device only) that ties uploads to their own account on the host. `keeps`: forever, expiry, account, or unknown (the host doesn't say).",
+    "about": "Where Glorp (app and userscript) and DGG DVR upload. The source of truth for all three: the app builds it in, the userscript and dgg-dvr carry copies checked against it. Published at https://strawwaffle.dev/glorp/upload-hosts.json, which clients read only to turn a built-in host off (off, offNote), never to add or change where uploads go. Plan: plans/upload-hosts/PLAN.md in the strawwaffle folder. `defaults` names each project's default host. Each host's `for` lists the projects that offer it (app, userscript, dvr). `flow`: `form` = multipart POST of `fields` plus the file in `fileField`; `put` = the file as the raw body of a PUT to `endpoint`, its expiry in the `expiryHeader` header; `controlc`, `vocaroo` (its own page's upload, in pieces; the userscript only) and `gone` are special. `headers` are sent with the upload as they are. `answer`: `text` (the body is the link) or `json:<path>` (numbers index lists, files.0.url). `directPrefix` is put in front of the returned link's path. `delete`: how one upload is deleted later without an account: `from` reads a secret from the upload's answer (kept on the device with that upload, never synced); kind `url` = request that URL with `method`; kind `key` = request the upload's page link (read with `linkFrom`, else the link) with `method` and the secret in the `header` header; `urlHosts` limits where a kind `url` delete may go; kind `query` = request `url` with `method` and the secret in its `param` query parameter. kind `path` = request `url` plus the page name, a slash and the secret with `method` (the userscript only); kind `code` = request `url` plus the upload's page name with `method` and the secret in the `param` form field (the userscript only). `kinds`: picture, video, audio, text (the app and DGG DVR send pictures and videos). `textField`: the host takes text itself, in that form field, not a file. `statusFrom`: where the answer says how it went, for a host that answers 200 to everything (anything but 200 there is a failure). `linkHasExtension`: false when the host's links have no file extension; the uploader then adds the file's own (the host serves the file at either). `account` describes an optional key the person pastes in (kept on their device only) that ties uploads to their own account on the host. `keeps`: forever, expiry, account, or unknown (the host doesn't say).",
     "hosts": [
       {
         "id": "imgfish",
@@ -8368,6 +8525,38 @@
         "off": false
       },
       {
+        "id": "vocaroo",
+        "label": "Vocaroo",
+        "longLabel": "Vocaroo (sound)",
+        "terms": "https://vocaroo.com/about",
+        "for": [
+          "userscript"
+        ],
+        "flow": "vocaroo",
+        "endpoint": "https://upload1.vocaroo.com/apps/main-api/upload",
+        "statusUrl": "https://vocaroo.com/apps/main-api/upload/status/",
+        "linkHosts": [
+          "vocaroo.com"
+        ],
+        "linkHasExtension": true,
+        "maxBytes": 52428800,
+        "kinds": [
+          "audio"
+        ],
+        "keeps": "unknown",
+        "keepsNote": "Vocaroo deletes recordings nobody has played for some months.",
+        "canDelete": "link",
+        "delete": {
+          "kind": "path",
+          "from": "json:ownerToken",
+          "method": "POST",
+          "url": "https://vocaroo.com/apps/main-api/delete/"
+        },
+        "chatPreviews": false,
+        "cors": false,
+        "off": false
+      },
+      {
         "id": "controlc",
         "label": "ControlC",
         "longLabel": "ControlC",
@@ -8435,7 +8624,7 @@
   /** Whether the host file offers [h] in the userscript (its `for`). */
   function hostOffered(h) { return !!h && (h.for || []).indexOf("userscript") >= 0; }
   /** Whether [h] is one the uploader below sends to by itself (flow form or put; not ControlC's, not a gone one). */
-  function hostDirect(h) { return !!h && (h.flow === "form" || h.flow === "put"); }
+  function hostDirect(h) { return !!h && (h.flow === "form" || h.flow === "put" || h.flow === "vocaroo"); }
   /** The file's default host for the userscript. */
   function defaultHostId() { return (UPLOAD_HOST_FILE.defaults || {}).userscript; }
   /** The longest time [h] keeps an upload, in hours; Infinity for one that keeps them for good, 0 for one that doesn't say. */
@@ -8632,6 +8821,7 @@
       notours: h.label + " didn't send back a link.",
       empty: h.label + " saved an empty copy. Try again, or another host.",
       broken: h.label + " saved a broken copy (" + status + " bytes). Try again, or another host.",
+      unread: h.label + " couldn't read this sound file.",
       canceled: "Upload canceled.",
       off: h.off ? hostOffNote(h) : h.label + " can't be uploaded to from here.",
     }[kind] || "The upload failed.";
@@ -8670,6 +8860,7 @@
    */
   function uploadPicture(pic, h, o) {
     o = o || {};
+    if (h.flow === "vocaroo") return uploadVocaroo(pic, h, o);
     var req = null, done = false, fail = null;
     var promise = new Promise(function (resolve, reject) {
       fail = function (kind, status) { if (done) return; done = true; reject(uploadError(h, kind, status)); };
@@ -8711,6 +8902,61 @@
         fail("canceled");
       },
     };
+  }
+  /**
+   * Uploads the sound [pic] to Vocaroo the way its own upload page does (it has no public API):
+   * under an ID made here, in pieces of 100 KB, then "finalize", which answers with the
+   * recording's name and the key that deletes it, then its status until it's ready to play.
+   * As uploadPicture: { promise, abort() }. Anything but the answers it knows ends it.
+   */
+  function uploadVocaroo(pic, h, o) {
+    var PIECE = 100000, req = null, done = false, fail = null, timer = 0;
+    var promise = new Promise(function (resolve, reject) {
+      fail = function (kind, status) { if (done) return; done = true; clearTimeout(timer); reject(uploadError(h, kind, status)); };
+      if (!hostUsable(h)) { fail("off"); return; }
+      var letters = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+      var id = Array.from(crypto.getRandomValues(new Uint8Array(22)), function (x) { return letters[x % 62]; }).join("");
+      var ask = function (method, url, data, then) {
+        req = GM.xmlHttpRequest({ method: method, url: url, data: data, anonymous: true, timeout: 60000,
+          onload: function (r) { if (done) return; if (r.status >= 200 && r.status < 300) then(r); else fail("http", r.status); },
+          onerror: function () { fail("network"); }, ontimeout: function () { fail("timeout"); }, onabort: function () { fail("canceled"); } });
+        if (req && typeof req.catch === "function") req.catch(function () {});
+      };
+      var read = function (r) { try { return JSON.parse(r.responseText) || {}; } catch (e) { return {}; } };
+      var piece = function (n) {
+        var from = n * PIECE;
+        if (from >= pic.bytes.length) { finish(); return; }
+        var to = Math.min(from + PIECE, pic.bytes.length), form = new FormData();
+        form.append("chunk", new Blob([pic.bytes.subarray(from, to)]), "chunk");
+        ask("POST", h.endpoint + "/" + id + "/chunk/" + n, form, function () { if (o.progress) o.progress(to, pic.bytes.length); piece(n + 1); });
+      };
+      var finish = function () {
+        ask("POST", h.endpoint + "/" + id + "/finalize", undefined, function (r) {
+          var a = read(r);
+          if (a.status !== 0 || !deletePageOk(a.mediaId)) { fail("nolink"); return; }
+          var out = { link: "https://" + h.linkHosts[0] + "/" + a.mediaId };
+          if (deletePageOk(a.ownerToken)) out.deleteSecret = a.ownerToken;
+          ready(out, a.mediaId, 0);
+        });
+      };
+      // 0: ready; 2: it couldn't be read; anything else: not yet. After 20 looks the link is taken as it is.
+      var ready = function (out, name, looks) {
+        timer = setTimeout(function () {
+          ask("GET", h.statusUrl + name, undefined, function (r) {
+            var a = read(r);
+            if (a.status === 2) { fail("unread"); return; }
+            if (a.status === 0 || looks >= 20) { done = true; resolve(out); return; }
+            ready(out, name, looks + 1);
+          });
+        }, looks < 3 ? 1000 : 3000);
+      };
+      piece(0);
+    });
+    return { promise: promise, abort: function () {
+      if (done) return;
+      try { if (req && typeof req.abort === "function") req.abort(); } catch (e) { /* gone already */ }
+      fail("canceled");
+    } };
   }
   /** How long checkSaved waits for the host before taking the link as it is. */
   var CHECK_MS = 10000;
@@ -8806,6 +9052,7 @@
    * kept with it (u.del): kind "url" requests that delete URL (only https on delete.urlHosts);
    * kind "key" requests the upload's page link (u.delAt, else its link; only on linkHosts) with
    * the key in delete.header; kind "query" requests delete.url with the key in its delete.param;
+   * kind "path" POSTs to delete.url, the page's name and the key;
    * kind "code" sends the key as the form field delete.param to delete.url and the page's name.
    * Without cookies; resolves on a 2xx, rejects with a message
    * otherwise. Nothing is logged but the host and how it ended.
@@ -8823,12 +9070,18 @@
         var page = ownLink(u.link, h.linkHosts);
         if (page && deletePageOk(page.path)) o = { url: d.url + page.path, data: d.param + "=" + encodeURIComponent(u.del), headers: { "Content-Type": "application/x-www-form-urlencoded" } };
       }
+      else if (d && d.kind === "path" && deletePageOk(u && u.del) && /^https:\/\/[a-z0-9.-]+\/[\w.~\/-]*$/i.test(d.url || "")) {
+        var rec = ownLink(u.link, h.linkHosts);
+        if (rec && deletePageOk(rec.path)) o = { url: d.url + rec.path + "/" + u.del };
+      }
       if (!o) { reject(new Error("That upload can't be deleted from here.")); return; }
       var fail = function (why, text) { diag("upload", h.id + " delete failed: " + why); reject(new Error(text)); };
       var req = GM.xmlHttpRequest({
         method: d.method || "GET", url: o.url, headers: o.headers, data: o.data, anonymous: true, timeout: 30000,
         onload: function (r) {
           var said = h.statusFrom ? readAnswerPath(h.statusFrom, String(r.responseText || "")) : null;
+          // Vocaroo's: a number, 0 when it's gone.
+          if (d.kind === "path") { try { said = JSON.parse(r.responseText).status === 0 ? "200" : "refused"; } catch (e) { said = "refused"; } }
           if (r.status >= 200 && r.status < 300 && said && said !== "200") { fail("said " + said, h.label + " didn't delete it (" + said + ")."); return; }
           if (r.status >= 200 && r.status < 300) { diag("upload", h.id + " delete: ok"); resolve(); return; }
           fail("HTTP " + r.status, h.label + " didn't delete it (HTTP " + r.status + ").");
@@ -10191,14 +10444,54 @@
   var CHAT_IMAGE_HOSTS = IMGUR_HOSTS.concat(["i.imgur.com"], SHORT_LINK_HOSTS, ["pbs.twimg.com"]);
   var KNOWN_IMAGE_HOSTS = CHAT_IMAGE_HOSTS.concat(
     UPLOAD_HOST_FILE.hosts.filter(function (h) { return h.flow !== "gone"; }).reduce(function (all, h) { return all.concat(h.linkHosts || []); }, []));
-  // Imgur doesn't answer in the UK. With "Load Imgur through DuckDuckGo" on (off unless turned
-  // on), Glorp's own previews ask DuckDuckGo's picture proxy, which fetches the picture itself:
-  // Imgur then sees DuckDuckGo, and DuckDuckGo the viewer. Pictures only; it takes no videos.
+  // ---- Imgur another way
+  // Imgur doesn't answer in the UK. With "Get Imgur another way" on (off unless turned on), its
+  // pictures come through DuckDuckGo's picture proxy (GIFs up to 10 MB or so, no videos), and
+  // its videos from a rimgo server, an open-source mirror of Imgur run by volunteers: the one
+  // picked. In Glorp's previews, and for links opened from chat; the link itself stays Imgur's,
+  // so a copied one does too. Each server sees the viewer's IP address in Imgur's place.
+  // Listed are the mirrors that give their video files to anyone (24 Dec); most want a browser
+  // check first, and those are left alone. Their pages for albums came up empty or refused, so
+  // albums and galleries still go to Imgur.
+  var IMGUR_MIRRORS = [["rmgur.com", "Poland"], ["r.opnxng.com", "Germany"], ["rimgo.pussthecat.org", "Germany"]];
+  var IMGUR_PAGES = ["gallery", "upload", "search", "signin", "register", "memegen", "vidgif", "privacy", "rules", "removal", "about", "apps"];
   function imgurProxyOn() { return get("imgurProxy", false) === true; }
-  /** The address to load the picture at [src] from. */
-  function pictureFrom(src) {
-    return imgurProxyOn() && /^https:\/\/i\.imgur\.com\/\w+\.(?:png|jpe?g|gif|webp)$/i.test(src)
-      ? "https://external-content.duckduckgo.com/iu/?u=" + encodeURIComponent(src) : src;
+  function imgurMirror() {
+    var m = get("imgurMirror", "");
+    return IMGUR_MIRRORS.some(function (x) { return x[0] === m; }) ? m : IMGUR_MIRRORS[0][0];
+  }
+  /** Where [href], a picture, video or single-picture page of Imgur's, is got from instead; null for anything else. */
+  function imgurElsewhere(href, mirror) {
+    var url; try { url = new URL(href); } catch (e) { return null; }
+    if (!/^(?:www\.|m\.|i\.)?imgur\.com$/.test(url.hostname) || !/^https?:$/.test(url.protocol)) return null;
+    var m = /^\/(\w{5,10})(?:\.(\w+))?$/.exec(url.pathname), ext = m && (m[2] || "").toLowerCase();
+    if (!m || (!ext && (url.hostname === "i.imgur.com" || IMGUR_PAGES.indexOf(m[1].toLowerCase()) >= 0))) return null;
+    if (/^(?:mp4|webm|gifv)$/.test(ext)) return "https://" + mirror + "/" + m[1] + ".mp4";
+    // A page's picture is at its name with any ending.
+    if (ext && !/^(?:png|jpe?g|webp|gif)$/.test(ext)) return null;
+    return "https://external-content.duckduckgo.com/iu/?u=" + encodeURIComponent("https://i.imgur.com/" + m[1] + "." + (ext || "png"));
+  }
+  // ---- end of Imgur another way
+  /** The address to load a picture or video of Glorp's previews from. */
+  function pictureFrom(src) { return (imgurProxyOn() && imgurElsewhere(src, imgurMirror())) || src; }
+  /**
+   * A link to Imgur opened from chat (a click, Enter, the middle button) goes there too. Its
+   * address is changed for that moment only, after everything else that listens to clicks, so a
+   * click the large view takes isn't touched. "Open in a new tab" from the browser's own menu still goes to Imgur.
+   */
+  function watchImgurLinks() {
+    var go = function (e) {
+      if (e.defaultPrevented || e.button > 1 || !imgurProxyOn()) return;
+      var from = (e.composedPath && e.composedPath()[0]) || e.target;
+      var a = from && from.closest && from.closest("a[href]"), to = a && imgurElsewhere(a.href, imgurMirror());
+      if (!to) return;
+      var was = a.getAttribute("href");
+      a.setAttribute("href", to);
+      setTimeout(function () { a.setAttribute("href", was); }, 0);
+    };
+    var wins = [window], top = uploadDoc().defaultView;
+    if (top && top !== window) wins.push(top);
+    wins.forEach(function (w) { w.addEventListener("click", go); w.addEventListener("auxclick", go); });
   }
   function chatSetting(key) {
     try { var m = new Map(JSON.parse(localStorage.getItem("chat.settings")) || []); return m.get(key); } catch (e) { return undefined; }
@@ -10300,6 +10593,12 @@
   function videosOn() { return get("videos", true) !== false; }
   function youtubeCardsOn() { return get("youtubeCards", true) !== false; }
   function redditCardsOn() { return get("redditCards", true) !== false; }
+  function sevenTvOn() { return get("sevenTv", true) !== false; }
+  /** The picture of the emote a 7tv.app link is about, [size] 1 to 4 (its own sizes); null for other links. A link's picture only: 7TV's emotes aren't put in chat. */
+  function sevenTv(href, size) {
+    var m = /^https:\/\/(?:(?:www\.|old\.|next\.)?7tv\.app\/emotes?|cdn\.7tv\.app\/emote)\/([0-9A-Z]{26}|[0-9a-f]{24})(?=[\/?#]|$)/i.exec(href);
+    return m ? "https://cdn.7tv.app/emote/" + m[1] + "/" + size + "x.webp" : null;
+  }
   function redditTextOn() { return get("redditText", false) === true; }
   /** { url, thumb, host } for a link to a video file Glorp can play, or null. */
   function videoLink(href) {
@@ -10349,7 +10648,7 @@
     var a = el("a", { "class": "glorp-inline glorp-inline-video", href: href, target: "_blank", rel: "nofollow noopener",
       tip: ask ? "Play here. It downloads from " + ask + ", which sees your IP address; your script manager may ask to let Glorp reach it first."
         : v.unlisted ? "Play here. Your script manager may ask to let Glorp reach " + v.host + " first." : "Play" });
-    a.dataset.glorpVideo = v.url;
+    a.dataset.glorpVideo = pictureFrom(v.url);
     if (ask) a.dataset.glorpAsk = ask;
     if (v.thumb) {
       var img = el("img", { "class": "glorp-inline-img", src: pictureFrom(v.thumb), alt: "", loading: "lazy", referrerpolicy: "no-referrer" });
@@ -10389,11 +10688,13 @@
     if (yt) return "youtube:" + yt;
     var x = xPostId(href);
     if (x) return "x:" + x;
+    if (sevenTv(href, 1)) return sevenTv(href, 1);
     return String(href).replace(/#.*$/, "");
   }
   function linkPreview(href) {
     if (youtubeCardsOn() && youtubeId(href) && !/#youtube\//.test(href)) return youtubeCard(href);
     if (redditCardsOn()) { var rc = redditCard(href); if (rc) return rc; }
+    if (sevenTv(href, 2)) return sevenTvOn() ? previewImage(sevenTv(href, 2), href) : null;
     var v = videoLink(href);
     if (v) return videosOn() ? videoTile(v, href, 0) : null;
     var u; try { u = new URL(href); } catch (e) { u = null; }
@@ -10432,6 +10733,7 @@
   function lightboxOn() { return get("previewsLarge", true) !== false; }
   /** The Imgur original for a link previewed by its thumbnail, else the preview's own address. */
   function previewOriginal(href, src) {
+    if (sevenTv(href, 4)) return sevenTv(href, 4);
     var url; try { url = new URL(href); } catch (e) { return src; }
     if (IMGUR_HOSTS.indexOf(url.hostname) >= 0 || url.hostname === "i.imgur.com") {
       var m = /^\/(\w{5,8})$/.exec(url.pathname);
@@ -11173,7 +11475,7 @@
     var old = msg.querySelectorAll(":scope > .glorp-inline-row");
     if (get("pictures", false) !== true) { old.forEach(function (n) { n.remove(); }); return; }
     var key = (get("picturesNsfw", false) === true ? "w" : "") + (get("picturesNsfl", false) === true ? "l" : "") + (videosOn() ? "v" : "") +
-      (youtubeCardsOn() ? "y" : "") + (redditCardsOn() ? "r" : "") + (redditTextOn() ? "t" : "") + (imgurProxyOn() ? "d" : "");
+      (youtubeCardsOn() ? "y" : "") + (redditCardsOn() ? "r" : "") + (redditTextOn() ? "t" : "") + (imgurProxyOn() ? "d" + imgurMirror() : "") + (sevenTvOn() ? "7" : "");
     if (old.length && old[0].dataset.glorpKey === key) return;
     old.forEach(function (n) { n.remove(); });
     var links = Array.prototype.filter.call(msg.querySelectorAll(".text a.externallink[href]"), inlineAllowed);
@@ -14355,7 +14657,7 @@
     look: "theme colours colors dark light icons",
     chat: "mention sticky titles warnings nuke mutelink alert sound chime volume buttons movie votes poll rating dinkdonk pin",
     hiding: "hide hidden phrases words flairs filter",
-    pictures: "images imgur uk blocked unblock duckduckgo proxy video youtube reddit x twitter nsfw nsfl preview lightbox",
+    pictures: "images imgur uk blocked unblock duckduckgo proxy rimgo mirror 7tv emote video youtube reddit x twitter nsfw nsfl preview lightbox",
     stream: "bigscreen kick youtube destiny platform delay embed host autohost auto open several multi alongside grid streams sound angelthump player catch up live rewind quality server edge kickstiny",
     overlay: "cinema bigscreen overlay shade glow blur float floating move alt passthrough",
     radio: "music dgg radio song",
@@ -14746,13 +15048,20 @@
     });
     [["videos", videosOn(), "Videos", "Imgur videos and .mp4/.webm links from the picture hosts: a tile under the message, downloaded and played only when you click it (up to " + sizeText(VIDEO_MAX) + ")"],
       ["youtubeCards", youtubeCardsOn(), "YouTube", "A card with the video's picture and title; it plays in the large view"],
+      ["sevenTv", sevenTvOn(), "7TV emotes", "The emote a 7tv.app link is about, under the message, from 7TV's own server. Emotes aren't added to chat itself"],
       ["redditCards", redditCardsOn(), "Reddit posts", "A card with the post's title, subreddit, who posted it and its picture, asked of Reddit for each post shown"]].forEach(function (o) {
       form.appendChild(checkRow(o[2], o[1], function (v) { set(o[0], v); }, { sub: true, disabled: !inlineOn, key: o[0], title: o[3] }));
     });
     form.appendChild(checkRow("Show the post's text", redditTextOn(), function (v) { set("redditText", v); },
       { sub: true, disabled: !inlineOn || !redditCardsOn(), key: "redditText", title: "The first lines of a Reddit post under its title (its picture shows either way)" }));
-    form.appendChild(checkRow("Load Imgur through DuckDuckGo", imgurProxyOn(), function (v) { set("imgurProxy", v); },
-      { sub: true, disabled: !inlineOn, key: "imgurProxy", title: "For where Imgur doesn't work, such as the UK: Imgur's pictures come through DuckDuckGo's picture proxy, which sees your IP address instead of Imgur. Not its videos, and a link you open still goes to Imgur." }));
+    form.appendChild(checkRow("Get Imgur another way", imgurProxyOn(), function (v) { set("imgurProxy", v); },
+      { key: "imgurProxy", title: "For where Imgur doesn't work, such as the UK. Its pictures come through DuckDuckGo, its videos from a rimgo server, a mirror of Imgur run by volunteers, both under messages and when you open a link from chat. Those see your IP address instead of Imgur. Albums still open on Imgur." }));
+    if (imgurProxyOn()) {
+      var mirrorSel = el("select", { "class": "form-control", id: "glorp-imgur-mirror", onchange: function () { set("imgurMirror", mirrorSel.value); } });
+      IMGUR_MIRRORS.forEach(function (m) { var o = el("option", { value: m[0], text: m[0] + " (" + m[1] + ")" }); if (m[0] === imgurMirror()) o.selected = true; mirrorSel.appendChild(o); });
+      form.appendChild(el("div", { "class": "form-group glorp-sub" }, [el("label", { "for": "glorp-imgur-mirror", text: "Imgur videos from" }), syncMark("imgurMirror", imgurMirror()), mirrorSel,
+        el("p", { "class": "glorp-note glorp-under", text: "Run by volunteers, so one may be slow or gone: then pick another." })]));
+    }
     form.appendChild(checkRow("Open previews large when clicked", lightboxOn(), function (v) { set("previewsLarge", v); },
       { key: "previewsLarge", title: "A click on a picture in chat or in the Links panel shows it over the whole page. Ctrl-click or middle-click still opens the link." }));
     form.appendChild(el("p", { "class": "glorp-note", text: "Spoilers stay hidden. Pictures come from the hosts chat's previews trust, from Glorp's upload sites once you say so, or from any site with chat's own \"Preview images from any site\"." }));
@@ -14838,7 +15147,7 @@
     var keys = multiList();
     form.appendChild(group("stream-multi", "Several streams at once", keys.length ? keys.length + " beside the main one" : "none", function (box) {
       box.appendChild(note((keys.length ? "Played beside bigscreen's own player, and back after a reload." :
-        "Add one from the \u22ef beside a stream in bigscreen's list: \"Watch alongside\".") + " " + MULTI_MAX + " at most. Hold Alt to reach the player under Glorp's bar."));
+        "Add one from the \u22ef beside a stream in bigscreen's list: \"Watch alongside\".") + " " + MULTI_MAX + " at most. Drag a stream by its bar onto another to swap places, and the lines between them to size them. Hold Alt to reach the player under Glorp's bar."));
       var main = multiMain();
       keys.forEach(function (k) {
         box.appendChild(el("div", { "class": "form-group gs-stream-rule" }, [
@@ -14850,7 +15159,7 @@
       pickRow(box, "glorp-multi-layout", "Layout", multiLayout(), [
         ["strip", "The main stream big, the others in a row under it"],
         ["side", "The main stream big, the others in a column beside it"],
-        ["grid", "All the same size"],
+        ["grid", "A grid, all the same size to start"],
         ["float", "Floating over the main stream"]], set("multiLayout"));
       pickRow(box, "glorp-multi-sound", "Sound", multiOneSound() ? "one" : "all", [
         ["one", "Only the main stream"],
@@ -15640,6 +15949,7 @@
     watchUserInfo();
     watchLinks();
     watchPreviewClicks();
+    watchImgurLinks();
     chatMounted = true;
     apply();
     syncSoon();

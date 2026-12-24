@@ -69,17 +69,50 @@ const server = (r) => {
     },
     async () => {
       const c = await openChat(browser, { pictures: true, imgurProxy: true });
-      const loaded = [];
-      await c.page.route(/imgur\.com|duckduckgo\.com/, (r) => { loaded.push(r.request().url()); return r.fulfill({ status: 200, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") }); });
-      await test("Imgur through DuckDuckGo: pictures and pages, nothing from Imgur itself; off again, Imgur's own", async () => {
+      const loaded = [], opened = [];
+      const png = { status: 200, contentType: "image/png", body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64") };
+      await c.page.route(/imgur\.com|duckduckgo\.com|7tv\.app/, (r) => { loaded.push(r.request().url()); return r.fulfill(png); });
+      await c.page.context().route(/rmgur\.com|imgur\.com\/a\/|duckduckgo\.com/, (r) => { return r.request().isNavigationRequest() ? r.fulfill({ status: 200, contentType: "text/html", body: "ok" }) : r.fallback(); });
+      const ddg = (x) => "https://external-content.duckduckgo.com/iu/?u=https%3A%2F%2Fi.imgur.com%2F" + x;
+      await test("Imgur another way: previews load nothing from Imgur itself", async () => {
         c.say("Ann", "look https://i.imgur.com/abcdefg.png", null);
         c.say("Bo", "and https://imgur.com/hijklmn", null);
+        c.say("Cy", "vid https://i.imgur.com/opqrstu.gifv", null);
+        c.say("Dee", "album https://imgur.com/a/OvMZa", null);
         await c.settle();
-        assert.deepStrictEqual(loaded.sort(), ["abcdefg.png", "hijklmnm.jpg"].map((x) => "https://external-content.duckduckgo.com/iu/?u=https%3A%2F%2Fi.imgur.com%2F" + x));
-        loaded.length = 0;
+        assert.deepStrictEqual(loaded.sort(), [ddg("abcdefg.png"), ddg("hijklmnm.jpg"), ddg("opqrstum.jpg")]);
+        assert.strictEqual(await c.page.getAttribute(".glorp-inline-video", "data-glorp-video"), "https://rmgur.com/opqrstu.mp4");
+      });
+      await test("Links opened from chat go the same way; albums to Imgur; the link itself is untouched", async () => {
+        const links = c.page.locator("#chat-win-main .msg-user .text a.externallink");
+        const was = await links.evaluateAll((l) => l.map((a) => a.getAttribute("href")));
+        for (const [i, button] of [[0, "left"], [1, "middle"], [2, "left"], [3, "left"]]) {
+          const tab = c.page.context().waitForEvent("page", { timeout: 5000 });
+          await links.nth(i).click({ button });
+          const p = await tab;
+          await p.waitForLoadState();
+          opened.push(p.url());
+          await p.close();
+          await c.page.bringToFront();
+        }
+        assert.deepStrictEqual(opened, [ddg("abcdefg.png"), ddg("hijklmn.png"), "https://rmgur.com/opqrstu.mp4", "https://imgur.com/a/OvMZa"]);
+        assert.deepStrictEqual(await links.evaluateAll((l) => l.map((a) => a.getAttribute("href"))), was);
+      });
+      await test("Off again, Imgur's own", async () => {
         await c.page.evaluate(() => window.__setGlorp("imgurProxy", false));
         await c.settle();
-        assert.deepStrictEqual(loaded.sort(), ["https://i.imgur.com/abcdefg.png", "https://i.imgur.com/hijklmnm.jpg"]);
+        // By address: destiny.gg's own preview on hover has loaded them already, so they may come from the cache.
+        assert.deepStrictEqual(await c.page.locator(".glorp-inline-img").evaluateAll((l) => l.map((i) => i.src)), ["https://i.imgur.com/abcdefg.png", "https://i.imgur.com/hijklmnm.jpg", "https://i.imgur.com/opqrstum.jpg"]);
+      });
+      await test("A 7TV link shows its emote; the word itself stays a word", async () => {
+        loaded.length = 0;
+        c.say("Eve", "this one https://7tv.app/emotes/01F6MZGCNG000255K4X1K7NTHR", null);
+        c.say("Eve", "https://7tv.app/emotes/global", null);
+        await c.settle();
+        assert.deepStrictEqual(loaded, ["https://cdn.7tv.app/emote/01F6MZGCNG000255K4X1K7NTHR/2x.webp"]);
+        await c.page.evaluate(() => window.__setGlorp("sevenTv", false));
+        await c.settle();
+        assert.strictEqual(await c.page.locator('.glorp-inline-img[src*="7tv"]').count(), 0);
         assert.deepStrictEqual(c.errors, []);
       });
       await c.close();
