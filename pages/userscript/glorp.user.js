@@ -4403,17 +4403,33 @@
     return STREAM_COLOURS[h % STREAM_COLOURS.length];
   }
   function cssValue(v) { return '"' + String(v).replace(/["\\]/g, "\\$&") + '"'; }
+  var MAIN_CHAT = ".chat-output:not(.chat-output-whisper) ";
   function streamRulesCss() {
     // Main chat's lines only: never whispers, in main chat or in a conversation's window.
     // A line that mentions you keeps chat's mention colour over a stream's highlight, as in the app.
-    var r = streamRules(), css = "", keep = ":not(.msg-own):not(.msg-highlight):not(.msg-whisper)", main = ".chat-output:not(.chat-output-whisper) ";
+    var r = streamRules(), css = "";
     Object.keys(r).forEach(function (k) {
-      var on = main + ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]";
-      if (r[k] === "hide") css += on + keep + "{display:none!important}\n";
-      else if (r[k].indexOf("highlight:") === 0) css += on + ":not(.msg-highlight){box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
-      else if (r[k] === "only") css += main + ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep + "{display:none!important}\n";
+      if (r[k].indexOf("highlight:") === 0) css += MAIN_CHAT + ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]:not(.msg-highlight){box-shadow:inset 3px 0 " + r[k].slice(10) + "!important;background-color:" + r[k].slice(10) + "2e!important}\n";
     });
     return css;
+  }
+  /**
+   * The selectors of every line in main chat that Glorp hides now: hidden phrases, streams'
+   * Hide and Only, and the eye's Hide step. One list for the CSS that hides them and for the
+   * trim of chat's lines (the page script in watchRuns), which counts them apart.
+   */
+  function hidingSelectors() {
+    var r = streamRules(), out = [], keep = ":not(.msg-own):not(.msg-highlight):not(.msg-whisper)";
+    if (wordList("hiddenPhrases").length) out.push(".msg-chat.glorp-hidden");
+    Object.keys(r).forEach(function (k) {
+      if (r[k] === "hide") out.push(MAIN_CHAT + ".msg-chat.msg-user[data-glorp-on=" + cssValue(k) + "]" + keep);
+      else if (r[k] === "only") out.push(MAIN_CHAT + ".msg-chat.msg-user[data-glorp-on]:not([data-glorp-on=" + cssValue(k) + "])" + keep);
+    });
+    // Hide, rather than dim, what the eye button dims: messages from people watching
+    // another stream. The same messages chat-gui dims (its user, emote and death
+    // lines), and not while chat is focused on one person, which lifts its dimming.
+    if (get("otherStreams", "Show") === "Hide") out.push(".watching-focus:not(.focus) " + MAIN_CHAT + ":is(.msg-user,.msg-emote,.msg-death):not(.watching-same)" + keep);
+    return out;
   }
   // Marks after a stream's name in the list: hidden (an eye struck through), highlighted (a dot in its colour), only (a funnel).
   var STREAM_ICONS = {
@@ -5313,12 +5329,10 @@
       // The eye's third step (hiding): a slash across its icon.
       "#chat-watching-focus-btn.glorp-hiding .btn-icon{position:relative}" +
       "#chat-watching-focus-btn.glorp-hiding .btn-icon::after{content:\"\";position:absolute;left:50%;top:0;width:2px;height:100%;margin-left:-1px;border-radius:1px;background:#e8e8e8;box-shadow:0 0 0 1px rgba(0,0,0,.55);transform:rotate(-45deg)}\n";
-    // Hide, rather than dim, what the eye button dims: messages from people watching
-    // another stream. The same messages chat-gui dims (its user, emote and death
-    // lines), and not while chat is focused on one person, which lifts its dimming.
-    if (get("otherStreams", "Show") === "Hide") {
-      css += ".watching-focus:not(.focus) .chat-output:not(.chat-output-whisper) :is(.msg-user,.msg-emote,.msg-death):not(.watching-same):not(.msg-highlight):not(.msg-own):not(.msg-whisper){display:none!important}\n";
-    }
+    var hides = hidingSelectors().join(",");
+    if (hides) css += hides + "{display:none!important}\n";
+    var html = document.documentElement;
+    if ((html.getAttribute("data-glorp-hides") || "") !== hides) { if (hides) html.setAttribute("data-glorp-hides", hides); else html.removeAttribute("data-glorp-hides"); }
     css += HIDING_CSS + hiddenFlairCss() + toolButtonsCss() + streamRulesCss();
     markEmbeds();
     if (extraStyle.textContent !== css) extraStyle.textContent = css;
@@ -5616,7 +5630,8 @@
   // (through its webpack modules) to say when it marks runs again over its whole list
   // (applySettings, and UPDATEUSER for you, both run updateMessages) and how long that
   // list is against the lines on screen: chat-gui trims the list by the lines on screen,
-  // so they drift apart when something adds lines it doesn't know. Always: the hook, drift
+  // so they drift apart when something adds lines it doesn't know (Glorp's own trim, in the
+  // page script, takes over from chat-gui's and keeps them in step). Always: the hook, drift
   // as it's seen (at most every 10 minutes), and a name chat-gui itself took that Glorp put
   // back. A summary every 15 minutes only with "Log chat's runs" (Diagnostics, this browser).
   var runStats = { remarks: {}, changed: {}, namesBack: { hidden: 0, chat: 0 }, spared: 0, drift: null };
@@ -5659,6 +5674,60 @@
         for (var j = 0; j < w.messages.length; j++) if (w.messages[j].type === "PINNED") pinned++;
         send({ kind: "remark", cause: cause, changed: changed, list: w.messages.length, screen: kids.length, own: own, pinned: pinned, maxlines: w.maxlines });
       }
+      // ---- Which lines chat keeps
+      // chat-gui keeps its newest `maxlines` lines, shown or not, and only while chat follows
+      // the newest. So with most of chat hidden (Only their chat, Hide, hidden phrases) the
+      // hidden lines pushed out the few being read, and scrolled up chat grew without end.
+      // Main chat's trim is Glorp's instead: the newest `maxlines` of the lines shown and as
+      // many hidden ones (they come back, in order, when the hiding is undone). Scrolled up,
+      // four times that (1000 at least), so what's being read stays a good while, and the
+      // view is held where it is. A message leaves chat's own list with its line.
+      // [data-glorp-hides] on <html> is what Glorp's CSS hides now (hidingSelectors).
+      var root = document.documentElement;
+      function trim(w) {
+        var kids = w.lines.children, max = Number(w.maxlines) || 250;
+        if (kids.length <= max) return;
+        var following = w.scrollplugin.wasPinned, room = following ? max : Math.max(1000, 4 * max);
+        // Scrolled up, a few at a time: each trim there measures chat's height.
+        if (!following && kids.length <= room + 50) return;
+        var sel = root.getAttribute("data-glorp-hides"), hidden = null;
+        if (sel) { try { hidden = new Set(w.lines.querySelectorAll(sel)); } catch (e) { hidden = null; } }
+        var out = new Set(), shown = 0, unseen = 0;
+        for (var i = kids.length - 1; i >= 0; i--) {
+          if (hidden && hidden.has(kids[i]) ? ++unseen > max : ++shown > room) out.add(kids[i]);
+        }
+        if (!out.size) return;
+        var height = following ? 0 : w.lines.scrollHeight, top = following ? 0 : w.lines.scrollTop;
+        out.forEach(function (l) { l.remove(); });
+        w.linecount -= out.size;
+        if (!following) {
+          // Less what the browser moved by itself.
+          var left = (height - w.lines.scrollHeight) - (top - w.lines.scrollTop);
+          if (left) w.lines.scrollTop -= left;
+        }
+        var list = w.messages.filter(function (m) { return !out.has(m.ui); }), first = 0;
+        // Before the first line still in chat: messages whose line went another way (moved to the pin bar).
+        while (first < list.length && !(list[first].ui && list[first].ui.parentNode === w.lines)) first++;
+        w.messages = first < list.length ? list.slice(first) : list;
+      }
+      function keepLines(c) {
+        var w = c.mainwindow;
+        if (!w || w.glorpKeeps || !w.lines || !w.scrollplugin || !Array.isArray(w.messages) || typeof w.cleanupThrottle !== "function") return;
+        w.glorpKeeps = true;
+        var timer = 0;
+        w.cleanupThrottle = function () {
+          if (!timer) timer = setTimeout(function () { timer = 0; trim(w); }, 50);
+        };
+        root.setAttribute("data-glorp-lines", "");
+      }
+      // Who's in the emote combo whose line this event is sent on, in order: chat's list has
+      // each one's message, the page only the count. Answered at once, as another event.
+      document.addEventListener("glorp-combo", function (e) {
+        var list = chat && chat.mainwindow && chat.mainwindow.messages, line = e.target;
+        var m = list && list.find(function (x) { return x.ui === line; });
+        if (!m || !Array.isArray(m.messages)) return;
+        document.dispatchEvent(new CustomEvent("glorp-combo-names", { detail: JSON.stringify(m.messages.map(function (x) { return (x.user && x.user.displayName) || ""; })) }));
+      });
       function hook() {
         var req = null;
         try { self.webpackChunkdgg_website.push([[Symbol("glorp")], {}, function (r) { req = r; }]); } catch (e) { return false; }
@@ -5672,7 +5741,7 @@
             var C = ex[keys[k]], P = C && C.prototype;
             if (typeof C !== "function" || !P || !P.withGui || !P.addMessage || !P.applySettings || !P.onUPDATEUSER) continue;
             var add = P.addMessage, apply = P.applySettings, upd = P.onUPDATEUSER;
-            P.addMessage = function () { chat = this; return add.apply(this, arguments); };
+            P.addMessage = function () { chat = this; keepLines(this); return add.apply(this, arguments); };
             P.applySettings = function () { chat = this; var r = apply.apply(this, arguments); report("settings"); return r; };
             P.onUPDATEUSER = function (d) {
               chat = this;
@@ -5725,6 +5794,47 @@
         (d ? "; list " + d.list + "/" + d.screen + " on screen (" + d.own + " Glorp's), max " + d.maxlines : ""));
       r.remarks = {}; r.changed = {}; r.namesBack = { hidden: 0, chat: 0 }; r.spared = 0;
     }, 15 * 60 * 1000);
+  }
+
+  // ---- Who's in an emote combo
+  /** [names] in the order they came, each once with how often ("Alice, Bob ×2"), at most [max] of them. */
+  function comboText(names, max) {
+    var seen = new Map();
+    names.forEach(function (n) { if (n) seen.set(n, (seen.get(n) || 0) + 1); });
+    var all = Array.from(seen, function (x) { return x[0] + (x[1] > 1 ? " \u00d7" + x[1] : ""); });
+    return all.slice(0, max).join(", ") + (all.length > max ? " and " + (all.length - max) + " more" : "");
+  }
+  // ---- end of Who's in an emote combo
+  function comboNamesOn() { return get("comboNames", true) !== false; }
+  /** The names in a combo as a tooltip over its emote and count, asked of chat's own list (the page script above) when the mouse gets there. */
+  function watchCombos() {
+    var over = null, names = [], count = null;
+    document.addEventListener("glorp-combo-names", function (e) { try { names = JSON.parse(String(e.detail)); } catch (x) { names = []; } });
+    function fill() {
+      names = [];
+      over.line.dispatchEvent(new CustomEvent("glorp-combo", { bubbles: true }));
+      setTip(over.part, comboText(names, 60));
+    }
+    function leave() {
+      if (count) { count.disconnect(); count = null; }
+      setTip(over.part, null);
+      if (over.title) over.emote.setAttribute("title", over.title);
+      over = null;
+    }
+    // On the window: ahead of the tooltips' own listener on the document, which then finds the names there.
+    window.addEventListener("mouseover", function (e) {
+      var part = e.target.closest && e.target.closest("#chat-win-main .msg-emote>:is(.text,.chat-combo)");
+      if (over && over.part === part) return;
+      if (over) leave();
+      if (!part || !comboNamesOn() || !part.parentNode.querySelector(":scope>.chat-combo")) return;
+      // The emote's own title= would come up over the names a moment later.
+      var emote = part.querySelector(".emote[title]");
+      over = { part: part, line: part.parentNode, emote: emote, title: emote && emote.getAttribute("title") };
+      if (emote) emote.removeAttribute("title");
+      fill();
+      count = new MutationObserver(fill);
+      count.observe(over.line, { attributes: true, attributeFilter: ["data-combo"] });
+    }, true);
   }
 
   /**
@@ -14122,6 +14232,8 @@
     form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
       { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
         "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));
+    form.appendChild(checkRow("Names in an emote combo", comboNamesOn(), function (v) { set("comboNames", v); },
+      { key: "comboNames", title: "Hover a combo's emote or its count to see who's in it" }));
     form.appendChild(checkRow("Sound when someone mentions you", soundOn(), function (v) { set("mentionSound", v); if (v) chime(soundVolume()); },
       { key: "mentionSound", title: "A short chime for new lines that mention you or one of chat's own highlight words. Browsers play sound only after you've clicked the page once." }));
     var volLabel = el("label", { "for": "glorp-sound-volume", text: "Volume: " + soundVolume() + "%" });
@@ -15196,8 +15308,11 @@
      * line, and every re-marking of runs (updateMessages, which compares the list's first
      * message with the newest when there's none before it) took that line's name. Kept
      * a few lines clear of the trim; one look at the oldest lines per batch of new ones.
+     * Only when chat-gui still trims by itself: Glorp's own trim (watchRuns' page script)
+     * takes each message out of the list with its line.
      */
     function spareChatsList(lines) {
+      if (document.documentElement.hasAttribute("data-glorp-lines")) return;
       var max = Number(chatSetting("maxlines")) || 250, n = lines.children.length;
       var reach = n - max + 10;
       for (var i = 0; i < reach && i < n; i++) {
@@ -15241,6 +15356,7 @@
       followChat();
       watchScrolling();
       watchRuns();
+      watchCombos();
     };
     watchLines();
     watchEye();
