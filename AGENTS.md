@@ -393,6 +393,28 @@
   script with `@version 3.45-test.N` and the test address as its update URL
   (same name, so installing it replaces Glorp and keeps its settings). Published
   only by adding that file to `main`; the real script stays as it is.
+- Which lines chat keeps (the page script in the userscript's "Runs" block, `trim`): chat-gui
+  trims main chat to `maxlines` by all its lines, hidden ones too, so Glorp's hiding used to
+  push out the few lines left showing; scrolled up it didn't trim at all. Glorp replaces the
+  main window's `cleanupThrottle`: the newest `maxlines` lines shown and as many hidden ones,
+  or, scrolled up, four times that (1000 at least) with the view held still. Each message
+  leaves chat-gui's list with its line. Everything Glorp hides goes through
+  `hidingSelectors()`, one list for the CSS and (as `data-glorp-hides` on `<html>`) the trim:
+  a new way of hiding lines belongs there. The names in an emote combo come from the same
+  list, asked for on hover (`glorp-combo`).
+- Checks on destiny.gg's own chat page and chat-gui, with chat's sockets answered in the test
+  (`scripts/userscript-test/real-chat.cjs`; nothing goes to chat): `chat-lines-check.cjs`
+  and `upload-kinds-check.cjs`, in the installed Chrome (they play MP3). The other checks
+  need Playwright's own Chromium: in full Chrome `multi-check` and `passthrough-check` fail
+  now and then without anything being wrong.
+- Uploads also take sound files ("Audio cleaning": MP3, WAV, FLAC, Ogg and Opus put together
+  anew from the parts that play, M4A through the MP4 cleaning; `audio.test.cjs`) and text
+  files ("Text files", UTF-8, told by name). A host's `kinds` says what it takes; one that
+  takes a single kind (Rentry, text) is picked by itself in the dialog when the usual host
+  doesn't take the file, and is never the usual host. Rentry's API is its own, documented at
+  github.com/radude/rentry; text goes in a code block so its Markdown leaves it as written.
+  Vocaroo has no public API or terms, and Pastebin wants a developer key per person, so
+  neither is a host.
 - Userscript uploads take pictures by paste and pictures or videos (WebM,
   MP4) by paste or by a drop on chat. Videos are never encoded again: the
   "Video cleaning" block blanks the blocks holding location, make, model,

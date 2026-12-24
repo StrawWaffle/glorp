@@ -10,42 +10,13 @@
 // 5. Scrolled up, chat stops growing at its limit and what's being read doesn't move.
 // 6. Who's in an emote combo, over its emote.
 "use strict";
-const fs = require("fs");
 const path = require("path");
 const assert = require("assert");
 
 const pwPath = process.argv[2];
 if (!pwPath) { console.error("usage: chat-lines-check.cjs <playwright> [userscript file] [screenshot folder]"); process.exit(2); }
 const { chromium } = require(pwPath);
-const root = path.join(__dirname, "..", "..");
-const script = fs.readFileSync(process.argv[3] || path.join(root, "pages/userscript/glorp.user.js"), "utf8");
-
-// DGG Radio's card, as the manager would @require it: ../dgg-radio beside the main checkout.
-const card = (() => {
-  for (let d = root; path.dirname(d) !== d; d = path.dirname(d)) {
-    const f = path.join(d, "dgg-radio", "public", "card", "radio-card.js");
-    if (fs.existsSync(f)) return fs.readFileSync(f, "utf8");
-  }
-  throw new Error("dgg-radio's card isn't beside this checkout");
-})();
-
-const GM_STUB = (seed) => `(function () {
-  var store = { glorp: ${JSON.stringify(JSON.stringify(seed))} }, heard = [];
-  window.GM = {
-    getValue: function (k, d) { return Promise.resolve(k in store ? JSON.parse(store[k]) : d); },
-    setValue: function (k, v) { store[k] = JSON.stringify(v); return Promise.resolve(); },
-    xmlHttpRequest: function (o) { setTimeout(function () { if (o.onload) o.onload({ status: 404, responseText: "", responseHeaders: "" }); }, 5); return { abort: function () {} }; },
-  };
-  window.GM_info = { script: { version: "9.99" } };
-  window.GM_registerMenuCommand = function () {};
-  window.GM_addValueChangeListener = function (k, f) { heard.push(f); };
-  // As a change made in another tab or in bigscreen's page.
-  window.__setGlorp = function (key, v) {
-    var s = JSON.parse(store.glorp); s.settings[key] = { v: v, t: Date.now() }; store.glorp = JSON.stringify(s);
-    heard.forEach(function (f) { f("glorp", null, s, true); });
-  };
-})();`;
-
+const openChat = require("./real-chat.cjs");
 let tests = 0;
 const failed = [];
 async function test(name, fn) {
@@ -54,35 +25,7 @@ async function test(name, fn) {
 
 (async () => {
   const browser = await chromium.launch({ channel: "chrome" });
-  /** chat's page with [settings]; { page, say(nick, text, on), done() }. */
-  async function open(settings) {
-    const context = await browser.newContext({ viewport: { width: 420, height: 700 } });
-    const page = await context.newPage();
-    const errors = [];
-    page.on("pageerror", (e) => { errors.push(String(e)); if (process.env.DEBUG) console.log(e.stack); });
-    if (process.env.DEBUG) page.on("console", (m) => console.log(m.text().slice(0, 300)));
-    let chat = null, id = 1, at = Date.now() - 3600000; // a new time each: chat-gui drops a message it has already
-    await page.routeWebSocket(/^wss:/, (ws) => {
-      ws.onMessage(() => {});
-      if (/\/\/chat\./.test(ws.url())) { chat = ws; ws.send('NAMES {"connectioncount":1,"users":[]}'); }
-    });
-    const state = { settings: {}, local: { countSaid: true } };
-    Object.keys(settings).forEach((k) => { state.settings[k] = { v: settings[k], t: 5 }; });
-    await page.addInitScript({ content: "if (window.top === window) {" + GM_STUB(state) + "}" });
-    await page.addInitScript({ content: card + "\n" + script });
-    await page.goto("https://www.destiny.gg/embed/chat", { waitUntil: "load" });
-    await page.waitForSelector("#glorp-stuck", { state: "attached", timeout: 8000 });
-    await page.waitForTimeout(500);
-    const ids = {};
-    const frame = (nick, text, on) => {
-      ids[nick] = ids[nick] || ++id;
-      const p = on && on.split("/");
-      return "MSG " + JSON.stringify({ id: ids[nick], nick, features: [], createdDate: "2020-01-01T00:00:00Z", timestamp: ++at, data: text,
-        watching: p ? { platform: p[0], id: p[1] } : null });
-    };
-    return { page, errors, send: (f) => chat.send(f), say: (nick, text, on) => chat.send(frame(nick, text, on)),
-      settle: () => page.waitForTimeout(500), close: () => context.close() };
-  }
+  const open = (settings) => openChat(browser, settings, process.argv[3]);
   /** What's shown: the texts of the lines on screen, oldest first, of those matching [re]. */
   const shown = (page) => page.evaluate(() => Array.prototype.filter.call(document.querySelectorAll("#chat-win-main .chat-lines > .msg-user"),
     (l) => getComputedStyle(l).display !== "none").map((l) => l.querySelector(".text").textContent.trim()));

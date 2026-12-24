@@ -29,9 +29,9 @@ function load() {
   const MIME = { JPEG: "image/jpeg" };
   // No canvas in node: no thumbnail, as a browser that can't draw the picture.
   const createImageBitmap = () => Promise.reject(new Error("no canvas"));
-  const api = new Function("GM", "uploadHost", "hostOffNote", "MIME", "createImageBitmap", "panel", "el",
+  const api = new Function("GM", "uploadHost", "hostOffNote", "MIME", "createImageBitmap", "panel", "el", "uploadKind",
     src.slice(start, end) + "\nreturn { keptFor, recentFresh, recentFate, recentCanDelete, loadRecent, addRecent, markDeleted, RECENT_KEY };",
-  )(GM, uploadHost, hostOffNote, MIME, createImageBitmap, null, null);
+  )(GM, uploadHost, hostOffNote, MIME, createImageBitmap, null, null, () => "picture");
   return Object.assign(api, { store, requests, uploadHost });
 }
 
