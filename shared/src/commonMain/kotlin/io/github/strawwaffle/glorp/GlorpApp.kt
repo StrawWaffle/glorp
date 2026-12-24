@@ -338,6 +338,8 @@ fun GlorpApp(
                 }
             }
         }
+        // What a DGG Radio preview took the player from, and whether the player was shown.
+        var beforePreview by remember { mutableStateOf<Pair<io.github.strawwaffle.glorp.site.Embed?, Boolean>>(null to true) }
         // DGG Radio's next track to the player: on screen as any pick, off screen swapped in place.
         androidx.compose.runtime.SideEffect {
             radioApp.onTrack = { next ->
@@ -349,14 +351,29 @@ fun GlorpApp(
                 }
             }
             radioApp.prefetch = { chat.resolve(it) }
+            radioApp.onPreview = { preview ->
+                val now = chat.picked.value
+                if (preview != null) {
+                    // One preview to another keeps what was on before the first.
+                    if (!io.github.strawwaffle.glorp.video.RadioTracks.isPreview(now)) beforePreview = now to playerShown
+                    chat.watch(preview)
+                    playerShown = true
+                } else if (io.github.strawwaffle.glorp.video.RadioTracks.isPreview(now)) {
+                    // A station's track nobody follows any more would only play its end again.
+                    chat.watch(beforePreview.first?.takeIf { it.platform != io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM || radioApp.listening })
+                    if (!beforePreview.second) playerShown = false
+                }
+            }
             // Stop: the radio's track leaves the player, which goes back to what it would show with nothing picked.
             radioApp.onStop = { if (chat.picked.value?.platform == io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM) { chat.watch(null) } }
             radioApp.mayPrefetch = { !(radioApp.dataSaver && io.github.strawwaffle.glorp.video.onMobileData()) }
         }
         // Something else picked, or the player hidden: the radio stops following the station.
         LaunchedEffect(embed?.platform, playerShown) {
-            if (embed?.platform != io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM || !playerShown) radioApp.stoppedElsewhere()
+            if (embed?.platform != io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM || !playerShown) { radioApp.stoppedElsewhere(); radioApp.closePreview() }
         }
+        // A preview belongs to the search it came from.
+        LaunchedEffect(screen) { if (screen != "radio") radioApp.closePreview() }
         val radioLine = when (radioApp.line) {
             "always" -> true
             "off" -> false
@@ -1008,7 +1025,7 @@ private fun nowPlayingOf(
     io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)?.let { item ->
         return io.github.strawwaffle.glorp.video.NowPlayingInfo(
             item.media.title,
-            listOf(item.media.artist, "DGG Radio").filter { it.isNotBlank() }.joinToString(" · "),
+            listOf(item.media.artist, if (io.github.strawwaffle.glorp.video.RadioTracks.isPreview(embed)) "Preview" else "DGG Radio").filter { it.isNotBlank() }.joinToString(" · "),
             album = item.requestedBy?.let { "Requested by $it" },
             artworkUrl = item.media.thumbnailUrl,
         )

@@ -38,6 +38,53 @@ class RadioApiTest {
         assertEquals("Played too recently", s.myNotices.single().message)
     }
 
+    private fun limitOf(fields: String): RadioLimit? =
+        parseRadioSnapshot(chatJson.parseToJsonElement("""{"station":{"slug":"main"}$fields}""") as JsonObject, 0)!!.limit
+
+    @Test
+    fun aStationsLengthLimit() {
+        val limit = limitOf(""","settings":{"maxDurationSeconds":480},"durationLimit":{"seconds":480,"people":5}""")!!
+        assertEquals("Tracks can be up to 8:00 long.", limit.text)
+        assertNull(limit.note(480))
+        assertEquals("over the 8:00 limit", limit.note(481))
+        assertTrue(limit.refuses(481))
+        assertNull(limitOf(""))
+    }
+
+    @Test
+    fun aLimitSharedAmongTheQueue() {
+        val limit = limitOf(""","settings":{"maxDurationSeconds":600},"durationLimit":{"seconds":300,"people":2}""")!!
+        assertEquals("Tracks can be up to 10:00 long. With 2 in the queue it's 5:00 for now; longer ones wait until the queue is smaller.", limit.text)
+        assertNull(limit.note(300))
+        assertEquals("over 5:00 for now, waits", limit.note(301))
+        assertTrue(!limit.refuses(600))
+        assertEquals("over the 10:00 limit", limit.note(601))
+    }
+
+    @Test
+    fun aStationsRulesAndWhatItSaysOfItself() {
+        val s = parseRadioSnapshot(chatJson.parseToJsonElement("""{"station":{"slug":"main"},"settings":{"description":"One.\n\nTwo.","targetCountry":"AE"},
+            "rules":[{"id":"1","name":"No AI music","description":"Skipped.","station":null},{"id":"2","name":"Be civil","description":"","station":{"slug":"x","name":"Late Night"}}]}""") as JsonObject, 0)!!
+        assertEquals("One.\n\nTwo.", s.description)
+        assertEquals(listOf(RadioRule("No AI music", "Skipped.", null), RadioRule("Be civil", "", "Late Night")), s.rules)
+        assertEquals("AE", s.country)
+    }
+
+    @Test
+    fun whatTheStationWouldRefuse() {
+        val s = parseRadioSnapshot(chatJson.parseToJsonElement("""{"station":{"slug":"main"},"settings":{"maxDurationSeconds":480,"targetCountry":"AE"}}""") as JsonObject, 0)!!
+        fun result(seconds: Int, regions: RadioRegions?) = RadioSearchResult("youtube", "https://www.youtube.com/watch?v=abcdefghijk", "T", "A", seconds, null, regions)
+        assertNull(s.refusal(result(200, null)))
+        assertNull(s.refusal(result(200, RadioRegions(null, setOf("DE")))))
+        assertNull(s.refusal(result(200, RadioRegions(setOf("AE"), null))))
+        assertEquals("blocked in the station's country (AE)", s.refusal(result(200, RadioRegions(null, setOf("AE")))))
+        assertEquals("blocked in the station's country (AE)", s.refusal(result(200, RadioRegions(setOf("US"), null))))
+        assertEquals("blocked in the station's country (AE)", s.refusal(result(200, RadioRegions(emptySet(), null))))
+        assertEquals("over the 8:00 limit", s.refusal(result(500, null)))
+        assertEquals("abcdefghijk", result(1, null).youtubeId)
+        assertEquals("abcdefghijk", result(1, null).copy(url = "https://youtu.be/abcdefghijk").youtubeId)
+    }
+
     @Test
     fun theConnectedPagesToken() {
         assertEquals("t0k%en" to "Some Name", radioConnected(RadioApi.CONNECTED + "#token=t0k%25en&expiresAt=2027-01-01T00%3A00%3A00Z&username=Some%20Name"))

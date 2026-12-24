@@ -57,12 +57,11 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.strawwaffle.glorp.community.Radio
 import io.github.strawwaffle.glorp.community.RadioItem
+import io.github.strawwaffle.glorp.community.RadioLimit
 import io.github.strawwaffle.glorp.community.RadioSnapshot
+import io.github.strawwaffle.glorp.community.radioClock
 import io.github.strawwaffle.glorp.site.Embed
 import kotlin.time.Clock
-
-/** m:ss */
-private fun clock(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
 
 /** The station's clock now, ticking once a second while shown. */
 @Composable
@@ -117,7 +116,7 @@ fun RadioLine(radio: Radio, onOpen: () -> Unit) {
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            if (current != null) Text("${clock(elapsed(current, now))} / ${clock(current.media.durationSeconds)}", color = Palette.TextDim, fontSize = 11.sp)
+            if (current != null) Text("${radioClock(elapsed(current, now))} / ${radioClock(current.media.durationSeconds)}", color = Palette.TextDim, fontSize = 11.sp)
             (radio.listeners?.count ?: s?.listenerCount)?.let {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     androidx.compose.material3.Icon(GlorpIcons.Headphones, contentDescription = "listening", tint = Palette.TextDim, modifier = Modifier.size(11.dp))
@@ -160,6 +159,8 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
     var savingTo by remember { mutableStateOf(false) }
     if (savingTo && radio.playlists != null) PlaylistPicker(radio) { savingTo = false }
     var showListeners by remember { mutableStateOf(false) }
+    var showRules by remember { mutableStateOf(false) }
+    if (showRules && s != null) StationRules(s) { showRules = false }
     var words by remember { mutableStateOf("") }
     var provider by remember { mutableStateOf("all") }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -174,7 +175,7 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
     // them are counted as the list below makes them), the cursor in search.
     fun toSearch() {
         tab = "mine"
-        val before = 3 + (if (radio.message != null) 1 else 0) + (if (s?.stillHereUntil != null) 1 else 0) +
+        val before = 3 + (if (s?.stillHereUntil != null) 1 else 0) +
             (if (showListeners && radio.listeners != null) 1 else 0) +
             (if (s != null && s.myNotices.isNotEmpty()) 1 + s.myNotices.size else 0)
         scope.launch {
@@ -183,291 +184,302 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
         }
     }
 
-    LazyColumn(Modifier.fillMaxSize().background(Palette.Black), state = list) {
-        item(key = "head") {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box {
-                    Text(
-                        (s?.name ?: station?.name ?: "DGG Radio") + "  ▾",
-                        color = Palette.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.border(1.dp, RadioLine, RoundedCornerShape(6.dp)).background(Palette.Navy, RoundedCornerShape(6.dp))
-                            .clickable(role = Role.DropdownList) { radio.loadStations(); picking = true }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                    DropdownMenu(picking, { picking = false }) {
-                        for (st in radio.stations) DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(st.name, fontWeight = if (st.slug == radio.slug) FontWeight.Bold else FontWeight.Normal)
-                                    Text(listOfNotNull("${st.listenerCount} listening", st.nowPlaying).joinToString(" · "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            },
-                            onClick = { picking = false; radio.pick(st.slug) },
-                        )
-                    }
-                }
-                Box(Modifier.weight(1f))
-                (radio.listeners?.count ?: s?.listenerCount)?.let { count ->
-                    Row(
-                        Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Who's listening") { showListeners = !showListeners }.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.Icon(GlorpIcons.Headphones, contentDescription = null, tint = Palette.Blue, modifier = Modifier.size(16.dp))
-                        Text(" $count", color = Palette.Blue, fontSize = 13.sp)
-                    }
-                }
-                // Signing in and out, here rather than down a list.
-                val name = radio.signedIn
-                if (name == null) {
-                    Row(
-                        Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, RadioLine, RoundedCornerShape(6.dp))
-                            .clickable(role = Role.Button, onClick = onSignIn).padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        androidx.compose.material3.Icon(GlorpIcons.LogIn, contentDescription = null, tint = Palette.White, modifier = Modifier.size(14.dp))
-                        Text(" Sign in", color = Palette.White, fontSize = 13.sp)
-                    }
-                } else Box {
-                    Text(
-                        "$name  ▾", color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 140.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, RadioLine, RoundedCornerShape(6.dp))
-                            .clickable(role = Role.DropdownList, onClickLabel = "Your DGG Radio account") { account = true }.padding(horizontal = 10.dp, vertical = 7.dp),
-                    )
-                    DropdownMenu(account, { account = false }) {
-                        Text("Signed in to DGG Radio as $name", fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-                        DropdownMenuItem(text = { Text("Your profile, and Glorp under Connected sites") }, onClick = {
-                            account = false
-                            runCatching { uri.openUri(io.github.strawwaffle.glorp.community.RadioApi.SITE + "profile") }
-                        })
-                        DropdownMenuItem(text = { Text("Sign out") }, onClick = { account = false; radio.signOut() })
-                    }
-                }
-            }
-        }
+    Column(Modifier.fillMaxSize().background(Palette.Black)) {
+        // Above the list, not in it: a refused track is answered while the list is scrolled down to the search.
         radio.message?.let { text ->
-            item(key = "message") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(Palette.Navy, RoundedCornerShape(8.dp)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(text, color = Palette.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { radio.message = null }) { Text("OK", color = Palette.Blue) }
-                }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(Palette.Navy, RoundedCornerShape(8.dp)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(text, color = Palette.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { radio.message = null }) { Text("OK", color = Palette.Blue) }
             }
         }
-        s?.stillHereUntil?.let { until ->
-            item(key = "still") {
-                val left = ((until - now) / 1000).toInt()
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(Palette.Orange.copy(alpha = 0.18f), RoundedCornerShape(8.dp)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (left > 0) "It's almost your turn. Want to keep your spot? ${left}s" else "Your turn is being passed over. Keep your spot?",
-                        color = Palette.White, fontSize = 13.sp, modifier = Modifier.weight(1f),
-                    )
-                    TextButton(onClick = radio::stillHere) { Text("Keep my spot", color = Palette.Glorp, fontWeight = FontWeight.Bold) }
-                }
-            }
-        }
-        item(key = "now") {
-            Column {
-                val current = s?.current
-                Section("Now playing", GlorpIcons.RadioTower, Modifier.padding(start = 12.dp, top = 4.dp))
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
-                    Art(current?.media?.thumbnailUrl, 84)
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        when {
-                            s == null && radio.unreachable -> Text("DGG Radio isn't answering. Trying again…", color = Palette.TextDim)
-                            s == null -> Text("Loading…", color = Palette.TextDim)
-                            !s.onAir -> Text("${s.name} is off air", color = Palette.White, fontWeight = FontWeight.Bold)
-                            current == null -> Text("Between tracks", color = Palette.White, fontWeight = FontWeight.Bold)
-                            else -> {
-                                Text(current.media.title, color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (current.media.artist.isNotBlank()) Text(current.media.artist, color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(current.requestedBy?.let { "requested by $it" } ?: "requester hidden until the end", color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Provider(current.media.provider)
-                            }
-                        }
-                    }
-                }
-                if (s != null && current != null) {
-                    // How far in, as the site's player shows it: a bar, and the times either end.
-                    val at = elapsed(current, now)
-                    val length = current.media.durationSeconds.coerceAtLeast(1)
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
-                        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.NavyLight)) {
-                            Box(Modifier.fillMaxWidth((at.toFloat() / length).coerceIn(0f, 1f)).height(4.dp).background(Palette.Glorp))
-                        }
-                        Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
-                            Text(clock(at), color = Palette.TextDim, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                            Text("−" + clock((current.media.durationSeconds - at).coerceAtLeast(0)), color = Palette.TextDim, fontSize = 11.sp)
-                        }
-                    }
-                    val mine = s.meId != null && current.requestedById == s.meId
-                    val canVote = radio.signedIn != null && !mine
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        VoteButton(true, current.upvotes, current.myVote == 1, canVote) { radio.vote(1) }
-                        VoteButton(false, current.downvotes, current.myVote == -1, canVote) { radio.vote(-1) }
-                        if (radio.signedIn != null && radio.playlists?.likedId != null) {
-                            val p = radio.playlists!!
-                            HeartControl(saved = p.likedId in p.memberships, onLike = radio::like, onPick = { savingTo = true })
-                        }
-                        if (radio.signedIn == null) Text("Sign in to vote", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
-                        else if (mine) Text("Your request", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
-                    }
-                }
-            }
-        }
-        item(key = "buttons") {
-            Column(Modifier.padding(top = 12.dp)) {
-                // One line: it scrolls sideways rather than wrapping when the screen (or the font) is too narrow.
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    // Tracks play through the YouTube and SoundCloud plugins; where they can't run
-                    // each track would fall back to the station's page, loaded again every track,
-                    // so there's no Listen there.
-                    if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
-                    else if (listenHere) Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
-                    if (s != null) Button("Add", GlorpIcons.Plus, primary = false, onClick = ::toSearch)
-                    station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
-                }
-                Text(
-                    if (!listenHere) "Listening here isn't available on this device."
-                    else if (!tracksWithPicture) "Listen plays each track here, sound only."
-                    else if (radio.soundOnly) "Listen plays each track here, sound only (Settings, Player)." else "Listen plays each track here, with its picture.",
-                    color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                )
-            }
-        }
-        if (showListeners) radio.listeners?.let { l ->
-            item(key = "who") {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    Section("Listening", GlorpIcons.Headphones)
-                    Text(l.nicks.sorted().joinToString(", ").ifEmpty { "Nobody signed in shows as listening." }, color = Palette.White, fontSize = 13.sp)
-                    if (l.watching.isNotEmpty()) {
-                        Section("Watching the stream")
-                        Text(l.watching.sorted().joinToString(", "), color = Palette.White, fontSize = 13.sp)
-                    }
-                }
-            }
-        }
-        if (s != null && s.myNotices.isNotEmpty()) {
-            item(key = "noticesHead") { Section("About your tracks", null, Modifier.padding(horizontal = 12.dp)) }
-            items(s.myNotices, key = { "n" + it.queueItemId }) { n ->
-                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(n.title, color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(n.message, color = Palette.TextDim, fontSize = 12.sp)
-                    }
-                    TextButton(onClick = { radio.dismiss(n.queueItemId) }) { Text("OK", color = Palette.Blue) }
-                }
-            }
-        }
-        if (s != null) {
-            // The three lists as tabs: each starts at its own top; the tabs stay on top while one scrolls.
-            stickyHeader(key = "tabs") {
-                RadioTabs(tab, listOf("next" to "Up next · ${s.queue.size}", "mine" to "Your queue" + if (radio.signedIn != null) " · ${s.myQueue.size}" else "", "past" to "Played before")) { tab = it }
-            }
-            when (tab) {
-                "mine" -> if (radio.signedIn == null) {
-                    item(key = "mineSignIn") {
-                        Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                            Text("Sign in to DGG Radio to add tracks (by search or a link), join the rotation, vote and save tracks to your playlists.", color = Palette.TextDim, fontSize = 13.sp)
-                            Box(Modifier.padding(top = 10.dp)) { Button("Sign in", GlorpIcons.LogIn, primary = true, onClick = onSignIn) }
-                        }
-                    }
-                } else {
-                    item(key = "search") {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-                            val link = words.trim().startsWith("https://")
-                            fun go() {
-                                keyboard?.hide()
-                                if (link) { radio.add(words.trim()); words = "" } else radio.search(words, provider)
-                            }
-                            OutlinedTextField(
-                                words, { words = it }, singleLine = true,
-                                label = { Text("Search, or paste a YouTube or SoundCloud link") },
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(onSearch = { go() }),
-                                modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+        LazyColumn(Modifier.fillMaxWidth().weight(1f), state = list) {
+            item(key = "head") {
+                Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        Text(
+                            (s?.name ?: station?.name ?: "DGG Radio") + "  ▾",
+                            color = Palette.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.border(1.dp, RadioLine, RoundedCornerShape(6.dp)).background(Palette.Navy, RoundedCornerShape(6.dp))
+                                .clickable(role = Role.DropdownList) { radio.loadStations(); picking = true }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                        DropdownMenu(picking, { picking = false }) {
+                            for (st in radio.stations) DropdownMenuItem(
+                                text = {
+                                    Column {
+                                        Text(st.name, fontWeight = if (st.slug == radio.slug) FontWeight.Bold else FontWeight.Normal)
+                                        Text(listOfNotNull("${st.listenerCount} listening", st.nowPlaying).joinToString(" · "), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                },
+                                onClick = { picking = false; radio.pick(st.slug) },
                             )
-                            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (!link) for ((id, label) in listOf("all" to "All", "youtube" to "YouTube", "soundcloud" to "SoundCloud")) {
-                                    io.github.strawwaffle.glorp.community.Chip(label, provider == id) { provider = id; if (words.trim().length >= 2) radio.search(words, id) }
-                                }
-                                Box(Modifier.weight(1f))
-                                if (radio.searching) CircularProgressIndicator(color = Palette.Glorp, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
-                                else TextButton(onClick = ::go, enabled = words.trim().length >= 2) { Text(if (link) "Add" else "Search", color = Palette.Blue) }
-                            }
-                            radio.searchNote?.let { Text(it, color = Palette.TextDim, fontSize = 12.sp) }
                         }
                     }
-                    if (radio.results.isNotEmpty()) item(key = "resultsHead") {
-                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Section("Found", null, Modifier.weight(1f))
-                            TextButton(onClick = radio::clearResults) { Text("Clear", color = Palette.Blue, fontSize = 13.sp) }
-                        }
-                    }
-                    items(radio.results, key = { "r" + it.url }) { r ->
-                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Art(r.thumbnailUrl, 36)
-                            Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                                Text(r.title, color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(listOf(r.artist, clock(r.durationSeconds), if (r.provider == "soundcloud") "SoundCloud" else "YouTube").filter { it.isNotBlank() }.joinToString(" · "), color = Palette.TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            TextButton(onClick = { radio.add(r.url) }) { Text("Add", color = Palette.Blue) }
-                        }
-                    }
-                    // Your queue folds to one line, so search and its results stay in reach.
-                    if (s.myQueue.isNotEmpty()) item(key = "mineFold") {
+                    Box(Modifier.weight(1f))
+                    (radio.listeners?.count ?: s?.listenerCount)?.let { count ->
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                                .clickable(role = Role.Button, onClickLabel = if (mineFolded) "Show your queue" else "Hide your queue") { mineFolded = !mineFolded }
-                                .padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                            Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Who's listening") { showListeners = !showListeners }.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Section("Your queue · ${s.myQueue.size}", null, Modifier.weight(1f))
-                            androidx.compose.material3.Icon(
-                                GlorpIcons.ChevronDown, contentDescription = null, tint = Palette.TextDim,
-                                modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = if (mineFolded) 0f else 180f },
-                            )
+                            androidx.compose.material3.Icon(GlorpIcons.Headphones, contentDescription = null, tint = Palette.Blue, modifier = Modifier.size(16.dp))
+                            Text(" $count", color = Palette.Blue, fontSize = 13.sp)
                         }
                     }
-                    item(key = "mineHead") {
-                        Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                when {
-                                    s.myQueue.isEmpty() -> "Nothing waiting. Search above to add a track."
-                                    !s.inQueue -> "Join the rotation for your tracks to play."
-                                    else -> "You're in the rotation."
-                                },
-                                color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f),
-                            )
-                            if (s.myQueue.isNotEmpty() || s.inQueue) TextButton(onClick = { radio.seat(!s.inQueue) }) {
-                                Text(if (s.inQueue) "Leave the rotation" else "Join the rotation", color = Palette.Blue, fontSize = 13.sp)
+                    // Signing in and out, here rather than down a list.
+                    val name = radio.signedIn
+                    if (name == null) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, RadioLine, RoundedCornerShape(6.dp))
+                                .clickable(role = Role.Button, onClick = onSignIn).padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.Icon(GlorpIcons.LogIn, contentDescription = null, tint = Palette.White, modifier = Modifier.size(14.dp))
+                            Text(" Sign in", color = Palette.White, fontSize = 13.sp)
+                        }
+                    } else Box {
+                        Text(
+                            "$name  ▾", color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 140.dp).clip(RoundedCornerShape(6.dp)).border(1.dp, RadioLine, RoundedCornerShape(6.dp))
+                                .clickable(role = Role.DropdownList, onClickLabel = "Your DGG Radio account") { account = true }.padding(horizontal = 10.dp, vertical = 7.dp),
+                        )
+                        DropdownMenu(account, { account = false }) {
+                            Text("Signed in to DGG Radio as $name", fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                            DropdownMenuItem(text = { Text("Your profile, and Glorp under Connected sites") }, onClick = {
+                                account = false
+                                runCatching { uri.openUri(io.github.strawwaffle.glorp.community.RadioApi.SITE + "profile") }
+                            })
+                            DropdownMenuItem(text = { Text("Sign out") }, onClick = { account = false; radio.signOut() })
+                        }
+                    }
+                }
+            }
+            s?.stillHereUntil?.let { until ->
+                item(key = "still") {
+                    val left = ((until - now) / 1000).toInt()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).background(Palette.Orange.copy(alpha = 0.18f), RoundedCornerShape(8.dp)).padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (left > 0) "It's almost your turn. Want to keep your spot? ${left}s" else "Your turn is being passed over. Keep your spot?",
+                            color = Palette.White, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = radio::stillHere) { Text("Keep my spot", color = Palette.Glorp, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+            item(key = "now") {
+                Column {
+                    val current = s?.current
+                    Section("Now playing", GlorpIcons.RadioTower, Modifier.padding(start = 12.dp, top = 4.dp))
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp)) {
+                        Art(current?.media?.thumbnailUrl, 84)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            when {
+                                s == null && radio.unreachable -> Text("DGG Radio isn't answering. Trying again…", color = Palette.TextDim)
+                                s == null -> Text("Loading…", color = Palette.TextDim)
+                                !s.onAir -> Text("${s.name} is off air", color = Palette.White, fontWeight = FontWeight.Bold)
+                                current == null -> Text("Between tracks", color = Palette.White, fontWeight = FontWeight.Bold)
+                                else -> {
+                                    Text(current.media.title, color = Palette.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (current.media.artist.isNotBlank()) Text(current.media.artist, color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(current.requestedBy?.let { "requested by $it" } ?: "requester hidden until the end", color = Palette.TextDim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Provider(current.media.provider)
+                                }
                             }
                         }
                     }
-                    if (!mineFolded) items(s.myQueue.take(if (mineAll) Int.MAX_VALUE else SHOWN), key = { "m" + it.id }) { item ->
-                        Track(item, null) {
-                            if (item != s.myQueue.first()) IconAction(GlorpIcons.ToTop, "To the top") { radio.toTop(item.id) }
-                            IconAction(GlorpIcons.Trash, "Take back") { radio.withdraw(item.id) }
+                    if (s != null && current != null) {
+                        // How far in, as the site's player shows it: a bar, and the times either end.
+                        val at = elapsed(current, now)
+                        val length = current.media.durationSeconds.coerceAtLeast(1)
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.NavyLight)) {
+                                Box(Modifier.fillMaxWidth((at.toFloat() / length).coerceIn(0f, 1f)).height(4.dp).background(Palette.Glorp))
+                            }
+                            Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
+                                Text(radioClock(at), color = Palette.TextDim, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                                Text("−" + radioClock((current.media.durationSeconds - at).coerceAtLeast(0)), color = Palette.TextDim, fontSize = 11.sp)
+                            }
+                        }
+                        val mine = s.meId != null && current.requestedById == s.meId
+                        val canVote = radio.signedIn != null && !mine
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            VoteButton(true, current.upvotes, current.myVote == 1, canVote) { radio.vote(1) }
+                            VoteButton(false, current.downvotes, current.myVote == -1, canVote) { radio.vote(-1) }
+                            if (radio.signedIn != null && radio.playlists?.likedId != null) {
+                                val p = radio.playlists!!
+                                HeartControl(saved = p.likedId in p.memberships, onLike = radio::like, onPick = { savingTo = true })
+                            }
+                            if (radio.signedIn == null) Text("Sign in to vote", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+                            else if (mine) Text("Your request", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
                         }
                     }
-                    if (!mineFolded && s.myQueue.size > SHOWN) item(key = "mineAll") { ShowAll(s.myQueue.size, mineAll) { mineAll = !mineAll } }
                 }
-                "past" -> {
-                    if (radio.history.isEmpty()) item(key = "pastNone") { Text("Loading what played…", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }
-                    items(radio.history, key = { "h" + it.id }) { item ->
-                        val at = item.startedAt?.let { io.github.strawwaffle.glorp.community.stamp(it, local = true).substring(11, 16) }
-                        Track(item, listOfNotNull(at, "${item.upvotes} up, ${item.downvotes} down").joinToString(" · ")) {
-                            if (radio.signedIn != null && item.media.url.isNotBlank()) TextButton(onClick = { radio.add(item.media.url) }) { Text("Add", color = Palette.Blue) }
-                        }
+            }
+            item(key = "buttons") {
+                Column(Modifier.padding(top = 12.dp)) {
+                    // One line: it scrolls sideways rather than wrapping when the screen (or the font) is too narrow.
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Tracks play through the YouTube and SoundCloud plugins; where they can't run
+                        // each track would fall back to the station's page, loaded again every track,
+                        // so there's no Listen there.
+                        if (radio.listening) Button("Stop", GlorpIcons.Stop, primary = false) { radio.stop() }
+                        else if (listenHere) Button("Listen", GlorpIcons.Play, primary = true) { radio.listen(true) }
+                        if (s != null) Button("Add", GlorpIcons.Plus, primary = false, onClick = ::toSearch)
+                        station?.stream?.let { st -> Button("Watch on ${PlatformIcons.name(st.platform)}", null, primary = false) { radio.stoppedElsewhere(); onWatch(Embed(st.platform, st.id)) } }
                     }
-                    if (radio.historyMore) item(key = "pastMore") {
-                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            TextButton(onClick = { radio.loadHistory(more = true) }) { Text("Older", color = Palette.Blue) }
+                    Text(
+                        if (!listenHere) "Listening here isn't available on this device."
+                        else if (!tracksWithPicture) "Listen plays each track here, sound only."
+                        else if (radio.soundOnly) "Listen plays each track here, sound only (Settings, Player)." else "Listen plays each track here, with its picture.",
+                        color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                    if (s != null) RulesLink(s, Modifier.padding(horizontal = 12.dp)) { showRules = true }
+                }
+            }
+            if (showListeners) radio.listeners?.let { l ->
+                item(key = "who") {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        Section("Listening", GlorpIcons.Headphones)
+                        Text(l.nicks.sorted().joinToString(", ").ifEmpty { "Nobody signed in shows as listening." }, color = Palette.White, fontSize = 13.sp)
+                        if (l.watching.isNotEmpty()) {
+                            Section("Watching the stream")
+                            Text(l.watching.sorted().joinToString(", "), color = Palette.White, fontSize = 13.sp)
                         }
                     }
                 }
-                else -> {
-                    if (s.queue.isEmpty()) item(key = "nextNone") { Text("Nobody has a track waiting.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }
-                    items(s.queue.take(if (nextAll) Int.MAX_VALUE else SHOWN), key = { "q" + it.id }) { item -> Track(item, if (item.away) "away" else null) {} }
-                    if (s.queue.size > SHOWN) item(key = "nextAll") { ShowAll(s.queue.size, nextAll) { nextAll = !nextAll } }
+            }
+            if (s != null && s.myNotices.isNotEmpty()) {
+                item(key = "noticesHead") { Section("About your tracks", null, Modifier.padding(horizontal = 12.dp)) }
+                items(s.myNotices, key = { "n" + it.queueItemId }) { n ->
+                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(n.title, color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(n.message, color = Palette.TextDim, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { radio.dismiss(n.queueItemId) }) { Text("OK", color = Palette.Blue) }
+                    }
+                }
+            }
+            if (s != null) {
+                // The three lists as tabs: each starts at its own top; the tabs stay on top while one scrolls.
+                stickyHeader(key = "tabs") {
+                    RadioTabs(tab, listOf("next" to "Up next · ${s.queue.size}", "mine" to "Your queue" + if (radio.signedIn != null) " · ${s.myQueue.size}" else "", "past" to "Played before")) { tab = it }
+                }
+                when (tab) {
+                    "mine" -> if (radio.signedIn == null) {
+                        item(key = "mineSignIn") {
+                            Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                                Text("Sign in to DGG Radio to add tracks (by search or a link), join the rotation, vote and save tracks to your playlists.", color = Palette.TextDim, fontSize = 13.sp)
+                                s.limit?.let { LimitLine(it) }
+                                Box(Modifier.padding(top = 10.dp)) { Button("Sign in", GlorpIcons.LogIn, primary = true, onClick = onSignIn) }
+                            }
+                        }
+                    } else {
+                        item(key = "search") {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                val link = words.trim().startsWith("https://")
+                                fun go() {
+                                    keyboard?.hide()
+                                    if (link) { radio.add(words.trim()); words = "" } else radio.search(words, provider)
+                                }
+                                OutlinedTextField(
+                                    words, { words = it }, singleLine = true,
+                                    label = { Text("Search, or paste a YouTube or SoundCloud link") },
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = { go() }),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                                )
+                                Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!link) for ((id, label) in listOf("all" to "All", "youtube" to "YouTube", "soundcloud" to "SoundCloud")) {
+                                        io.github.strawwaffle.glorp.community.Chip(label, provider == id) { provider = id; if (words.trim().length >= 2) radio.search(words, id) }
+                                    }
+                                    Box(Modifier.weight(1f))
+                                    if (radio.searching) CircularProgressIndicator(color = Palette.Glorp, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                    else TextButton(onClick = ::go, enabled = words.trim().length >= 2) { Text(if (link) "Add" else "Search", color = Palette.Blue) }
+                                }
+                                s.limit?.let { LimitLine(it) }
+                                RulesLink(s) { showRules = true }
+                                radio.searchNote?.let { Text(it, color = Palette.TextDim, fontSize = 12.sp) }
+                            }
+                        }
+                        if (radio.results.isNotEmpty()) item(key = "resultsHead") {
+                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Section("Found", null, Modifier.weight(1f))
+                                TextButton(onClick = radio::clearResults) { Text("Clear", color = Palette.Blue, fontSize = 13.sp) }
+                            }
+                        }
+                        items(radio.results, key = { "r" + it.url }) { r ->
+                            val refusal = s.refusal(r)
+                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Art(r.thumbnailUrl, 36)
+                                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                                    Text(r.title, color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(listOf(r.artist, radioClock(r.durationSeconds), if (r.provider == "soundcloud") "SoundCloud" else "YouTube").filter { it.isNotBlank() }.joinToString(" · "), color = Palette.TextDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Warning(refusal ?: s.limit?.note(r.durationSeconds))
+                                }
+                                if (r.provider == "soundcloud" || r.youtubeId != null) {
+                                    val open = radio.previewing == r.url
+                                    IconAction(if (open) GlorpIcons.Stop else GlorpIcons.Play, if (open) "Close the preview of ${r.title}" else "Preview ${r.title}") { radio.preview(r) }
+                                }
+                                AddButton(refusal == null) { radio.add(r.url) }
+                            }
+                        }
+                        // Your queue folds to one line, so search and its results stay in reach.
+                        if (s.myQueue.isNotEmpty()) item(key = "mineFold") {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 44.dp)
+                                    .clickable(role = Role.Button, onClickLabel = if (mineFolded) "Show your queue" else "Hide your queue") { mineFolded = !mineFolded }
+                                    .padding(start = 12.dp, end = 12.dp, top = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Section("Your queue · ${s.myQueue.size}", null, Modifier.weight(1f))
+                                androidx.compose.material3.Icon(
+                                    GlorpIcons.ChevronDown, contentDescription = null, tint = Palette.TextDim,
+                                    modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = if (mineFolded) 0f else 180f },
+                                )
+                            }
+                        }
+                        item(key = "mineHead") {
+                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    when {
+                                        s.myQueue.isEmpty() -> "Nothing waiting. Search above to add a track."
+                                        !s.inQueue -> "Join the rotation for your tracks to play."
+                                        else -> "You're in the rotation."
+                                    },
+                                    color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                                )
+                                if (s.myQueue.isNotEmpty() || s.inQueue) TextButton(onClick = { radio.seat(!s.inQueue) }) {
+                                    Text(if (s.inQueue) "Leave the rotation" else "Join the rotation", color = Palette.Blue, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                        if (!mineFolded) items(s.myQueue.take(if (mineAll) Int.MAX_VALUE else SHOWN), key = { "m" + it.id }) { item ->
+                            Track(item, null, s.limit) {
+                                if (item != s.myQueue.first()) IconAction(GlorpIcons.ToTop, "To the top") { radio.toTop(item.id) }
+                                IconAction(GlorpIcons.Trash, "Take back") { radio.withdraw(item.id) }
+                            }
+                        }
+                        if (!mineFolded && s.myQueue.size > SHOWN) item(key = "mineAll") { ShowAll(s.myQueue.size, mineAll) { mineAll = !mineAll } }
+                    }
+                    "past" -> {
+                        if (radio.history.isEmpty()) item(key = "pastNone") { Text("Loading what played…", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }
+                        items(radio.history, key = { "h" + it.id }) { item ->
+                            val at = item.startedAt?.let { io.github.strawwaffle.glorp.community.stamp(it, local = true).substring(11, 16) }
+                            Track(item, listOfNotNull(at, "${item.upvotes} up, ${item.downvotes} down").joinToString(" · ")) {
+                                if (radio.signedIn != null && item.media.url.isNotBlank()) AddButton(s.limit?.refuses(item.media.durationSeconds) != true) { radio.add(item.media.url) }
+                            }
+                        }
+                        if (radio.historyMore) item(key = "pastMore") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                TextButton(onClick = { radio.loadHistory(more = true) }) { Text("Older", color = Palette.Blue) }
+                            }
+                        }
+                    }
+                    else -> {
+                        if (s.queue.isEmpty()) item(key = "nextNone") { Text("Nobody has a track waiting.", color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(12.dp)) }
+                        items(s.queue.take(if (nextAll) Int.MAX_VALUE else SHOWN), key = { "q" + it.id }) { item -> Track(item, if (item.away) "away" else null, s.limit) {} }
+                        if (s.queue.size > SHOWN) item(key = "nextAll") { ShowAll(s.queue.size, nextAll) { nextAll = !nextAll } }
+                    }
                 }
             }
         }
@@ -475,15 +487,69 @@ fun RadioView(radio: Radio, onWatch: (Embed) -> Unit, onSignIn: () -> Unit) {
 }
 
 @Composable
-private fun Track(item: RadioItem, mark: String?, actions: @Composable () -> Unit) {
+private fun Track(item: RadioItem, mark: String?, limit: RadioLimit? = null, actions: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Art(item.media.thumbnailUrl, 30)
         Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
             Text(listOf(item.media.title, item.media.artist).filter { it.isNotBlank() }.joinToString(" · "), color = Palette.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(item.requestedBy, clock(item.media.durationSeconds), mark).joinToString(" · "), color = Palette.TextDim, fontSize = 11.sp)
+            Text(listOfNotNull(item.requestedBy, radioClock(item.media.durationSeconds), mark).joinToString(" · "), color = Palette.TextDim, fontSize = 11.sp)
+            Warning(limit?.note(item.media.durationSeconds))
         }
         actions()
     }
+}
+
+/** How long the station's tracks may be, where they're added. */
+@Composable
+private fun LimitLine(limit: RadioLimit) {
+    Text(limit.text, color = Palette.TextDim, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+}
+
+/** Under a track: why the station refuses it, or holds it back. */
+@Composable
+private fun Warning(text: String?) {
+    if (text != null) Text(text, color = Palette.Orange, fontSize = 11.sp)
+}
+
+/** Add, off for a track the station would refuse. */
+@Composable
+private fun AddButton(fits: Boolean, onAdd: () -> Unit) {
+    TextButton(onClick = onAdd, enabled = fits) { Text("Add", color = if (fits) Palette.Blue else Palette.TextDim) }
+}
+
+/** Opens [StationRules]; nothing for a station with neither rules nor a description. */
+@Composable
+private fun RulesLink(s: RadioSnapshot, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    if (s.rules.isEmpty() && s.description.isEmpty()) return
+    TextButton(onClick = onOpen, modifier = modifier, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+        Text(if (s.rules.isEmpty()) "About ${s.name}" else "Station rules · ${s.rules.size}", color = Palette.Blue, fontSize = 13.sp)
+    }
+}
+
+/** What the station says about itself, how long tracks may be, and its rules, as its page lists them. */
+@Composable
+private fun StationRules(s: RadioSnapshot, onClose: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(s.name) },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (s.rules.isNotEmpty()) item { Text("Rules", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+                items(s.rules.size) { i ->
+                    val rule = s.rules[i]
+                    Column {
+                        Text("${i + 1}. ${rule.name}", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        rule.from?.let { Text("from $it", fontSize = 12.sp, color = Palette.TextDim) }
+                        if (rule.description.isNotEmpty()) Text(rule.description, fontSize = 13.sp)
+                    }
+                }
+                item { Text("About this station", fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+                items(s.description.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }) { Text(it.trim(), fontSize = 13.sp) }
+                s.limit?.let { item { Text(it.text, fontSize = 13.sp) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Done") } },
+    )
 }
 
 // DGG Radio's own colours for what they mean (its site's tokens): an active like, an active dislike, the lines.
@@ -649,7 +715,7 @@ fun RadioArtwork(embed: Embed, modifier: Modifier) {
         Column(Modifier.padding(start = 14.dp).width(220.dp)) {
             Text(item.media.title, color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOfNotNull(item.media.artist.takeIf { it.isNotBlank() }, item.requestedBy?.let { "requested by $it" }).joinToString(" · "), color = androidx.compose.ui.graphics.Color(0xFFB4B8C0), fontSize = 12.sp, maxLines = 2)
-            Text("DGG Radio · sound only", color = androidx.compose.ui.graphics.Color(0xFFB4B8C0), fontSize = 11.sp)
+            Text(if (io.github.strawwaffle.glorp.video.RadioTracks.isPreview(embed)) "Preview · sound only" else "DGG Radio · sound only", color = androidx.compose.ui.graphics.Color(0xFFB4B8C0), fontSize = 11.sp)
         }
     }
 }
