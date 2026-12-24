@@ -53,6 +53,37 @@ data class RadioItem(
     val away: Boolean = false,
 )
 
+/** m:ss, as DGG Radio writes a track's length and its limit. */
+fun radioClock(seconds: Int): String = "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}"
+
+/**
+ * How long a station's tracks may be. Over [maxSeconds] one is refused; over
+ * [nowSeconds] (lower while [people] in the queue share the limit) it can be
+ * queued, but waits until the queue is smaller.
+ */
+data class RadioLimit(val maxSeconds: Int, val nowSeconds: Int, val people: Int) {
+    fun refuses(seconds: Int): Boolean = seconds > maxSeconds
+
+    /** The limit in words, for where tracks are added. */
+    val text: String get() = "Tracks can be up to ${radioClock(maxSeconds)} long." +
+        if (nowSeconds < maxSeconds) " With $people in the queue it's ${radioClock(nowSeconds)} for now; longer ones wait until the queue is smaller." else ""
+
+    /** What the limit means for a track of [seconds], or null when it fits. */
+    fun note(seconds: Int): String? = when {
+        refuses(seconds) -> "over the ${radioClock(maxSeconds)} limit"
+        seconds > nowSeconds -> "over ${radioClock(nowSeconds)} for now, waits"
+        else -> null
+    }
+}
+
+/** Where YouTube lets a video play: only in [allowed], or not in [blocked]; null lists say nothing. */
+data class RadioRegions(val allowed: Set<String>?, val blocked: Set<String>?) {
+    fun playsIn(country: String): Boolean = country.uppercase().let { it !in blocked.orEmpty() && (allowed == null || it in allowed) }
+}
+
+/** One of a station's rules; [from] names the station it's kept at, when this one only follows it. */
+data class RadioRule(val name: String, val description: String, val from: String?)
+
 data class RadioNotice(val queueItemId: String, val title: String, val message: String)
 
 /** A station as `GET /api/stations/:slug` gives it, what Glorp uses of it. */
@@ -74,7 +105,22 @@ data class RadioSnapshot(
     val stillHereUntil: Long?,
     val queueNotice: String?,
     val myNotices: List<RadioNotice>,
-)
+    /** Null when the station's answer doesn't say. */
+    val limit: RadioLimit?,
+    /** What the station says about itself, its paragraphs apart by empty lines. */
+    val description: String,
+    val rules: List<RadioRule>,
+    /** The country it plays from (its two-letter code): a video blocked there is refused. */
+    val country: String?,
+) {
+    /** Why the station would refuse [result], or null when it wouldn't. */
+    fun refusal(result: RadioSearchResult): String? = when {
+        limit?.refuses(result.durationSeconds) == true -> limit.note(result.durationSeconds)
+        country != null && result.regions?.playsIn(country) == false ->
+            "blocked in the station's country ($country)"
+        else -> null
+    }
+}
 
 data class RadioStationInfo(val slug: String, val name: String, val listenerCount: Int, val nowPlaying: String?, val stream: Embedded?) {
     data class Embedded(val platform: String, val id: String)
@@ -82,7 +128,12 @@ data class RadioStationInfo(val slug: String, val name: String, val listenerCoun
 
 data class RadioListeners(val count: Int, val nicks: Set<String>, val watching: Set<String>)
 
-data class RadioSearchResult(val provider: String, val url: String, val title: String, val artist: String, val durationSeconds: Int, val thumbnailUrl: String?)
+data class RadioSearchResult(val provider: String, val url: String, val title: String, val artist: String, val durationSeconds: Int, val thumbnailUrl: String?, val regions: RadioRegions? = null) {
+    /** YouTube's id of the video, else null. */
+    val youtubeId: String? get() = if (provider != "youtube") null else runCatching { io.ktor.http.Url(url) }.getOrNull()?.let {
+        if (it.host == "youtu.be") it.encodedPath.trim('/') else it.parameters["v"]
+    }?.takeIf { it.isNotBlank() }
+}
 
 data class RadioPlaylists(val likedId: String?, val all: List<Pair<String, String>>, val memberships: Set<String>)
 
@@ -193,6 +244,10 @@ class RadioApi(private val http: HttpClient, private val base: String = API) {
                 artist = o.radioText("artist") ?: "",
                 durationSeconds = o["durationSeconds"]?.jsonPrimitive?.intOrNull ?: 0,
                 thumbnailUrl = o.radioText("thumbnailUrl"),
+                regions = (o["regions"] as? JsonObject)?.let { r ->
+                    fun codes(key: String) = (r[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.uppercase() }?.toSet()
+                    RadioRegions(codes("allowed"), codes("blocked"))
+                },
             )
         }
         val note = when (body.radioText("youtube")) {
@@ -256,6 +311,7 @@ private fun parseItem(e: JsonElement?): RadioItem? {
 internal fun parseRadioSnapshot(o: JsonObject, now: Long = kotlin.time.Clock.System.now().toEpochMilliseconds()): RadioSnapshot? {
     val station = o["station"] as? JsonObject ?: return null
     val me = o["me"] as? JsonObject
+    val settings = o["settings"] as? JsonObject
     return RadioSnapshot(
         slug = station.radioText("slug") ?: return null,
         name = station.radioText("name") ?: "DGG Radio",
@@ -274,6 +330,16 @@ internal fun parseRadioSnapshot(o: JsonObject, now: Long = kotlin.time.Clock.Sys
         myNotices = (o["myNotices"] as? JsonArray).orEmpty().mapNotNull { n ->
             val no = n as? JsonObject ?: return@mapNotNull null
             RadioNotice(no.radioText("queueItemId") ?: return@mapNotNull null, no.radioText("title") ?: "", no.radioText("message") ?: "")
+        },
+        description = settings?.radioText("description").orEmpty().trim(),
+        rules = (o["rules"] as? JsonArray).orEmpty().mapNotNull { r ->
+            val rule = r as? JsonObject ?: return@mapNotNull null
+            RadioRule(rule.radioText("name") ?: return@mapNotNull null, rule.radioText("description").orEmpty().trim(), (rule["station"] as? JsonObject)?.radioText("name"))
+        },
+        country = settings?.radioText("targetCountry"),
+        limit = settings?.get("maxDurationSeconds")?.jsonPrimitive?.intOrNull?.let { max ->
+            val shared = o["durationLimit"] as? JsonObject
+            RadioLimit(max, shared?.get("seconds")?.jsonPrimitive?.intOrNull ?: max, shared?.get("people")?.jsonPrimitive?.intOrNull ?: 0)
         },
     )
 }

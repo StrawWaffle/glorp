@@ -32,7 +32,7 @@ data class Embed(val platform: String, val id: String, val startSeconds: Int? = 
             // A video file linked in chat: the native player plays it (see video.Resolver); the web view, the file itself.
             io.github.strawwaffle.glorp.video.FILE_PLATFORM -> this.id.takeIf { it.startsWith("https://") }
             // A DGG Radio track the app can't play itself: the station's own page plays the station.
-            io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM -> this.id.substringBefore(':').let { slug ->
+            io.github.strawwaffle.glorp.video.RadioTracks.PLATFORM -> io.github.strawwaffle.glorp.video.RadioTracks.previewUrl(this) ?: this.id.substringBefore(':').let { slug ->
                 io.github.strawwaffle.glorp.community.RadioApi.SITE + if (slug == "main") "" else "s/$slug"
             }
             LinkersStream.PLATFORM -> LinkersStream.playerUrl(id)

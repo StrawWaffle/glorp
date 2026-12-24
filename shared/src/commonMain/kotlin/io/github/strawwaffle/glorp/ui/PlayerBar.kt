@@ -145,6 +145,7 @@ fun PlayerBar(
             )
             Text(
                 replay?.let { replayNote(it) }
+                    ?: "Only you hear this".takeIf { io.github.strawwaffle.glorp.video.RadioTracks.isPreview(embed) }
                     ?: io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)?.let { item -> item.requestedBy?.let { "Requested by $it · listening here" } ?: "Listening here" }
                     ?: barNote(picked, if (embed == null) OtherStreams.Show else otherStreams),
                 color = Palette.OnBar,

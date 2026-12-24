@@ -223,7 +223,7 @@ internal fun label(embed: Embed, live: LiveState): String {
         return (listing.displayName ?: embed.key) + (listing.title?.let { ": $it" } ?: "")
     }
     io.github.strawwaffle.glorp.video.RadioTracks.itemOf(embed)?.let { item ->
-        return "DGG Radio: " + listOf(item.media.title, item.media.artist).filter { it.isNotBlank() }.joinToString(" · ")
+        return (if (io.github.strawwaffle.glorp.video.RadioTracks.isPreview(embed)) "Preview: " else "DGG Radio: ") + listOf(item.media.title, item.media.artist).filter { it.isNotBlank() }.joinToString(" · ")
     }
     if (embed.platform == io.github.strawwaffle.glorp.community.DvrReplays.PLATFORM) {
         return io.github.strawwaffle.glorp.community.DvrReplays.item(embed.id)?.title ?: "Replay"

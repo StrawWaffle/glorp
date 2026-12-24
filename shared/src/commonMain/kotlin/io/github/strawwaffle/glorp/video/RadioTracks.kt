@@ -1,7 +1,10 @@
 package io.github.strawwaffle.glorp.video
 
 import io.github.strawwaffle.glorp.community.RadioItem
+import io.github.strawwaffle.glorp.community.RadioMedia
+import io.github.strawwaffle.glorp.community.RadioSearchResult
 import io.github.strawwaffle.glorp.site.Embed
+import io.ktor.http.encodeURLParameter
 import kotlin.time.Clock
 
 /**
@@ -12,6 +15,7 @@ import kotlin.time.Clock
  */
 object RadioTracks {
     const val PLATFORM = "radio"
+    private const val PREVIEW = "preview-"
 
     /** Sound only (the default): no picture, a fraction of the data. */
     @kotlin.concurrent.Volatile
@@ -23,6 +27,29 @@ object RadioTracks {
     private val ready = LinkedHashMap<String, Playable>()
 
     fun embed(slug: String, item: RadioItem) = Embed(PLATFORM, "$slug:${item.id}")
+
+    /** A search result to listen to before adding it: played from its start, as nobody's request. */
+    fun preview(slug: String, result: RadioSearchResult): Embed {
+        val media = RadioMedia(
+            id = "", provider = result.provider, providerMediaId = result.youtubeId ?: "", url = result.url,
+            title = result.title, artist = result.artist, durationSeconds = result.durationSeconds, thumbnailUrl = result.thumbnailUrl,
+        )
+        val item = RadioItem(PREVIEW + result.url, media, requestedBy = null, requestedById = null, startedAt = null, upvotes = 0, downvotes = 0, myVote = 0)
+        put(item, 0)
+        return embed(slug, item)
+    }
+
+    fun isPreview(embed: Embed?): Boolean = embed?.platform == PLATFORM && embed.id.substringAfter(':').startsWith(PREVIEW)
+
+    /** The provider's own player for a preview the app can't play itself; null for a station's track. */
+    fun previewUrl(embed: Embed): String? {
+        val media = itemOf(embed)?.takeIf { isPreview(embed) }?.media ?: return null
+        return when {
+            media.provider == "soundcloud" -> "https://w.soundcloud.com/player/?url=${media.url.encodeURLParameter()}&auto_play=true&visual=false&hide_related=true&show_comments=false&show_reposts=false"
+            media.providerMediaId.isNotEmpty() -> "https://www.youtube.com/embed/${media.providerMediaId.encodeURLParameter()}?autoplay=1&playsinline=1"
+            else -> null
+        }
+    }
 
     fun itemOf(embed: Embed?): RadioItem? = embed?.takeIf { it.platform == PLATFORM }?.let { entries[it.id.substringAfter(':')]?.item }
 

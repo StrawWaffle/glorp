@@ -33,6 +33,8 @@ class Radio(
     private val scope: CoroutineScope,
     private val tokens: SecretStore,
     private val prefs: ChatPrefs,
+    /** The data saver to the player (tests have none). */
+    private val savesData: (Boolean) -> Unit = { io.github.strawwaffle.glorp.video.dataSaverOnMobile(it) },
 ) {
     private val api = RadioApi(http)
 
@@ -68,6 +70,10 @@ class Radio(
     var searchNote by mutableStateOf<String?>(null)
         private set
 
+    /** The search result being previewed (its address), or null. The station's next track waits while one is. */
+    var previewing by mutableStateOf<String?>(null)
+        private set
+
     /** Playing the station here, track by track. */
     var listening by mutableStateOf(false)
         private set
@@ -76,6 +82,8 @@ class Radio(
 
     /** Hands a new track to the player (the app decides how, on screen or off). */
     var onTrack: (Embed) -> Unit = {}
+    /** Plays a search result's preview in the player; null: the preview is over, back to what played before it. */
+    var onPreview: (Embed?) -> Unit = {}
     /** Stop pressed: the player lets go of the radio's track. */
     var onStop: () -> Unit = {}
     /** Looks a track up ahead (the player's resolver), so it starts without a gap. */
@@ -101,7 +109,7 @@ class Radio(
     fun soundOnly(on: Boolean) { soundOnly = on; prefs.put(SOUND_ONLY_KEY, on.toString()); RadioTracks.audioOnly = on }
     fun line(mode: String) { line = mode; prefs.put(LINE_KEY, mode) }
     fun marks(on: Boolean) { marks = on; prefs.put(MARKS_KEY, on.toString()) }
-    fun dataSaver(on: Boolean) { dataSaver = on; prefs.put(DATA_SAVER_KEY, on.toString()); io.github.strawwaffle.glorp.video.dataSaverOnMobile(on) }
+    fun dataSaver(on: Boolean) { dataSaver = on; prefs.put(DATA_SAVER_KEY, on.toString()); savesData(on) }
 
     private var loop: Job? = null
     private var presenceJob: Job? = null
@@ -113,7 +121,7 @@ class Radio(
 
     init {
         RadioTracks.audioOnly = soundOnly
-        io.github.strawwaffle.glorp.video.dataSaverOnMobile(dataSaver)
+        savesData(dataSaver)
         tokens.load()?.let { saved ->
             val (token, name) = saved.split('\n', limit = 2).let { it[0] to it.getOrNull(1) }
             if (token.isNotBlank()) { api.token = token; signedIn = name?.takeIf { it.isNotBlank() } ?: "you" }
@@ -152,7 +160,7 @@ class Radio(
     /** Plays the station here (the track on air, from where it is), or stops. */
     fun listen(on: Boolean) {
         listening = on
-        if (!on) handedOver = null
+        if (!on) handedOver = null else previewing = null
         update()
         if (on) scope.launch {
             if (snapshot == null) refresh()
@@ -164,6 +172,7 @@ class Radio(
     fun stop() {
         if (!listening) return
         listen(false)
+        previewing = null
         onStop()
     }
 
@@ -236,6 +245,8 @@ class Radio(
         if (s.slug != slug) return
         lastRevision = s.revision
         snapshot = s
+        // Dev builds' made-up station says who's signed in (DevDemo.answers).
+        if (io.github.strawwaffle.glorp.chat.DevDemo.answers.isNotEmpty()) signedIn = s.me
         s.queueNotice?.let { message = it }
         s.current?.let { RadioTracks.put(it, s.clockOffsetMs) }
         if (listening) handOver()
@@ -248,8 +259,10 @@ class Radio(
     private fun handOver() {
         val s = snapshot ?: return
         val current = s.current ?: return
-        if (current.id == handedOver) return
+        if (current.id == handedOver || previewing != null) return
         handedOver = current.id
+        // Again: a few previews since would have pushed it out.
+        RadioTracks.put(current, s.clockOffsetMs)
         onTrack(RadioTracks.embed(s.slug, current))
     }
 
@@ -349,6 +362,7 @@ class Radio(
 
     fun search(words: String, provider: String) {
         if (words.trim().length < 2) return
+        closePreview()
         searching = true
         scope.launch {
             val (found, note) = api.search(words.trim(), provider)
@@ -358,8 +372,24 @@ class Radio(
         }
     }
 
+    /** Plays [result] here before it's added, in place of what's on; again, it closes. Nothing goes to the station. */
+    fun preview(result: RadioSearchResult) {
+        if (previewing == result.url) return closePreview()
+        previewing = result.url
+        onPreview(RadioTracks.preview(slug, result))
+    }
+
+    /** The preview over: the station again, where it is now, if it was playing here; else what played before. */
+    fun closePreview() {
+        if (previewing == null) return
+        previewing = null
+        handedOver = null
+        if (listening && snapshot?.current != null) handOver() else onPreview(null)
+    }
+
     /** Puts the search results away. */
     fun clearResults() {
+        closePreview()
         results = emptyList()
         searchNote = null
     }
