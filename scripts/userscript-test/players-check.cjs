@@ -28,7 +28,7 @@ const { chromium } = require(pwPath);
 const src = fs.readFileSync(path.join(__dirname, "..", "..", "pages/userscript/glorp.user.js"), "utf8");
 const a = src.indexOf("  // ---- Stream players: page\n"), b = src.indexOf("  // ---- end of Stream players: page\n");
 assert(a > 0 && b > a, "the Stream players: page block is in the userscript");
-const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests, glorpPlayerPage];")().map(String).join("\n");
+const page = new Function(src.slice(a, b) + "\nreturn [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsDated, hlsFull, hlsMerged, clipRequests, glorpPlayerPage];")().map(String).join("\n");
 
 const CONFIG = { kick: true, at: true, catchUp: 1.5, behind: 3.5 };
 function init(kind, before, config) {
@@ -575,8 +575,8 @@ async function until(fn, ms, what) {
     }
 
     // Linkers: the real embed page from linkers.ooo, its bootstrap answering "live" for a
-    // stand-in stream ffmpeg makes here (MPEG-TS with PROGRAM-DATE-TIME as Linkers' own, but 4 s
-    // pieces and 24 s listed, deleted once off the list, so a short pause outlasts it).
+    // stand-in stream ffmpeg makes here (MPEG-TS in 4 s pieces without PROGRAM-DATE-TIME, as
+    // Linkers' own; 24 s listed, deleted once off the list, so a short pause outlasts it).
     const vendor = fs.readFileSync(path.join(__dirname, "..", "..", "pages/userscript/vendor", /vendor\/(hls-[\d.]+\.js)/.exec(src)[1]), "utf8");
     const dir = fs.mkdtempSync(path.join(require("os").tmpdir(), "glorp-linkers-"));
     fs.mkdirSync(path.join(dir, "720p"));
@@ -584,7 +584,7 @@ async function until(fn, ms, what) {
       "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=30", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
       "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0", "-b:v", "1500k",
       "-c:a", "aac", "-b:a", "96k", "-f", "hls", "-hls_segment_type", "mpegts", "-hls_time", "4", "-hls_list_size", "6",
-      "-hls_flags", "delete_segments+independent_segments+program_date_time", "-master_pl_name", "master.m3u8", "-var_stream_map", "v:0,a:0,name:720p",
+      "-hls_flags", "delete_segments+independent_segments", "-master_pl_name", "master.m3u8", "-var_stream_map", "v:0,a:0,name:720p",
       "-hls_segment_filename", path.join(dir, "%v", "segment-%d.ts"), path.join(dir, "%v", "index.m3u8")], { stdio: "ignore" });
     ff.on("error", () => {});
     try {
@@ -622,6 +622,16 @@ async function until(fn, ms, what) {
         await until(async () => /Stand-in/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-top").textContent)), 15000, "the channel");
         assert(/A stand-in stream/.test(await p.evaluate(() => document.querySelector("#glorp-player .gp-top").textContent)), "the title");
         await until(async () => / s behind|Live/.test(await status(p)), 10000, "the status");
+        // The timeline, though the playlist has no times: shown, and a press on it goes back there.
+        await until(() => p.evaluate(() => !document.querySelector("#glorp-player .gp-line").hidden), 15000, "the timeline shows");
+        await sleep(6000);
+        await wake(p);
+        const before = await behindL(p), line = await p.evaluate(() => { const r = document.querySelector("#glorp-player .gp-line").getBoundingClientRect(); return { x: r.x, y: r.y + r.height / 2, w: r.width }; });
+        await p.mouse.move(line.x + line.w * 0.9, line.y);
+        await until(() => p.evaluate(() => [...document.querySelectorAll("#glorp-player img")].some((i) => i.src && i.complete && i.naturalWidth > 0)), 5000, "a picture on the timeline that the page's rules let in");
+        await p.mouse.click(line.x + line.w * 0.15, line.y);
+        await until(async () => (await behindL(p)) > before + 3, 5000, "rewound from " + before);
+        await until(() => p.evaluate(() => { const v = document.getElementById("glorp-linkers-video"); return !v.paused && v.readyState >= 3; }), 5000, "plays on from there");
         assert(await p.evaluate(() => window.__log.some((l) => /^playing stand-in's stream$/.test(l))), "logged: " + (await p.evaluate(() => window.__log)).join(" / "));
         await wake(p);
         await p.click("#glorp-player button[aria-label=Settings]");
@@ -646,6 +656,19 @@ async function until(fn, ms, what) {
         assert(await p.evaluate((k) => { const b = document.getElementById("glorp-linkers-video").buffered; return b.length > 0 && b.start(0) <= k + 0.5; }, kept), "kept from before the pause");
         const log = await p.evaluate(() => window.__log);
         assert(!log.some((l) => /jumped ahead/.test(l)), "no jump by itself: " + log.join(" / "));
+        await p.close();
+      });
+      await check("Linkers (stand-in): a pause shorter than what it lists, saved: back to its own playlist without an error", async () => {
+        const p = await linkersPage(Object.assign({}, CONFIG, { saveAt: 256 }));
+        await until(() => p.evaluate(() => { const v = document.getElementById("glorp-linkers-video"); return v && !v.paused && v.currentTime > 6; }), 40000, "playing");
+        await playL(p);
+        await sleep(7000);
+        await playL(p);
+        await until(() => p.evaluate(() => window.__log.some((l) => /what was saved is dropped/.test(l))), 20000, "saving ends");
+        await sleep(9000);
+        const log = await p.evaluate(() => window.__log);
+        assert(!log.some((l) => /hls\.js stopped/.test(l)), "no error: " + log.join(" / "));
+        assert(await p.evaluate(() => { const v = document.getElementById("glorp-linkers-video"); return !v.paused && v.readyState >= 3; }), "plays on");
         await p.close();
       });
       await check("Linkers (stand-in): nothing saved and paused past what it lists: back at live, and it says so", async () => {

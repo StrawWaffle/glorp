@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "
 const start = src.indexOf("  // ---- Stream players: page\n");
 const end = src.indexOf("  // ---- end of Stream players: page\n");
 assert(start > 0 && end > start, "the Stream players: page block is in the userscript");
-const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests } = new Function(src.slice(start, end) +
-  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests };")();
+const { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsDated, hlsFull, hlsMerged, clipRequests } = new Function(src.slice(start, end) +
+  "\nreturn { catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsDated, hlsFull, hlsMerged, clipRequests };")();
 const cfgStart = src.indexOf("  var PLAYER_BEHIND = ");
 const { playerConfig } = new Function(src.slice(cfgStart, src.indexOf("  // ---- Stream players: page\n")) + "\nreturn { playerConfig };")();
 
@@ -193,6 +193,32 @@ test("MPEG-TS (Linkers): the merged playlist has no start piece line", () => {
   const text = hlsMerged([{ sn: 5, dur: 6, pdt: "a", url: d + "segment-5.ts" }], [{ sn: 6, dur: 6, pdt: "b", url: d + "segment-6.ts" }], null, 6, null);
   assert.doesNotMatch(text, /EXT-X-MAP/);
   assert.deepStrictEqual(text.split("\n").filter((l) => l && l[0] !== "#"), [d + "segment-5.ts", d + "segment-6.ts"]);
+});
+
+test("Linkers: a playlist without times gets them, the same on every copy, and on across a gap", () => {
+  const list = (seq, durs) => "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:" + seq + "\n" + durs.map((d, i) => "#EXTINF:" + d.toFixed(6) + ",\nsegment-" + (seq + i) + ".ts").join("\n") + "\n";
+  const times = (text) => Object.fromEntries(hlsNumbered(text, "https://x.invalid/a/").pieces.map((p) => [p.sn, Date.parse(p.pdt)]));
+  const now = Date.parse("2026-12-25T23:00:00Z"), clock = {};
+  // The first one ends now.
+  assert.deepStrictEqual(times(hlsDated(list(10, [4, 5, 3]), clock, now)), { 10: now - 12000, 11: now - 8000, 12: now - 3000 });
+  // Later ones go on from it, whatever the time is by then.
+  assert.deepStrictEqual(times(hlsDated(list(12, [3, 4]), clock, now + 9000)), { 12: now - 3000, 13: now });
+  // An older copy that comes late says the same.
+  assert.deepStrictEqual(times(hlsDated(list(9, [2, 4, 5]), clock, now + 9000)), { 9: now - 14000, 10: now - 12000, 11: now - 8000 });
+  // Two pieces never seen (14, 15) count as long as the listed ones are on average.
+  assert.deepStrictEqual(times(hlsDated(list(16, [3, 5]), clock, now + 99000)), { 16: now + 4000 + 8000, 17: now + 4000 + 8000 + 3000 });
+  // Left alone: times of its own, and a master playlist.
+  const own = "#EXTM3U\n#EXT-X-PROGRAM-DATE-TIME:2026-12-20T00:00:00Z\n#EXTINF:4,\na.ts\n", master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhigh/index.m3u8\n";
+  assert.strictEqual(hlsDated(own, {}, now), own);
+  assert.strictEqual(hlsDated(master, {}, now), master);
+});
+
+test("Linkers: pieces by their full address, as saving's playlist has them; a master playlist as it is", () => {
+  const base = "https://live-r2.linkers.ooo/g/high/index.m3u8?x=1";
+  assert.strictEqual(hlsFull("#EXTM3U\r\n#EXTINF:4,\r\nsegment-1.ts\r\n#EXTINF:4,\nhttps://live-r2.linkers.ooo/g/high/segment-2.ts\n", base),
+    "#EXTM3U\r\n#EXTINF:4,\r\nhttps://live-r2.linkers.ooo/g/high/segment-1.ts\r\n#EXTINF:4,\nhttps://live-r2.linkers.ooo/g/high/segment-2.ts\n");
+  const master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhigh/index.m3u8\n";
+  assert.strictEqual(hlsFull(master, base), master);
 });
 
 if (failed) { console.log(failed + " failed"); process.exit(1); }
