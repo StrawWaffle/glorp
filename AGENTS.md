@@ -222,9 +222,14 @@
   has `muted=0`, playing unless `autoplay=0`, as Linkers' embed does. AngelThump
   and Linkers share one block (`hlsSite(kind)`): the timeline, saving while
   paused, pictures and menus below are both's; AngelThump alone has the
-  server pick and Edge Picker. Linkers' pieces are 6 s MPEG-TS (no start
-  piece, so no `EXT-X-MAP` in the merged playlist), and it aims no closer
-  to live than a piece and a half. `players-check.cjs` checks it on the real
+  server pick and Edge Picker. Linkers' pieces are 4 to 5 s MPEG-TS (no start
+  piece, so no `EXT-X-MAP` in the merged playlist) and come unevenly, so it
+  aims no closer to live than three of them, as Linkers' own player
+  (`liveSyncDurationCount`). Its playlists have no PROGRAM-DATE-TIME (25 Dec):
+  Glorp's loader puts one on each piece, counted by piece number
+  (`hlsDated`), and writes full addresses (`hlsFull`), which the merged
+  playlist has too: hls.js stops with "media sequence mismatch" when they
+  change. Its page lets in `data:` pictures, not `blob:` (`pictureUrl`). `players-check.cjs` checks it on the real
   embed page with a stand-in stream ffmpeg makes (the bootstrap answered
   "live", the CDN's addresses served from ffmpeg's folder). Settings come from
   `state.local` (`playerKick`, `playerAt`, `playerLinkers`, `playerCatchUp`
