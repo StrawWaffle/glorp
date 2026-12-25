@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.30
+// @version      4.31-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -418,6 +418,44 @@
       sn++; dur = null; pdt = null;
     }
     return out;
+  }
+  /**
+   * A live media playlist with a time (PROGRAM-DATE-TIME) on each piece, for a stream that sends
+   * none (Linkers): the timeline, rewinding and saving run on it. [clock] ({ at: { sn: ms } })
+   * keeps each piece's time, so every copy of the playlist says the same; the first one seen ends
+   * at [now]. Pieces never seen in between count as long as the listed ones are on average.
+   * Anything else (a master playlist, one with times of its own) comes back as it is.
+   */
+  function hlsDated(text, clock, now) {
+    text = String(text);
+    if (text.indexOf("#EXTINF") < 0 || text.indexOf("#EXT-X-PROGRAM-DATE-TIME") >= 0) return text;
+    var pl = hlsNumbered(text, "https://x.invalid/"), ps = pl.pieces, at = clock.at || (clock.at = {}), i;
+    if (!ps.length) return text;
+    var total = ps.reduce(function (n, p) { return n + p.dur; }, 0), known = -1;
+    for (i = 0; i < ps.length && known < 0; i++) if (at[ps[i].sn] != null) known = i;
+    if (known < 0) {
+      var last = clock.last, gap = last ? ps[0].sn - last.sn - 1 : -1;
+      at[ps[0].sn] = gap >= 0 ? last.end + Math.round(gap * total / ps.length * 1000) : Math.round(now - total * 1000);
+      known = 0;
+    }
+    for (i = known - 1; i >= 0; i--) at[ps[i].sn] = at[ps[i + 1].sn] - Math.round(ps[i].dur * 1000);
+    for (i = known + 1; i < ps.length; i++) if (at[ps[i].sn] == null) at[ps[i].sn] = at[ps[i - 1].sn] + Math.round(ps[i - 1].dur * 1000);
+    var end = ps[ps.length - 1];
+    if (!clock.last || end.sn > clock.last.sn) clock.last = { sn: end.sn, end: at[end.sn] + Math.round(end.dur * 1000) };
+    var n = 0;
+    return text.replace(/^#EXTINF:/gm, function (tag) {
+      var p = ps[n++];
+      return p ? "#EXT-X-PROGRAM-DATE-TIME:" + new Date(at[p.sn]).toISOString() + "\n" + tag : tag;
+    });
+  }
+  /**
+   * A media playlist with each piece's full address. hls.js stops with an error when a piece's
+   * address changes in how it's written, and hlsMerged's are full.
+   */
+  function hlsFull(text, base) {
+    text = String(text);
+    if (text.indexOf("#EXTINF") < 0) return text;
+    return text.replace(/^(?!#)[^\r\n]*\S[^\r\n]*/gm, function (line) { return new URL(line.trim(), base).href; });
   }
   /**
    * One live playlist for playing on from a pause: the [saved] pieces ({ sn, dur, pdt, url }, by
@@ -2038,21 +2076,38 @@
       window.addEventListener("pagehide", function () { stopSaving(); });
       function edgePicker() { return AT && !!window.__angelthumpEdgePicker; }
       function on() { return AT ? cfg.at !== false && !other && !edgePicker() : cfg.linkers !== false && !!own.Hls; }
-      // How far behind live it aims to be: the setting, but on Linkers (6 s pieces) no closer
-      // than a piece and a half, which is as close as a whole piece in hand allows.
+      // How far behind live it aims to be: the setting, but on Linkers no closer than hls.js's
+      // own target, three pieces as in Linkers' player (a little more after a stall). Its pieces
+      // are 4 to 5 s and come unevenly: closer than that, one that's late freezes the picture.
       function aim() {
         if (AT) return cfg.behind;
-        var d = details();
-        return Math.max(cfg.behind, ((d && d.targetduration) || 6) * 1.5);
+        var t = own.hls && own.hls.targetLatency;
+        return Math.max(cfg.behind, t > 0 ? t : 12);
       }
 
       // ---- Linkers: Glorp's own player. The embed's channel event never reaches Linkers'
       // player while Glorp has it (Glorp's listener comes first and stops it), and Glorp plays
       // the stream with its hls.js (the @require) in a video of its own in #player-mount.
       // Linkers' embed starts muted unless its address has muted=0, and plays unless autoplay=0.
-      var own = { Hls: !AT && typeof glorpHls === "function" ? glorpHls() : null, hls: null, video: null, url: null, retry: null, notLive: 0 };
+      var own = { Hls: !AT && typeof glorpHls === "function" ? glorpHls() : null, hls: null, video: null, url: null, retry: null, notLive: 0, clock: {} };
       if (!AT) document.addEventListener("linkers:streaming-channel", function (e) { if (on()) e.stopImmediatePropagation(); }, true);
       function streamKey(u) { try { var x = new URL(u); return x.origin + x.pathname; } catch (e) { return String(u); } }
+      // Linkers' playlists may have no times: Glorp puts them in, the same for hls.js as for
+      // what it saves (hlsDated). own.clock: this broadcast's. Full addresses too, or a pause
+      // shorter than what the playlist lists would end in an error as saving stops (hlsFull).
+      function dated(text, url) { return AT ? text : hlsFull(hlsDated(text, own.clock, Date.now()), url); }
+      function datedLoader(Base) {
+        return function (config) {
+          var inner = new Base(config), load = inner.load;
+          inner.load = function (context, c, callbacks) {
+            return load.call(inner, context, c, Object.assign({}, callbacks, { onSuccess: function (res) {
+              if (res && typeof res.data === "string") res.data = dated(res.data, res.url || context.url);
+              return callbacks.onSuccess.apply(callbacks, arguments);
+            } }));
+          };
+          return inner;
+        };
+      }
       function ownAttach(url) {
         if (own.hls && own.url && streamKey(own.url) === streamKey(url)) return;
         ownDetach();
@@ -2063,8 +2118,10 @@
           own.video.muted = params.get("muted") !== "0";
         }
         var v = own.video;
+        // The same broadcast tried again keeps its clock.
+        if (own.clock.key !== streamKey(url)) own.clock = { key: streamKey(url) };
         if (!v.parentNode) mount.appendChild(v);
-        var h = own.hls = new Hls({ lowLatencyMode: false, liveSyncDuration: 9, maxBufferLength: 30, backBufferLength: cfg.rewind > 0 ? cfg.rewind : Infinity });
+        var h = own.hls = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 3, maxBufferLength: 30, loader: datedLoader(Hls.DefaultConfig.loader), backBufferLength: cfg.rewind > 0 ? cfg.rewind : Infinity });
         own.url = url;
         wrapLoader(h);
         h.on(Hls.Events.ERROR, function (ev, d) {
@@ -2461,7 +2518,7 @@
         }
         fetch(r.url, { cache: "no-store" }).then(function (res) { return res.ok ? res.text() : ""; }).then(function (text) {
           if (rec !== r || !text) return;
-          var pl = hlsNumbered(text, r.url);
+          var pl = hlsNumbered(dated(text, r.url), r.url);
           // The stream started over (new pieces elsewhere): what was saved doesn't go on into it.
           if (r.path && pl.path && pl.path !== r.path) { stopSaving(); return; }
           r.map = pl.map || r.map;
@@ -2604,6 +2661,7 @@
         if (path === pathOf(r.url)) {
           return fetch(url, { cache: "no-store" }).then(function (res) { return res.ok ? res.text() : ""; }).then(function (text) {
             if (!text) return { code: 503 };
+            text = dated(text, url);
             var pl = hlsNumbered(text, url);
             if (rec !== r || !r.order.length || (r.path && pl.path && pl.path !== r.path)) return { data: text };
             return { data: hlsMerged(r.order.map(function (sn) { return r.pieces[sn]; }), pl.pieces, null, pl.target || 2, pl.map || r.map) };
@@ -2644,6 +2702,11 @@
       }
 
       // ---- Pictures for the timeline's hover.
+      // A small picture's address: Linkers' page lets in data: pictures but no blob: ones.
+      function pictureUrl(c, done) {
+        if (!AT) { done(c.toDataURL("image/jpeg", 0.7)); return; }
+        c.toBlob(function (b) { done(b ? URL.createObjectURL(b) : null); }, "image/jpeg", 0.7);
+      }
       function snapshot() {
         if (!video || video.paused || video.seeking || video.readyState < 2 || Date.now() - snapAt < 2000) return;
         var m = model();
@@ -2654,14 +2717,14 @@
         c.height = 108;
         try { c.getContext("2d").drawImage(video, 0, 0, 192, 108); } catch (e) { return; }
         var at = m.pos;
-        c.toBlob(function (b) {
-          if (!b) return;
-          snaps.push({ ms: at, url: URL.createObjectURL(b) });
+        pictureUrl(c, function (url) {
+          if (!url) return;
+          snaps.push({ ms: at, url: url });
           snaps.sort(function (x, y) { return x.ms - y.ms; });
           // Only for what the timeline still reaches.
           var now = model(), keep = (now || m).left - 4000;
           while (snaps.length && (snaps[0].ms < keep || snaps.length > 1500)) URL.revokeObjectURL(snaps.shift().url);
-        }, "image/jpeg", 0.7);
+        });
       }
       function frameAt(time) {
         var m = model();
@@ -2737,11 +2800,11 @@
           c.width = 192;
           c.height = 108;
           try { c.getContext("2d").drawImage(p.video, 0, 0, 192, 108); } catch (e) { /* not drawable yet */ }
-          c.toBlob(function (b) {
+          pictureUrl(c, function (url) {
             p.busy = false;
-            if (b && rec === p.rec && rec.pieces[sn] && !rec.thumbs[sn]) { rec.thumbs[sn] = URL.createObjectURL(b); if (ui) ui.rebubble(); }
+            if (url && rec === p.rec && rec.pieces[sn] && !rec.thumbs[sn]) { rec.thumbs[sn] = url; if (ui) ui.rebubble(); }
             if (preview === p && p.want != null) previewNext();
-          }, "image/jpeg", 0.7);
+          });
         };
         // A video that isn't on the page may never call back for a new frame: a timer draws too.
         p.video.addEventListener("seeked", function () {
@@ -2938,7 +3001,7 @@
     }
   }
   // ---- end of Stream players: page
-  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsMerged, clipRequests, glorpPlayerPage];
+  var PLAYER_PAGE = [catchUpRate, parseKickTime, clockText, edgeOf, edgeRewrite, chapterColor, liveChapters, hlsVariants, hlsPieces, hlsNumbered, hlsDated, hlsFull, hlsMerged, clipRequests, glorpPlayerPage];
 
   /** In a player's frame: puts the page part in, hands it the settings, and keeps what it found. */
   function playerFrame(kind) {
