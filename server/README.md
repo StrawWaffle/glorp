@@ -83,7 +83,7 @@ For the userscript's Schedule and Movies tabs and its pinned votes (`schedule.go
                             "movies":[{"start":ms,"end":ms,"primetime":[{"start","end"}],"booked":[{"title","start","poster"}]}],
                             "from":ms,"to":ms,"fetched":ms}
     GET /movies            {"movies":[{"title","type","imdb","at":ms,"how","conductor","picker","rating","polls":[…],"notes"}],"fetched":ms}
-    GET /votes/{kind}/{id} {"kind":"poll"|"rate","id","url","title","about","ended":ms,"voters","options":[{"title","link","poster","votes","share"}],"average","skipped"}
+    GET /votes/{kind}/{id} {"kind":"poll"|"rate","id","url","title","about","pick":"single"|"multi"|"ranked","ends":ms,"ended":ms,"voters","options":[{"title","link","poster","votes","share","sub":[…]}],"average","skipped"}
 
 `events` is destiny.gg's schedule, a public Google Calendar read from its iCal
 feed, five weeks back and ten ahead, with its repeats worked out (weekly on
@@ -97,7 +97,10 @@ hours at most. `/votes/{kind}/{id}` reads a poll's or rating's results page:
 each option's votes and share, or a rating's average out of 5, votes and
 "didn't watch"; every 5 s at most per vote. While a vote is open dinkdonk
 keeps its counts back: the options come without `votes`/`share` (no
-`average`) and `"hidden":true`. Nothing about who asks is kept.
+`average`) and `"hidden":true`. `ends` is when it closes or closed, `ended` the
+same once that has passed. An option without a `link` is plain words ("Continue
+Conducting"), and one with a choice under it has those in `sub`. In a "multi"
+poll `share` is of all the picks, in a "ranked" one `votes` are points. Nothing about who asks is kept.
 
 ## Settings sync
 

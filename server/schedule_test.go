@@ -150,22 +150,78 @@ const testRating = `<h2 class="section-header__heading">Rating Poll</h2> <div cl
 <div class="rating-stars"> <span>Average <span data-controller="format-number" data-format-number-value-value="3.3214285714286">3.32</span> / 5</span>
 <span><span data-controller="format-number" data-format-number-value-value="14">14</span> total votes (and <span data-controller="format-number" data-format-number-value-value="3">3</span> didn't watch)</span> </div></div>`
 
+// An open rating as it was on 26 Dec 2026: "not yet public" above its own heading, and
+// "Ended on" already there with the planned end.
+const testOpenRating = `<h2 class="section-header__heading">The results of this rating poll are not yet public</h2>
+<div class="section-header__footer-group"> <span class="section-header__footer" data-controller="view-results" data-seconds="185"></span> </div>
+<h2 class="section-header__heading">Rating Poll</h2> <div class="section-header__footer-group"> <span class="section-header__footer">Created by Ozma</span>
+<span class="section-header__footer">Ended on <time data-controller="unix-timestamp" data-unix-timestamp-unix-value="1798270176"></time></span> </div>
+<div id="rating"> <div class="option-group"> <div class="option"> <div class="option__top"> <div class="option__details"> <div class="option__title-row"> <a class="link" href="https://imdb.com/title/tt0104431" target="_blank">Home Alone 2: Lost in New York (1992)</a> </div> </div> </div> </div> </div>
+<div class="rating-stars"> <span>Average TBD / 5</span> </div></div>`
+
+// A poll of plain words, one of them with a choice of its own (w4r98, 25 Dec 2026).
+const testWordsPoll = `<h2 class="section-header__heading">Continuation Poll</h2> <div class="section-header__footer-group"> <span class="section-header__footer">Single Choice Poll created by Ozma</span> <span class="section-header__footer">Ended on <time data-unix-timestamp-unix-value="1798261867"></time></span> </div>
+<div data-controller="poll-result" data-poll-result-type-value="single_choice" data-poll-result-users-value="61"> <div class="options">
+<div class="option-group"> <div class="option"> <div class="option__top"> <div class="option__details">
+ <span>Continue Conducting</span> </div> <div class="option__end"> <span><span data-format-number-value-value="49">49</span> votes (<span data-format-number-value-value="80.327868852459">80.33</span>%)</span> </div> </div> </div>
+<div class="option option-group__sub"> <div class="option__top"> <div class="option__details"> <span>With Current Conductor</span> </div> <div class="option__end"> <span><span data-format-number-value-value="31">31</span> votes (<span data-format-number-value-value="63.26">63.26</span>%)</span> </div> </div> </div>
+<div class="option option-group__sub"> <div class="option__top"> <div class="option__details"> <span>With New Conductor</span> </div> <div class="option__end"> <span><span data-format-number-value-value="18">18</span> votes (<span data-format-number-value-value="36.73">36.73</span>%)</span> </div> </div> </div> </div>
+<div class="option-group"> <div class="option"> <div class="option__top"> <div class="option__details"> <span>End Conducting</span> </div> <div class="option__end"> <span><span data-format-number-value-value="12">12</span> votes (<span data-format-number-value-value="19.67">19.67</span>%)</span> </div> </div> </div> </div>
+</div></div>`
+
+// After every vote above ended.
+var voteDay = time.UnixMilli(1798300000000)
+
+func TestOpenVote(t *testing.T) {
+	ends := int64(1798270176000)
+	open := voteResults("rate", "QgApX", testOpenRating, time.UnixMilli(ends-60_000))
+	if open.Title != "Rating Poll" || open.Ends != ends || open.Ended != 0 || !open.Hidden || open.Options[0].Title != "Home Alone 2: Lost in New York (1992)" {
+		t.Errorf("open: %+v", open)
+	}
+	// An open poll's end came with decimals (wyDBn), and its plain-word options read "TBA" too.
+	poll := voteResults("poll", "wyDBn", `<h2 class="section-header__heading">The results of this poll are not yet public</h2> <h2 class="section-header__heading">Christmas moobie poll 2</h2>
+<span class="section-header__footer">Multiple Choice Poll created by Ozma</span> <span class="section-header__footer">Ended on <time data-unix-timestamp-unix-value="1798270772.9743"></time></span> </div>
+<div class="option-group"> <div class="option"> <div class="option__top"> <div class="option__details"> <a class="link" href="https://imdb.com/title/tt0099496" target="_blank">Elves (1989)</a> </div> <div class="option__end"> <span>TBA</span> </div> </div> </div> </div>
+<div class="option-group"> <div class="option"> <div class="option__top"> <div class="option__details"> <span>Ozma&#039;s Choice</span> </div> <div class="option__end"> <span>TBA</span> </div> </div> </div> </div>`, time.UnixMilli(ends))
+	if poll.Title != "Christmas moobie poll 2" || poll.Ends != 1798270772000 || poll.Ended != 0 || !poll.Hidden || poll.Pick != "multi" || len(poll.Options) != 2 || poll.Options[1].Title != "Ozma's Choice" {
+		t.Errorf("open poll: %+v", poll)
+	}
+	if after := voteResults("rate", "QgApX", testOpenRating, time.UnixMilli(ends)); after.Ended != ends {
+		t.Errorf("over: %+v", after)
+	}
+}
+
+func TestPollOfWords(t *testing.T) {
+	v := voteResults("poll", "w4r98", testWordsPoll, voteDay)
+	if v.Pick != "single" || v.Hidden || len(v.Options) != 2 || v.Options[0].Title != "Continue Conducting" || *v.Options[0].Votes != 49 || v.Options[1].Title != "End Conducting" || v.Options[1].Sub != nil {
+		t.Fatalf("poll: %+v", v)
+	}
+	if sub := v.Options[0].Sub; len(sub) != 2 || sub[1].Title != "With New Conductor" || *sub[1].Votes != 18 {
+		t.Errorf("sub: %+v", sub)
+	}
+}
+
 func TestVoteResults(t *testing.T) {
-	p := voteResults("poll", "FZUuQ", testPoll)
-	if p.Title != "12/20/26 Poll" || p.About != "Multiple Choice Poll created by Ozma" || p.Ended != 1797748317000 || p.Voters != 200 {
+	p := voteResults("poll", "FZUuQ", testPoll, voteDay)
+	if p.Title != "12/20/26 Poll" || p.About != "Multiple Choice Poll created by Ozma" || p.Ended != 1797748317000 || p.Ends != p.Ended || p.Pick != "multi" || p.Voters != 200 {
 		t.Errorf("poll: %+v", p)
 	}
 	if len(p.Options) != 2 || p.Hidden || p.Options[0].Title != "Rocky (1976)" || *p.Options[0].Votes != 112 || *p.Options[0].Share < 22.5 ||
 		p.Options[1].Title != "Harry Potter and the Philosopher's Stone (2001)" || *p.Options[1].Votes != 98 || p.Options[0].Poster == "" {
 		t.Errorf("options: %+v", p.Options)
 	}
-	r := voteResults("rate", "rgqTT", testRating)
+	r := voteResults("rate", "rgqTT", testRating, voteDay)
 	if len(r.Options) != 1 || r.Hidden || r.Options[0].Title != "Gremlins (1984)" || *r.Average < 3.32 || *r.Average > 3.33 || r.Voters != 14 || r.Skipped != 3 {
 		t.Errorf("rating: %+v", r)
 	}
+	// Nobody said they didn't watch it: the page leaves that part out.
+	all := voteResults("rate", "QgApX", strings.Replace(testRating, `total votes (and <span data-controller="format-number" data-format-number-value-value="3">3</span> didn't watch)`, "total votes", 1), voteDay)
+	if all.Voters != 14 || all.Skipped != 0 || all.Hidden {
+		t.Errorf("rating everyone watched: %+v", all)
+	}
 	// Open: dinkdonk lists the options but keeps their counts back.
 	open := voteResults("poll", "OPEN1", `<h2 class="section-header__heading">12/22/26 Poll</h2> <span class="section-header__footer">Multiple Choice Poll created by Ozma</span> </div>
-<div class="option-group"> <div class="option"> <img src="https://image.tmdb.org/t/p/w92/a.jpg"> <a class="link" href="https://imdb.com/title/tt0075148" target="_blank">Rocky (1976)</a> </div> </div>`)
+<div class="option-group"> <div class="option"> <img src="https://image.tmdb.org/t/p/w92/a.jpg"> <a class="link" href="https://imdb.com/title/tt0075148" target="_blank">Rocky (1976)</a> </div> </div>`, voteDay)
 	if !open.Hidden || open.Ended != 0 || len(open.Options) != 1 || open.Options[0].Votes != nil {
 		t.Errorf("open poll: %+v", open)
 	}

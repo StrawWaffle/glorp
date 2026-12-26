@@ -313,20 +313,30 @@ func watchLog(body []byte) ([]watched, error) {
 // ---- /votes/{kind}/{id}
 
 // Votes and Share are left out while dinkdonk hides them (until the vote ends).
+// An option is a film (with its link) or plain words ("Continue Conducting"), and
+// can have a choice of its own under it (Sub: "With New Conductor"), whose shares
+// are of the option's votes.
 type voteOption struct {
-	Title  string   `json:"title"`
-	Link   string   `json:"link,omitempty"`
-	Poster string   `json:"poster,omitempty"`
-	Votes  *int     `json:"votes,omitempty"`
-	Share  *float64 `json:"share,omitempty"`
+	Title  string       `json:"title"`
+	Link   string       `json:"link,omitempty"`
+	Poster string       `json:"poster,omitempty"`
+	Votes  *int         `json:"votes,omitempty"`
+	Share  *float64     `json:"share,omitempty"`
+	Sub    []voteOption `json:"sub,omitempty"`
 }
 
 type voteResult struct {
-	Kind    string       `json:"kind"`
-	ID      string       `json:"id"`
-	URL     string       `json:"url"`
-	Title   string       `json:"title"`
-	About   string       `json:"about,omitempty"`
+	Kind  string `json:"kind"`
+	ID    string `json:"id"`
+	URL   string `json:"url"`
+	Title string `json:"title"`
+	About string `json:"about,omitempty"`
+	// How a poll is answered: "single", "multi" (any number; shares are of all the picks,
+	// not of the voters) or "ranked" (votes are points).
+	Pick string `json:"pick,omitempty"`
+	// When it closes or closed, and the same again only once that has passed: dinkdonk
+	// writes "Ended on" with the planned end from the moment a vote opens.
+	Ends    int64        `json:"ends,omitempty"`
 	Ended   int64        `json:"ended,omitempty"`
 	Voters  int          `json:"voters,omitempty"`
 	Options []voteOption `json:"options"`
@@ -339,51 +349,93 @@ type voteResult struct {
 var (
 	voteID       = regexp.MustCompile(`^[A-Za-z0-9]{3,12}$`)
 	headerFooter = regexp.MustCompile(`class="section-header__footer">([\s\S]*?)</span>\s*(?:<span|</div>)`)
-	endedAt      = regexp.MustCompile(`Ended on\s*<time[^>]*data-unix-timestamp-unix-value="(\d+)"`)
+	endedAt      = regexp.MustCompile(`Ended on\s*<time[^>]*data-unix-timestamp-unix-value="(\d+)(?:\.\d+)?"`)
 	voterCount   = regexp.MustCompile(`data-poll-result-users-value="(\d+)"`)
 	optionLink   = regexp.MustCompile(`<a class="link" href="([^"]*)"[^>]*>([^<]*)</a>`)
+	optionWords  = regexp.MustCompile(`class="option__details">\s*<span>([^<]*)</span>`)
+	optionStart  = regexp.MustCompile(`class="option(?: option-group__sub)?"`)
 	numberValue  = regexp.MustCompile(`data-format-number-value-value="([0-9.]+)"`)
 	averageAt    = regexp.MustCompile(`Average\s*<span[^>]*data-format-number-value-value="([0-9.]+)"`)
-	totalVotes   = regexp.MustCompile(`data-format-number-value-value="(\d+)"[^>]*>[^<]*</span>\s*total votes \(and <span[^>]*data-format-number-value-value="(\d+)"`)
+	totalVotes   = regexp.MustCompile(`data-format-number-value-value="(\d+)"[^>]*>[^<]*</span>\s*total votes?(?: \(and <span[^>]*data-format-number-value-value="(\d+)")?`)
 )
+
+// pickOf tells how a poll is answered from the page's "… Choice Poll created by …".
+func pickOf(about string) string {
+	switch {
+	case strings.HasPrefix(about, "Single Choice"):
+		return "single"
+	case strings.HasPrefix(about, "Multiple Choice"):
+		return "multi"
+	case strings.HasPrefix(about, "Ranked Choice"):
+		return "ranked"
+	}
+	return ""
+}
+
+// optionIn reads one option's block: a film or plain words, with its votes once shown.
+func optionIn(block string, counts bool) (voteOption, bool) {
+	var o voteOption
+	if link := optionLink.FindStringSubmatch(block); link != nil {
+		o = voteOption{Title: link[2], Link: link[1]}
+	} else if words := optionWords.FindStringSubmatch(block); words != nil {
+		o = voteOption{Title: words[1]}
+	}
+	o.Title = strings.TrimSpace(html.UnescapeString(o.Title))
+	if o.Title == "" {
+		return o, false
+	}
+	if p := eventPoster.FindStringSubmatch(block); p != nil {
+		o.Poster = p[1]
+	}
+	if end := strings.Index(block, `class="option__end"`); counts && end >= 0 {
+		nums := numberValue.FindAllStringSubmatch(block[end:], 2)
+		if len(nums) == 2 {
+			votes, _ := strconv.Atoi(strings.Split(nums[0][1], ".")[0])
+			share, _ := strconv.ParseFloat(nums[1][1], 64)
+			o.Votes, o.Share = &votes, &share
+		}
+	}
+	return o, true
+}
 
 // voteResults reads a dinkdonk results page: a poll's options with their votes
 // and share, or a rating's film, average out of 5, votes and "didn't watch".
-func voteResults(kind, id, page string) voteResult {
-	v := voteResult{Kind: kind, ID: id, URL: dinkdonk + "/" + kind + "/" + id, Options: []voteOption{}}
-	if h := heading.FindStringSubmatch(page); h != nil {
-		v.Title = strings.TrimSpace(html.UnescapeString(h[1]))
-	}
+func voteResults(kind, id, page string, now time.Time) voteResult {
+	v := voteResult{Kind: kind, ID: id, URL: dinkdonk + "/" + kind + "/" + id, Title: pageHeading(page), Options: []voteOption{}}
 	if f := headerFooter.FindStringSubmatch(page); f != nil {
 		v.About = strings.TrimSpace(html.UnescapeString(tagText.ReplaceAllString(f[1], "")))
 	}
+	if kind == "poll" {
+		v.Pick = pickOf(v.About)
+	}
 	if e := endedAt.FindStringSubmatch(page); e != nil {
 		s, _ := strconv.ParseInt(e[1], 10, 64)
-		v.Ended = s * 1000
+		v.Ends = s * 1000
+		if v.Ends <= now.UnixMilli() {
+			v.Ended = v.Ends
+		}
 	}
 	if u := voterCount.FindStringSubmatch(page); u != nil {
 		v.Voters, _ = strconv.Atoi(u[1])
 	}
-	for _, block := range strings.Split(page, `class="option-group"`)[1:] {
-		link := optionLink.FindStringSubmatch(block)
-		if link == nil {
-			continue
-		}
-		o := voteOption{Title: strings.TrimSpace(html.UnescapeString(link[2])), Link: link[1]}
-		if p := eventPoster.FindStringSubmatch(block); p != nil {
-			o.Poster = p[1]
-		}
-		if kind == "poll" {
-			if end := strings.Index(block, `class="option__end"`); end >= 0 {
-				nums := numberValue.FindAllStringSubmatch(block[end:], 2)
-				if len(nums) == 2 {
-					votes, _ := strconv.Atoi(strings.Split(nums[0][1], ".")[0])
-					share, _ := strconv.ParseFloat(nums[1][1], 64)
-					o.Votes, o.Share = &votes, &share
-				}
+	for _, group := range strings.Split(page, `class="option-group"`)[1:] {
+		starts := optionStart.FindAllStringIndex(group, -1)
+		first := len(v.Options)
+		for i, at := range starts {
+			end := len(group)
+			if i+1 < len(starts) {
+				end = starts[i+1][0]
+			}
+			o, ok := optionIn(group[at[0]:end], kind == "poll")
+			if !ok {
+				continue
+			}
+			if len(v.Options) > first {
+				v.Options[first].Sub = append(v.Options[first].Sub, o)
+			} else {
+				v.Options = append(v.Options, o)
 			}
 		}
-		v.Options = append(v.Options, o)
 	}
 	if kind == "rate" {
 		if a := averageAt.FindStringSubmatch(page); a != nil {
@@ -413,7 +465,7 @@ func (m *Movies) result(kind, id string) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return json.Marshal(voteResults(kind, id, string(page)))
+		return json.Marshal(voteResults(kind, id, string(page), m.Now()))
 	})
 	if err == nil {
 		m.results[key] = c

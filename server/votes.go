@@ -18,7 +18,9 @@ import (
 // Movie-night votes on dinkdonk.mov (by Mitch). Each poll and each rating
 // opens with a chat broadcast whose text is the link
 // (https://dinkdonk.mov/poll/<id> or /rate/<id>), and stays open about three
-// to five minutes: too short for a phone's background check. This keeps the
+// to five minutes: too short for a phone's background check. Polls are often
+// broadcast once more partway through, and the end is broadcast too ("Poll has
+// ended! Winner: … https://dinkdonk.mov/poll/<id>/results"). This keeps the
 // recent ones and tells connected phones the moment one opens.
 //
 //	GET /votes       →  {"open":[vote...],"nightUntil":ms}
@@ -40,7 +42,7 @@ const (
 	perCaller   = 4
 )
 
-var voteLink = regexp.MustCompile(`https://(?:www\.)?dinkdonk\.mov/(poll|rate)/([A-Za-z0-9]{3,12})\b`)
+var voteLink = regexp.MustCompile(`https://(?:www\.)?dinkdonk\.mov/(poll|rate)/([A-Za-z0-9]{3,12})\b(/results)?`)
 
 type Vote struct {
 	Kind  string `json:"kind"`
@@ -50,10 +52,11 @@ type Vote struct {
 	At    int64  `json:"at"`
 }
 
-// voteIn reads a broadcast: a dinkdonk poll or rating link, or nothing.
+// voteIn reads a broadcast: a dinkdonk poll or rating link, or nothing. The one
+// that says how a vote ended links its results: not a vote opening.
 func voteIn(text string, at int64) (Vote, bool) {
 	m := voteLink.FindStringSubmatch(text)
-	if m == nil {
+	if m == nil || m[3] != "" {
 		return Vote{}, false
 	}
 	return Vote{Kind: m[1], ID: m[2], URL: dinkdonk + "/" + m[1] + "/" + m[2], At: at}, true
@@ -203,6 +206,17 @@ var (
 	filmLink = regexp.MustCompile(`<a class="link"[^>]*>\s*([^<]+)`)
 )
 
+// pageHeading is a results page's own heading. While a vote is open another one
+// comes first: "The results of this poll are not yet public".
+func pageHeading(page string) string {
+	for _, m := range heading.FindAllStringSubmatch(page, 3) {
+		if h := strings.TrimSpace(html.UnescapeString(m[1])); !strings.Contains(h, "not yet public") {
+			return h
+		}
+	}
+	return ""
+}
+
 // dinkdonkTitle reads a vote's results page: a poll's question, or the film
 // or episode a rating is for.
 func dinkdonkTitle(client *http.Client) func(Vote) string {
@@ -218,11 +232,10 @@ func dinkdonkTitle(client *http.Client) func(Vote) string {
 			return ""
 		}
 		page, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		re := heading
-		if vote.Kind == "rate" {
-			re = filmLink
+		if vote.Kind == "poll" {
+			return pageHeading(string(page))
 		}
-		if m := re.FindSubmatch(page); m != nil {
+		if m := filmLink.FindSubmatch(page); m != nil {
 			return strings.TrimSpace(html.UnescapeString(string(m[1])))
 		}
 		return ""

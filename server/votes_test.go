@@ -23,6 +23,12 @@ func TestVoteFromBroadcast(t *testing.T) {
 	if _, ok := voteIn("Check out the movie schedule https://dinkdonk.mov/schedule", 1); ok {
 		t.Fatal("the schedule isn't a vote")
 	}
+	if _, ok := voteIn("Poll has ended! Winner: Digger (91 votes), runner-up: Truly Naked (33 votes). 136 voters. https://dinkdonk.mov/poll/lqUNI/results", 1); ok {
+		t.Fatal("a vote's end isn't one opening")
+	}
+	if h := pageHeading(testOpenRating); h != "Rating Poll" {
+		t.Fatalf("heading: %q", h)
+	}
 	history := `HISTORY ["MSG {\"nick\":\"a\",\"data\":\"hi\",\"timestamp\":1}","BROADCAST {\"data\":\"https://dinkdonk.mov/rate/wSQyO\",\"timestamp\":2}"]`
 	if b := broadcastsIn(history); len(b) != 1 || b[0].At != 2 {
 		t.Fatalf("history: %v", b)
