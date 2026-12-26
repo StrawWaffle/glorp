@@ -358,11 +358,20 @@
   Movies / TV; how picked; conductor and picker as fields that find a name as
   it's typed, `nameFilter`, from the log by count, arrows, Enter, Escape;
   newest or oldest; Clear filters), a film watched
-  again one line; a vote pinned from chat's broadcast of its link
-  (`msg-broadcast`) or, at start, the API's `/votes`: while it's open
-  dinkdonk keeps the counts back, so the pin lists the options ("results when
-  it ends") and asks `/votes/{kind}/{id}` every 10 s for the end; ended, its
-  votes and share as bars, pinned 3 minutes more. Checked by `panel-check.cjs` against made-up answers.
+  again one line. Votes ("Votes pinned over chat"): DinkDonkBot broadcasts a
+  vote's bare link when it opens, often the same link again partway through,
+  and at the end a line with the outcome and `/results`, which opens nothing
+  (server, userscript and app all check). A rating and a poll are often open
+  together, so the pin holds several (open first, newest first), and a finished
+  poll gives way to its run-off. While a vote is open dinkdonk keeps the counts
+  back ("TBA") but already writes "Ended on" with the planned end, for polls
+  sometimes with decimals: the API gives that as `ends`, and `ended` only once
+  it has passed. Options can be plain words, with a choice of their own under
+  them (`sub`). Up to 20 options: an open poll's are cut to two lines, a
+  finished one shows its best three, both open up. In a "pick any" poll the
+  percentage is of the voters, not of the picks as on dinkdonk. Asked every 30 s
+  and just after the end; pinned 3 minutes more. Checked by `votes.test.cjs`
+  and `panel-check.cjs`.
 - Chat over the stream can float (`state.local.overlayFloat`, cinema mode
   only): moved by `#chat-controls`, sized from every edge and corner, kept as
   `chatFloatPos` (shares of the room below the header); the site's Swap button
