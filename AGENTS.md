@@ -229,7 +229,12 @@
   Glorp's loader puts one on each piece, counted by piece number
   (`hlsDated`), and writes full addresses (`hlsFull`), which the merged
   playlist has too: hls.js stops with "media sequence mismatch" when they
-  change. Its page lets in `data:` pictures, not `blob:` (`pictureUrl`). `players-check.cjs` checks it on the real
+  change. Its page lets in `data:` pictures, not `blob:` (`pictureUrl`).
+  Firefox (Violentmonkey; Tampermonkey runs it differently) lets a userscript
+  read but not change the page's objects, and what a worker or IndexedDB gives
+  back is the page's: hls.js runs without its worker there and saved pieces are
+  copied through a `Response`. Run `firefox-check.cjs` with both managers
+  after changing this player; the Chrome checks see none of it. `players-check.cjs` checks it on the real
   embed page with a stand-in stream ffmpeg makes (the bootstrap answered
   "live", the CDN's addresses served from ffmpeg's folder). Settings come from
   `state.local` (`playerKick`, `playerAt`, `playerLinkers`, `playerCatchUp`
