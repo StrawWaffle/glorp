@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.32
+// @version      4.33
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -13255,8 +13255,8 @@
   // Glorp's API (server/schedule.go): /schedule (Destiny's calendar, destiny.gg/schedule, with
   // dinkdonk.mov's movie nights), asked when the tab opens and again after 15 minutes; /movies
   // (dinkdonk's watch log, ~4,000 films and episodes), kept in GM storage for 6 hours; and
-  // /votes/{kind}/{id}, a vote's options and votes, every 5 s while one is pinned. A vote is
-  // pinned when chat's broadcast of its link arrives (or, at start, from the API's /votes).
+  // /votes/{kind}/{id}, a vote's options and, once it's over, its votes. A vote is pinned
+  // when chat's broadcast of its link arrives (or, at start, from the API's /votes).
   // Nothing runs while the tabs are closed and no vote is open.
   var SCHEDULE_FOR = 15 * 60 * 1000, MOVIES_FOR = 6 * 3600 * 1000, MOVIES_KEY = "glorp-movies";
   var DINKDONK = "https://dinkdonk.mov";
@@ -13700,93 +13700,163 @@
   }
 
   // ---- Votes pinned over chat.
-  var vote = { el: null, now: null, result: null, timer: 0, closed: {}, failures: 0 };
+  // As DinkDonkBot broadcasts them: a vote's bare link when it opens, often the same link
+  // again partway through, and at the end a line with the outcome and the link to /results.
+  // A film's rating and the next film's poll are often open together, and a poll of many
+  // films is followed by a run-off between its best few.
+  var VOTE_STAYS = 3 * 60000, VOTE_TOP = 3, VOTE_ROWS = 4;
+  var vote = { el: null, list: [], timer: 0, closed: {} };
   function votesPinned() { return state.local.pinVotes !== false; }
+  /** The dinkdonk vote a broadcast's text links, and whether the line says it's over; null when none. */
+  function voteLink(text) {
+    var m = /https:\/\/(?:www\.)?dinkdonk\.mov\/(poll|rate)\/([A-Za-z0-9]{3,12})\b(\/results)?/.exec(text || "");
+    return m && { kind: m[1], id: m[2], over: !!m[3] };
+  }
+  /** Over by this computer's clock, or by the votes being shown (a clock can be behind). */
+  function voteOver(v, now) { return !!(v.result && v.result.ended && (v.result.ended <= now || !v.result.hidden)); }
+  /** When to ask about a vote again: soon after it closes, half-minutely before; 0 when there's no more to learn. */
+  function voteAskAt(v, now) {
+    var res = v.result;
+    if (!res || v.failures) return now + 10000;
+    if (voteOver(v, now)) return res.hidden ? now + 10000 : 0;
+    return res.ends ? Math.min(now + 30000, Math.max(now + 3000, res.ends + 2000)) : now + 10000;
+  }
+  /** Whether a vote is done with: over 3 minutes ago (time to see how it went), or the API not answering. */
+  function voteDone(v, now) {
+    if (v.failures >= 6) return true;
+    if (voteOver(v, now)) return now - v.result.ended > VOTE_STAYS;
+    return now - v.seen > 15 * 60000 && !(v.result && v.result.ends > now);
+  }
+  /** The votes to show, open ones first, newest first; a poll that's over gives way to a newer poll. */
+  function votesShown(list, now) {
+    return list.filter(function (v, i) {
+      return v.result && !(v.kind === "poll" && voteOver(v, now) && list.slice(i + 1).some(function (w) { return w.kind === "poll" && w.result; }));
+    }).reverse().sort(function (a, b) { return voteOver(a, now) - voteOver(b, now); });
+  }
+  /**
+   * A finished poll's options, the most votes first: { title, votes, says, bar, lead, sub }.
+   * dinkdonk's share is of all the picks: where each voter picks any number, it's put as how
+   * many of the voters picked it. A ranked poll counts points.
+   */
+  function voteRows(res) {
+    function rows(options, of) {
+      var top = Math.max.apply(null, options.map(function (o) { return o.votes || 0; }).concat([0]));
+      return options.map(function (o) {
+        var n = o.votes || 0, share = res.pick === "multi" && of ? 100 * n / of : o.share || 0;
+        return { title: o.title, votes: n, says: res.pick === "ranked" ? n + " pts" : n + "  " + Math.round(share) + "%",
+          bar: Math.max(0, Math.min(100, share)), lead: n > 0 && n === top, sub: o.sub ? rows(o.sub, n) : [] };
+      }).sort(function (a, b) { return b.votes - a.votes; });
+    }
+    return rows(res.options, res.voters);
+  }
+  function voteLeft(ms) {
+    if (!(ms > 0)) return "closing";
+    var s = Math.ceil(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60);
+    return (h ? h + ":" + ("0" + m % 60).slice(-2) : m) + ":" + ("0" + s % 60).slice(-2) + " left";
+  }
+  // ---- end of what a vote says
+
   /** A dinkdonk vote heard of (a broadcast's link, or the API's open ones): pinned while it's open. */
   function seeVote(kind, id) {
-    if (!votesPinned() || vote.closed[kind + "/" + id] || (vote.now && vote.now.kind === kind && vote.now.id === id)) return;
-    vote.now = { kind: kind, id: id, seen: Date.now() };
-    vote.result = null;
-    vote.failures = 0;
-    askVote();
+    if (!votesPinned() || vote.closed[kind + "/" + id] || vote.list.some(function (v) { return v.kind === kind && v.id === id; })) return;
+    vote.list.push({ kind: kind, id: id, seen: Date.now(), result: null, failures: 0, ask: 1 });
+    voteTick();
+    if (!vote.timer) vote.timer = setInterval(voteTick, 1000);
   }
-  // While it's open dinkdonk shows no counts, so it's asked every 10 s for its end; once
-  // ended, nothing more changes.
-  function nextVoteAsk() {
-    clearTimeout(vote.timer);
-    var res = vote.result;
-    if (vote.now && !(res && res.ended)) vote.timer = setTimeout(askVote, 10000);
-    else if (vote.now) vote.timer = setTimeout(askVote, 30000);
+  /** Every second while a vote is pinned: asks about those that are due, drops the old ones, counts down. */
+  function voteTick() {
+    var now = Date.now(), before = vote.list.length;
+    vote.list = vote.list.filter(function (v) { return !voteDone(v, now); });
+    vote.list.forEach(function (v) { if (v.ask && v.ask <= now) askVote(v); });
+    if (vote.list.length !== before) renderVotes();
+    else vote.list.forEach(function (v) { if (v.left) v.left.textContent = voteLeft(v.result.ends - now); });
+    if (!vote.list.length) { clearInterval(vote.timer); vote.timer = 0; }
   }
-  function askVote() {
-    var v = vote.now;
-    if (!v) return;
+  function askVote(v) {
+    v.ask = 0;
     request("GET", API + "/votes/" + v.kind + "/" + v.id).then(function (r) {
-      if (vote.now !== v) return;
       if (r.status !== 200) throw new Error("status " + r.status);
-      vote.result = JSON.parse(r.text);
-      vote.failures = 0;
-    }).catch(function () { if (vote.now === v) vote.failures++; }).then(function () {
-      if (vote.now !== v) return;
-      var res = vote.result;
-      // Ended 3 minutes ago (time to see how it went), 15 minutes on, or the API not
-      // answering: unpinned.
-      if ((res && res.ended && Date.now() - res.ended > 3 * 60000) || Date.now() - v.seen > 15 * 60000 || vote.failures >= 6) { dropVote(); return; }
-      renderVote();
-      nextVoteAsk();
+      var res = JSON.parse(r.text);
+      if (!res || !Array.isArray(res.options)) throw new Error("unreadable");
+      v.result = res;
+      v.failures = 0;
+    }).catch(function () { v.failures++; }).then(function () {
+      if (vote.list.indexOf(v) < 0) return;
+      v.ask = voteAskAt(v, Date.now());
+      if (voteDone(v, Date.now())) voteTick(); else renderVotes();
     });
   }
-  function dropVote() {
-    clearTimeout(vote.timer);
-    vote.now = vote.result = null;
-    if (vote.el) vote.el.hidden = true;
-    placeSticky();
-  }
-  function renderVote() {
-    var v = vote.now, res = vote.result, box = vote.el;
-    if (!box || !v || !res) return;
+  function dropVotes() { vote.list = []; voteTick(); renderVotes(); }
+  function renderVotes() {
+    var box = vote.el, now = Date.now();
+    if (!box) return;
     box.textContent = "";
-    var rating = v.kind === "rate", ended = !!res.ended, hidden = !!res.hidden;
-    var head = el("div", { "class": "glorp-vote-head" }, [
-      el("b", { text: rating ? "Rate the film" : "Movie poll" }),
-      el("span", { "class": "glorp-note", text: (res.title && !rating ? res.title + "  \u00b7  " : "") + (ended ? "ended" : hidden ? "open, results when it ends" : "open") +
-        (res.voters && !hidden ? "  \u00b7  " + res.voters + " voted" : "") }),
-      el("a", { "class": "btn btn-dark glorp-vote-go", href: res.url, target: "_blank", rel: "noopener noreferrer", text: ended ? "Results" : rating ? "Rate" : "Vote" }),
-      el("span", { "class": "glorp-stuck-close", tip: "Close", text: "\u2715", onclick: function () { vote.closed[v.kind + "/" + v.id] = true; dropVote(); } }),
-    ]);
-    box.appendChild(head);
-    if (rating) {
-      var f = res.options[0];
-      box.appendChild(el("div", { "class": "glorp-vote-opt" }, [el("span", { "class": "glorp-vote-name", text: f ? f.title : "" }),
-        el("span", { "class": "glorp-note", text: typeof res.average === "number" ? "average " + res.average.toFixed(2) + " / 5 from " + res.voters + (res.skipped ? ", " + res.skipped + " didn't watch" : "") : "" })]));
-    } else {
-      // Open: the options only. Ended: each one's votes and share, the most votes marked.
-      var top = Math.max.apply(null, res.options.map(function (o) { return o.votes || 0; }).concat([0]));
-      res.options.forEach(function (o) {
-        var counted = typeof o.votes === "number";
-        box.appendChild(el("div", { "class": "glorp-vote-opt" + (counted && o.votes && o.votes === top ? " glorp-vote-lead" : "") }, [
-          counted ? el("span", { "class": "glorp-vote-bar", style: "width:" + Math.max(0, Math.min(100, o.share || 0)) + "%" }) : null,
-          el("span", { "class": "glorp-vote-name", text: o.title }),
-          counted ? el("span", { "class": "glorp-vote-count", text: o.votes + "  " + Math.round(o.share || 0) + "%" }) : null,
-        ]));
-      });
-    }
-    box.hidden = false;
+    vote.list.forEach(function (v) { v.left = null; });
+    votesShown(vote.list, now).forEach(function (v) { box.appendChild(voteBlock(v, now)); });
+    box.hidden = !box.firstChild;
     placeSticky();
   }
-  /** A broadcast line with a dinkdonk vote's link. */
-  function voteFromLine(n) {
-    var m = /https:\/\/(?:www\.)?dinkdonk\.mov\/(poll|rate)\/([A-Za-z0-9]{3,12})\b/.exec(n.textContent || "");
-    if (m) seeVote(m[1], m[2]);
+  function voteBlock(v, now) {
+    var res = v.result, rating = v.kind === "rate", over = voteOver(v, now), film = rating && res.options[0];
+    var says = [];
+    if (over && rating) {
+      if (typeof res.average === "number") says.push(res.average.toFixed(2) + " / 5", res.voters ? res.voters + (res.voters === 1 ? " rating" : " ratings") : "");
+      else says.push("ended");
+    } else if (over) says.push(res.voters ? res.voters + " voted" : "ended");
+    else says.push({ multi: "pick any", ranked: "rank them" }[res.pick] || "");
+    says = says.filter(Boolean).join("  \u00b7  ");
+    if (!over && res.ends) v.left = el("span", { "class": "glorp-vote-left", "aria-hidden": "true", text: voteLeft(res.ends - now) });
+    var title = (film ? film.title : rating ? "" : res.title) || (rating ? "Rate the film" : "Movie poll");
+    var block = el("div", { "class": "glorp-vote-one" }, [
+      el("div", { "class": "glorp-vote-head" }, [
+        el("b", { text: title, tip: title }),
+        el("span", { "class": "glorp-note", tip: over ? (res.skipped ? res.skipped + " didn't watch it" : null) : "dinkdonk.mov shows the votes once it closes" },
+          [says, says && v.left ? "  \u00b7  " : "", v.left]),
+        // Off to vote: the options are on that page, so here only the line stays until the results.
+        el("a", { "class": "btn btn-dark glorp-vote-go", href: DINKDONK + "/" + v.kind + "/" + v.id + (over ? "/results" : ""), target: "_blank", rel: "noopener noreferrer",
+          text: over ? "Results" : rating ? "Rate" : "Vote", onclick: function () { if (!over) { v.voting = true; setTimeout(renderVotes, 0); } } }),
+        el("button", { type: "button", "class": "glorp-vote-x", tip: "Close", "aria-label": "Close " + title, text: "\u2715",
+          onclick: function () { vote.closed[v.kind + "/" + v.id] = true; vote.list.splice(vote.list.indexOf(v), 1); voteTick(); renderVotes(); } }),
+      ]),
+    ]);
+    if (rating || !res.options.length || (v.voting && !over)) return block;
+    function more(text) {
+      return el("button", { type: "button", "class": "glorp-vote-more", text: v.all ? "Fewer" : text, "aria-expanded": String(!!v.all), onclick: function () { v.all = !v.all; renderVotes(); } });
+    }
+    if (over && !res.hidden) {
+      var rows = voteRows(res), many = rows.length > VOTE_ROWS;
+      (many && !v.all ? rows.slice(0, VOTE_TOP) : rows).forEach(function add(r, i, all, under) {
+        block.appendChild(el("div", { "class": "glorp-vote-opt" + (r.lead ? " glorp-vote-lead" : "") + (under === true ? " glorp-vote-sub" : "") }, [
+          el("span", { "class": "glorp-vote-bar", style: "width:" + r.bar + "%" }),
+          el("span", { "class": "glorp-vote-name", text: r.title, tip: r.title }),
+          el("span", { "class": "glorp-vote-count", text: r.says }),
+        ]));
+        r.sub.forEach(function (x) { add(x, 0, null, true); });
+      });
+      if (many) block.appendChild(more(rows.length - VOTE_TOP + " more"));
+      return block;
+    }
+    // Still open: the options, a long list of them as text cut to two lines.
+    var names = res.options.map(function (o) { return o.title + (o.sub ? " (" + o.sub.map(function (x) { return x.title; }).join(" / ") + ")" : ""); });
+    if (names.length <= VOTE_ROWS) names.forEach(function (n) { block.appendChild(el("div", { "class": "glorp-vote-opt" }, [el("span", { "class": "glorp-vote-name", text: n, tip: n })])); });
+    else block.appendChild(el("div", { "class": "glorp-vote-names" }, [el("span", { "class": v.all ? "" : "glorp-vote-cut", text: names.join("  \u00b7  ") }), more("All " + names.length)]));
+    return block;
   }
-  /** At start: a vote already open (the API keeps the last ones). */
+  /** A broadcast line with a dinkdonk vote's link: one to pin, or the end of one that's pinned. */
+  function voteFromLine(n) {
+    var link = voteLink(n.textContent);
+    if (!link) return;
+    if (!link.over) { seeVote(link.kind, link.id); return; }
+    vote.list.forEach(function (v) { if (v.kind === link.kind && v.id === link.id && v.ask) v.ask = 1; });
+  }
+  /** At start: votes already open (the API keeps the last ones). */
   function openVotes() {
     if (!votesPinned()) return;
     request("GET", API + "/votes").then(function (r) {
       if (r.status !== 200) return;
-      var open = (JSON.parse(r.text) || {}).open || [];
-      var last = open[open.length - 1];
-      if (last && (last.kind === "poll" || last.kind === "rate") && Date.now() - last.at < 10 * 60000) seeVote(last.kind, last.id);
+      ((JSON.parse(r.text) || {}).open || []).slice(-3).forEach(function (o) {
+        if ((o.kind === "poll" || o.kind === "rate") && Date.now() - o.at < 10 * 60000) seeVote(o.kind, o.id);
+      });
     }).catch(function () {});
   }
   // ---- end of Schedule and movie nights
@@ -14844,8 +14914,8 @@
     ]));
   }
   function fillChat(form) {
-    form.appendChild(checkRow("Pin movie-night votes at the top of chat", votesPinned(), function (v) { state.local.pinVotes = v; save(); if (!v) dropVote(); apply(); },
-      { title: "dinkdonk.mov's polls and ratings, with their options and votes as they come in, while they're open (a few minutes). Vote opens dinkdonk.mov" }));
+    form.appendChild(checkRow("Pin movie-night votes at the top of chat", votesPinned(), function (v) { state.local.pinVotes = v; save(); if (!v) dropVotes(); apply(); },
+      { title: "dinkdonk.mov's polls and ratings while they're open (a few minutes), with the time left, then how they went. Vote opens dinkdonk.mov" }));
     var place = el("select", { "class": "form-control", id: "glorp-finder-place", onchange: function () {
       state.local.finderPlace = place.value;
       if (place.value !== "chat") state.local.finderBig = place.value;
@@ -15712,12 +15782,15 @@
       ".glorp-film-title{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4em}.glorp-film .glorp-tag{font-size:.75em}.glorp-film-links{font-size:.85em}" +
       "#chat-glorp-schedule-btn .btn-icon{background:url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='3' y='4' width='18' height='18' rx='2'/%3E%3Cpath d='M16 2v4M8 2v4M3 10h18'/%3E%3C/svg%3E\") center/contain no-repeat}" +
       // The vote pinned over chat: like a kept mention, above it.
-      "#glorp-vote{position:absolute;top:0;left:0;right:0;z-index:6;padding:.35em .6em;background:#151515;border-bottom:1px solid #333;font-size:.9em}#glorp-vote[hidden]{display:none}" +
-      "#glorp-vote.glorp-stuck-pin{padding-right:2.4em}.glorp-vote-head{display:flex;align-items:center;gap:.5em;margin-bottom:.25em}.glorp-vote-head .glorp-note{flex:1;min-width:0;margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
-      ".glorp-vote-go{padding:.1em .7em;border-radius:4px}.glorp-vote-head .glorp-stuck-close{cursor:pointer;opacity:.6;padding:0 .2em}" +
-      ".glorp-vote-opt{position:relative;display:flex;gap:.5em;padding:.1em .35em;margin:1px 0;border-radius:3px;overflow:hidden}" +
+      "#glorp-vote{position:absolute;top:0;left:0;right:0;z-index:6;max-height:60%;overflow-y:auto;background:#151515;border-bottom:1px solid #333;font-size:.9em}#glorp-vote[hidden]{display:none}" +
+      ".glorp-vote-one{padding:.35em .6em}.glorp-vote-one+.glorp-vote-one{border-top:1px solid #333}#glorp-vote.glorp-stuck-pin .glorp-vote-one:first-child{padding-right:2.4em}" +
+      ".glorp-vote-head{display:flex;align-items:center;gap:.5em}.glorp-vote-head b{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".glorp-vote-head .glorp-note{flex:none;margin:0 auto 0 0;white-space:nowrap}.glorp-vote-left{font-variant-numeric:tabular-nums}.glorp-vote-go{flex:none;padding:.1em .7em;border-radius:4px}" +
+      ".glorp-vote-x,.glorp-vote-more{flex:none;background:none;border:0;color:inherit;font:inherit;cursor:pointer;opacity:.6;padding:0 .2em}.glorp-vote-x:hover,.glorp-vote-more:hover{opacity:1}" +
+      ".glorp-vote-head+div{margin-top:.25em}.glorp-vote-opt{position:relative;display:flex;gap:.5em;padding:.1em .35em;margin:1px 0;border-radius:3px;overflow:hidden}.glorp-vote-sub{margin-left:1em;opacity:.8}" +
       ".glorp-vote-bar{position:absolute;left:0;top:0;bottom:0;background:rgba(232,163,61,.18)}.glorp-vote-lead .glorp-vote-bar{background:rgba(232,163,61,.35)}" +
-      ".glorp-vote-name{position:relative;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.glorp-vote-count{position:relative;flex:none;opacity:.75;font-variant-numeric:tabular-nums}" +
+      ".glorp-vote-names{display:flex;align-items:flex-end;gap:.5em}.glorp-vote-names>span{flex:1;min-width:0}.glorp-vote-cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}" +
+      ".glorp-vote-name{position:relative;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.glorp-vote-count{position:relative;flex:none;opacity:.75;font-variant-numeric:tabular-nums;white-space:pre}" +
       ".glorp-tabs{display:flex;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
       ".glorp-tab{flex:none;padding:.2em .5em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
       ".glorp-tab:hover{opacity:1}.glorp-tab[aria-selected=true]{opacity:1;border-bottom-color:currentColor}" +

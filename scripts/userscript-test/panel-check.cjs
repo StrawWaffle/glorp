@@ -67,12 +67,22 @@ const GM_STUB = `(function () {
         { title: "Rocky", type: "movie", imdb: "tt0075148", at: t - 86400000, how: "dictator", conductor: "Nuddel" },
         { title: "Gremlins", type: "movie", imdb: "tt0087363", at: t - 400 * 86400000, conductor: "Pizza" },
         { title: "Twin Peaks S1E1", type: "tv", at: t - 500 * 86400000, conductor: "zlxb" }] }); }
-      if (/glorp-api\\.strawwaffle\\.dev\\/votes$/.test(o.url)) { status = 200; body = JSON.stringify({ open: [{ kind: "poll", id: "TEST1", url: "https://dinkdonk.mov/poll/TEST1", at: Date.now() - 30000 }], nightUntil: 0 }); }
-      // TEST1 open (dinkdonk keeps the counts back), TEST2 ended with them.
-      if (o.url.indexOf("glorp-api.strawwaffle.dev/votes/poll/TEST1") >= 0) { status = 200; body = JSON.stringify({ kind: "poll", id: "TEST1", url: "https://dinkdonk.mov/poll/TEST1",
-        title: "12/21/26 Poll", hidden: true, options: [{ title: "Rocky (1976)" }, { title: "Gremlins (1984)" }] }); }
-      if (o.url.indexOf("glorp-api.strawwaffle.dev/votes/poll/TEST2") >= 0) { status = 200; body = JSON.stringify({ kind: "poll", id: "TEST2", url: "https://dinkdonk.mov/poll/TEST2",
-        title: "12/21/26 Poll", voters: 40, ended: Date.now() - 30000, options: [{ title: "Rocky (1976)", votes: 25, share: 62.5 }, { title: "Gremlins (1984)", votes: 15, share: 37.5 }] }); }
+      if (/glorp-api\\.strawwaffle\\.dev\\/votes$/.test(o.url)) { status = 200; body = JSON.stringify({ open: [{ kind: "rate", id: "RATE1", at: Date.now() - 90000 }, { kind: "poll", id: "OPEN1", at: Date.now() - 30000 }], nightUntil: 0 }); }
+      // Votes as dinkdonk had them on 26 Dec 2026 (it keeps the counts back while one is open):
+      // RATE1 and OPEN1 (13 films) open, DONE1 the same poll over, RUN1 its run-off, WORDS a poll
+      // of plain words with a choice of its own under one. __glorpVotes changes one.
+      var vm = /glorp-api\\.strawwaffle\\.dev\\/votes\\/(poll|rate)\\/(\\w+)/.exec(o.url);
+      if (vm) {
+        var names = ["Home Alone 2: Lost in New York (1992)", "The Chronicles of Narnia: The Lion, the Witch and the Wardrobe (2005)", "Elf (2003)", "The Green Knight (2021)", "Klaus (2019)", "Krampus (2015)", "Kiss Kiss Bang Bang (2005)", "It's a Wonderful Life (1946)", "A Christmas Story (1983)", "Look Who's Talking Now! (1993)", "The Family Stone (2005)", "Elves (1989)", "Joyeux Noel (2005)"];
+        var counts = [30, 27, 25, 22, 16, 15, 12, 11, 10, 9, 7, 6, 5], now = Date.now();
+        var all = {
+          RATE1: { title: "Rating Poll", hidden: true, ends: now + 215000, options: [{ title: names[0] }] },
+          OPEN1: { title: "Christmas poll", pick: "multi", hidden: true, ends: now + 134000, options: names.map(function (x) { return { title: x }; }) },
+          DONE1: { title: "Christmas poll", pick: "multi", voters: 74, ends: now - 30000, ended: now - 30000, options: names.map(function (x, i) { return { title: x, votes: counts[i], share: 100 * counts[i] / 195 }; }) },
+          RUN1: { title: "Christmas poll Run-Off", pick: "single", hidden: true, ends: now + 100000, options: names.slice(0, 2).map(function (x) { return { title: x }; }) },
+          WORDS: { title: "Continuation Poll", pick: "single", voters: 61, ends: now - 20000, ended: now - 20000, options: [{ title: "Continue Conducting", votes: 49, share: 80.3, sub: [{ title: "With Current Conductor", votes: 31, share: 63.3 }, { title: "With New Conductor", votes: 18, share: 36.7 }] }, { title: "End Conducting", votes: 12, share: 19.7 }] } };
+        body = Object.assign({ kind: vm[1], id: vm[2] }, (window.__glorpVotes || {})[vm[2]] || all[vm[2]]); status = 200; body = JSON.stringify(body);
+      }
       if (/polecat\\.me\\/api\\/convo_range/.test(o.url)) { status = 200; body = JSON.stringify({ messages: [
         { id: 1, date: t, nick: "Kettle", flairs: "", text: "300 pieces of blue sky" },
         { id: 2, date: t + 60000, nick: "QuietMarmot", flairs: "", text: "sort them by shape Kettle" },
@@ -827,23 +837,60 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       await p.waitForSelector("#chat-glorp-schedule-btn");
       // chat-gui's own rule for its menus: shown when open, over chat.
       await p.addStyleTag({ content: "#chat .chat-menu{display:none}#chat .chat-menu.active{display:flex;flex-direction:column;position:absolute;left:0;right:0;top:0;bottom:60px;z-index:20;background:#111}#chat .chat-menu.active>.chat-menu-inner{display:flex;flex-direction:column;flex:1;min-height:0}" });
-      // The open poll from the API's /votes: pinned, its options, no counts until it ends.
-      await p.waitForSelector("#glorp-vote:not([hidden])");
-      let pin = await p.textContent("#glorp-vote");
-      assert(/Movie poll/.test(pin) && /Rocky \(1976\)/.test(pin) && /results when it ends/.test(pin) && !/%/.test(pin), pin);
-      assert.strictEqual(await p.locator("#glorp-vote .glorp-vote-bar").count(), 0);
-      assert.strictEqual(await p.getAttribute("#glorp-vote .glorp-vote-go", "href"), "https://dinkdonk.mov/poll/TEST1");
-      if (shots) await p.screenshot({ path: path.join(shots, "vote-pin-open.png") });
-      // Chat's broadcast of a vote that has ended: its results.
-      await p.evaluate(() => { const l = document.createElement("div"); l.className = "msg-chat msg-broadcast"; l.textContent = "https://dinkdonk.mov/poll/TEST2"; document.querySelector(".chat-lines").appendChild(l); });
-      await p.waitForFunction(() => /40 voted/.test(document.querySelector("#glorp-vote").textContent));
-      pin = await p.textContent("#glorp-vote");
-      assert(/ended/.test(pin) && /25\s+63%/.test(pin), pin);
-      assert.strictEqual(await p.locator("#glorp-vote .glorp-vote-lead").count(), 1);
-      if (shots) await p.screenshot({ path: path.join(shots, "vote-pin.png") });
-      await p.evaluate(() => document.querySelector("#glorp-vote .glorp-stuck-close").click());
+      // Both open votes from the API's /votes, the newer first: time left, no counts, the long
+      // list cut to two lines until it's asked for.
+      const box = p.locator("#glorp-vote"), one = (i) => p.locator("#glorp-vote .glorp-vote-one").nth(i);
+      const shot = async (n) => { if (shots) await p.screenshot({ path: path.join(shots, "vote-" + n + ".png"), clip: { x: 0, y: 0, width: 420, height: 330 } }); };
+      const say = (text) => p.evaluate((t) => { const l = document.createElement("div"); l.className = "msg-chat msg-broadcast"; l.textContent = t; document.querySelector(".chat-lines").appendChild(l); }, text);
+      await p.setViewportSize({ width: 420, height: 800 });
+      await p.waitForFunction(() => document.querySelectorAll("#glorp-vote .glorp-vote-one").length === 2);
+      let pin = await one(0).textContent();
+      assert(/^Christmas pollpick any\s+\u00b7\s+2:1\d left/.test(pin) && /Joyeux Noel/.test(pin) && !/%/.test(pin), pin);
+      assert(/^Home Alone 2: Lost in New York \(1992\)3:3\d leftRate/.test(await one(1).textContent()), await one(1).textContent());
+      const height = async () => (await box.boundingBox()).height;
+      const cut = await height();
+      assert(cut < 125, "two votes in " + cut + " px");
+      await shot("open");
+      const was = await p.textContent("#glorp-vote .glorp-vote-left");
+      await p.waitForFunction((w) => document.querySelector("#glorp-vote .glorp-vote-left").textContent !== w, was);
+      await p.click("#glorp-vote .glorp-vote-more");
+      assert(await height() > cut + 30, "all 13 shown");
+      await shot("open-all");
+      // Off to vote: only its line stays.
+      assert.strictEqual(await p.getAttribute("#glorp-vote .glorp-vote-go", "href"), "https://dinkdonk.mov/poll/OPEN1");
+      await p.evaluate(() => { const a = document.querySelector("#glorp-vote .glorp-vote-go"); a.addEventListener("click", (e) => e.preventDefault()); a.click(); });
+      await p.waitForFunction(() => !document.querySelector("#glorp-vote .glorp-vote-names"));
+      // Over: how it went, as a share of the voters, the best three and the rest on asking.
+      await say("https://dinkdonk.mov/poll/DONE1");
+      await p.waitForFunction(() => /74 voted/.test(document.querySelector("#glorp-vote").textContent));
+      const done = p.locator("#glorp-vote .glorp-vote-one", { hasText: "74 voted" });
+      assert.strictEqual(await done.locator(".glorp-vote-opt").count(), 3);
+      assert(/30\s+41%/.test(await done.locator(".glorp-vote-lead").textContent()), await done.textContent());
+      await shot("over");
+      await done.locator(".glorp-vote-more").click();
+      assert.strictEqual(await done.locator(".glorp-vote-opt").count(), 13);
+      // The run-off takes the finished poll's place; the end of a vote that isn't pinned pins nothing.
+      await say("https://dinkdonk.mov/poll/RUN1");
+      await p.waitForFunction(() => /Run-Off/.test(document.querySelector("#glorp-vote").textContent));
+      assert.strictEqual(await done.count(), 0, "the finished poll gives way");
+      await shot("run-off");
+      await say("Poll has ended! Winner: Digger (91 votes), runner-up: Truly Naked (33 votes). 136 voters. https://dinkdonk.mov/poll/WORDS/results");
+      await p.waitForTimeout(300);
+      assert(!/Continuation/.test(await box.textContent()));
+      // The rating's end, broadcast: asked about at once.
+      await p.evaluate(() => { window.__glorpVotes = { RATE1: { title: "Rating Poll", average: 4, voters: 27, ends: Date.now() - 5000, ended: Date.now() - 5000, options: [{ title: "Home Alone 2: Lost in New York (1992)" }] } }; });
+      await say('Rating for "Home Alone 2: Lost in New York" has ended: 4/5 from 27 ratings. https://dinkdonk.mov/rate/RATE1/results');
+      await p.waitForFunction(() => /4\.00 \/ 5\s+\u00b7\s+27 ratings/.test(document.querySelector("#glorp-vote").textContent));
+      await shot("rated");
+      await say("https://dinkdonk.mov/poll/WORDS");
+      await p.waitForFunction(() => /With New Conductor/.test(document.querySelector("#glorp-vote").textContent));
+      await shot("words");
+      // Closed, each stays closed when its link is broadcast again.
+      while (await box.isVisible()) await p.evaluate(() => document.querySelector("#glorp-vote .glorp-vote-x").click());
+      await say("https://dinkdonk.mov/poll/RUN1");
+      await p.waitForTimeout(300);
       assert.strictEqual(await p.isHidden("#glorp-vote"), true, "closed");
-      // A broadcast with a vote's link pins it too (a new one).
+      await p.setViewportSize({ width: 900, height: 800 });
       await p.click("#chat-glorp-schedule-btn");
       // The agenda first: today's events and the movie night with its film, in order.
       await p.waitForSelector("#glorp-schedule.active .glorp-agenda-row");

@@ -13,6 +13,8 @@ class MovieNightTest {
         assertEquals(MovieVote("poll", "90Ypt", null, 5), voteFromBroadcast("https://dinkdonk.mov/poll/90Ypt", 5))
         assertEquals("https://dinkdonk.mov/rate/wSQyO", voteFromBroadcast("https://dinkdonk.mov/rate/wSQyO", 1)?.url)
         assertNull(voteFromBroadcast("Check out the movie schedule https://dinkdonk.mov/schedule", 1))
+        // A vote's end is broadcast too: nothing left to vote on.
+        assertNull(voteFromBroadcast("Rating for \"Club Kid\" has ended: 3.88/5 from 88 ratings. https://dinkdonk.mov/rate/QaB6E/results", 1))
     }
 
     @Test

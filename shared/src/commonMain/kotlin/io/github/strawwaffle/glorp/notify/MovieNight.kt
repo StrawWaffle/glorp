@@ -77,9 +77,9 @@ class MovieNightOptions(private val prefs: ChatPrefs) {
     }
 }
 
-private val voteLink = Regex("""https://(?:www\.)?dinkdonk\.mov/(poll|rate)/([A-Za-z0-9]{3,12})\b""")
+private val voteLink = Regex("""https://(?:www\.)?dinkdonk\.mov/(poll|rate)/([A-Za-z0-9]{3,12})\b(?!/results)""")
 
-/** A chat broadcast announcing a dinkdonk vote, or null. */
+/** A chat broadcast announcing a dinkdonk vote, or null (its end is broadcast too, with a link to its results). */
 fun voteFromBroadcast(text: String, at: Long): MovieVote? =
     voteLink.find(text)?.let { MovieVote(it.groupValues[1], it.groupValues[2], null, at) }
 
