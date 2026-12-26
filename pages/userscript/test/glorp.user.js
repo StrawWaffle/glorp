@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.31
+// @version      4.32-test.1
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -2121,7 +2121,9 @@
         // The same broadcast tried again keeps its clock.
         if (own.clock.key !== streamKey(url)) own.clock = { key: streamKey(url) };
         if (!v.parentNode) mount.appendChild(v);
-        var h = own.hls = new Hls({ lowLatencyMode: false, liveSyncDurationCount: 3, maxBufferLength: 30, loader: datedLoader(Hls.DefaultConfig.loader), backBufferLength: cfg.rewind > 0 ? cfg.rewind : Infinity });
+        // Firefox: what a worker sends back is the page's object, which a userscript may read but
+        // not write to, and hls.js does ("Not allowed to define cross-origin object"): no worker.
+        var h = own.hls = new Hls({ enableWorker: !/\bFirefox\//.test(navigator.userAgent), lowLatencyMode: false, liveSyncDurationCount: 3, maxBufferLength: 30, loader: datedLoader(Hls.DefaultConfig.loader), backBufferLength: cfg.rewind > 0 ? cfg.rewind : Infinity });
         own.url = url;
         wrapLoader(h);
         h.on(Hls.Events.ERROR, function (ev, d) {
@@ -2263,7 +2265,8 @@
           if (!d || d.details === "bufferStalledError" || d.details === "bufferNudgeOnStall") return;
           if (Date.now() - (said[d.details] || 0) < 10000) return;
           said[d.details] = Date.now();
-          plog("hls.js: " + d.type + " " + d.details + (d.fatal ? " (fatal)" : "") + (rec ? " while saving" : ""));
+          plog("hls.js: " + d.type + " " + d.details + (d.fatal ? " (fatal)" : "") + (rec ? " while saving" : "") +
+            (d.details === "internalException" && d.error ? ": " + String(d.error.message || d.error).slice(0, 160) + " (" + d.event + ")" : ""));
         });
       }
       // Play that leaps forward by itself (not a seek of Glorp's or the viewer's): logged.
@@ -2505,7 +2508,9 @@
         var pc = r.pieces[sn];
         if (!pc) return null;
         if (!r.disk) return { data: pc.bytes.slice(0) };
-        return diskGet(r.session + ":" + sn).then(function (b) { return b ? { data: b } : null; }, function () { return null; });
+        // Through a Response: in Firefox what the disk gives is the page's, which hls.js may not
+        // read from a userscript; the Response's copy is Glorp's.
+        return diskGet(r.session + ":" + sn).then(function (b) { return b ? new Response(b).arrayBuffer() : null; }).then(function (b) { return b ? { data: b } : null; }, function () { return null; });
       }
       function recordTick() {
         var r = rec;
