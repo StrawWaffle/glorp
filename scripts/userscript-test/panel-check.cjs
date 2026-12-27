@@ -147,13 +147,13 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 </script>
 <script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
 const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
-<style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
+<style>#bigscreen-layout{display:flex;height:100vh}#bigscreen-layout.chat-left{flex-direction:row-reverse}body{margin:0;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
 /* As bigscreen's own stylesheet does to checkboxes. */
 input[type=checkbox]{appearance:none;-webkit-appearance:none;position:absolute;width:0;height:0}</style>
-<div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
+<div id="bigscreen-layout"><div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
 <a class="embed-link" title="100 watching" href="#kick/xqc" data-platform="kick" data-id="xqc"><span class="embed-link__text">xqc</span></a>
 <a class="embed-link" title="50 watching" href="#youtube/abcdefghijk" data-platform="youtube" data-id="abcdefghijk"><span class="embed-link__text">rain sounds</span></a>
-</div><iframe src="/embed/chat"></iframe></div>`;
+</div><iframe src="/embed/chat"></iframe></div></div>`;
 
 let tests = 0;
 async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; await fn(); tests++; console.log("ok  " + name); }
@@ -1036,7 +1036,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       const q = await open("", 420), said = () => q.textContent(".glorp-lwod-status");
       await q.waitForSelector("#glorp-lwod.active .glorp-lwod-line");
       assert((await q.evaluate(() => window.__glorpCookies)).every((a) => a === false), "its requests carry the DVR's sign-in");
-      assert(/can't see your player/.test(await said()), await said());
+      await q.waitForFunction(() => /can't see your player/.test(document.querySelector(".glorp-lwod-status").textContent));
       await q.waitForSelector(".glorp-lwod-chap");
       const line = (n) => q.locator(".glorp-lwod-line", { hasText: "line " + n + " begins" });
       await q.click(".glorp-lwod-set");
@@ -1170,6 +1170,26 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       assert.strictEqual((await width())[0], "");
       await big(".glorp-lwod-title b").dblclick();
       assert((await width())[0].includes("padding-right:" + wide + "px"));
+      // Chat swapped to the other side with it open: it goes along.
+      const swap = (on) => top.evaluate((v) => document.getElementById("bigscreen-layout").classList.toggle("chat-left", v), on);
+      const side = (s) => top.waitForFunction((x) => (document.getElementById("glorp-dock") || {}).textContent.includes("padding-" + x + ":"), s);
+      await swap(true); await side("left"); await swap(false); await side("right");
+      // Its edge at the stream sizes it, the stream giving way as it's dragged; the edge at chat isn't one of its own.
+      const box = () => top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").getBoundingClientRect(); return { left: r.left, right: r.right, mid: r.top + r.height / 2 }; });
+      const from = await box();
+      assert.strictEqual(await top.evaluate(() => getComputedStyle(document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-grip-e")).display), "none");
+      const pull = async (x, dx) => { await top.mouse.move(x, from.mid); await top.mouse.down(); await top.mouse.move(x + dx, from.mid + 8, { steps: 4 }); };
+      await pull(from.left, -40);
+      await top.waitForFunction((w) => document.getElementById("glorp-dock").textContent.includes("padding-right:" + w + "px"), wide + 40);
+      await top.mouse.move(from.left, from.mid); await top.mouse.up();
+      await top.waitForFunction((w) => document.getElementById("glorp-dock").textContent.includes("padding-right:" + w + "px"), wide);
+      assert.strictEqual(await back.isVisible(), false, "sized, not moved");
+      // Chat sized by its own edge, as bigscreen does it (a sheet over the page): the window lets the mouse through.
+      const under = () => top.evaluate((b) => document.elementFromPoint(b.left + 60, b.mid).className, from);
+      await top.evaluate(() => { const o = document.createElement("div"); o.className = "chat-panel__resize-overlay"; o.style.cssText = "position:fixed;inset:0;z-index:5"; document.getElementById("chat-panel").appendChild(o); });
+      assert.strictEqual(await under(), "chat-panel__resize-overlay");
+      await top.evaluate(() => document.querySelector(".chat-panel__resize-overlay").remove());
+      assert.strictEqual(await under(), "");
       // A narrow page: a narrower window, still beside the stream.
       const size = top.viewportSize();
       await top.setViewportSize({ width: 1060, height: size.height });
