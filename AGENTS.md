@@ -345,7 +345,10 @@
 - Transcript tab (the userscript's "The Transcript tab" block), for the editors
   of the Last Week on Destiny sheet: DGG DVR's tagging page (dgg-dvr
   `auth/src/tag.ts`) as a tab of the finder window. Off unless
-  `state.local.lwodTab`; nothing is asked of DGG DVR before. `lwodCall` sends
+  `state.local.lwodTab`, whose switch is in Extra tools: a settings section
+  (`fillExtra`) shown only after seven clicks on the version in About, kept in
+  this browser (`state.local.extraTools`). It keeps niche tools out of
+  everyone's way and guards nothing. With the tab off, nothing is asked of DGG DVR before. `lwodCall` sends
   the browser's DGG DVR sign-in (`dvr_session`, SameSite=Lax; both managers
   send it in Firefox, tried 27 Dec 2026), and the server answers only its LWOD
   editors. Lines are cut as the page cuts them (`lwodLines`, its `phrases`).
@@ -359,8 +362,8 @@
   measured where the viewer is, from the player's `mediaReferenceTime` and the
   start time in Kick's caption list; within 0.1 s against the sound of both.
   Rows are kept in GM `glorp-lwod` (five streams'), copied for one paste from
-  the Timestamp column (Length left empty, as the editors asked: the paste
-  clears its formula). Checked by `transcript.test.cjs` and `panel-check.cjs`.
+  the Timestamp column (Length gets the sheet's formula, written to be right
+  in any row: `LWOD_LENGTH`, `LENGTH` in the DVR's tag-lib.js). Checked by `transcript.test.cjs` and `panel-check.cjs`.
 - Schedule and movie nights (the userscript's "Schedule and movie nights"
   block): the finder window's Schedule and Movies tabs (the calendar button
   under chat, `chat-glorp-schedule-btn`; the tab last used in

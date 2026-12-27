@@ -6456,11 +6456,15 @@
     if (!box) return;
     box.textContent = "";
     var line = el("p", { "class": "glorp-note" });
+    // The version's own number: clicked seven times, it shows the Extra tools section.
+    var own = el("span", { "class": "glorp-version", text: installed, onclick: function () { versionClicked(said); } });
+    var said = el("p", { "class": "glorp-note", id: "glorp-extra-said", role: "status" });
     if (note) line.textContent = note;
-    else if (latest && newer(latest, installed)) line.append("Version " + latest + " is out (you have " + installed + "). ", updateLink("Update"));
-    else if (latest) line.textContent = "Up to date (" + installed + ").";
-    else line.textContent = "Version " + installed + ".";
+    else if (latest && newer(latest, installed)) line.append("Version " + latest + " is out (you have ", own, "). ", updateLink("Update"));
+    else if (latest) line.append("Up to date (", own, ").");
+    else line.append("Version ", own, ".");
     box.appendChild(line);
+    box.appendChild(said);
     box.appendChild(el("div", { "class": "form-group" }, [el("button", { "class": "btn btn-dark", type: "button", text: "Check for updates", onclick: function () {
       renderUpdate("Checking…");
       checkUpdate().catch(function () { renderUpdate("Couldn't check for updates. Try again in a bit."); });
@@ -13767,8 +13771,12 @@
   }
   /** A cell as pasted text: one line, and quoted when it starts with a quote. */
   function lwodCell(s) { s = s.replace(/\s+/g, " ").trim(); return s.charAt(0) === "\"" ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s; }
-  /** Rows [{ at, subject, topic }] for one paste from the sheet's Timestamp column: Length, between them, is left empty. */
-  function lwodPaste(rows) { return rows.map(function (r) { return [lwodClock(r.at), "", lwodCell(r.subject), lwodCell(r.topic)].join("\t"); }).join("\n"); }
+  // Length, between the time and the subject: the next row's time less this one's, as the sheet has
+  // it (=C138-C137) but right in whichever row it's pasted, and with no comma, which some sheets
+  // want as a semicolon.
+  var LWOD_LENGTH = "=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())";
+  /** Rows [{ at, subject, topic }] for one paste from the sheet's Timestamp column. */
+  function lwodPaste(rows) { return rows.map(function (r) { return [lwodClock(r.at), LWOD_LENGTH, lwodCell(r.subject), lwodCell(r.topic)].join("\t"); }).join("\n"); }
   /** When a recording began, in seconds, from the start of its playlist [text]; null if it doesn't say. */
   function lwodBegan(text) {
     var m = /#EXT-X-PROGRAM-DATE-TIME:(\S+)/.exec(text || ""), t = m ? Date.parse(m[1]) / 1000 : NaN;
@@ -15224,6 +15232,7 @@
     "#glorp-settings .btn:hover{background:#333}#glorp-settings .btn:disabled{opacity:.5;cursor:default}" +
     "#glorp-settings .btn.glorp-secondary{background:transparent;color:#aaa;font-size:.9em;padding:4px 10px}" +
     "#glorp-settings .glorp-note{margin:4px 0 10px;color:#9a9a9a;font-size:13px}#glorp-settings .glorp-note.glorp-under{margin:4px 0 0}" +
+    "#glorp-settings .glorp-version{user-select:none}" +
     "#glorp-settings .glorp-update-top{padding:8px 10px;border-radius:4px;background:rgba(183,250,68,.1);color:#ddd}" +
     "#glorp-settings .glorp-synced{margin-left:8px;padding:0 4px;border:1px solid #3c4a30;border-radius:3px;color:#9eb38c;font-size:11px;font-weight:normal;white-space:nowrap}" +
     "#glorp-settings .glorp-count{color:#9a9a9a}" +
@@ -15345,12 +15354,48 @@
     if (panelDoc !== document) document.addEventListener("keydown", onKey, true);
   }
 
+  // Extra tools: a section for the few who need what's in it, out of everyone else's way. Shown
+  // in this browser once the version in About has been clicked seven times (as Android shows its
+  // developer options), or when one of its tools is on already. It hides nothing that matters:
+  // each tool asks its own service who may use it.
+  var versionClicks = { n: 0, at: 0 };
+  function extraShown() { return state.local.extraTools === true || lwodOn(); }
+  /** The panel's sections as this browser shows them. */
+  function sections() { return SECTIONS.filter(function (x) { return x[0] !== "extra" || extraShown(); }); }
+  function versionClicked(said) {
+    var open = function () { return el("a", { href: "#", text: "Open them", onclick: function (e) { e.preventDefault(); panelSearch.value = ""; panelQuery = ""; openSettings("extra"); } }); };
+    said.textContent = "";
+    if (extraShown()) { said.append("Extra tools are at the end of the sections. ", open()); return; }
+    versionClicks.n = Date.now() - versionClicks.at < 3000 ? versionClicks.n + 1 : 1;
+    versionClicks.at = Date.now();
+    var left = 7 - versionClicks.n;
+    if (left > 3) return;
+    if (left > 0) { said.textContent = left + (left === 1 ? " more click shows" : " more clicks show") + " Glorp's extra tools."; return; }
+    versionClicks.n = 0;
+    state.local.extraTools = true;
+    save();
+    renderSettings();
+    said = panel.querySelector("#glorp-extra-said");
+    if (said) said.append("Extra tools are now at the end of the sections. ", open());
+  }
+  function fillExtra(form) {
+    form.appendChild(el("p", { "class": "glorp-note", text: "Tools for a few people who help keep DGG's sites going. Most need a role on DGG DVR, and do nothing without it. In this browser only." }));
+    form.appendChild(checkRow("Transcript tab, for the editors of the Last Week on Destiny sheet", lwodOn(), keepLocal("lwodTab"),
+      { title: "Destiny's live transcript beside Mentions and Log search: click a line to make a row, then copy the rows into the sheet. DGG DVR shows it only to its LWOD editors" }));
+    form.appendChild(el("div", { "class": "form-group" }, [el("button", { type: "button", "class": "btn btn-dark", id: "glorp-extra-hide", text: "Turn these off and hide them", onclick: function () {
+      state.local.lwodTab = false;
+      state.local.extraTools = false;
+      state.local.settingsSection = "about";
+      save(); apply(); renderSettings();
+    } })]));
+  }
+
   function shadeText(v) { return v <= 0.01 ? "clear" : Math.round(v * 100) + "% dark"; }
 
   // The panel's sections, in order. Each folds; all start folded, and which are
   // open is kept in this browser only (state.local.sections), never synced.
   var SECTIONS = [["look", "Appearance"], ["chat", "Chat"], ["hiding", "Hiding"], ["pictures", "Pictures and posts"], ["stream", "Bigscreen's stream"], ["overlay", "Chat over the stream"],
-    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"], ["credits", "Credits"]];
+    ["radio", "DGG Radio"], ["upload", "Uploads"], ["site", "destiny.gg chat"], ["sync", "Sync"], ["about", "About"], ["credits", "Credits"], ["extra", "Extra tools"]];
   // Words that find a whole section, besides what its settings say.
   var SECTION_WORDS = {
     look: "theme colours colors dark light icons",
@@ -15365,10 +15410,11 @@
     sync: "account app devices destiny.gg",
     about: "update version report problem log diagnostics bug runs names",
     credits: "credits thanks sources licence license open source",
+    extra: "extra tools lwod transcript",
   };
   function panelSection() {
     var id = state.local.settingsSection;
-    return SECTIONS.some(function (x) { return x[0] === id; }) ? id : "look";
+    return sections().some(function (x) { return x[0] === id; }) ? id : "look";
   }
   function sectionOpen(id) { return !!(state.local.sections && state.local.sections[id]); }
   function keepSection(id, open) {
@@ -15477,8 +15523,6 @@
   function fillChat(form) {
     form.appendChild(checkRow("Pin movie-night votes at the top of chat", votesPinned(), function (v) { state.local.pinVotes = v; save(); if (!v) dropVotes(); apply(); },
       { title: "dinkdonk.mov's polls and ratings while they're open (a few minutes), with the time left, then how they went. Vote opens dinkdonk.mov" }));
-    form.appendChild(checkRow("Transcript tab, for the editors of the Last Week on Destiny sheet", lwodOn(), keepLocal("lwodTab"),
-      { title: "Destiny's live transcript beside Mentions and Log search: click a line to make a row, then copy the rows into the sheet. DGG DVR shows it only to its LWOD editors" }));
     var place = el("select", { "class": "form-control", id: "glorp-finder-place", onchange: function () {
       state.local.finderPlace = place.value;
       if (place.value !== "chat") state.local.finderBig = place.value;
@@ -16096,7 +16140,7 @@
       form.appendChild(el("div", { "class": "form-group glorp-credit-row" }, [el("strong", {}, [who]), el("p", { "class": "glorp-note", text: c[1] })]));
     });
   }
-  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite, credits: fillCredits };
+  var FILLS = { look: fillLook, chat: fillChat, hiding: fillHiding, pictures: fillPictures, stream: fillStream, overlay: fillOverlay, radio: fillRadio, upload: fillUpload, sync: fillSync, about: fillAbout, site: fillSite, credits: fillCredits, extra: fillExtra };
 
   // Drawn again after a change (apply), but never while a mouse button is down in the
   // panel: replacing the element under a press loses the click (a text box saved on
@@ -16118,7 +16162,7 @@
       { id: a.id, value: a.value, start: a.selectionStart, end: a.selectionEnd } : null;
     var current = panelSection();
     nav.textContent = "";
-    SECTIONS.forEach(function (x) {
+    sections().forEach(function (x) {
       nav.appendChild(el("button", { type: "button", "class": "gs-nav-item", "aria-current": !panelQuery && x[0] === current ? "true" : "false", text: x[1], onclick: function () {
         state.local.settingsSection = x[0];
         save();
@@ -16154,7 +16198,7 @@
   /** Search: from every section, the settings whose words (or the section's own words) match, under their section's name. */
   function renderFound(content) {
     var q = panelQuery.toLowerCase(), any = false;
-    SECTIONS.forEach(function (x) {
+    sections().forEach(function (x) {
       var body = el("div", { "class": "gs-section", "data-section": x[0] });
       FILLS[x[0]](body);
       // The settings that match; if none do, the whole section when its own words match.

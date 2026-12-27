@@ -29,7 +29,7 @@ test("times as the sheet writes them, and read back", () => {
 
 test("one paste: time, an empty cell, subject, topic", () => {
   assert.strictEqual(T.lwodPaste([{ at: 9799, subject: "Watching", topic: " back to\tthe  video " }, { at: 10106, subject: "\"Gaming\"", topic: "" }]),
-    "02:43:19\t\tWatching\tback to the video\n02:48:26\t\t\"\"\"Gaming\"\"\"\t");
+    "02:43:19\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tWatching\tback to the video\n02:48:26\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\t\"\"\"Gaming\"\"\"\t");
 });
 
 test("words cut into lines at pauses; a piece without word times stays whole", () => {

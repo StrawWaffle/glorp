@@ -985,6 +985,30 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       await p.click("#chat-glorp-mentions-btn");
       assert.strictEqual(await p.isVisible("#glorp-mentions .glorp-tab[data-tab=lwod]"), false, "no tab until it's turned on");
       assert.strictEqual(await p.evaluate(() => (window.__glorpAsked || []).filter((u) => /dgg-dvr/.test(u)).length), 0, "nothing asked of DGG DVR");
+      // Its switch is in Extra tools, which settings show only after seven clicks on the version.
+      await p.setViewportSize({ width: 1100, height: 800 });
+      await p.click("#chat-glorp-btn");
+      const nav = p.locator(".gs-nav-item", { hasText: "Extra tools" }), search = p.locator("#glorp-settings-search");
+      assert.strictEqual(await nav.count(), 0, "no Extra tools at first");
+      await search.fill("transcript");
+      await p.waitForSelector(".gs-none");
+      await search.fill("");
+      await p.click(".gs-nav-item:has-text('About')");
+      const version = p.locator("#glorp-update .glorp-version"), told = () => p.textContent("#glorp-extra-said");
+      for (let i = 0; i < 3; i++) await version.click();
+      assert.strictEqual(await told(), "", "a few clicks say nothing");
+      await version.click();
+      assert.strictEqual(await told(), "3 more clicks show Glorp's extra tools.");
+      for (let i = 0; i < 3; i++) await version.click();
+      assert.strictEqual(await told(), "Extra tools are now at the end of the sections. Open them");
+      if (shots) await p.screenshot({ path: path.join(shots, "extra-about.png") });
+      await p.click("#glorp-extra-said a");
+      await p.check(".gs-section[data-section=extra] input[type=checkbox]");
+      if (shots) await p.screenshot({ path: path.join(shots, "extra-tools.png") });
+      assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-mentions .glorp-tab[data-tab=lwod]").hidden), false, "the tab is there");
+      await p.click("#glorp-extra-hide");
+      assert.strictEqual(await nav.count(), 0, "hidden again");
+      assert.strictEqual(await p.evaluate(() => document.querySelector("#glorp-mentions .glorp-tab[data-tab=lwod]").hidden), true, "and the tab with it");
       await p.close();
 
       const seed = (o) => "window.__glorpSeed = " + JSON.stringify({ settings: {}, local: { lwodTab: true } }) + ";" + (o || "");
@@ -1046,7 +1070,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       await q.waitForFunction(() => /^Copied 2 rows\. Paste in C137\./.test(document.querySelector(".glorp-lwod-copy .glorp-note").textContent));
       // Kick's clock to YouTube's: 3 s back until a player has told better. Line 19 is at 3037.5 s, "and" of 21 at 3063.4.
       const pasted = (await q.evaluate(() => navigator.clipboard.readText())).replace(/\r/g, "");
-      assert.strictEqual(pasted, "00:50:34\t\tChatting\tback to the video\n00:51:00\t\tWatching\t\"\"\"quoted\"\" thing\"");
+      assert.strictEqual(pasted, "00:50:34\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tChatting\tback to the video\n00:51:00\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tWatching\t\"\"\"quoted\"\" thing\"");
       assert.strictEqual(await q.locator(".glorp-lwod-off").count(), 2, "copied rows are unticked");
       await line(25).click();
       await q.keyboard.type("next");
