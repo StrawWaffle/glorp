@@ -372,6 +372,9 @@
   isn't a fixed step from Kick's (5 s lost on 26 Dec 2026), so the step is
   measured where the viewer is, from the player's `mediaReferenceTime` and the
   start time in Kick's caption list; within 0.1 s against the sound of both.
+  Until YouTube's player has said it (Kick open, or no player), times are Kick's
+  own and the status line says they can be off (`lwodGuess`): the sites' "started
+  at" times were 7 s wrong on 27 Dec 2026, the recordings 1 s apart.
   Rows are kept in GM `glorp-lwod` (five streams'), copied for one paste from
   the Timestamp column (Length gets the sheet's formula, written to be right
   in any row: `LWOD_LENGTH`, `LENGTH` in the DVR's tag-lib.js). Checked by `transcript.test.cjs` and `panel-check.cjs`.

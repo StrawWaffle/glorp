@@ -1043,7 +1043,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       assert(/Click the line you're hearing now/.test(await said()), await said());
       await line(20).click();
       await q.waitForFunction(() => /line 20 begins/.test((document.querySelector(".glorp-lwod-here") || {}).textContent));
-      assert(/^You're at 00:50:4\d, 9:1\d behind live, as you set it\.$/.test(await said()), await said());
+      assert(/^You're at 00:50:(4[89]|5\d), 9:1\d behind live, as you set it\. Times can be a few seconds off YouTube.s until its video plays on this page\.$/.test(await said()), await said());
       assert.strictEqual(await q.locator("[data-row]").count(), 0, "that click made no row");
       const seen = await q.evaluate(() => { const b = document.querySelector(".glorp-lwod-lines"), h = document.querySelector(".glorp-lwod-here"); return h.offsetTop >= b.scrollTop && h.offsetTop < b.scrollTop + b.clientHeight; });
       assert(seen, "their line is in view");
@@ -1090,7 +1090,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       await q.waitForFunction(() => /^Copied 2 rows\. Paste in C137\./.test(document.querySelector(".glorp-lwod-copy .glorp-note").textContent));
       // Kick's clock to YouTube's: 3 s back until a player has told better. Line 19 is at 3037.5 s, "and" of 21 at 3063.4.
       const pasted = (await q.evaluate(() => navigator.clipboard.readText())).replace(/\r/g, "");
-      assert.strictEqual(pasted, "00:50:34\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tChatting\tback to the video\n00:51:00\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tWatching\t\"\"\"quoted\"\" thing\"");
+      assert.strictEqual(pasted, "00:50:37\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tChatting\tback to the video\n00:51:03\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tWatching\t\"\"\"quoted\"\" thing\"");
       assert.strictEqual(await q.locator("[data-row]").count(), 0, "copied rows are folded away");
       await q.click(".glorp-lwod-done");
       assert.strictEqual(await q.locator(".glorp-lwod-off").count(), 2, "and unticked");
@@ -1124,7 +1124,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       await frame.click("#chat-glorp-lwod-btn");
       await top.waitForFunction(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot; return /line 1[5-7] begins/.test((r.querySelector(".glorp-lwod-here") || {}).textContent); });
       const st = await top.textContent("#glorp-finder-stage .glorp-lwod-status");
-      assert(/^You're at 00:50:\d\d, \d+:\d\d behind live\.$/.test(st), st);
+      assert(/^You're at 00:50:\d\d, \d+:\d\d behind live\.$/.test(st), st); // measured, so no word of times being off
       assert.strictEqual(await top.isVisible("#glorp-finder-stage .glorp-lwod-set"), false, "nothing to set by hand");
       assert.strictEqual(await top.getAttribute(".embed-frame", "src"), "https://www.youtube.com/embed/abcdefghijk?autoplay=1&playsinline=1&start=");
       assert(/enablejsapi=1/.test(loads[loads.length - 1]) && loads.length <= 2, loads.join(" "));
