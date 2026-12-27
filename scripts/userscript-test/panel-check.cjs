@@ -1036,7 +1036,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       const q = await open("", 420), said = () => q.textContent(".glorp-lwod-status");
       await q.waitForSelector("#glorp-lwod.active .glorp-lwod-line");
       assert((await q.evaluate(() => window.__glorpCookies)).every((a) => a === false), "its requests carry the DVR's sign-in");
-      assert(/can't see your player/.test(await said()), await said());
+      await q.waitForFunction(() => /can't see your player/.test(document.querySelector(".glorp-lwod-status").textContent));
       await q.waitForSelector(".glorp-lwod-chap");
       const line = (n) => q.locator(".glorp-lwod-line", { hasText: "line " + n + " begins" });
       await q.click(".glorp-lwod-set");
@@ -1174,6 +1174,22 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       const swap = (on) => top.evaluate((v) => document.getElementById("bigscreen-layout").classList.toggle("chat-left", v), on);
       const side = (s) => top.waitForFunction((x) => (document.getElementById("glorp-dock") || {}).textContent.includes("padding-" + x + ":"), s);
       await swap(true); await side("left"); await swap(false); await side("right");
+      // Its edge at the stream sizes it, the stream giving way as it's dragged; the edge at chat isn't one of its own.
+      const box = () => top.evaluate(() => { const r = document.getElementById("glorp-finder-stage").getBoundingClientRect(); return { left: r.left, right: r.right, mid: r.top + r.height / 2 }; });
+      const from = await box();
+      assert.strictEqual(await top.evaluate(() => getComputedStyle(document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-grip-e")).display), "none");
+      const pull = async (x, dx) => { await top.mouse.move(x, from.mid); await top.mouse.down(); await top.mouse.move(x + dx, from.mid + 8, { steps: 4 }); };
+      await pull(from.left, -40);
+      await top.waitForFunction((w) => document.getElementById("glorp-dock").textContent.includes("padding-right:" + w + "px"), wide + 40);
+      await top.mouse.move(from.left, from.mid); await top.mouse.up();
+      await top.waitForFunction((w) => document.getElementById("glorp-dock").textContent.includes("padding-right:" + w + "px"), wide);
+      assert.strictEqual(await back.isVisible(), false, "sized, not moved");
+      // Chat sized by its own edge, as bigscreen does it (a sheet over the page): the window lets the mouse through.
+      const under = () => top.evaluate((b) => document.elementFromPoint(b.left + 60, b.mid).className, from);
+      await top.evaluate(() => { const o = document.createElement("div"); o.className = "chat-panel__resize-overlay"; o.style.cssText = "position:fixed;inset:0;z-index:5"; document.getElementById("chat-panel").appendChild(o); });
+      assert.strictEqual(await under(), "chat-panel__resize-overlay");
+      await top.evaluate(() => document.querySelector(".chat-panel__resize-overlay").remove());
+      assert.strictEqual(await under(), "");
       // A narrow page: a narrower window, still beside the stream.
       const size = top.viewportSize();
       await top.setViewportSize({ width: 1060, height: size.height });

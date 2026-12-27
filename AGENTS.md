@@ -348,7 +348,9 @@
   On bigscreen it sits between the stream and chat, and the stream makes room
   (`lwodDock`, `dockStream`: a padding on `#stream-panel`; bigscreen sizes its
   player itself, with no reload); dragged, it floats (`lwodFloat`, until "Put beside stream").
-  A click on the bar is no drag (4.34 took it for one). Off unless
+  A click on the bar is no drag (4.34 took it for one). Its edge at the stream
+  sizes it; the one at chat is bigscreen's own handle for chat, which follows the
+  mouse on a sheet over the page (`glorp-stage-pass` lets it through). Off unless
   `state.local.lwodTab`, whose switch is in Extra tools: a settings section
   (`fillExtra`) shown only after seven clicks on the version in About, kept in
   this browser (`state.local.extraTools`). It keeps niche tools out of

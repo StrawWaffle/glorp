@@ -12656,6 +12656,14 @@
       delete state.local[boxKey()]; save(); showStage();
     });
     doc.body.appendChild(host);
+    // Chat being sized by its edge: bigscreen follows the mouse on a sheet over the page, which
+    // this window lies over. It lets the mouse through, or chat stays as it was under a stuck sheet.
+    if (!doc.getElementById("glorp-stage-pass")) {
+      var pass = doc.createElement("style");
+      pass.id = "glorp-stage-pass";
+      pass.textContent = "body:has(.chat-panel__resize-overlay) #glorp-finder-stage{pointer-events:none !important}";
+      doc.head.appendChild(pass);
+    }
     bigStage = st;
     stageClicks.forEach(function (fn) { root.addEventListener("click", fn, true); });
     copyChatStyles(st);
@@ -12728,12 +12736,18 @@
     // Held by the grip, so a stream's player under the pointer doesn't take the moves.
     try { grip.setPointerCapture(e.pointerId); } catch (x) { /* already let go */ }
     st.host.classList.add("glorp-dragging");
-    var moved = false;
+    // Beside the stream, its edge there only sets how wide it is, and the stream gives way as it goes.
+    var moved = false, docked = edge === "move" ? null : lwodDock(), drawn = 0;
     function move(ev) {
       var dx = ev.clientX - x0, dy = ev.clientY - y0;
       // A click (a hand's shake included) isn't a move: the window stays where Glorp puts it.
       if (!moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
       moved = true;
+      if (docked) {
+        state.local.lwodWidth = Math.round(box.w + (docked.right ? -dx : dx));
+        if (!drawn) drawn = w.requestAnimationFrame(function () { drawn = 0; showStage(); });
+        return;
+      }
       var b = { l: box.l, t: box.t, w: box.w, h: box.h };
       if (edge === "move") { b.l += dx; b.t += dy; }
       else {
@@ -12751,9 +12765,12 @@
       grip.removeEventListener("pointercancel", done);
       st.host.classList.remove("glorp-dragging");
       if (!moved) return;
-      var q = st.host.getBoundingClientRect(), dock = lwodDock();
-      // Beside the stream, its edge there only sets how wide it is.
-      if (dock && edge === (dock.right ? "w" : "e")) { state.local.lwodWidth = Math.round(q.width); save(); showStage(); return; }
+      if (docked) {
+        var dock = lwodDock();
+        if (dock) state.local.lwodWidth = dock.w;
+        save(); showStage(); return;
+      }
+      var q = st.host.getBoundingClientRect();
       state.local[boxKey()] = { l: Math.round(q.left), t: Math.round(q.top), w: Math.round(q.width), h: Math.round(q.height) };
       save(); showStage();
     }
@@ -12778,9 +12795,9 @@
     if (!bigStage || !isLwod() || bigStage.host.getAttribute("data-place") !== "side" || (state.local.lwodFloat && !anyway)) return null;
     if (state.local.overlay === true && cinemaOn(bigStage.doc)) return null;
     var w = bigStage.doc.defaultView, r = chatFrame().getBoundingClientRect(), right = r.left + r.width / 2 > w.innerWidth / 2;
-    var room = right ? r.left : w.innerWidth - r.right, most = room - 320;
-    if (most < FLOAT_MIN_W) return null;
-    return { right: right, w: Math.round(Math.max(FLOAT_MIN_W, Math.min(state.local.lwodWidth || Math.min(460, room - 480), most))) };
+    var room = right ? r.left : w.innerWidth - r.right;
+    if (room < FLOAT_MIN_W + 200) return null;
+    return { right: right, w: Math.round(Math.max(FLOAT_MIN_W, Math.min(state.local.lwodWidth || Math.min(460, room - 480), room - 320))) };
   }
   /** bigscreen's stream makes room for it (it sizes its player to what's left; nothing is loaded again). null: the stream has it all. */
   function dockStream(dock) {
@@ -12798,7 +12815,7 @@
     if (!bigStage) return;
     var st = bigStage, place = st.host.getAttribute("data-place"), open = stageOpen() && !!place;
     st.host.style.display = open ? "block" : "none";
-    st.host.toggleAttribute("data-docked", !!dock);
+    if (dock) st.host.setAttribute("data-docked", dock.right ? "right" : "left"); else st.host.removeAttribute("data-docked");
     if (lwod.dockButton) lwod.dockButton.hidden = !!dock || !lwodDock(true);
     if (!open) return;
     var w = st.doc.defaultView, s = st.host.style;
@@ -12837,6 +12854,8 @@
     ".glorp-grip-ne,.glorp-grip-nw,.glorp-grip-se,.glorp-grip-sw{width:14px;height:14px}.glorp-grip-ne{top:-4px;right:-4px;cursor:nesw-resize}.glorp-grip-sw{bottom:-4px;left:-4px;cursor:nesw-resize}" +
     ".glorp-grip-nw{top:-4px;left:-4px;cursor:nwse-resize}.glorp-grip-se{bottom:-4px;right:-4px;cursor:nwse-resize}" +
     ":host([data-docked]) #chat.glorp-big{border-radius:0;border-width:0 1px;box-shadow:none}:host([data-docked]) .glorp-big-grip:not(.glorp-grip-w,.glorp-grip-e){display:none}" +
+    // Only its edge at the stream sizes it: the one at chat is chat's own to be sized by.
+    ":host([data-docked=right]) .glorp-grip-e,:host([data-docked=left]) .glorp-grip-w{display:none}" +
     ":host([data-place=side]) .toolbar{cursor:move}:host([data-place=side]) .toolbar :is(button,a,i,select){cursor:pointer}" +
     ":host(.glorp-dragging) #chat.glorp-big{user-select:none}" +
     "#chat.glorp-big>.chat-menu:not(.active){display:none !important}#chat.glorp-big>.chat-menu.active{display:block !important}" +
