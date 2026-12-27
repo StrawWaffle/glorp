@@ -1,6 +1,7 @@
 // Glorp's settings panel (the userscript's "The panel") in headless Chromium, with the whole
 // userscript running on stand-ins for chat's page and bigscreen:
 //   node scripts/userscript-test/panel-check.cjs <path to playwright> [screenshot folder]
+// ONLY=<words of a check's name> runs those alone (from "bigscreen" on they stand by themselves).
 // The script manager is a stand-in (GM storage in memory, every request answered 404 here),
 // and nothing leaves this machine: every other address is refused. DGG Radio's card is
 // ../dgg-radio's public/card/radio-card.js, as the manager would @require it. Checks:
@@ -67,6 +68,26 @@ const GM_STUB = `(function () {
         { title: "Rocky", type: "movie", imdb: "tt0075148", at: t - 86400000, how: "dictator", conductor: "Nuddel" },
         { title: "Gremlins", type: "movie", imdb: "tt0087363", at: t - 400 * 86400000, conductor: "Pizza" },
         { title: "Twin Peaks S1E1", type: "tv", at: t - 500 * 86400000, conductor: "zlxb" }] }); }
+      // DGG DVR for the Transcript tab: signed in as an LWOD editor unless __glorpEditor says otherwise;
+      // a stream live for an hour, its last lines a minute behind.
+      var dvr = /strawwaffle\\.dev\\/dgg-dvr\\/auth(\\/[^?]*)/.exec(o.url), began = window.__glorpBegan = window.__glorpBegan || Math.floor(Date.now() / 1000) - 3600;
+      if (dvr) {
+        (window.__glorpCookies = window.__glorpCookies || []).push(o.anonymous);
+        var who = window.__glorpEditor;
+        if (dvr[1] === "/me") { status = 200; body = JSON.stringify({ user: who === "signed out" ? null : "Kettle", tag: !who }); }
+        else if (who) { status = 403; body = JSON.stringify({ error: "LWOD editors only" }); }
+        else if (dvr[1] === "/api/tag/streams") { status = 200; body = JSON.stringify({ streams: [{ id: "kick-rec1", title: "chillin", start: began, live: 1 }, { id: "kick-rec0", title: "before", start: began - 90000, live: false }], worker: { up: true, lastSeen: Date.now() } }); }
+        else if (dvr[1] === "/api/tag/lines") {
+          status = 200;
+          var lines = [];
+          if (/since=0$/.test(o.url) && /rec1/.test(o.url)) for (var n = 0; n < 60; n++) lines.push({ id: n + 1, piece: n, t: 2800 + n * 12.5, text: "line " + n + " begins and so it ends", w: [0, 2, 5, 9, 12, 15, 20] });
+          body = JSON.stringify({ lines: lines, next: 60, more: false });
+        }
+      }
+      if (/dgg-dvr-stremio.*now\\.json/.test(o.url)) { status = 200; body = JSON.stringify({ live: true, start: began, kick_start: began, youtube: "abcdefghijk", youtube_start: began + 3, title: "chillin",
+        kick_src: "https://stream.kick.com/a/ivs/v1/1/x/2026/12/26/18/45/rec1/media/hls/master.m3u8", chapters_checked: Date.now() / 1000 - 60, chapters: [[3000, "Watching: a video"]],
+        chapters_sheet: window.__glorpSheet || { id: "SHEET", gid: "7", row: 103, link: "https://youtu.be/abcdefghijk", next: 137, state: "live" } }); }
+      if (/subtitles\\/en\\/playlist\\.m3u8/.test(o.url)) { status = 206; body = "#EXTM3U\\n#EXT-X-PROGRAM-DATE-TIME:" + new Date((began - 3) * 1000).toISOString() + "\\n#EXTINF:12.5,\\n0.vtt"; }
       if (/glorp-api\\.strawwaffle\\.dev\\/votes$/.test(o.url)) { status = 200; body = JSON.stringify({ open: [{ kind: "rate", id: "RATE1", at: Date.now() - 90000 }, { kind: "poll", id: "OPEN1", at: Date.now() - 30000 }], nightUntil: 0 }); }
       // Votes as dinkdonk had them on 26 Dec 2026 (it keeps the counts back while one is open):
       // RATE1 and OPEN1 (13 films) open, DONE1 the same poll over, RUN1 its run-off, WORDS a poll
@@ -135,7 +156,7 @@ input[type=checkbox]{appearance:none;-webkit-appearance:none;position:absolute;w
 </div><iframe src="/embed/chat"></iframe></div>`;
 
 let tests = 0;
-async function test(name, fn) { await fn(); tests++; console.log("ok  " + name); }
+async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; await fn(); tests++; console.log("ok  " + name); }
 
 (async () => {
   const server = http.createServer((req, res) => {
@@ -298,7 +319,7 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.strictEqual(await page.locator("#chat-glorp-search-btn, #chat-glorp-names-btn").count(), 0);
       await page.click("#chat-glorp-mentions-btn");
       await page.waitForSelector("#glorp-mentions.active .glorp-mention-line");
-      assert.deepStrictEqual(await page.$$eval("#glorp-mentions .glorp-tab", (l) => l.map((t) => t.textContent + ":" + t.getAttribute("aria-selected"))),
+      assert.deepStrictEqual(await page.$$eval("#glorp-mentions .glorp-tab:not([hidden])", (l) => l.map((t) => t.textContent + ":" + t.getAttribute("aria-selected"))),
         ["Mentions:true", "Log search:false", "Conversation:false", "Links:false", "Schedule:false", "Movies:false"]);
       await page.click("#glorp-mentions .glorp-tab:has-text('Log search')");
       assert(await page.locator("#glorp-search.active").count() === 1 && await page.locator("#glorp-mentions.active").count() === 0);
@@ -900,13 +921,14 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       if (shots) await p.screenshot({ path: path.join(shots, "schedule-agenda.png") });
       await p.click("#glorp-schedule .glorp-sched-views button:has-text('Week')");
       await p.waitForSelector("#glorp-schedule.active .glorp-event");
+      // Tomorrow is next week's on a Sunday.
       const week = await p.evaluate(() => [...document.querySelectorAll("#glorp-schedule .glorp-event")].map((e) => e.textContent));
-      assert(week.some((t) => /Politics/.test(t)) && week.some((t) => /Subscriber Call-Ins/.test(t)), week.join(" | "));
+      assert(week.some((t) => /Politics/.test(t)) && (new Date().getDay() === 0 || week.some((t) => /Subscriber Call-Ins/.test(t))), week.join(" | "));
       assert(await p.locator("#glorp-schedule .glorp-night").count() >= 1, "the movie night");
       assert(await p.locator("#glorp-schedule .glorp-sched-chip:has-text('Holiday')").count() === 1 || true);
       // Two at once, side by side.
       const lanes = await p.evaluate(() => [...document.querySelectorAll("#glorp-schedule .glorp-event")].filter((e) => /Call-Ins|Debate/.test(e.textContent)).map((e) => e.style.width));
-      assert.deepStrictEqual(lanes, ["50%", "50%"]);
+      assert.deepStrictEqual(lanes, new Date().getDay() === 0 ? [] : ["50%", "50%"]);
       await p.click("#glorp-schedule .glorp-night");
       assert(/Movie night/.test(await p.textContent("#glorp-schedule .glorp-sched-detail")) && /Gremlins/.test(await p.textContent("#glorp-schedule .glorp-sched-detail")));
       if (shots) await p.screenshot({ path: path.join(shots, "schedule-week.png") });
@@ -952,6 +974,196 @@ async function test(name, fn) { await fn(); tests++; console.log("ok  " + name);
       assert.strictEqual(await p.isVisible("#glorp-movies .glorp-clear"), false);
       if (shots) await p.screenshot({ path: path.join(shots, "movies.png") });
       await p.close();
+    });
+
+    await test("Transcript (LWOD editors): off at first, follows the player or the place set by hand, a click makes a row, one copy", async () => {
+      const p = await context.newPage();
+      p.on("pageerror", (e) => errors.push(e.message));
+      await p.setViewportSize({ width: 900, height: 800 });
+      await p.goto(base + "/embed/chat");
+      await p.waitForSelector("#chat-glorp-mentions-btn");
+      await p.click("#chat-glorp-mentions-btn");
+      assert.strictEqual(await p.isVisible("#chat-glorp-lwod-btn"), false, "no button until it's turned on");
+      assert.strictEqual(await p.evaluate(() => (window.__glorpAsked || []).filter((u) => /dgg-dvr/.test(u)).length), 0, "nothing asked of DGG DVR");
+      // Its switch is in Extra tools, which settings show only after seven clicks on the version.
+      await p.setViewportSize({ width: 1100, height: 800 });
+      await p.click("#chat-glorp-btn");
+      const nav = p.locator(".gs-nav-item", { hasText: "Extra tools" }), search = p.locator("#glorp-settings-search");
+      assert.strictEqual(await nav.count(), 0, "no Extra tools at first");
+      await search.fill("transcript");
+      await p.waitForSelector(".gs-none");
+      await search.fill("");
+      await p.click(".gs-nav-item:has-text('About')");
+      const version = p.locator("#glorp-update .glorp-version"), told = () => p.textContent("#glorp-extra-said");
+      for (let i = 0; i < 3; i++) await version.click();
+      assert.strictEqual(await told(), "", "a few clicks say nothing");
+      await version.click();
+      assert.strictEqual(await told(), "3 more clicks show Glorp's extra tools.");
+      for (let i = 0; i < 3; i++) await version.click();
+      assert.strictEqual(await told(), "Extra tools are now at the end of the sections. Open them");
+      if (shots) await p.screenshot({ path: path.join(shots, "extra-about.png") });
+      await p.click("#glorp-extra-said a");
+      await p.check(".gs-section[data-section=extra] input[type=checkbox]");
+      if (shots) await p.screenshot({ path: path.join(shots, "extra-tools.png") });
+      assert.strictEqual(await p.evaluate(() => document.getElementById("chat-glorp-lwod-btn").hidden), false, "the button is there");
+      await p.click("#glorp-extra-hide");
+      assert.strictEqual(await nav.count(), 0, "hidden again");
+      assert.strictEqual(await p.evaluate(() => document.getElementById("chat-glorp-lwod-btn").hidden), true, "and the button with it");
+      await p.close();
+
+      const seed = (o) => "window.__glorpSeed = " + JSON.stringify({ settings: {}, local: { lwodTab: true } }) + ";" + (o || "");
+      const css = "#chat .chat-menu{display:none}#chat .chat-menu.active{display:flex;flex-direction:column;position:absolute;left:0;right:0;top:0;bottom:60px;z-index:20;background:#111}#chat .chat-menu.active>.chat-menu-inner{display:flex;flex-direction:column;flex:1;min-height:0}";
+      const open = async (init, w) => {
+        const q = await context.newPage();
+        q.on("pageerror", (e) => errors.push(e.message));
+        await q.addInitScript(seed(init));
+        await q.setViewportSize({ width: w, height: 800 });
+        await q.goto(base + "/embed/chat");
+        await q.waitForSelector("#chat-glorp-lwod-btn");
+        await q.addStyleTag({ content: css });
+        await q.click("#chat-glorp-lwod-btn");
+        return q;
+      };
+      // Not let in: told why, by whether they're signed in.
+      const out = await open("window.__glorpEditor = 'signed out';", 420);
+      await out.waitForFunction(() => /Sign in to DGG DVR first/.test(document.querySelector(".glorp-lwod-status").textContent));
+      await out.close();
+      const other = await open("window.__glorpEditor = 'other';", 420);
+      await other.waitForFunction(() => /Kettle isn't on DGG DVR's list/.test(document.querySelector(".glorp-lwod-status").textContent));
+      await other.close();
+
+      // Chat alone (the popout): no player to ask, so the place is set by hand.
+      const q = await open("", 420), said = () => q.textContent(".glorp-lwod-status");
+      await q.waitForSelector("#glorp-lwod.active .glorp-lwod-line");
+      assert((await q.evaluate(() => window.__glorpCookies)).every((a) => a === false), "its requests carry the DVR's sign-in");
+      assert(/can't see your player/.test(await said()), await said());
+      await q.waitForSelector(".glorp-lwod-chap");
+      const line = (n) => q.locator(".glorp-lwod-line", { hasText: "line " + n + " begins" });
+      await q.click(".glorp-lwod-set");
+      assert(/Click the line you're hearing now/.test(await said()), await said());
+      await line(20).click();
+      await q.waitForFunction(() => /line 20 begins/.test((document.querySelector(".glorp-lwod-here") || {}).textContent));
+      assert(/^You're at 00:50:4\d, 9:1\d behind live, as you set it\.$/.test(await said()), await said());
+      assert.strictEqual(await q.locator("[data-row]").count(), 0, "that click made no row");
+      const seen = await q.evaluate(() => { const b = document.querySelector(".glorp-lwod-lines"), h = document.querySelector(".glorp-lwod-here"); return h.offsetTop >= b.scrollTop && h.offsetTop < b.scrollTop + b.clientHeight; });
+      assert(seen, "their line is in view");
+      // Search: the lines with it as a list, one in its place among the others, and cleared.
+      const count = () => q.textContent(".glorp-lwod-many"), shownLines = () => q.evaluate(() => [...document.querySelectorAll(".glorp-lwod-lines>*")].filter((n) => n.offsetHeight).length);
+      await q.fill(".glorp-lwod-q", "ends line 1");
+      assert.strictEqual(await count(), "11 lines", "over the lines' ends, 1 and 10 to 19");
+      assert.strictEqual(await shownLines(), 13, "those and the lines the words go on in, nothing else");
+      await q.fill(".glorp-lwod-q", "video");
+      assert.strictEqual(await count(), "1 line", "the sheet's own rows too");
+      await q.fill(".glorp-lwod-q", "line 4");
+      assert.strictEqual(await count(), "11 lines");
+      if (shots) await q.screenshot({ path: path.join(shots, "transcript-search.png") });
+      await line(42).locator(".glorp-lwod-say").click();
+      assert.strictEqual(await count(), "4 of 11");
+      assert.strictEqual(await q.locator("[data-row]").count(), 0, "a click in the list makes no row");
+      assert((await shownLines()) > 50, "the others are back around it");
+      await q.press(".glorp-lwod-q", "Enter");
+      assert.strictEqual(await count(), "5 of 11");
+      if (shots) await q.screenshot({ path: path.join(shots, "transcript-found.png") });
+      await q.press(".glorp-lwod-q", "Escape");
+      assert.strictEqual(await q.inputValue(".glorp-lwod-q"), "");
+      assert.strictEqual(await q.locator(".glorp-lwod-lines mark").count(), 0);
+      await q.click(".glorp-lwod-now");
+      // Scrolled by hand it stays, until it's asked back.
+      await q.hover(".glorp-lwod-lines");
+      await q.mouse.wheel(0, -900);
+      await q.waitForSelector(".glorp-lwod-now:not([hidden])");
+      await q.click(".glorp-lwod-now");
+      await q.waitForSelector(".glorp-lwod-now", { state: "hidden" });
+      // Rows: a click makes one, a second click before anything's written moves it, a word sets the time.
+      await line(18).click();
+      await line(19).click();
+      assert.strictEqual(await q.locator("[data-row]").count(), 1, "an empty row moves");
+      await q.keyboard.type("back to the video");
+      await line(21).click();
+      await q.fill("[data-row]:nth-child(2) .glorp-lwod-subject", "Watching");
+      await q.fill("[data-row]:nth-child(2) .glorp-lwod-topic", "\"quoted\" thing");
+      await q.click("[data-row]:nth-child(2) .glorp-lwod-fine button:has-text('and')");
+      if (shots) await q.screenshot({ path: path.join(shots, "transcript-narrow.png") });
+      await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+      assert.strictEqual(await q.textContent(".glorp-lwod-copy .glorp-note"), "for C137");
+      await q.click(".glorp-lwod-copy .btn-primary");
+      await q.waitForFunction(() => /^Copied 2 rows\. Paste in C137\./.test(document.querySelector(".glorp-lwod-copy .glorp-note").textContent));
+      // Kick's clock to YouTube's: 3 s back until a player has told better. Line 19 is at 3037.5 s, "and" of 21 at 3063.4.
+      const pasted = (await q.evaluate(() => navigator.clipboard.readText())).replace(/\r/g, "");
+      assert.strictEqual(pasted, "00:50:34\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tChatting\tback to the video\n00:51:00\t=INDIRECT(\"C\"&ROW()+1)-INDIRECT(\"C\"&ROW())\tWatching\t\"\"\"quoted\"\" thing\"");
+      assert.strictEqual(await q.locator("[data-row]").count(), 0, "copied rows are folded away");
+      await q.click(".glorp-lwod-done");
+      assert.strictEqual(await q.locator(".glorp-lwod-off").count(), 2, "and unticked");
+      await q.click(".glorp-lwod-done");
+      await line(25).click();
+      await q.keyboard.type("next");
+      assert.strictEqual(await q.textContent(".glorp-lwod-copy .glorp-note"), "for C139");
+      await q.close();
+
+      // Bigscreen: YouTube's player answers. Its src stays bigscreen's own (or bigscreen makes it anew).
+      const top = await context.newPage();
+      top.on("pageerror", (e) => errors.push(e.message));
+      let loads = [];
+      const player = (r) => { loads.push(r.request().url()); return r.fulfill({ contentType: "text/html", body: `<script>
+        const began = Math.floor(Date.now() / 1000) - 3600, zero = began - 1.5; let at = 3000, on = null, go = 1, first = null, said = null;
+        addEventListener("message", (e) => { let d = {}; try { d = JSON.parse(e.data); } catch (x) {} if (d.event === "listening" && /enablejsapi=1/.test(location.href)) on = parent; if (d.at) at = d.at;
+          // As YouTube's own: it obeys only the window it first heard from.
+          if (d.event) first = first || e.source;
+          if (d.event === "command" && e.source === first) { if (d.func === "seekTo") at = d.args[0]; if (d.func === "pauseVideo") go = 0; if (d.func === "playVideo") go = 1; } });
+        setInterval(() => { at += go * 0.25; if (on) on.postMessage(JSON.stringify({ event: "infoDelivery", info: { currentTime: at, mediaReferenceTime: zero + at, playerState: said === null || said === go ? undefined : go ? 1 : 2 } }), "*"); said = go; }, 250);
+      </script>` }); };
+      await context.route("https://www.youtube.com/embed/**", player);
+      await top.addInitScript(seed());
+      await top.goto(base + "/bigscreen");
+      // Glorp on bigscreen's own page too, as the manager runs it.
+      for (const u of ["/gm.js", "/radio-card.js", "/glorp.user.js"]) await top.addScriptTag({ url: base + u });
+      await top.waitForTimeout(300);
+      await top.evaluate(() => { const f = document.createElement("iframe"); f.className = "embed-frame"; f.src = "https://www.youtube.com/embed/abcdefghijk?autoplay=1&playsinline=1&start="; document.getElementById("stream").appendChild(f); });
+      const frame = top.frames().find((f) => f.url().endsWith("/embed/chat"));
+      await frame.waitForSelector("#chat-glorp-lwod-btn");
+      await frame.click("#chat-glorp-lwod-btn");
+      await top.waitForFunction(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot; return /line 1[5-7] begins/.test((r.querySelector(".glorp-lwod-here") || {}).textContent); });
+      const st = await top.textContent("#glorp-finder-stage .glorp-lwod-status");
+      assert(/^You're at 00:50:\d\d, \d+:\d\d behind live\.$/.test(st), st);
+      assert.strictEqual(await top.isVisible("#glorp-finder-stage .glorp-lwod-set"), false, "nothing to set by hand");
+      assert.strictEqual(await top.getAttribute(".embed-frame", "src"), "https://www.youtube.com/embed/abcdefghijk?autoplay=1&playsinline=1&start=");
+      assert(/enablejsapi=1/.test(loads[loads.length - 1]) && loads.length <= 2, loads.join(" "));
+      // The viewer jumps ahead: the lines follow.
+      await top.evaluate(() => document.querySelector(".embed-frame").contentWindow.postMessage(JSON.stringify({ at: 3300 }), "*"));
+      await top.waitForFunction(() => { const r = document.getElementById("glorp-finder-stage").shadowRoot; return /line (39|4[01]) begins/.test((r.querySelector(".glorp-lwod-here") || {}).textContent); });
+      await top.waitForFunction(() => document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-lwod-pause").textContent === "Pause");
+      // From here: a line's time plays it, the place they were at is kept to go back to.
+      const big = (sel) => top.locator("#glorp-finder-stage " + sel), hereIs = (re) => top.waitForFunction((x) => new RegExp(x).test((document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-lwod-here") || {}).textContent), re);
+      await big(".glorp-lwod-line").filter({ hasText: "line 30 begins" }).locator(".glorp-lwod-at").click();
+      await hereIs("line (29|30) begins");
+      assert(/^Back to 00:5\d:\d\d$/.test(await big(".glorp-lwod-from").textContent()));
+      assert.strictEqual(await big("[data-row]").count(), 0, "and makes no row");
+      await big(".glorp-lwod-pause").click();
+      await top.waitForFunction(() => document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-lwod-pause").textContent === "Play");
+      await big(".glorp-lwod-pause").click();
+      await big(".glorp-lwod-from").click();
+      await hereIs("line (39|4[01]) begins");
+      await top.waitForFunction(() => document.getElementById("glorp-finder-stage").shadowRoot.querySelector(".glorp-lwod-from").hidden);
+      // A row where they are, with one click; chat can be used with the window open.
+      await big(".glorp-lwod-new").click();
+      assert.strictEqual(await big("[data-row]").count(), 1);
+      await top.keyboard.type("where they are");
+      await frame.evaluate(() => document.getElementById("chat-output-frame").click());
+      assert(await big("#glorp-lwod.active").count(), "still open");
+      // Beside the stream, which makes room; moved, it lies over it; a double-click on its bar puts it back.
+      const width = () => top.evaluate(() => [(document.getElementById("glorp-dock") || {}).textContent || "", Math.round(document.getElementById("glorp-finder-stage").getBoundingClientRect().width)]);
+      const [dock, wide] = await width();
+      assert(dock.includes("padding-right:" + wide + "px"), dock + " " + wide);
+      await shot(top, "transcript-bigscreen");
+      const bar = await big(".glorp-lwod-title b").boundingBox();
+      await top.mouse.move(bar.x + 5, bar.y + 5); await top.mouse.down(); await top.mouse.move(bar.x - 60, bar.y + 40); await top.mouse.up();
+      assert.strictEqual((await width())[0], "", "the stream has its room back");
+      await big(".glorp-lwod-title b").dblclick();
+      assert((await width())[0].includes("padding-right:" + wide + "px"));
+      await frame.click("#chat-glorp-lwod-btn");
+      assert.strictEqual((await width())[0], "", "closed, too");
+      await context.unroute("https://www.youtube.com/embed/**", player);
+      await top.close();
     });
   } finally {
     await browser.close();
