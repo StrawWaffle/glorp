@@ -1032,6 +1032,14 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       await other.waitForFunction(() => /Kettle isn't on DGG DVR's list/.test(document.querySelector(".glorp-lwod-status").textContent));
       await other.close();
 
+      // The sheet's link still missing: said until dismissed.
+      const tbd = await open("window.__glorpSheet = { id: 'SHEET', gid: '7', row: 103, link: 'https://youtu.be/TBD3', next: 137, state: 'placeholder' };", 420);
+      await tbd.waitForFunction(() => /still youtu\.be\/TBD3/.test(document.querySelector(".glorp-lwod-sheet").textContent));
+      await shot(tbd, "transcript-warning");
+      await tbd.click(".glorp-lwod-sheet button:has-text('Dismiss')");
+      assert.strictEqual(await tbd.isVisible(".glorp-lwod-sheet"), false);
+      await tbd.close();
+
       // Chat alone (the popout): no player to ask, so the place is set by hand.
       const q = await open("", 420), said = () => q.textContent(".glorp-lwod-status");
       await q.waitForSelector("#glorp-lwod.active .glorp-lwod-line");

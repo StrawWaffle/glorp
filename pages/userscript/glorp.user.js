@@ -13928,7 +13928,7 @@
   // ---- end of the transcript's arithmetic
 
   var lwod = { panel: null, open: false, timer: 0, busy: false, streams: [], stream: null, worker: null, pieces: new Map(), cursor: 0, items: [], nodes: [],
-    now: null, nowAt: 0, listAt: 0, began: {}, seen: {}, player: null, follow: true, to: 0, here: -1, known: 0, picking: false, active: null, store: { rows: {}, behind: {} }, pasted: [], said: null, failed: null, loading: 0,
+    now: null, nowAt: 0, listAt: 0, began: {}, seen: {}, player: null, follow: true, to: 0, here: -1, known: 0, picking: false, active: null, store: { rows: {}, behind: {}, quiet: null }, pasted: [], said: null, failed: null, loading: 0,
     q: "", list: false, hits: [], on: null, from: null, aim: null, done: false };
   var lwodButton = null;
   function lwodQ(sel) { return lwod.panel.querySelector(".glorp-lwod-" + sel); }
@@ -13945,7 +13945,7 @@
   function lwodSaveSoon() { clearTimeout(lwodSaveTimer); lwodSaveTimer = setTimeout(lwodSave, 400); }
   function lwodTake(kept) {
     if (!kept || typeof kept !== "object") return;
-    lwod.store = { rows: kept.rows || {}, behind: kept.behind || {} };
+    lwod.store = { rows: kept.rows || {}, behind: kept.behind || {}, quiet: kept.quiet || null };
   }
   /** A GET from DGG DVR's sign-in service, with this browser's sign-in there. The radio's and these are the only requests with cookies. */
   function lwodCall(path) {
@@ -14236,12 +14236,14 @@
     return s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2) : lwodClock(s);
   }
   function lwodDrawSheet() {
-    var box = lwodQ("sheet"), miss = lwodMissing(lwod.now);
+    var box = lwodQ("sheet"), miss = lwod.stream && lwod.store.quiet === lwod.stream.id ? null : lwodMissing(lwod.now);
     box.textContent = ""; box.hidden = !miss;
     if (!miss) return;
     var url = miss.cell && lwodCellUrl(miss.cell), link = "https://youtu.be/" + lwod.now.youtube;
     box.append(miss.text + " ", el("button", { type: "button", "class": "btn btn-dark", text: "Copy the live link", onclick: function () { copyText(link, this, "Copied"); } }));
     if (url) box.append(" ", el("a", { href: url, target: "_blank", rel: "noopener", text: "Open " + miss.cell }));
+    // For this stream; the next one's is news again.
+    box.append(" ", el("button", { type: "button", "class": "btn btn-dark", text: "Dismiss", onclick: function () { lwod.store.quiet = lwod.stream.id; lwodSave(); lwodDrawSheet(); } }));
   }
   function lwodCellUrl(cell) {
     var s = lwod.now && lwod.now.chapters_sheet;
