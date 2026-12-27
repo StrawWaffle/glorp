@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.35
+// @version      4.36
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -12674,6 +12674,11 @@
     doc.defaultView.addEventListener("resize", again);
     doc.addEventListener("fullscreenchange", again);
     if (window.ResizeObserver && chatFrame()) new ResizeObserver(again).observe(chatFrame());
+    // Chat swapped to the other side, or cinema mode: chat keeps its size, so only the classes tell.
+    ["bigscreen-layout", "stream-panel"].forEach(function (id) {
+      var n = doc.getElementById(id);
+      if (n) new MutationObserver(again).observe(n, { attributes: true, attributeFilter: ["class"] });
+    });
     return st;
   }
   /** The three tabs moved to where they go now: chat's column, or the window on bigscreen's page. */

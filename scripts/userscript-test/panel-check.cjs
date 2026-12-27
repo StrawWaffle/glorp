@@ -147,13 +147,13 @@ const CHAT = `<!doctype html><meta charset="utf-8"><title>chat</title>
 </script>
 <script src="/gm.js"></script><script src="/radio-card.js"></script><script src="/glorp.user.js"></script>`;
 const BIGSCREEN = `<!doctype html><meta charset="utf-8"><title>bigscreen</title>
-<style>body{margin:0;display:flex;height:100vh;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
+<style>#bigscreen-layout{display:flex;height:100vh}#bigscreen-layout.chat-left{flex-direction:row-reverse}body{margin:0;background:#000;color:#ddd;font:13px sans-serif}#stream{flex:1}#chat-panel{width:360px;display:flex;flex-direction:column}iframe{flex:1;border:0}.embed-link{display:block;padding:4px 8px;color:#ddd}
 /* As bigscreen's own stylesheet does to checkboxes. */
 input[type=checkbox]{appearance:none;-webkit-appearance:none;position:absolute;width:0;height:0}</style>
-<div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
+<div id="bigscreen-layout"><div id="stream"></div><div id="chat-panel"><div id="chat-panel-embeds" class="top-embeds-list">
 <a class="embed-link" title="100 watching" href="#kick/xqc" data-platform="kick" data-id="xqc"><span class="embed-link__text">xqc</span></a>
 <a class="embed-link" title="50 watching" href="#youtube/abcdefghijk" data-platform="youtube" data-id="abcdefghijk"><span class="embed-link__text">rain sounds</span></a>
-</div><iframe src="/embed/chat"></iframe></div>`;
+</div><iframe src="/embed/chat"></iframe></div></div>`;
 
 let tests = 0;
 async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.ONLY).test(name)) return; await fn(); tests++; console.log("ok  " + name); }
@@ -1170,6 +1170,10 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       assert.strictEqual((await width())[0], "");
       await big(".glorp-lwod-title b").dblclick();
       assert((await width())[0].includes("padding-right:" + wide + "px"));
+      // Chat swapped to the other side with it open: it goes along.
+      const swap = (on) => top.evaluate((v) => document.getElementById("bigscreen-layout").classList.toggle("chat-left", v), on);
+      const side = (s) => top.waitForFunction((x) => (document.getElementById("glorp-dock") || {}).textContent.includes("padding-" + x + ":"), s);
+      await swap(true); await side("left"); await swap(false); await side("right");
       // A narrow page: a narrower window, still beside the stream.
       const size = top.viewportSize();
       await top.setViewportSize({ width: 1060, height: size.height });
