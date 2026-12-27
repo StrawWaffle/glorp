@@ -12,7 +12,7 @@ const start = src.indexOf("  // ---- Transcript, for the people");
 const end = src.indexOf("  // ---- end of the transcript's arithmetic\n");
 assert(start > 0 && end > start, "the transcript block is in the userscript");
 const T = new Function("state", src.slice(start, end) +
-  "\nreturn { lwodClock, lwodSeconds, lwodLines, lwodPaste, lwodBegan, lwodShift, lwodAt, lwodMissing, lwodFind };")({ local: {} });
+  "\nreturn { lwodClock, lwodSeconds, lwodLines, lwodPaste, lwodBegan, lwodShift, lwodGuess, lwodAt, lwodMissing, lwodFind };")({ local: {} });
 let failed = 0;
 function test(name, fn) {
   try { fn(); console.log("ok   " + name); } catch (e) { failed++; console.log("FAIL " + name + "\n     " + e.message); }
@@ -59,6 +59,9 @@ test("YouTube's clock from the player's, as the sound of both had it", () => {
   assert(Math.abs(2995.084 + T.lwodShift(seen, 2995.084, -3) - 2998.253) < 0.1);
   assert(Math.abs(15000.102 + T.lwodShift(seen, 15000.102, -3) - 14998.28) < 0.1);
   assert.strictEqual(T.lwodShift({}, 100, -3), -3);
+  // 27 Dec 2026: the sites' starts said -6, the sound of both +1.1. Kick's own clock is nearer.
+  assert.strictEqual(T.lwodGuess(1798410560, 1798410566), 0);
+  assert.strictEqual(T.lwodGuess(1000, 1600), -600); // YouTube came on ten minutes later
 });
 
 test("the line being said at a time", () => {

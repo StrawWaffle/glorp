@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.36
+// @version      4.37
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -13872,6 +13872,12 @@
     Object.keys(seen).forEach(function (m) { var far = Math.abs(Number(m) + 0.5 - minute); if (!best || far < best.far) best = { far: far, by: seen[m] }; });
     return best ? best.by : fallback;
   }
+  /**
+   * The step while YouTube's player hasn't said its clock. Both recordings begin within about 3 s of
+   * each other, whatever the sites say: on 27 Dec 2026 their "started at" were 6 s apart one way and
+   * the recordings 1 s the other. Only starts far apart mean one site really came later.
+   */
+  function lwodGuess(kickStart, tubeStart) { var d = kickStart - tubeStart; return Math.abs(d) < 20 ? 0 : d; }
   /** The place in [items] (by t) of what's being said at [t]: the last that has begun, -1 before the first. */
   function lwodAt(items, t) {
     var lo = 0, hi = items.length;
@@ -13922,7 +13928,7 @@
   // ---- end of the transcript's arithmetic
 
   var lwod = { panel: null, open: false, timer: 0, busy: false, streams: [], stream: null, worker: null, pieces: new Map(), cursor: 0, items: [], nodes: [],
-    now: null, nowAt: 0, listAt: 0, began: {}, seen: {}, player: null, follow: true, to: 0, here: -1, known: 0, picking: false, active: null, store: { rows: {}, behind: {} }, pasted: [], said: null, failed: null, loading: 0,
+    now: null, nowAt: 0, listAt: 0, began: {}, seen: {}, player: null, follow: true, to: 0, here: -1, known: 0, picking: false, active: null, store: { rows: {}, behind: {}, quiet: null }, pasted: [], said: null, failed: null, loading: 0,
     q: "", list: false, hits: [], on: null, from: null, aim: null, done: false };
   var lwodButton = null;
   function lwodQ(sel) { return lwod.panel.querySelector(".glorp-lwod-" + sel); }
@@ -13939,7 +13945,7 @@
   function lwodSaveSoon() { clearTimeout(lwodSaveTimer); lwodSaveTimer = setTimeout(lwodSave, 400); }
   function lwodTake(kept) {
     if (!kept || typeof kept !== "object") return;
-    lwod.store = { rows: kept.rows || {}, behind: kept.behind || {} };
+    lwod.store = { rows: kept.rows || {}, behind: kept.behind || {}, quiet: kept.quiet || null };
   }
   /** A GET from DGG DVR's sign-in service, with this browser's sign-in there. The radio's and these are the only requests with cookies. */
   function lwodCall(path) {
@@ -13959,7 +13965,9 @@
   function lwodKickStart() { return lwod.stream ? lwod.began[lwod.stream.id] || lwod.stream.start : null; }
   /** Whether times are the live YouTube video's: while he's live. After, the re-upload's and Kick's. */
   function lwodOnLive() { return !!(lwod.stream && lwod.stream.live && lwod.now && lwod.now.live && lwod.now.youtube_start); }
-  function lwodShiftAt(t) { return lwodOnLive() ? lwodShift(lwod.seen, t, lwod.stream.start - lwod.now.youtube_start) : 0; }
+  function lwodShiftAt(t) { return lwodOnLive() ? lwodShift(lwod.seen, t, lwodGuess(lwod.stream.start, lwod.now.youtube_start)) : 0; }
+  /** Whether the times shown are only near YouTube's: its player hasn't said its clock here yet. */
+  function lwodRough() { return lwodOnLive() && !Object.keys(lwod.seen).length; }
   function lwodRowAt(r) { return r.t + (lwodOnLive() && typeof r.by === "number" ? r.by : lwodShiftAt(r.t)); }
   function lwodShown(t) { return lwodClock(t + lwodShiftAt(t)); }
 
@@ -14206,6 +14214,7 @@
     else if (lwod.worker && !lwod.worker.up) parts = ["The transcript has stopped. Lines will catch up when it's back."];
     else if (here != null) parts = ["You're at " + lwodShown(here) + ", " + lwodBehind(Date.now() / 1000 - lwodKickStart() - here) + " behind live" + (lwod.player && lwod.player.t != null ? "." : ", as you set it.")];
     else parts = ["Live. Glorp can't see your player from here."];
+    if (s && !f && lwodRough()) parts.push(" Times can be a few seconds off YouTube's until its video plays on this page.");
     // Only where the player doesn't say: another tab or site.
     var hand = !!s && s.live && !f && !(lwod.player && lwod.player.t != null);
     if (lwod.picking && hand) parts = ["Click the line you're hearing now."];
@@ -14227,12 +14236,14 @@
     return s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2) : lwodClock(s);
   }
   function lwodDrawSheet() {
-    var box = lwodQ("sheet"), miss = lwodMissing(lwod.now);
+    var box = lwodQ("sheet"), miss = lwod.stream && lwod.store.quiet === lwod.stream.id ? null : lwodMissing(lwod.now);
     box.textContent = ""; box.hidden = !miss;
     if (!miss) return;
     var url = miss.cell && lwodCellUrl(miss.cell), link = "https://youtu.be/" + lwod.now.youtube;
     box.append(miss.text + " ", el("button", { type: "button", "class": "btn btn-dark", text: "Copy the live link", onclick: function () { copyText(link, this, "Copied"); } }));
     if (url) box.append(" ", el("a", { href: url, target: "_blank", rel: "noopener", text: "Open " + miss.cell }));
+    // For this stream; the next one's is news again.
+    box.append(" ", el("button", { type: "button", "class": "btn btn-dark", text: "Dismiss", onclick: function () { lwod.store.quiet = lwod.stream.id; lwodSave(); lwodDrawSheet(); } }));
   }
   function lwodCellUrl(cell) {
     var s = lwod.now && lwod.now.chapters_sheet;
@@ -14243,7 +14254,7 @@
     var box = lwodQ("lines"), list = lwodLines(Array.from(lwod.pieces.values()).sort(function (a, b) { return a.piece - b.piece; }));
     list.forEach(function (l) { l.key = l.t.toFixed(1) + "|" + l.text; });
     if (lwod.now && lwod.now.youtube_start) (lwod.now.chapters || []).forEach(function (c) {
-      var by = lwodShift(lwod.seen, c[0], lwod.stream.start - lwod.now.youtube_start);
+      var by = lwodShift(lwod.seen, c[0], lwodGuess(lwod.stream.start, lwod.now.youtube_start));
       list.push({ t: c[0] - by - 0.05, sheet: c[0], label: c[1], key: "c|" + c[0] + "|" + c[1] });
     });
     list.sort(function (a, b) { return a.t - b.t; });
