@@ -14214,7 +14214,7 @@
     else if (lwod.worker && !lwod.worker.up) parts = ["The transcript has stopped. Lines will catch up when it's back."];
     else if (here != null) parts = ["You're at " + lwodShown(here) + ", " + lwodBehind(Date.now() / 1000 - lwodKickStart() - here) + " behind live" + (lwod.player && lwod.player.t != null ? "." : ", as you set it.")];
     else parts = ["Live. Glorp can't see your player from here."];
-    if (s && !f && lwodRough()) parts.push(" Times can be a few seconds off YouTube's until its video plays on this page.");
+    if (s && !f && lwodRough()) parts.push(" Times are Kick's, usually 1 to 3 s off YouTube's.");
     // Only where the player doesn't say: another tab or site.
     var hand = !!s && s.live && !f && !(lwod.player && lwod.player.t != null);
     if (lwod.picking && hand) parts = ["Click the line you're hearing now."];
