@@ -347,7 +347,8 @@
   `auth/src/tag.ts`) as a window with its own button (`chat-glorp-lwod-btn`).
   On bigscreen it sits between the stream and chat, and the stream makes room
   (`lwodDock`, `dockStream`: a padding on `#stream-panel`; bigscreen sizes its
-  player itself, with no reload); dragged, it floats (`lwodBox`). Off unless
+  player itself, with no reload); dragged, it floats (`lwodFloat`, until "Put beside stream").
+  A click on the bar is no drag (4.34 took it for one). Off unless
   `state.local.lwodTab`, whose switch is in Extra tools: a settings section
   (`fillExtra`) shown only after seven clicks on the version in About, kept in
   this browser (`state.local.extraTools`). It keeps niche tools out of

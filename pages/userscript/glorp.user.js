@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.34
+// @version      4.35
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -12617,7 +12617,7 @@
     var want = finderPlace();
     return want === "chat" ? null : bigRoom(want);
   }
-  function boxKey() { return isLwod() ? "lwodBox" : "finderBox"; }
+  function boxKey() { return isLwod() ? "lwodFloat" : "finderBox"; }
   function copyChatStyles(st) {
     st.sheets.textContent = "";
     document.querySelectorAll('link[rel~="stylesheet"],style').forEach(function (n) { st.sheets.appendChild(n.cloneNode(true)); });
@@ -12695,7 +12695,7 @@
       b = el("button", { type: "button", "class": "glorp-place-btn", onclick: function (e) {
         e.stopPropagation();
         var big = bigPlace();
-        if (p === lwod.panel) state.local.lwodPlace = big ? "chat" : "side";
+        if (p === lwod.panel) { state.local.lwodPlace = big ? "chat" : "side"; delete state.local.lwodFloat; }
         else if (big) { state.local.finderBig = finderPlace(); state.local.finderPlace = "chat"; }
         else state.local.finderPlace = state.local.finderBig === "centre" ? "centre" : "side";
         save();
@@ -12704,6 +12704,10 @@
         var f = on && on.querySelector("input"); if (f && on !== convoPanel && on !== linksPanel && on !== schedulePanel && on !== lwod.panel) f.focus();
       } });
       h5.insertBefore(b, h5.querySelector(".chat-menu-close"));
+      // Transcript moved by hand lies over the stream: the way back, in words.
+      if (p === lwod.panel) h5.insertBefore(lwod.dockButton = el("button", { type: "button", "class": "btn btn-dark glorp-lwod-dock", hidden: "", text: "Put beside stream", onclick: function (e) {
+        e.stopPropagation(); delete state.local.lwodFloat; save(); showStage();
+      } }), b);
     }
     var could = place || (p === lwod.panel ? bigRoom("side") === "side" : bigRoom(state.local.finderBig === "centre" ? "centre" : "side"));
     b.hidden = !could;
@@ -12719,8 +12723,13 @@
     // Held by the grip, so a stream's player under the pointer doesn't take the moves.
     try { grip.setPointerCapture(e.pointerId); } catch (x) { /* already let go */ }
     st.host.classList.add("glorp-dragging");
+    var moved = false;
     function move(ev) {
-      var dx = ev.clientX - x0, dy = ev.clientY - y0, b = { l: box.l, t: box.t, w: box.w, h: box.h };
+      var dx = ev.clientX - x0, dy = ev.clientY - y0;
+      // A click (a hand's shake included) isn't a move: the window stays where Glorp puts it.
+      if (!moved && Math.abs(dx) < 5 && Math.abs(dy) < 5) return;
+      moved = true;
+      var b = { l: box.l, t: box.t, w: box.w, h: box.h };
       if (edge === "move") { b.l += dx; b.t += dy; }
       else {
         if (/e/.test(edge)) b.w = Math.max(FLOAT_MIN_W, box.w + dx);
@@ -12736,6 +12745,7 @@
       grip.removeEventListener("pointerup", done);
       grip.removeEventListener("pointercancel", done);
       st.host.classList.remove("glorp-dragging");
+      if (!moved) return;
       var q = st.host.getBoundingClientRect(), dock = lwodDock();
       // Beside the stream, its edge there only sets how wide it is.
       if (dock && edge === (dock.right ? "w" : "e")) { state.local.lwodWidth = Math.round(q.width); save(); showStage(); return; }
@@ -12756,15 +12766,16 @@
   }
   /**
    * Transcript beside the stream: which side of it chat is on, and how wide the window is; null
-   * when it's elsewhere: moved by hand (lwodBox), chat lying over the stream, or too little left for the stream.
+   * when it's elsewhere: moved by hand (lwodFloat; [anyway] asks without that), chat lying over the
+   * stream, or too little left for the stream. In a narrow page both give way: the window first, then the stream.
    */
-  function lwodDock() {
-    if (!bigStage || !isLwod() || bigStage.host.getAttribute("data-place") !== "side" || state.local.lwodBox) return null;
+  function lwodDock(anyway) {
+    if (!bigStage || !isLwod() || bigStage.host.getAttribute("data-place") !== "side" || (state.local.lwodFloat && !anyway)) return null;
     if (state.local.overlay === true && cinemaOn(bigStage.doc)) return null;
     var w = bigStage.doc.defaultView, r = chatFrame().getBoundingClientRect(), right = r.left + r.width / 2 > w.innerWidth / 2;
-    var room = right ? r.left : w.innerWidth - r.right, most = room - 480;
-    if (most < 360) return null;
-    return { right: right, w: Math.round(Math.max(360, Math.min(state.local.lwodWidth || 460, most))) };
+    var room = right ? r.left : w.innerWidth - r.right, most = room - 320;
+    if (most < FLOAT_MIN_W) return null;
+    return { right: right, w: Math.round(Math.max(FLOAT_MIN_W, Math.min(state.local.lwodWidth || Math.min(460, room - 480), most))) };
   }
   /** bigscreen's stream makes room for it (it sizes its player to what's left; nothing is loaded again). null: the stream has it all. */
   function dockStream(dock) {
@@ -12783,6 +12794,7 @@
     var st = bigStage, place = st.host.getAttribute("data-place"), open = stageOpen() && !!place;
     st.host.style.display = open ? "block" : "none";
     st.host.toggleAttribute("data-docked", !!dock);
+    if (lwod.dockButton) lwod.dockButton.hidden = !!dock || !lwodDock(true);
     if (!open) return;
     var w = st.doc.defaultView, s = st.host.style;
     if (place === "centre") { s.left = s.top = "0"; s.width = "100vw"; s.height = "100vh"; return; }
@@ -14512,6 +14524,8 @@
       if (e.target === lwodQ("q") && lwod.q) { e.target.value = ""; lwodSearch(""); } else e.target.blur();
     });
     document.getElementById("chat").appendChild(lwod.panel);
+    // 4.34 kept a place for it from a mere click on its bar, which left it over the stream.
+    if (state.local.lwodBox) { delete state.local.lwodBox; save(); }
     // The room made beside the stream goes with this page (chat can be loaded again by itself).
     dockStream(null);
     window.addEventListener("pagehide", function () { dockStream(null); });
@@ -16604,7 +16618,7 @@
       // Transcript: the lines take the room that's left, the rows for the sheet under them.
       "#glorp-lwod .chat-menu-inner{display:flex;flex-direction:column;container-type:inline-size}#glorp-lwod{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
       "#glorp-lwod .toolbar h5{display:flex;align-items:center;gap:.4em}#glorp-lwod [hidden]{display:none !important}" +
-      "#glorp-lwod .toolbar h5 .glorp-lwod-title{display:flex;align-items:center;gap:.6em;flex:1;min-width:0}.glorp-lwod-stream{flex:1;min-width:0;width:0;padding:.1em .3em;height:auto;text-overflow:ellipsis}" +
+      "#glorp-lwod .toolbar h5 .glorp-lwod-title{display:flex;align-items:center;gap:.6em;flex:1;min-width:0}.glorp-lwod-dock{flex:none;padding:.1em .5em;margin:0 .3em}.glorp-lwod-dock[hidden]{display:none}.glorp-lwod-stream{flex:1;min-width:0;width:0;padding:.1em .3em;height:auto;text-overflow:ellipsis}" +
       ".glorp-lwod-head,.glorp-lwod-find,.glorp-lwod-found,.glorp-lwod-play,.glorp-lwod-foot{display:flex;align-items:center;gap:.3em}.glorp-lwod-head{flex-wrap:wrap;gap:.3em .6em;padding:.5em .5em 0}.glorp-lwod-status{flex:1 1 11em;min-width:0;font-variant-numeric:tabular-nums}" +
       ".glorp-lwod-find{padding:.4em .5em}.glorp-lwod-q{flex:1;min-width:0;width:auto;height:auto;padding:.25em .5em}.glorp-lwod-many{border:0;padding:0 .3em;background:none;color:inherit;font:inherit;text-decoration:underline;cursor:pointer;font-variant-numeric:tabular-nums}.glorp-lwod-many:disabled{text-decoration:none;cursor:default}" +
       "#glorp-lwod .btn{flex:none;padding:.15em .6em;border-radius:4px}.glorp-lwod-sheet{margin:0 .5em .5em;padding:.4em .6em;border:1px solid #b8862f;border-radius:4px}" +
