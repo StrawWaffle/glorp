@@ -1594,6 +1594,12 @@
       function day() { var d = new Date(), two = function (n) { return (n < 10 ? "0" : "") + n; }; return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()); }
       function nameAt(t) { return "kick-" + slug + "-" + day() + "-" + clockText(t).replace(/:/g, "."); }
       function playingAt() { return livePause && !rewound ? livePause.at : position(); }
+      // The Transcript tab (Glorp in chat) asks where the viewer is, in seconds of the recording.
+      window.addEventListener("message", function (e) {
+        if ((e.origin !== "https://www.destiny.gg" && e.origin !== "https://www.omniliberal.dev") || !e.data || e.data.glorpWhere !== 1 || !running || !rec) return;
+        var at = rewound || livePause ? playingAt() : (Date.now() - rec.start) / 1000 - Math.max(0, core.getLiveLatency() || 0);
+        try { e.source.postMessage({ glorpWhere: 1, t: at, paused: core.isPaused() }, e.origin); } catch (x) { /* chat reloaded */ }
+      });
 
       // Save; Copy (a picture: the player's frame may not write the clipboard on bigscreen, so
       // bigscreen's page does it, asked from here, within the same click); Upload..., which opens
@@ -6278,6 +6284,7 @@
     applyPreferKick();
     checkAutoOpen();
     applyMulti();
+    applyLwod();
   }
 
   // ---- Updates ----------------------------------------------------------------------
@@ -6923,10 +6930,11 @@
    * Copies [text]; [button] then says [label], or that it couldn't. Through the clipboard of
    * the page the button is on: on bigscreen, Glorp's windows are drawn on its page by the code
    * in chat's frame, and a browser lets only the focused page (the one clicked) write it.
+   * [then] is called once it's copied.
    */
-  function copyText(text, button, label) {
+  function copyText(text, button, label, then) {
     var doc = button.ownerDocument || document, win = doc.defaultView || window;
-    var done = function () { button.textContent = label; };
+    var done = function () { button.textContent = label; if (then) then(); };
     var fallback = function () {
       var area = doc.createElement("textarea"), ok = false;
       area.style.cssText = "position:fixed;left:-9999px";
@@ -12487,11 +12495,12 @@
   }
 
   // ---- Mentions, Log search and Conversation: one window, three tabs, one button
-  var FINDER_TABS = [["mentions", "Mentions"], ["search", "Log search"], ["convo", "Conversation"], ["links", "Links"], ["schedule", "Schedule"], ["movies", "Movies"]];
+  var FINDER_TABS = [["mentions", "Mentions"], ["search", "Log search"], ["convo", "Conversation"], ["links", "Links"], ["schedule", "Schedule"], ["movies", "Movies"], ["lwod", "Transcript"]];
   function finderPanel(tab) {
-    return tab === "search" ? searchPanel : tab === "convo" ? convoPanel : tab === "links" ? linksPanel : tab === "schedule" ? schedulePanel : tab === "movies" ? moviesPanel : mentionsPanel;
+    return tab === "search" ? searchPanel : tab === "convo" ? convoPanel : tab === "links" ? linksPanel : tab === "schedule" ? schedulePanel : tab === "movies" ? moviesPanel : tab === "lwod" ? lwod.panel : mentionsPanel;
   }
-  function logsTab(tab) { return tab === "mentions" || tab === "search" || tab === "convo"; }
+  /** The @'s tabs: the first three, and Transcript where it's on. */
+  function logsTab(tab) { return tab === "mentions" || tab === "search" || tab === "convo" || tab === "lwod"; }
   /** A tab's bar: the four tabs, ↻ (its list again, from the newest), and close; the corner button joins it where it can go. */
   function finderBar(tab) {
     return el("div", { "class": "toolbar" }, [el("h5", {}, [finderTabs(tab),
@@ -12509,11 +12518,12 @@
       else { convoKept.delete(convoKey(c)); showConvo({ users: c.users, from: c.from, to: c.to, mark: c.mark, mutual: c.mutual }); }
     } else if (tab === "schedule") loadSchedule(true);
     else if (tab === "movies") loadMovies(true);
+    else if (tab === "lwod") { lwod.nowAt = lwod.listAt = 0; lwodTicks = 0; lwodTick(); }
     else reloadLinks();
   }
   function finderTabs(on) {
     return el("span", { "class": "glorp-tabs", role: "tablist" }, FINDER_TABS.map(function (t) {
-      return el("button", { type: "button", role: "tab", "class": "glorp-tab", "aria-selected": String(t[0] === on), text: t[1],
+      return el("button", { type: "button", role: "tab", "class": "glorp-tab", "data-tab": t[0], "aria-selected": String(t[0] === on), text: t[1],
         onclick: function (e) { e.stopPropagation(); openFinder(t[0]); } });
     }));
   }
@@ -12527,13 +12537,17 @@
     if (linksButton) linksButton.classList.remove("active");
     p.classList.add("active");
     showStage();
-    // The @ is lit for the first three tabs, the link button for Links, the calendar for Schedule and Movies.
+    // In a narrow chat the tabs scroll sideways: the open one in view.
+    var bar = p.querySelector(".glorp-tabs"), on = bar && bar.querySelector("[aria-selected=true]");
+    if (on) bar.scrollLeft = on.offsetLeft - bar.offsetLeft + on.offsetWidth - bar.clientWidth;
+    // The @ is lit for its own tabs (logsTab), the link button for Links, the calendar for Schedule and Movies.
     if (mentionsButton) mentionsButton.classList.toggle("active", logsTab(tab));
     if (linksButton) linksButton.classList.toggle("active", tab === "links");
     if (scheduleButton) scheduleButton.classList.toggle("active", tab === "schedule" || tab === "movies");
     if (logsTab(tab) && state.local.finderTab !== tab) { state.local.finderTab = tab; save(); }
     if ((tab === "schedule" || tab === "movies") && state.local.scheduleTab !== tab) { state.local.scheduleTab = tab; save(); }
-    if (tab === "schedule") loadSchedule(false);
+    if (tab === "lwod") openLwod();
+    else if (tab === "schedule") loadSchedule(false);
     else if (tab === "movies") { loadMovies(false); var q = moviesPanel.querySelector("input"); if (q) q.focus(); }
     else if (tab === "links") {
       // Opened for the first time, or again after a while: from the newest.
@@ -12547,10 +12561,10 @@
       if (f && !(tab === "convo" && convo.from != null)) f.focus();
     }
   }
-  /** The @: the tab used last of the first three, or closed when one of them is open. */
+  /** The @: the tab of its own used last, or closed when one of them is open. */
   function toggleFinder() {
-    if (FINDER_TABS.slice(0, 3).some(function (t) { var p = finderPanel(t[0]); return p && p.classList.contains("active"); })) closeMentions();
-    else openFinder(state.local.finderTab && state.local.finderTab !== "links" ? state.local.finderTab : "mentions");
+    if (FINDER_TABS.some(function (t) { var p = logsTab(t[0]) && finderPanel(t[0]); return p && p.classList.contains("active"); })) closeMentions();
+    else openFinder(logsTab(state.local.finderTab) && (state.local.finderTab !== "lwod" || lwodOn()) ? state.local.finderTab : "mentions");
   }
 
   // ---- The window bigger, on bigscreen's page
@@ -12572,7 +12586,7 @@
     if (bigStage) bigStage.root.addEventListener("click", fn, true);
   }
   /** The windows that go bigger: Mentions, Log search, Conversation, and Links. */
-  function stagePanels() { return [mentionsPanel, searchPanel, convoPanel, linksPanel, schedulePanel, moviesPanel].filter(Boolean); }
+  function stagePanels() { return [mentionsPanel, searchPanel, convoPanel, linksPanel, schedulePanel, moviesPanel, lwod.panel].filter(Boolean); }
   function stageOpen() { return stagePanels().some(function (p) { return p.classList.contains("active"); }); }
   function finderPlace() { var p = state.local.finderPlace; return p === "centre" || p === "chat" ? p : "side"; }
   function chatFrame() { try { return window.frameElement; } catch (e) { return null; } }
@@ -12670,7 +12684,7 @@
         save();
         homeFinder(); showStage();
         var on = stagePanels().filter(function (x) { return x.classList.contains("active"); })[0];
-        var f = on && on.querySelector("input"); if (f && on !== convoPanel && on !== linksPanel && on !== schedulePanel) f.focus();
+        var f = on && on.querySelector("input"); if (f && on !== convoPanel && on !== linksPanel && on !== schedulePanel && on !== lwod.panel) f.focus();
       } });
       h5.insertBefore(b, h5.querySelector(".chat-menu-close"));
     }
@@ -12862,7 +12876,7 @@
   var mentionsButton = null;
   /** The menus off chat's bar (Mentions, Log search, Links, Name icons), closed. */
   function closeMentions() {
-    [mentionsPanel, mentionsButton, searchPanel, convoPanel, linksPanel, linksButton, schedulePanel, moviesPanel, scheduleButton, namesPanel].forEach(function (x) { if (x) x.classList.remove("active"); });
+    [mentionsPanel, mentionsButton, searchPanel, convoPanel, linksPanel, linksButton, schedulePanel, moviesPanel, lwod.panel, scheduleButton, namesPanel].forEach(function (x) { if (x) x.classList.remove("active"); });
     showStage();
   }
   /** As the site's own menus: one open at a time. Every other menu closes and no other button stays marked. */
@@ -12882,7 +12896,7 @@
   function watchEscape() {
     document.addEventListener("keydown", function (e) {
       if (e.key !== "Escape" || e.defaultPrevented) return;
-      var open = [panel, mentionsPanel, searchPanel, convoPanel, linksPanel, schedulePanel, moviesPanel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
+      var open = [panel, mentionsPanel, searchPanel, convoPanel, linksPanel, schedulePanel, moviesPanel, lwod.panel, namesPanel].some(function (m) { return m && m.classList.contains("active"); });
       if (!open) return;
       // The settings panel has its own Escape (on whichever page it's drawn).
       if (panel && panel.classList.contains("active")) return;
@@ -13699,6 +13713,553 @@
     });
   }
 
+  // ---- The Transcript tab, for the people who write the Last Week on Destiny sheet.
+  // DGG DVR's tagging page (dgg-dvr's auth/src/tag.ts) as a tab: Destiny's live transcript, where a
+  // click on a line makes a row to paste into the sheet, following the place the viewer is at in
+  // the stream. Off unless turned on, and DGG DVR answers only its LWOD editors: the requests to
+  // it carry this browser's DGG DVR sign-in. Rows stay in this browser (LWOD_KEY).
+  //
+  // Clocks. Lines count from Kick's recording. The sheet wants the live YouTube video's clock,
+  // which isn't a fixed step from it: on 26 Dec 2026 YouTube lost 5 s of the stream along the way,
+  // and both sites' "started at" were 3 and 4 s off. YouTube's player says which second of the day
+  // the frame on screen was filmed (mediaReferenceTime) and Kick's caption list says when its
+  // recording began, so together they give the step where the viewer is, to a tenth of a second
+  // (checked against the sound of both).
+  var LWOD_AUTH = "https://strawwaffle.dev/dgg-dvr/auth", LWOD_NOW = "https://dgg-dvr-stremio.strawwaffle.dev/now.json", LWOD_KEY = "glorp-lwod";
+  // What YouTube's player is asked with: from then on it says where it is, several times a second.
+  var LWOD_HELLO = JSON.stringify({ event: "listening", id: 1, channel: "widget" });
+  // The sheet's most used subjects (December 2026); anything else can be typed.
+  var LWOD_SUBJECTS = ["Chatting", "Watching", "Clicking Links", "Talking w/", "Convo w/", "AFK", "IRL", "iPad", "Research", "DRAMA", "Events",
+    "Reading", "Media", "Gaming", "TTS", "Debate", "Podcast", "Tech Support", "SLOP", "Other", "???"];
+  function lwodOn() { return state.local.lwodTab === true; }
+  /** Seconds as the sheet writes them, 04:22:41. */
+  function lwodClock(t) {
+    t = Math.max(0, Math.floor(t + 1e-6));
+    return [t / 3600, (t / 60) % 60, t % 60].map(function (x) { return ("0" + Math.floor(x)).slice(-2); }).join(":");
+  }
+  /** "4:22:41", "22:41" or "41" in seconds, or null. */
+  function lwodSeconds(s) {
+    var p = s.trim().split(":");
+    if (p.length > 3 || !p.every(function (x) { return /^\d{1,2}$/.test(x); })) return null;
+    return p.reduce(function (t, x) { return t * 60 + Number(x); }, 0);
+  }
+  /**
+   * The server's pieces (~12.5 s of words each, in order) cut into lines at pauses, as the tagging
+   * page cuts them (its tag-lib.js): [{ t, text, words: [[t, word]], rough }]. rough: no word times.
+   */
+  function lwodLines(pieces) {
+    var PAUSE = 1.2, LONG = 5, LONG_PAUSE = 0.5, MAX = 9, out = [], cur = null;
+    pieces.forEach(function (p) {
+      if (!p.text) return;
+      if (!p.w) { out.push({ t: p.t, text: p.text, words: [[p.t, p.text]], rough: true }); cur = null; return; }
+      p.text.split(" ").forEach(function (word, i) {
+        var t = p.t + p.w[i] / 10;
+        if (cur) {
+          var gap = t - cur.words[cur.words.length - 1][0], long = t - cur.t;
+          if (gap >= PAUSE || (long >= LONG && gap >= LONG_PAUSE) || long >= MAX) cur = null;
+        }
+        if (!cur) out.push(cur = { t: t, text: "", words: [], rough: false });
+        cur.words.push([t, word]);
+        cur.text += (cur.text ? " " : "") + word;
+      });
+    });
+    return out;
+  }
+  /** A cell as pasted text: one line, and quoted when it starts with a quote. */
+  function lwodCell(s) { s = s.replace(/\s+/g, " ").trim(); return s.charAt(0) === "\"" ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s; }
+  /** Rows [{ at, subject, topic }] for one paste from the sheet's Timestamp column: Length, between them, is left empty. */
+  function lwodPaste(rows) { return rows.map(function (r) { return [lwodClock(r.at), "", lwodCell(r.subject), lwodCell(r.topic)].join("\t"); }).join("\n"); }
+  /** When a recording began, in seconds, from the start of its playlist [text]; null if it doesn't say. */
+  function lwodBegan(text) {
+    var m = /#EXT-X-PROGRAM-DATE-TIME:(\S+)/.exec(text || ""), t = m ? Date.parse(m[1]) / 1000 : NaN;
+    return isFinite(t) ? t : null;
+  }
+  /** Seconds from Kick's clock to YouTube's at [t]: as measured nearest to it ([seen], by minute), else [fallback]. */
+  function lwodShift(seen, t, fallback) {
+    var best = null, minute = t / 60;
+    Object.keys(seen).forEach(function (m) { var far = Math.abs(Number(m) + 0.5 - minute); if (!best || far < best.far) best = { far: far, by: seen[m] }; });
+    return best ? best.by : fallback;
+  }
+  /** The place in [items] (by t) of what's being said at [t]: the last that has begun, -1 before the first. */
+  function lwodAt(items, t) {
+    var lo = 0, hi = items.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (items[mid].t <= t + 0.05) lo = mid + 1; else hi = mid; }
+    return lo - 1;
+  }
+  /** What the sheet lacks for viewers to find this stream's chapters ([now] is /now.json's), or null. */
+  function lwodMissing(now) {
+    if (!now || !now.live || !now.youtube || now.chapters_sheet === undefined || !now.chapters_checked) return null;
+    var s = now.chapters_sheet;
+    if (!s) return { text: "This stream isn't in the sheet yet, so its chapters don't show in Glorp or DGG DVR." };
+    if (s.state === "placeholder") return { text: "The sheet's link for this stream is still " + s.link.replace(/^https?:\/\//, "") + ", so other sites may show no chapters. The live link goes in G" + s.row + ".", cell: "G" + s.row };
+    return null;
+  }
+  // ---- end of the transcript's arithmetic
+
+  var lwod = { panel: null, open: false, timer: 0, busy: false, streams: [], stream: null, worker: null, pieces: new Map(), cursor: 0, items: [], nodes: [],
+    now: null, nowAt: 0, listAt: 0, began: {}, seen: {}, player: null, follow: true, to: 0, here: -1, known: 0, picking: false, active: null, store: { rows: {}, behind: {} }, pasted: [], said: null, failed: null, loading: 0 };
+  function lwodQ(sel) { return lwod.panel.querySelector(".glorp-lwod-" + sel); }
+  function lwodRows() { return (lwod.stream && lwod.store.rows[lwod.stream.id]) || []; }
+  function lwodSave() {
+    // The last five streams' rows.
+    var ids = Object.keys(lwod.store.rows).filter(function (id) { return lwod.store.rows[id].length; }), rows = {};
+    ids.sort(function (a, b) { return Math.max.apply(null, lwod.store.rows[b].map(function (r) { return r.made; })) - Math.max.apply(null, lwod.store.rows[a].map(function (r) { return r.made; })); })
+      .slice(0, 5).forEach(function (id) { rows[id] = lwod.store.rows[id]; });
+    lwod.store.rows = rows;
+    GM.setValue(LWOD_KEY, lwod.store).catch(function (e) { diag("error", "transcript: rows not saved: " + diagError(e)); lwodSay("Your manager wouldn't save the rows: copy them before closing the page."); });
+  }
+  var lwodSaveTimer = 0;
+  function lwodSaveSoon() { clearTimeout(lwodSaveTimer); lwodSaveTimer = setTimeout(lwodSave, 400); }
+  function lwodTake(kept) {
+    if (!kept || typeof kept !== "object") return;
+    lwod.store = { rows: kept.rows || {}, behind: kept.behind || {} };
+  }
+  /** A GET from DGG DVR's sign-in service, with this browser's sign-in there. The radio's and these are the only requests with cookies. */
+  function lwodCall(path) {
+    return new Promise(function (resolve, reject) {
+      GM.xmlHttpRequest({
+        method: "GET", url: LWOD_AUTH + path, anonymous: false, timeout: 15000, headers: { accept: "application/json" },
+        onload: function (r) {
+          var body = null;
+          try { body = JSON.parse(r.responseText); } catch (e) { /* said below */ }
+          if (r.status === 200 && body) resolve(body); else reject(Object.assign(new Error("status " + r.status), { status: r.status }));
+        },
+        onerror: function () { reject(new Error("network")); }, ontimeout: function () { reject(new Error("timeout")); },
+      });
+    });
+  }
+  /** Kick's recording's own start, else what Kick says. */
+  function lwodKickStart() { return lwod.stream ? lwod.began[lwod.stream.id] || lwod.stream.start : null; }
+  /** Whether times are the live YouTube video's: while he's live. After, the re-upload's and Kick's. */
+  function lwodOnLive() { return !!(lwod.stream && lwod.stream.live && lwod.now && lwod.now.live && lwod.now.youtube_start); }
+  function lwodShiftAt(t) { return lwodOnLive() ? lwodShift(lwod.seen, t, lwod.stream.start - lwod.now.youtube_start) : 0; }
+  function lwodRowAt(r) { return r.t + (lwodOnLive() && typeof r.by === "number" ? r.by : lwodShiftAt(r.t)); }
+  function lwodShown(t) { return lwodClock(t + lwodShiftAt(t)); }
+
+  // ---- Where the viewer is: asked of the player showing this stream
+  /**
+   * On bigscreen's own page: YouTube's players there are loaded so that they answer the page
+   * (enablejsapi), as they're made. Only what's in the frame changes, never its src: bigscreen
+   * compares that with its own address several times a minute, and makes the player anew when it
+   * differs.
+   */
+  function lwodOpenPlayers() {
+    if (window.top !== window) return;
+    var ask = function (f) {
+      if (!lwodOn() || f.tagName !== "IFRAME" || !/^https:\/\/www\.youtube\.com\/embed\/[\w-]{11}(\?|$)/.test(f.src) || !f.contentWindow || f.getAttribute("data-glorp-answers") === f.src) return;
+      var src = f.src;
+      f.setAttribute("data-glorp-answers", src);
+      var go = function () { f.contentWindow.location.replace(src + (src.indexOf("?") < 0 ? "?" : "&") + "enablejsapi=1&origin=" + encodeURIComponent(location.origin)); };
+      go();
+      // The frame's own load can win over this one (Firefox with Tampermonkey): a player that
+      // hasn't answered some seconds after it loaded is loaded so once more.
+      f.addEventListener("load", function () {
+        var win = f.contentWindow, heard = false, asks = 0;
+        var on = function (e) { if (e.source === win) heard = true; };
+        window.addEventListener("message", on);
+        var timer = setInterval(function () {
+          if (!heard && f.isConnected && f.src === src && asks++ < 4) { win.postMessage(LWOD_HELLO, "https://www.youtube.com"); return; }
+          clearInterval(timer);
+          window.removeEventListener("message", on);
+          if (!heard && f.isConnected && f.src === src) { diag("transcript", "YouTube's player didn't answer: loaded again"); go(); }
+        }, 1000);
+      }, { once: true });
+    };
+    new MutationObserver(function (records) {
+      records.forEach(function (r) {
+        if (r.type === "attributes") { ask(r.target); return; }
+        r.addedNodes.forEach(function (n) { if (n.nodeType === 1) { ask(n); n.querySelectorAll("iframe").forEach(ask); } });
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+    document.querySelectorAll("iframe").forEach(ask);
+  }
+  /** This stream's player on the page: { kind, frame }, or null. */
+  function lwodFrame() {
+    if (!lwod.stream || !lwod.now) return null;
+    var frames = panelHost().querySelectorAll("iframe"), kick = null;
+    for (var i = 0; i < frames.length; i++) {
+      var key = multiKeyOf(frames[i].src);
+      if (key === "youtube/" + lwod.now.youtube && frames[i].getAttribute("data-glorp-answers")) return { kind: "youtube", frame: frames[i] };
+      if (key && key.toLowerCase() === "kick/destiny") kick = { kind: "kick", frame: frames[i] };
+    }
+    return kick;
+  }
+  function lwodAskPlayer() {
+    var f = lwodFrame(), p = lwod.player;
+    if (!f || !f.frame.contentWindow) { lwod.player = null; return; }
+    if (p && p.frame !== f.frame) p = lwod.player = null;
+    if (f.kind === "kick") f.frame.contentWindow.postMessage({ glorpWhere: 1 }, "https://player.kick.com");
+    // YouTube's answers go on by themselves once it's asked; asked again when it has gone quiet.
+    else if (!p || (p.playing && Date.now() - p.heard > 3000)) f.frame.contentWindow.postMessage(LWOD_HELLO, "https://www.youtube.com");
+  }
+  function lwodHeard(e) {
+    if (!lwod.open || (e.origin !== "https://www.youtube.com" && e.origin !== "https://player.kick.com")) return;
+    var f = lwodFrame();
+    if (!f || e.source !== f.frame.contentWindow) return;
+    var p = lwod.player && lwod.player.frame === f.frame ? lwod.player : { frame: f.frame, t: null, playing: false, rate: 1, heard: 0 };
+    if (f.kind === "kick") {
+      var d = e.data;
+      if (e.origin !== "https://player.kick.com" || !d || d.glorpWhere !== 1 || typeof d.t !== "number" || !isFinite(d.t)) return;
+      p.t = d.t; p.playing = !d.paused; p.rate = 1;
+    } else {
+      var info = null;
+      try { info = typeof e.data === "string" ? JSON.parse(e.data).info : null; } catch (x) { return; }
+      if (e.origin !== "https://www.youtube.com" || !info || typeof info !== "object") return;
+      // Paused, or going on: the place reached by then, unless this says its own.
+      if (p.t != null && typeof info.playerState === "number") p.t = lwodHere();
+      if (typeof info.playerState === "number") p.playing = info.playerState === 1;
+      if (typeof info.playbackRate === "number") p.rate = info.playbackRate;
+      // Both together, or not at all: just after a jump one can be there before the other. Before
+      // the picture is there, mediaReferenceTime isn't a time of day yet.
+      if (typeof info.currentTime === "number" && info.mediaReferenceTime > 1e9) {
+        p.t = info.mediaReferenceTime - lwodKickStart();
+        if (p.playing && lwod.began[lwod.stream.id]) lwod.seen[Math.floor(p.t / 60)] = info.currentTime - p.t;
+      }
+    }
+    p.heard = Date.now();
+    lwod.player = p;
+  }
+  /** Where the viewer is on Kick's clock: the player's word, else as far behind live as they set by hand; null if neither. */
+  function lwodHere() {
+    var p = lwod.player, s = lwod.stream;
+    if (!s || !lwodKickStart()) return null;
+    if (p && p.t != null) return p.t + (p.playing ? Math.min((Date.now() - p.heard) / 1000, 5) * p.rate : 0);
+    if (s.live && typeof lwod.store.behind[s.id] === "number") return Date.now() / 1000 - lwodKickStart() - lwod.store.behind[s.id];
+    return null;
+  }
+
+  // ---- Loading
+  function lwodSay(text) { lwod.said = text; if (lwod.panel) lwodDrawCopy(); }
+  async function lwodLoadStreams() {
+    var d = await lwodCall("/api/tag/streams");
+    lwod.streams = d.streams; lwod.worker = d.worker; lwod.listAt = Date.now(); lwod.failed = null;
+    var pick = lwodQ("stream");
+    pick.textContent = "";
+    lwod.streams.forEach(function (s) {
+      pick.appendChild(el("option", { value: s.id, text: (s.live ? "Live: " : s.start ? new Date(s.start * 1000).toLocaleDateString([], { day: "numeric", month: "short" }) + ": " : "") + (s.title || "Untitled") }));
+    });
+    var again = lwod.stream && lwod.streams.filter(function (s) { return s.id === lwod.stream.id; })[0];
+    if (again) { lwod.stream = again; pick.value = again.id; }
+    else if (lwod.streams.length) lwodPickStream(lwod.streams[0]);
+  }
+  function lwodPickStream(s) {
+    lwod.loading++;
+    Object.assign(lwod, { stream: s, pieces: new Map(), cursor: 0, items: [], nodes: [], now: null, nowAt: 0, seen: {}, player: null, follow: true, here: -1, known: 0, picking: false, active: null, pasted: [], said: null });
+    lwodQ("stream").value = s.id;
+    lwodQ("lines").textContent = "";
+    lwodDrawRows();
+  }
+  /** New lines since the cursor. A piece sent again replaces its line. */
+  async function lwodMore() {
+    var mine = lwod.loading, got = 0;
+    for (var on = true; on;) {
+      var d = await lwodCall("/api/tag/lines?stream=" + encodeURIComponent(lwod.stream.id) + "&since=" + lwod.cursor);
+      if (mine !== lwod.loading) return;
+      d.lines.forEach(function (l) { lwod.pieces.set(l.piece, l); });
+      got += d.lines.length; lwod.cursor = d.next; on = d.more;
+    }
+    if (got) lwodDrawLines();
+  }
+  async function lwodLoadNow() {
+    var mine = lwod.loading, s = lwod.stream, d = null;
+    lwod.nowAt = Date.now();
+    try { var r = await request("GET", LWOD_NOW); if (r.status === 200) d = JSON.parse(r.text); } catch (e) { /* what was read before stands */ }
+    if (!d || mine !== lwod.loading) return;
+    // Only when it's about this stream: its Kick recording's id is in the stream's.
+    var rec = /\/([\w-]+)\/media\//.exec(d.kick_src || "");
+    lwod.now = rec && s.id === "kick-" + rec[1] ? d : null;
+    if (lwod.now && lwod.began[s.id] === undefined) {
+      lwod.began[s.id] = null;
+      await new Promise(function (done) {
+        GM.xmlHttpRequest({ method: "GET", url: d.kick_src.replace(/master\.m3u8$/, "subtitles/en/playlist.m3u8"), anonymous: true, timeout: 15000, headers: { range: "bytes=0-1023" },
+          onload: function (x) { lwod.began[s.id] = x.status === 200 || x.status === 206 ? lwodBegan(x.responseText) : null; done(); }, onerror: done, ontimeout: done });
+      });
+      if (!lwod.began[s.id]) diag("transcript", "Kick's caption list gave no start time: times are the sites' own, a few seconds off");
+      if (mine !== lwod.loading) return;
+    }
+    lwodDrawLines(); lwodDrawSheet(); lwodDrawTimes(); lwodDrawCopy();
+  }
+  async function lwodFailed(e) {
+    lwod.failed = "Couldn't reach DGG DVR (" + ((e && e.message) || e) + "). Trying again.";
+    if (e && e.status === 403) {
+      var me = await lwodCall("/me").catch(function () { return null; });
+      lwod.failed = me && me.user ? { user: me.user } : { user: null };
+    }
+    diag("transcript", typeof lwod.failed === "string" ? lwod.failed : lwod.failed.user ? "signed in, not an LWOD editor" : "not signed in to DGG DVR");
+  }
+  /** Once a second while the tab is open: the viewer's place; every 4 s new lines; now and then the rest. */
+  var lwodTicks = 0;
+  function lwodTick() {
+    clearTimeout(lwod.timer);
+    lwod.open = lwodOn() && !!lwod.panel && lwod.panel.classList.contains("active");
+    if (!lwod.open) return;
+    lwod.timer = setTimeout(lwodTick, 1000);
+    if (document.visibilityState === "hidden") return;
+    lwodAskPlayer();
+    lwodMark();
+    lwodDrawStatus();
+    var denied = lwod.failed && typeof lwod.failed === "object";
+    if (lwod.busy || (lwodTicks++ % (denied ? 10 : 4) !== 0)) return;
+    lwod.busy = true;
+    (async function () {
+      if (!lwod.stream || denied || Date.now() - lwod.listAt > 30000) await lwodLoadStreams();
+      if (!lwod.stream) return;
+      if (lwod.stream.live || !lwod.cursor) await lwodMore();
+      if (Date.now() - lwod.nowAt > 60000) await lwodLoadNow();
+      lwod.failed = null;
+    })().catch(lwodFailed).then(function () { lwod.busy = false; lwodMark(); lwodDrawStatus(); });
+  }
+  function openLwod() {
+    lwodTicks = 0;
+    if (lwod.open) return;
+    GM.getValue(LWOD_KEY, null).then(function (kept) { lwodTake(kept); lwodDrawRows(); lwodTick(); });
+  }
+
+  // ---- Drawing
+  function lwodDrawStatus() {
+    var box = lwodQ("status"), s = lwod.stream, f = lwod.failed, parts = [], here = lwodHere();
+    if (f && typeof f === "object") {
+      parts = f.user ? [f.user + " isn't on DGG DVR's list of LWOD editors. Ask StrawWaffle."] :
+        ["Sign in to DGG DVR first: ", el("a", { href: LWOD_AUTH + "/tag", target: "_blank", rel: "noopener", text: "open its tagging page" }), ". This tab carries on by itself after."];
+    } else if (f) parts = [f];
+    else if (!s) parts = [lwod.listAt ? "No streams yet. Destiny's show up here while he's live on Kick." : "Loading\u2026"];
+    else if (!s.live) parts = [here == null ? "This stream has ended." : "This stream has ended. You're at " + lwodShown(here) + "."];
+    else if (lwod.worker && !lwod.worker.up) parts = ["The transcript has stopped. Lines will catch up when it's back."];
+    else if (here != null) parts = ["You're at " + lwodShown(here) + ", " + lwodBehind(Date.now() / 1000 - lwodKickStart() - here) + " behind live" + (lwod.player && lwod.player.t != null ? "." : ", as you set it.")];
+    else parts = ["Live. Glorp can't see your player from here."];
+    // Only where the player doesn't say: another tab or site.
+    var hand = !!s && s.live && !f && !(lwod.player && lwod.player.t != null);
+    if (lwod.picking && hand) parts = ["Click the line you're hearing now."];
+    var set = lwodQ("set"), said = parts.map(function (p) { return typeof p === "string" ? p : p.textContent; }).join("");
+    set.hidden = !hand;
+    set.textContent = lwod.picking ? "Cancel" : here == null ? "Set where I am" : "Change";
+    if (box._said !== said) { box._said = said; box.textContent = ""; box.append.apply(box, parts); }
+  }
+  function lwodBehind(s) {
+    s = Math.max(0, Math.round(s));
+    return s < 60 ? s + " s" : s < 3600 ? Math.floor(s / 60) + ":" + ("0" + s % 60).slice(-2) : lwodClock(s);
+  }
+  function lwodDrawSheet() {
+    var box = lwodQ("sheet"), miss = lwodMissing(lwod.now);
+    box.textContent = ""; box.hidden = !miss;
+    if (!miss) return;
+    var url = miss.cell && lwodCellUrl(miss.cell), link = "https://youtu.be/" + lwod.now.youtube;
+    box.append(miss.text + " ", el("button", { type: "button", "class": "btn btn-dark", text: "Copy the live link", onclick: function () { copyText(link, this, "Copied"); } }));
+    if (url) box.append(" ", el("a", { href: url, target: "_blank", rel: "noopener", text: "Open " + miss.cell }));
+  }
+  function lwodCellUrl(cell) {
+    var s = lwod.now && lwod.now.chapters_sheet;
+    return s && s.gid ? "https://docs.google.com/spreadsheets/d/" + s.id + "/edit#gid=" + s.gid + "&range=" + cell : null;
+  }
+  /** The lines and the sheet's own rows between them. Lines already drawn stay the same nodes, so nothing jumps or loses focus. */
+  function lwodDrawLines() {
+    var box = lwodQ("lines"), list = lwodLines(Array.from(lwod.pieces.values()).sort(function (a, b) { return a.piece - b.piece; }));
+    list.forEach(function (l) { l.key = l.t.toFixed(1) + "|" + l.text; });
+    if (lwod.now && lwod.now.youtube_start) (lwod.now.chapters || []).forEach(function (c) {
+      var by = lwodShift(lwod.seen, c[0], lwod.stream.start - lwod.now.youtube_start);
+      list.push({ t: c[0] - by - 0.05, sheet: c[0], label: c[1], key: "c|" + c[0] + "|" + c[1] });
+    });
+    list.sort(function (a, b) { return a.t - b.t; });
+    var top = box.scrollTop, had = new Map(), first = null, was = 0;
+    lwod.items.forEach(function (it, i) { had.set(it.key, lwod.nodes[i]); });
+    if (!lwod.follow) { first = lwod.nodes.filter(function (n) { return n.offsetTop + n.offsetHeight > top; })[0] || null; was = first ? first.offsetTop : 0; }
+    var nodes = list.map(function (l) {
+      var n = had.get(l.key);
+      if (n) { had.delete(l.key); return n; }
+      if (l.label !== undefined) return el("div", { "class": "glorp-lwod-chap" }, [el("time", { text: lwodClock(l.sheet) }), "In the sheet: " + l.label]);
+      return el("button", { type: "button", "class": "glorp-lwod-line", onclick: function () { lwodClick(l); } }, [el("time", { text: lwodShown(l.t) }), el("span", { text: l.text })]);
+    });
+    had.forEach(function (n) { n.remove(); });
+    var at = box.firstChild;
+    nodes.forEach(function (n) { if (n === at) at = at.nextSibling; else box.insertBefore(n, at); });
+    lwod.items = list; lwod.nodes = nodes; lwod.here = -1;
+    if (first && first.isConnected) box.scrollTop = top + first.offsetTop - was;
+    lwodMark();
+  }
+  /** The times on the lines again: they move a little once the player has said its own clock. */
+  function lwodDrawTimes() {
+    lwod.items.forEach(function (l, i) {
+      if (l.label !== undefined) return;
+      var t = lwod.nodes[i].firstChild, s = lwodShown(l.t);
+      if (t.textContent !== s) t.textContent = s;
+    });
+    if (!lwodTyping()) lwodDrawRows();
+  }
+  /** The line being said where the viewer is, lit and kept in view; what's still ahead of them dimmed. */
+  function lwodMark() {
+    if (!lwod.stream) return;
+    var here = lwodHere(), at = here == null ? -1 : lwodAt(lwod.items, here), box = lwodQ("lines");
+    while (at >= 0 && lwod.items[at].label !== undefined) at--; // a row of the sheet's between the lines
+    if (at !== lwod.here) {
+      if (lwod.nodes[lwod.here]) lwod.nodes[lwod.here].classList.remove("glorp-lwod-here");
+      lwod.nodes.forEach(function (n, i) { n.classList.toggle("glorp-lwod-ahead", here != null && i > at); });
+      if (lwod.nodes[at]) lwod.nodes[at].classList.add("glorp-lwod-here");
+      lwod.here = at;
+      // Another minute's step between the clocks known: the lines' times by it.
+      var known = Object.keys(lwod.seen).length;
+      if (known !== lwod.known) { lwod.known = known; lwodDrawTimes(); }
+    }
+    lwodQ("now").hidden = lwod.follow || !(here != null || lwod.stream.live);
+    lwodQ("now").textContent = here != null ? "Back to where I am" : "Back to now";
+    if (!lwod.follow) return;
+    var n = here != null ? lwod.nodes[at] : null;
+    var want = n ? n.offsetTop - box.clientHeight * 0.6 : lwod.stream.live && here == null ? box.scrollHeight : null;
+    if (want != null && Math.abs(Math.min(want, box.scrollHeight - box.clientHeight) - box.scrollTop) > 2) { box.scrollTop = want; lwod.to = box.scrollTop; }
+  }
+  function lwodClick(l) {
+    var s = lwod.stream;
+    if (lwod.picking) {
+      lwod.picking = false; lwod.follow = true;
+      lwod.store.behind = {}; lwod.store.behind[s.id] = Math.max(0, Date.now() / 1000 - lwodKickStart() - l.t);
+      lwodSave(); lwodMark(); lwodDrawStatus();
+      return;
+    }
+    // A new row there; or the row just made, moved there, if nothing was written in it yet.
+    var list = lwod.store.rows[s.id] || (lwod.store.rows[s.id] = []);
+    var blank = list.filter(function (r) { return r.id === lwod.active && !r.topic.trim(); })[0];
+    if (blank) lwodMove(blank, l.t);
+    else {
+      var row = { id: crypto.randomUUID(), made: Date.now(), subject: "Chatting", topic: "", tick: true };
+      lwod.active = row.id; list.push(row); lwodMove(row, l.t);
+    }
+    lwod.said = null;
+    lwodSave(); lwodDrawRows();
+    var topic = lwod.panel.querySelector("[data-row=\"" + lwod.active + "\"] .glorp-lwod-topic");
+    if (topic) topic.focus({ preventScroll: true });
+  }
+  /** A row's time, with the step between the clocks as it was measured there. */
+  function lwodMove(r, t) { r.t = Math.max(0, t); r.by = Object.keys(lwod.seen).length ? lwodShiftAt(r.t) : null; }
+  function lwodTyping() { var a = lwod.panel.getRootNode().activeElement; return !!a && a.tagName === "INPUT" && !!a.closest(".glorp-lwod-rows"); }
+  function lwodActivate(r) {
+    if (lwod.active === r.id) return;
+    lwod.active = r.id;
+    lwod.panel.querySelectorAll(".glorp-lwod-fine").forEach(function (n) { n.remove(); });
+    var box = lwod.panel.querySelector("[data-row=\"" + r.id + "\"]");
+    if (box) box.appendChild(lwodFine(r));
+  }
+  /** Under the row being written: a second either way, or the word it starts at. */
+  function lwodFine(r) {
+    var lines = lwod.items.filter(function (i) { return i.label === undefined; }), at = lines[lwodAt(lines, r.t)];
+    var move = function (t) { lwodMove(r, t); lwodSave(); lwodDrawRows(); };
+    var box = el("div", { "class": "glorp-lwod-fine" }, [
+      el("button", { type: "button", text: "\u22121 s", onclick: function () { move(r.t - 1); } }), el("button", { type: "button", text: "+1 s", onclick: function () { move(r.t + 1); } })]);
+    if (at && at.rough) box.appendChild(el("span", { "class": "glorp-note", text: "This stream's times are only right to about 12 seconds." }));
+    else if (at) {
+      var on = at.words.findIndex(function (w) { return Math.abs(w[0] - r.t) < 0.05; });
+      at.words.forEach(function (w, i) {
+        box.appendChild(el("button", { type: "button", "aria-pressed": String(i === on), text: w[1], onclick: function () { move(w[0]); } }));
+      });
+    }
+    return box;
+  }
+  function lwodDrawRows() {
+    var box = lwodQ("rows"), list = lwodRows().sort(function (a, b) { return a.t - b.t; });
+    var focus = lwod.panel.getRootNode().activeElement, had = focus && focus.closest && focus.closest(".glorp-lwod-rows [data-row]");
+    var back = had && focus.tagName === "INPUT" ? { row: had.getAttribute("data-row"), cls: focus.className.split(" ").pop() } : null;
+    box.textContent = "";
+    list.forEach(function (r) {
+      var tick = el("input", { type: "checkbox", "aria-label": "Copy this row", onchange: function () { r.tick = tick.checked; lwodSave(); lwodDrawRows(); } });
+      tick.checked = r.tick;
+      var time = el("input", { type: "text", "class": "form-control glorp-lwod-time", "aria-label": "Time", autocomplete: "off", onchange: function () {
+        var t = lwodSeconds(time.value);
+        time.classList.toggle("glorp-lwod-bad", t == null);
+        if (t != null && lwodClock(t) !== lwodClock(lwodRowAt(r))) { lwodMove(r, t - (lwodRowAt(r) - r.t)); lwodSave(); lwodDrawRows(); }
+      } });
+      time.value = lwodClock(lwodRowAt(r));
+      var subject = el("input", { type: "text", "class": "form-control glorp-lwod-subject", "aria-label": "Subject", list: "glorp-lwod-subjects", autocomplete: "off",
+        // The list only offers what matches the text already there, so the field opens empty and keeps its value.
+        onfocus: function () { subject.placeholder = r.subject; subject.value = ""; },
+        oninput: function () { if (subject.value.trim()) { r.subject = subject.value; lwodSaveSoon(); } },
+        onblur: function () { subject.value = r.subject; } });
+      subject.value = r.subject;
+      var topic = el("input", { type: "text", "class": "form-control glorp-lwod-topic", "aria-label": "Topic", placeholder: "Topic", autocomplete: "off",
+        oninput: function () { r.topic = topic.value; lwodSaveSoon(); },
+        onkeydown: function (e) { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); topic.blur(); } } });
+      topic.value = r.topic;
+      var row = el("div", { "class": "glorp-lwod-row" + (r.tick ? "" : " glorp-lwod-off"), "data-row": r.id }, [tick, time, subject, topic,
+        el("button", { type: "button", "class": "glorp-lwod-x", "aria-label": "Remove this row", tip: "Remove this row", text: "\u00d7", onclick: function () {
+          var s = lwod.stream;
+          lwod.store.rows[s.id] = lwodRows().filter(function (x) { return x !== r; });
+          lwod.said = ["Row removed. ", el("button", { type: "button", "class": "btn btn-dark", text: "Undo", onclick: function () {
+            (lwod.store.rows[s.id] || (lwod.store.rows[s.id] = [])).push(r); lwod.said = null; lwodSave(); lwodDrawRows();
+          } })];
+          lwodSave(); lwodDrawRows();
+        } })]);
+      row.addEventListener("focusin", function () { lwodActivate(r); });
+      if (r.id === lwod.active) row.appendChild(lwodFine(r));
+      box.appendChild(row);
+    });
+    if (back) { var again = box.querySelector("[data-row=\"" + back.row + "\"] ." + back.cls); if (again) again.focus({ preventScroll: true }); }
+    lwodDrawCopy();
+  }
+  function lwodDrawCopy() {
+    var box = lwodQ("copy"), rows = lwodRows().filter(function (r) { return r.tick; }), note = [];
+    // The first empty row when the sheet was last read (every 5 minutes while he's live), and what was copied from here since.
+    var sheet = lwod.now && lwod.now.chapters_sheet, since = lwod.pasted.filter(function (p) { return p.at > (lwod.now ? lwod.now.chapters_checked : 0); });
+    var cell = sheet && sheet.next ? "C" + (sheet.next + since.reduce(function (n, p) { return n + p.n; }, 0)) : null, url = cell && lwodCellUrl(cell);
+    if (lwod.said) note = [].concat(lwod.said);
+    else if (!lwodRows().length) note = ["Click a line to make a row at its time."];
+    else if (rows.length) note = url ? ["for ", el("a", { href: url, target: "_blank", rel: "noopener", text: cell }), ", if it's still the first empty row"] : ["for the sheet's Timestamp column"];
+    var b = el("button", { type: "button", "class": "btn btn-primary", text: "Copy " + (rows.length === 1 ? "1 row" : rows.length + " rows"), onclick: function () {
+      var blank = rows.filter(function (r) { return !r.topic.trim(); }).length;
+      copyText(lwodPaste(rows.map(function (r) { return { at: lwodRowAt(r), subject: r.subject, topic: r.topic }; })), b, "Copied", function () {
+        rows.forEach(function (r) { r.tick = false; });
+        lwod.pasted.push({ at: Date.now() / 1000, n: rows.length });
+        lwod.said = ["Copied " + (rows.length === 1 ? "1 row" : rows.length + " rows") + (blank ? " (" + blank + " without a topic)" : "") + ". Paste in "].concat(url ? [el("a", { href: url, target: "_blank", rel: "noopener", text: cell })] : ["the Timestamp column"], [". ",
+          el("button", { type: "button", "class": "btn btn-dark", text: "Tick them again", onclick: function () { rows.forEach(function (r) { r.tick = true; }); lwod.pasted.pop(); lwod.said = null; lwodSave(); lwodDrawRows(); } })]);
+        lwodSave(); lwodDrawRows();
+      });
+    } });
+    b.hidden = !rows.length;
+    box.textContent = "";
+    box.append.apply(box, [b, el("span", { "class": "glorp-note", role: "status" }, note)]);
+  }
+
+  function buildLwod() {
+    lwod.panel = el("div", { id: "glorp-lwod", "class": "chat-menu left glorp-menu glorp-logs" }, [
+      el("div", { "class": "chat-menu-inner" }, [
+        finderBar("lwod"),
+        el("div", { "class": "glorp-lwod-head" }, [
+          el("select", { "class": "form-control glorp-lwod-stream", "aria-label": "Stream", onchange: function () {
+            var id = this.value; lwodPickStream(lwod.streams.filter(function (s) { return s.id === id; })[0]); lwodTicks = 0; lwodTick();
+          } }),
+          el("span", { "class": "glorp-lwod-status", role: "status" }),
+          el("button", { type: "button", "class": "btn btn-dark glorp-lwod-set", tip: "For a stream playing in another tab or on YouTube's own site", hidden: "", onclick: function () {
+            lwod.picking = !lwod.picking; if (lwod.picking) lwod.follow = false; lwodDrawStatus();
+          } }),
+        ]),
+        el("div", { "class": "glorp-lwod-sheet", role: "status", hidden: "" }),
+        el("div", { "class": "glorp-lwod-lines", tabindex: "0", "aria-label": "Transcript" }),
+        el("button", { type: "button", "class": "btn btn-dark glorp-lwod-now", hidden: "", onclick: function () { lwod.follow = true; lwod.picking = false; lwodMark(); } }),
+        el("div", { "class": "glorp-lwod-rows", "aria-label": "Rows for the sheet" }),
+        el("div", { "class": "glorp-lwod-copy" }),
+        el("datalist", { id: "glorp-lwod-subjects" }, LWOD_SUBJECTS.map(function (s) { return el("option", { value: s }); })),
+      ]),
+    ]);
+    // Scrolled by hand (wheel, touch, keys, the scrollbar): it stays there until "Back to where I am".
+    var lines = lwodQ("lines"), byHand = 0, held = false;
+    ["wheel", "touchmove", "keydown"].forEach(function (k) { lines.addEventListener(k, function () { byHand = Date.now(); }, { passive: true }); });
+    lines.addEventListener("pointerdown", function (e) { held = e.target === lines; }, { passive: true });
+    ["pointerup", "pointercancel"].forEach(function (k) { lines.addEventListener(k, function () { held = false; }, { passive: true }); });
+    lines.addEventListener("scroll", function () { if (lwod.follow && Math.abs(lines.scrollTop - lwod.to) > 2 && (held || Date.now() - byHand < 500)) { lwod.follow = false; if (lwod.stream) lwodMark(); } }, { passive: true });
+    document.getElementById("chat").appendChild(lwod.panel);
+    lwodDrawCopy();
+    window.addEventListener("message", lwodHeard);
+    try { if (window.top !== window && window.top.document) window.top.addEventListener("message", lwodHeard); } catch (e) { /* another site's page */ }
+    // The tab open in another window as well.
+    if (typeof GM_addValueChangeListener !== "undefined") GM_addValueChangeListener(LWOD_KEY, function (name, before, after, remote) {
+      if (!remote || !lwod.open || lwodTyping()) return;
+      lwodTake(after); lwodDrawRows();
+    });
+    applyLwod();
+  }
+  /** Its tab in every window's bar, there only when it's on. */
+  function applyLwod() {
+    if (!lwod.panel) return;
+    stagePanels().forEach(function (p) { var t = p.querySelector(".glorp-tab[data-tab=lwod]"); if (t) t.hidden = !lwodOn(); });
+    if (!lwodOn() && lwod.panel.classList.contains("active")) closeMentions();
+  }
+
   // ---- Votes pinned over chat.
   // As DinkDonkBot broadcasts them: a vote's bare link when it opens, often the same link
   // again partway through, and at the end a line with the outcome and the link to /results.
@@ -14137,9 +14698,9 @@
     return document;
   }
   /**
-   * One request to DGG Radio's API, through the manager. These are the only requests in
-   * Glorp that send cookies (the listener's DGG Radio session: DggRadioCard.send);
-   * every other request Glorp makes is anonymous.
+   * One request to DGG Radio's API, through the manager. These and the Transcript tab's
+   * (lwodCall) are the only requests in Glorp that send cookies (here the listener's DGG
+   * Radio session: DggRadioCard.send); every other request Glorp makes is anonymous.
    */
   function radioCall(method, path, body) { return DggRadioCard.send(GM.xmlHttpRequest, method, path, body); }
   /** Each kind of chat line on unless turned off (state.local.radioNoteNow, …Skip, …Mine). */
@@ -14916,6 +15477,8 @@
   function fillChat(form) {
     form.appendChild(checkRow("Pin movie-night votes at the top of chat", votesPinned(), function (v) { state.local.pinVotes = v; save(); if (!v) dropVotes(); apply(); },
       { title: "dinkdonk.mov's polls and ratings while they're open (a few minutes), with the time left, then how they went. Vote opens dinkdonk.mov" }));
+    form.appendChild(checkRow("Transcript tab, for the editors of the Last Week on Destiny sheet", lwodOn(), keepLocal("lwodTab"),
+      { title: "Destiny's live transcript beside Mentions and Log search: click a line to make a row, then copy the rows into the sheet. DGG DVR shows it only to its LWOD editors" }));
     var place = el("select", { "class": "form-control", id: "glorp-finder-place", onchange: function () {
       state.local.finderPlace = place.value;
       if (place.value !== "chat") state.local.finderBig = place.value;
@@ -15730,6 +16293,23 @@
       // The three tabs in the window's bar.
       // As wide as chat, so the three tabs fit on one line; in a very narrow chat they scroll sideways.
       "#glorp-mentions,#glorp-search,#glorp-convo,#glorp-links{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
+      // Transcript: the lines take the room that's left, the rows for the sheet under them.
+      "#glorp-lwod .chat-menu-inner{display:flex;flex-direction:column;container-type:inline-size}#glorp-lwod{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
+      "#glorp-lwod .toolbar h5{display:flex;align-items:center;gap:.4em}.glorp-tab[hidden]{display:none}#glorp-lwod [hidden]{display:none !important}" +
+      ".glorp-lwod-head{display:flex;flex-wrap:wrap;align-items:center;gap:.3em .6em;padding:.5em}.glorp-lwod-stream{flex:1 1 100%;min-width:0;width:100%;padding:.2em .4em;height:auto}.glorp-lwod-status{flex:1;min-width:0;font-variant-numeric:tabular-nums}" +
+      "#glorp-lwod .btn{flex:none;padding:.15em .6em;border-radius:4px}.glorp-lwod-sheet{margin:0 .5em .5em;padding:.4em .6em;border:1px solid #b8862f;border-radius:4px}" +
+      ".glorp-lwod-lines{position:relative;flex:1 1 0;min-height:6em;overflow-y:auto;border-top:1px solid rgba(127,127,127,.3);border-bottom:1px solid rgba(127,127,127,.3)}" +
+      ".glorp-lwod-line{display:grid;grid-template-columns:5em 1fr;gap:.5em;width:100%;padding:.2em .5em;border:0;border-left:3px solid transparent;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}" +
+      ".glorp-lwod-line:hover{background:rgba(127,127,127,.18)}.glorp-lwod-line time,.glorp-lwod-chap time{opacity:.6;font-variant-numeric:tabular-nums}.glorp-lwod-ahead{opacity:.5}" +
+      ".glorp-lwod-here{border-left-color:#e8a33d;background:rgba(232,163,61,.16)}.glorp-lwod-chap{padding:.2em .5em;border-left:3px solid transparent;color:#e8a33d;overflow-wrap:anywhere}.glorp-lwod-chap time{margin-right:.6em}" +
+      "#glorp-lwod .glorp-lwod-now{align-self:center;margin:.4em 0 0}.glorp-lwod-rows{flex:0 1 auto;max-height:42%;overflow-y:auto;padding:0 .5em}.glorp-lwod-rows:not(:empty){padding-top:.4em}" +
+      ".glorp-lwod-row{display:grid;grid-template-columns:auto 5.2em minmax(5em,9em) minmax(0,1fr) auto;gap:.3em;align-items:center;padding:.2em 0}.glorp-lwod-row input[type=checkbox]{margin:0}" +
+      ".glorp-lwod-row .form-control{width:100%;min-width:0;height:auto;padding:.25em .4em;box-sizing:border-box}.glorp-lwod-time{font-variant-numeric:tabular-nums}.glorp-lwod-bad{outline:1px solid #d9534f}.glorp-lwod-off>:not(:first-child){opacity:.5}" +
+      ".glorp-lwod-x{border:0;background:none;color:inherit;font:inherit;opacity:.6;cursor:pointer}.glorp-lwod-x:hover{opacity:1}" +
+      ".glorp-lwod-fine{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:.2em}.glorp-lwod-fine button{padding:.05em .35em;border:1px solid rgba(127,127,127,.4);border-radius:3px;background:none;color:inherit;font:inherit;font-size:.9em;cursor:pointer}" +
+      ".glorp-lwod-fine button:hover{background:rgba(127,127,127,.2)}.glorp-lwod-fine button[aria-pressed=true]{border-color:#e8a33d;color:#e8a33d}" +
+      ".glorp-lwod-copy{display:flex;flex-wrap:wrap;align-items:center;gap:.3em .6em;padding:.5em}.glorp-lwod-copy .glorp-note{margin:0}" +
+      "@container (max-width:460px){.glorp-lwod-row{grid-template-columns:auto 5.2em 1fr auto}.glorp-lwod-topic{grid-column:1 / -1;grid-row:2}}" +
       // Schedule: the week grid (hours down, days across) and the month; Movies: the log found.
       ".glorp-sched-head{display:flex;flex-wrap:wrap;align-items:center;gap:.3em;padding:.4em .5em}.glorp-sched-head .btn{padding:.15em .6em;border-radius:4px}" +
       ".glorp-sched-title{flex:1;min-width:8em;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.glorp-sched-views{flex:none}" +
@@ -15979,6 +16559,7 @@
     scheduleButton = el("a", { id: "chat-glorp-schedule-btn", "class": "chat-tool-btn", tip: "Schedule and movies", "aria-label": "Schedule and movies" }, [el("i", { "class": "btn-icon" })]);
     groups[0].insertBefore(scheduleButton, linksButton.nextSibling);
     buildSchedule();
+    buildLwod();
     scheduleButton.addEventListener("click", function (e) { e.stopPropagation(); toggleSchedule(); });
     // Name icons open from Glorp's settings (Appearance); their menu is still chat's.
     buildNames();
@@ -16112,6 +16693,7 @@
     loadHostsRemote();
     applyPreferKick();
     watchAutoOpen();
+    lwodOpenPlayers();
     // Tooltips on this page, and on bigscreen's around chat's frame if its own Glorp hasn't yet.
     watchTips(document);
     try { if (window.top !== window && window.top.location.hostname === location.hostname) watchTips(window.top.document); } catch (e) { /* another site's page */ }
