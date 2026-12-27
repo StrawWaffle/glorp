@@ -1051,7 +1051,7 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       assert(/Click the line you're hearing now/.test(await said()), await said());
       await line(20).click();
       await q.waitForFunction(() => /line 20 begins/.test((document.querySelector(".glorp-lwod-here") || {}).textContent));
-      assert(/^You're at 00:50:(4[89]|5\d), 9:1\d behind live, as you set it\. Times can be a few seconds off YouTube.s until its video plays on this page\.$/.test(await said()), await said());
+      assert(/^You're at 00:50:(4[89]|5\d), 9:1\d behind live, as you set it\. Times are Kick's, usually 1 to 3 s off YouTube's\.$/.test(await said()), await said());
       assert.strictEqual(await q.locator("[data-row]").count(), 0, "that click made no row");
       const seen = await q.evaluate(() => { const b = document.querySelector(".glorp-lwod-lines"), h = document.querySelector(".glorp-lwod-here"); return h.offsetTop >= b.scrollTop && h.offsetTop < b.scrollTop + b.clientHeight; });
       assert(seen, "their line is in view");
