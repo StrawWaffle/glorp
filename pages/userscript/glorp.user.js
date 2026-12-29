@@ -14589,46 +14589,104 @@
     if (!lwodOn() && isLwod()) closeMentions();
   }
 
-  // ---- Options in two columns, in chat's polls and the movie votes below.
-  var TWO_FROM = 4, TWO_MIN = 130;
-  /** Two columns in [box] where there are enough options ([cells]) and none has to be cut or wrapped for it: [cramped] says of a cell whether it is. */
-  function twoColumns(box, cells, cramped) {
-    box.classList.remove("glorp-two");
-    if (cells.length < TWO_FROM || box.clientWidth < 2 * TWO_MIN) return;
-    box.classList.add("glorp-two");
-    if (Array.prototype.some.call(cells, cramped)) box.classList.remove("glorp-two");
+  // ---- Options in columns, in chat's polls and the movie votes below.
+  // A hidden poll has no votes to show until it ends: its options are only their names, so
+  // more of them go side by side, two of them already.
+  var WITH_VOTES = { from: 4, min: 130, most: 2 }, NAMES_ONLY = { from: 2, min: 84, most: 4, wide: true };
+  /**
+   * Lays [box]'s options ([cells]) out in whichever way is shortest: as they come, or in up to
+   * [rule].most columns (one: a name over its bar, with the whole width). [cramped](cell, n) says
+   * whether a cell can't be read well in n columns. That rules n out, but where there are no bars
+   * to compare ([rule].wide) a long option among short ones takes a row of two to itself.
+   */
+  function inColumns(box, cells, rule, cramped) {
+    cells = Array.prototype.slice.call(cells);
+    function set(n, wide) {
+      box.classList.toggle("glorp-columns", n > 0);
+      box.classList.toggle("glorp-single", n < 2);
+      box.style.setProperty("--glorp-columns", n || 1);
+      cells.forEach(function (c, i) { c.classList.toggle("glorp-wide", !!(wide && wide[i])); });
+    }
+    function height() { return cells.length ? cells[cells.length - 1].getBoundingClientRect().bottom - cells[0].getBoundingClientRect().top : 0; }
+    set(0);
+    var best = { n: 0, wide: null, height: height() };
+    for (var n = 1; n <= rule.most; n++) {
+      if (n > 1 && (cells.length < Math.max(n, rule.from) || box.clientWidth < n * rule.min)) break;
+      // Three and a fourth alone under them.
+      if (n === 3 && cells.length === 4) continue;
+      set(n);
+      var wide = null, tight = cells.map(function (c) { return cramped(c, n); });
+      if (n > 1 && tight.indexOf(true) >= 0) {
+        if (n > 2 || !rule.wide) continue;
+        // A short one with nothing beside it gets the row as well.
+        wide = tight;
+        for (var i = 0; i < wide.length; i++) if (!wide[i]) { if (i + 1 < wide.length && !wide[i + 1]) i++; else wide[i] = true; }
+        set(n, wide);
+      }
+      var h = height();
+      if (h < best.height - 4) best = { n: n, wide: wide, height: h };
+    }
+    set(best.n, best.wide);
+  }
+  /** How many lines an element's text takes. */
+  function linesOf(node) {
+    var range = document.createRange(), tops = [];
+    range.selectNodeContents(node);
+    Array.prototype.forEach.call(range.getClientRects(), function (q) { if (!tops.some(function (t) { return Math.abs(t - q.top) < 4; })) tops.push(q.top); });
+    return tops.length;
   }
   /**
    * chat-gui's poll. It folds a poll whose options don't fit down to its question, but measures
    * before this runs, in the columns of the poll before: judged again here by the same rule
    * (chat's setting to fold every poll, or options that would have to scroll). A poll the
-   * reader opened is left open.
+   * reader opened is left open, and one they folded (foldPoll) stays folded.
    */
+  var pollFolded = false, pollHidden = false;
   function layPoll() {
     var frame = document.getElementById("chat-poll-frame"), box = frame && frame.querySelector(".poll-options");
     if (!box || !frame.classList.contains("active")) return;
     var lines = document.querySelector("#chat-win-main > .chat-lines");
     var atEnd = lines && lines.scrollHeight - lines.scrollTop - lines.clientHeight < 5;
-    // The options can only be measured unfolded; nothing is painted in between.
+    // The options can only be measured unfolded, as chat-gui lays them out; nothing is painted in between.
     frame.classList.remove("poll-collapsed");
-    twoColumns(box, box.querySelectorAll(".opt"), function (o) {
-      var name = o.querySelector(".opt-bar-option"), line = name && document.createRange();
-      if (!name) return true;
-      line.selectNodeContents(name);
-      return line.getBoundingClientRect().height > 1.7 * parseFloat(getComputedStyle(name).fontSize) || name.scrollWidth > name.clientWidth + 1;
+    pollHidden = frame.classList.contains("poll-hidden");
+    inColumns(box, box.querySelectorAll(".opt"), pollHidden ? NAMES_ONLY : WITH_VOTES, function (o, n) {
+      var name = o.querySelector(".opt-bar-option");
+      return !name || name.scrollWidth > name.clientWidth + 1 || linesOf(name) > (n > 2 ? 1 : 2);
     });
-    if (!frame.classList.contains("poll-expanded") && (chatSetting("collapsepolls") === true || box.scrollHeight > box.clientHeight + 1)) frame.classList.add("poll-collapsed");
+    if (pollFolded) frame.classList.remove("poll-expanded");
+    if (pollFolded || !frame.classList.contains("poll-expanded") && (chatSetting("collapsepolls") === true || box.scrollHeight > box.clientHeight + 1)) frame.classList.add("poll-collapsed");
     if (atEnd) lines.scrollTop = lines.scrollHeight;
+  }
+  /**
+   * The arrow by a poll's close button, which chat-gui has only on polls too long to show whole:
+   * here on every poll. Folding is done here, before chat-gui hears the click (it unfolds a poll
+   * that fits); opening a folded one is chat-gui's own, by a click anywhere on it.
+   */
+  function foldPoll(e) {
+    var frame = document.getElementById("chat-poll-frame");
+    if (e.target.closest(".poll-close")) return;
+    if (frame.classList.contains("poll-collapsed")) { pollFolded = false; setTimeout(layPoll, 0); return; }
+    if (!e.target.closest(".poll-toggle")) return;
+    e.stopPropagation();
+    pollFolded = true;
+    layPoll();
+    e.target.closest(".poll-toggle").title = "Show the options";
   }
   function layVotes() {
     if (vote.el) vote.el.querySelectorAll(".glorp-vote-opts").forEach(function (box) {
       // A film with what to show along with it (a sub-row) keeps the one column.
-      twoColumns(box, box.querySelector(".glorp-vote-sub") ? [] : box.children, function (o) { var n = o.querySelector(".glorp-vote-name"); return n.scrollWidth > n.clientWidth; });
+      inColumns(box, box.querySelector(".glorp-vote-sub") ? [] : box.children, box.querySelector(".glorp-vote-count") ? WITH_VOTES : NAMES_ONLY, function (o) { var n = o.querySelector(".glorp-vote-name"); return n.scrollWidth > n.clientWidth; });
     });
   }
   function watchPoll() {
     var frame = document.getElementById("chat-poll-frame"), box = frame && frame.querySelector(".poll-options");
-    if (box) new MutationObserver(layPoll).observe(box, { childList: true });
+    if (box) {
+      new MutationObserver(function () { pollFolded = false; frame.querySelector(".poll-toggle").title = "Hide the options"; layPoll(); }).observe(box, { childList: true });
+      frame.addEventListener("click", foldPoll, true);
+      // A hidden poll's votes come with its end: laid out again for them.
+      new MutationObserver(function () { if (frame.classList.contains("poll-hidden") !== pollHidden) layPoll(); }).observe(frame, { attributes: true, attributeFilter: ["class"] });
+    }
     // After chat-gui's own look at chat's size, which was asked for first.
     new ResizeObserver(function () { layPoll(); layVotes(); placeSticky(); }).observe(document.getElementById("chat"));
   }
@@ -14712,6 +14770,7 @@
       if (r.status !== 200) throw new Error("status " + r.status);
       var res = JSON.parse(r.text);
       if (!res || !Array.isArray(res.options)) throw new Error("unreadable");
+      if (v.result && !voteOver(v, Date.now())) { v.result = res; if (voteOver(v, Date.now())) v.folded = false; }
       v.result = res;
       v.failures = 0;
     }).catch(function () { v.failures++; }).then(function () {
@@ -14747,14 +14806,16 @@
         el("b", { text: title, tip: title }),
         el("span", { "class": "glorp-note", tip: over ? (res.skipped ? res.skipped + " didn't watch it" : null) : "dinkdonk.mov shows the votes once it closes" },
           [says, says && v.left ? "  \u00b7  " : "", v.left]),
-        // Off to vote: the options are on that page, so here only the line stays until the results.
+        // Off to vote: the options are on that page, so here it folds to its line until the results.
         el("a", { "class": "btn btn-dark glorp-vote-go", href: DINKDONK + "/" + v.kind + "/" + v.id + (over ? "/results" : ""), target: "_blank", rel: "noopener noreferrer",
-          text: over ? "Results" : rating ? "Rate" : "Vote", onclick: function () { if (!over) { v.voting = true; setTimeout(renderVotes, 0); } } }),
+          text: over ? "Results" : rating ? "Rate" : "Vote", onclick: function () { if (!over) { v.folded = true; setTimeout(renderVotes, 0); } } }),
+        rating || !res.options.length ? null : el("button", { type: "button", "class": "glorp-vote-fold", tip: v.folded ? "Show the options" : "Hide the options", "aria-label": (v.folded ? "Show" : "Hide") + " the options of " + title,
+          "aria-expanded": String(!v.folded), onclick: function () { v.folded = !v.folded; renderVotes(); } }),
         el("button", { type: "button", "class": "glorp-vote-x", tip: "Close", "aria-label": "Close " + title, text: "\u2715",
           onclick: function () { vote.closed[v.kind + "/" + v.id] = true; vote.list.splice(vote.list.indexOf(v), 1); voteTick(); renderVotes(); } }),
       ]),
     ]);
-    if (rating || !res.options.length || (v.voting && !over)) return block;
+    if (rating || !res.options.length || v.folded) return block;
     function more(text) {
       return el("button", { type: "button", "class": "glorp-vote-more", text: v.all ? "Fewer" : text, "aria-expanded": String(!!v.all), onclick: function () { v.all = !v.all; renderVotes(); } });
     }
@@ -16786,7 +16847,8 @@
       ".glorp-vote-one{padding:.35em .6em}.glorp-vote-one+.glorp-vote-one{border-top:1px solid #333}#glorp-vote.glorp-stuck-pin .glorp-vote-one:first-child{padding-right:2.4em}" +
       ".glorp-vote-head{display:flex;align-items:center;gap:.5em}.glorp-vote-head b{flex:0 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
       ".glorp-vote-head .glorp-note{flex:none;margin:0 auto 0 0;white-space:nowrap}.glorp-vote-left{font-variant-numeric:tabular-nums}.glorp-vote-go{flex:none;padding:.1em .7em;border-radius:4px}" +
-      ".glorp-vote-x,.glorp-vote-more{flex:none;background:none;border:0;color:inherit;font:inherit;cursor:pointer;opacity:.6;padding:0 .2em}.glorp-vote-x:hover,.glorp-vote-more:hover{opacity:1}" +
+      ".glorp-vote-x,.glorp-vote-more{flex:none;background:none;border:0;color:inherit;font:inherit;cursor:pointer;opacity:.6;padding:0 .2em}.glorp-vote-x:hover,.glorp-vote-more:hover,.glorp-vote-fold:hover{opacity:1}" +
+      ".glorp-vote-fold{flex:none;align-self:stretch;background:none;border:0;color:inherit;cursor:pointer;opacity:.6;padding:0 .3em}.glorp-vote-fold::before{content:\"\";display:block;border:.35em solid transparent;border-top:.4em solid;border-bottom:0}.glorp-vote-fold[aria-expanded=true]::before{transform:rotate(180deg)}" +
       ".glorp-vote-head+div{margin-top:.25em}.glorp-vote-opt{position:relative;display:flex;gap:.5em;padding:.1em .35em;margin:1px 0;border-radius:3px;overflow:hidden}.glorp-vote-sub{margin-left:1em;opacity:.8}" +
       ".glorp-vote-bar{position:absolute;left:0;top:0;bottom:0;background:rgba(232,163,61,.18)}.glorp-vote-lead .glorp-vote-bar{background:rgba(232,163,61,.35)}" +
       ".glorp-vote-names{display:flex;align-items:flex-end;gap:.5em}.glorp-vote-names>span{flex:1;min-width:0}.glorp-vote-cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}" +
@@ -16962,13 +17024,20 @@
       "#glorp-stuck .glorp-stuck-line{cursor:pointer}#glorp-stuck .glorp-stuck-line>.msg-chat{margin:0;padding:.3em 2.4em 0 .6em;border-bottom:.3em solid transparent;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}" +
       "#glorp-stuck .glorp-stuck-line>.msg-chat>.text{display:inline}#glorp-stuck.glorp-stuck-pin .glorp-stuck-line>.msg-chat{padding-right:4.6em}" +
       "#glorp-stuck .glorp-stuck-close{position:absolute;top:0;right:0;cursor:pointer;padding:.3em .7em;opacity:.6}#glorp-stuck .glorp-stuck-close:hover{opacity:1}#glorp-stuck.glorp-stuck-pin .glorp-stuck-close{right:2.2em}" +
+      "#chat-poll-frame .poll-toggle{display:flex}#chat-poll-frame:not(.poll-collapsed) .poll-toggle::before{transform:rotate(180deg)}" +
       // Polls in two columns: an option's name gets the whole width, its votes go beside the bar.
-      "#chat-poll-frame .poll-options.glorp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-content:start}" +
-      ".glorp-two>.opt{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;margin:0}.glorp-two>.opt .opt-info{display:contents}" +
-      ".glorp-two>.opt .opt-bar-option{grid-column:2/4;display:block;min-width:0}.glorp-two>.opt .opt-vote-number{margin-bottom:0}" +
-      ".glorp-two>.opt .opt-bar{grid-area:2/1/3/3}.glorp-two>.opt .opt-bar-value{grid-area:2/3/3/4;min-width:6.6em;margin:0 0 0 .5em;text-align:right;font-size:.78em;font-variant-numeric:tabular-nums}" +
-      ".poll-collapsed.poll-completed .glorp-two>.opt-winner{grid-column:1/-1}" +
-      ".glorp-vote-opts.glorp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:.4em}";
+      "#chat-poll-frame .poll-options.glorp-columns{display:grid;grid-template-columns:repeat(var(--glorp-columns),minmax(0,1fr));gap:4px;align-content:start}" +
+      ".glorp-columns>.glorp-wide{grid-column:1/-1}.glorp-columns>.opt{align-content:space-between;display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;margin:0}.glorp-columns>.opt .opt-info{display:contents}" +
+      ".glorp-columns>.opt .opt-bar-option{grid-column:2/4;display:block;min-width:0}.glorp-columns>.opt .opt-vote-number{margin-bottom:0}" +
+      ".glorp-columns>.opt .opt-bar{grid-area:2/1/3/3}.glorp-columns>.opt .opt-bar-value{grid-area:2/3/3/4;min-width:6.6em;margin:0 0 0 .5em;text-align:right;font-size:.78em;font-variant-numeric:tabular-nums}" +
+      // A word or an address longer than its line, and a question of hundreds of letters once folded.
+      "#chat-poll-frame .opt-bar-option{display:block;flex:1 1 0;min-width:0}#chat-poll-frame :is(.glorp-single .opt-bar-option,.glorp-wide .opt-bar-option,.poll-question){overflow-wrap:anywhere;min-width:0}" +
+      "#chat-poll-frame.poll-collapsed .poll-question{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}" +
+      // Hidden: no bar and no "?" for votes nobody can see yet.
+      "#chat-poll-frame.poll-hidden .opt-bar,#chat-poll-frame.poll-hidden .opt-bar-value{display:none}#chat-poll-frame.poll-hidden .opt{padding:5px 4px;align-content:center}" +
+      "#chat-poll-frame.poll-hidden .opt :is(.opt-vote-number,.opt-bar-option){margin-bottom:0}" +
+      ".poll-collapsed.poll-completed .glorp-columns>.opt-winner{grid-column:1/-1}" +
+      ".glorp-vote-opts.glorp-columns{display:grid;grid-template-columns:repeat(var(--glorp-columns),minmax(0,1fr));column-gap:.4em}";
     document.head.appendChild(style);
 
     var button = el("a", { id: "chat-glorp-btn", "class": "chat-tool-btn", tip: "Glorp", "aria-label": "Glorp" }, [el("i", { "class": "btn-icon" })]);

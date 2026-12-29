@@ -465,8 +465,11 @@
   list, asked for on hover (`glorp-combo`).
 - What's kept over chat (the app's `KeptLine`: the pinned message, a mention; the userscript's
   `#glorp-stuck`) is the chat line itself, its colour from edge to edge, the close button over
-  it. Polls go in two columns from four options, if every name fits on one line of half the
-  width: the app's `pollColumns`, the userscript's `twoColumns` (chat-gui's poll through
+  it. Polls take whichever layout is shortest: as chat-gui has them, the name over its
+  bar, or (from four options) two columns if no name needs more than two lines. All bars in a
+  poll are one length, so votes can be compared. A hidden poll shows names only until it ends:
+  up to four columns (three in the app), a long name among short ones on a row of its own.
+  The arrow folds any poll. The app's `pollLayout`, the userscript's `inColumns` (chat-gui's poll through
   `layPoll`, which also judges its folding again; movie votes through `layVotes`).
 - Checks on destiny.gg's own chat page and chat-gui, with chat's sockets answered in the test
   (`scripts/userscript-test/real-chat.cjs`; nothing goes to chat): `chat-lines-check.cjs`,

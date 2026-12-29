@@ -20,9 +20,16 @@ async function test(name, fn) {
 }
 const TEN = ["Alien", "Heat", "Jaws", "Dune", "Fargo", "Se7en", "Up", "Akira", "Drive", "Tenet"];
 const LONG = ["The Lord of the Rings: The Return of the King", "Alien", "The Assassination of Jesse James by the Coward Robert Ford", "Heat", "Dune", "Jaws", "Up", "Akira", "Drive"];
-const poll = (options) => {
+// As chat's own polls have been: a sentence among short ones, all of them sentences, an address.
+const REAL = {
+  mixed: ["yes", "no", "ACKSHUALLY i think all art is derivative, no art is truly original ACKSHUALLY", "idk guh"],
+  middling: ["yes, but i understand they cant", "yes, and they could be doing more (direct action, etc.)", "no, i think they are doing well", "idk"],
+  classes: ["ranged (pistols, rifles, bows)", "mage/scholar (magic, intellect)", "melee/knight (unarmed, swords)", "diplomat (speech, intimidation)", "rogue (thief, stealth)"],
+  two: ["the first one, because it has more to say about how people really behave when nobody is looking at them", "https://example.com/a/very/long/address/with/no/spaces/in/it/that/goes/on/and/on/and/on/for/more/than/a/line"],
+};
+const poll = (options, hidden) => {
   const now = new Date().toISOString(), totals = options.map((_, i) => (i * 7 + 3) % 17);
-  return "POLLSTART " + JSON.stringify({ canvote: true, myvote: 0, weighted: false, start: now, now, time: 300000, question: "What tonight?", options, totals, totalvotes: totals.reduce((a, b) => a + b, 0), nick: "Bing" });
+  return "POLLSTART " + JSON.stringify({ canvote: true, myvote: 0, weighted: false, hidden: !!hidden, start: now, now, time: 300000, question: "What tonight?", options, totals, totalvotes: totals.reduce((a, b) => a + b, 0), nick: "Bing" });
 };
 const server = (r) => {
   const now = Date.now(), counts = TEN.map((_, i) => 40 - i * 3);
@@ -95,6 +102,20 @@ const server = (r) => {
         await c.page.setViewportSize({ width: 420, height: 700 }); await c.settle();
         assert.strictEqual((await pollNow(c)).columns, 2, "two again");
       });
+      await test("The arrow folds a poll that fits, through a change of size, and a click opens it", async () => {
+        await c.page.click("#chat-poll-frame .poll-toggle"); await c.settle(); await shot(c, "poll-folded");
+        let p = await pollNow(c);
+        assert.deepStrictEqual([p.shown, p.folded], [0, true]);
+        assert(p.fromEnd < 5, "from the end: " + p.fromEnd);
+        await c.page.setViewportSize({ width: 440, height: 680 }); await c.settle();
+        assert.strictEqual((await pollNow(c)).folded, true, "still folded");
+        await c.page.setViewportSize({ width: 420, height: 700 }); await c.settle();
+        const votes = c.sent.filter((m) => /^CASTVOTE/.test(m)).length;
+        await c.page.click("#chat-poll-frame .poll-show-all"); await c.settle();
+        p = await pollNow(c);
+        assert.deepStrictEqual([p.shown, p.columns, p.folded], [10, 2, false]);
+        assert.strictEqual(c.sent.filter((m) => /^CASTVOTE/.test(m)).length, votes, "no vote by folding");
+      });
       await test("Its end: the results stay in two columns, the winner marked", async () => {
         c.send("POLLSTOP {}"); await c.settle(); await shot(c, "poll-over");
         const p = await pollNow(c);
@@ -108,11 +129,46 @@ const server = (r) => {
         await c.page.click(".poll-show-all"); await c.settle(); await shot(c, "poll-long");
         p = await pollNow(c);
         assert.deepStrictEqual([p.shown, p.columns, p.folded], [9, 1, false]);
+        await c.page.click("#chat-poll-frame .poll-toggle"); await c.settle();
+        assert.strictEqual((await pollNow(c)).folded, true, "folded again");
       });
       await test("Two options: one column", async () => {
         c.send(poll(["Yes", "No"])); await c.settle();
         const p = await pollNow(c);
-        assert.deepStrictEqual([p.shown, p.columns], [2, 1]);
+        assert.deepStrictEqual([p.shown, p.columns, p.folded], [2, 1, false], "a new poll opens by itself");
+      });
+      await test("A hidden poll: names only, side by side; its votes at the end", async () => {
+        const bars = () => c.page.evaluate(() => [...document.querySelectorAll("#chat-poll-frame .opt-bar, #chat-poll-frame .opt-bar-value")].filter((x) => x.offsetHeight).length);
+        const tall = () => c.page.evaluate(() => document.getElementById("chat-poll-frame").offsetHeight);
+        c.send(poll(["Yes", "No"], true)); await c.settle(); await shot(c, "hidden-two");
+        assert.deepStrictEqual([(await pollNow(c)).columns, await bars()], [2, 0]);
+        c.send(poll(TEN, true)); await c.settle(); await shot(c, "hidden-ten");
+        let p = await pollNow(c);
+        assert.deepStrictEqual([p.shown, p.columns, p.folded, await bars()], [10, 4, false, 0]);
+        const before = await tall();
+        await c.page.locator("#chat-poll-frame .opt").nth(6).click();
+        await c.page.waitForTimeout(200);
+        assert(c.sent.some((m) => /^CASTVOTE .*"7"/.test(m)), c.sent.join(" | "));
+        c.send("POLLSTOP " + JSON.stringify({ totals: TEN.map((_, i) => i), totalvotes: 45 })); await c.settle(); await shot(c, "hidden-over");
+        p = await pollNow(c);
+        assert.deepStrictEqual([p.shown, p.columns, await bars()], [10, 2, 20]);
+        assert(before < 200 && await tall() > before, before + " px hidden");
+      });
+      await test("Long options: no name wider than its place, bars of one length, hidden ones packed", async () => {
+        const look = () => c.page.evaluate(() => {
+          const o = [...document.querySelectorAll("#chat-poll-frame .opt")].filter((x) => x.offsetHeight), w = (x) => Math.round(x.getBoundingClientRect().width);
+          return { rows: new Set(o.map((x) => Math.round(x.getBoundingClientRect().top))).size, over: o.filter((x) => x.scrollWidth > x.clientWidth + 1).length,
+            bars: new Set(o.map((x) => w(x.querySelector(".opt-bar"))).map((x) => Math.round(x / 12))).size, tall: document.getElementById("chat-poll-frame").offsetHeight };
+        });
+        for (const [k, o] of Object.entries(REAL)) for (const hidden of [false, true]) {
+          c.send(poll(o, hidden)); await c.settle();
+          if ((await pollNow(c)).folded) { await c.page.click("#chat-poll-frame .poll-show-all"); await c.settle(); }
+          await shot(c, "real-" + k + (hidden ? "-hidden" : ""));
+          const l = await look();
+          assert.strictEqual(l.over, 0, k + " " + JSON.stringify(l));
+          if (!hidden) assert.strictEqual(l.bars, 1, k + " " + JSON.stringify(l));
+          if (hidden && k === "mixed") assert.strictEqual(l.rows, 3, JSON.stringify(l));
+        }
       });
       await test("Chat's setting to fold every poll is kept", async () => {
         await c.page.evaluate(() => localStorage.setItem("chat.settings", JSON.stringify([["collapsepolls", true]])));
@@ -130,13 +186,19 @@ const server = (r) => {
       await test("A film poll: all its options, then its results, in two columns", async () => {
         await c.page.click("#glorp-vote .glorp-vote-more", { timeout: 5000 });
         const columns = () => c.page.evaluate(() => { const o = [...document.querySelectorAll("#glorp-vote .glorp-vote-opt")]; return [o.length, new Set(o.map((x) => Math.round(x.getBoundingClientRect().left))).size]; });
-        assert.deepStrictEqual(await columns(), [10, 2]); await shot(c, "films-open");
+        assert.deepStrictEqual(await columns(), [10, 4]); await shot(c, "films-open");
         await c.page.evaluate(() => { const l = document.createElement("div"); l.className = "msg-chat msg-broadcast"; l.textContent = "https://dinkdonk.mov/poll/DONE1"; document.querySelector("#chat-win-main > .chat-lines").appendChild(l); });
         await c.page.waitForFunction(() => /74 voted/.test(document.getElementById("glorp-vote").textContent), null, { timeout: 5000 });
         await c.page.locator("#glorp-vote .glorp-vote-one", { hasText: "74 voted" }).locator(".glorp-vote-more").click();
         await shot(c, "films-over");
         const done = await c.page.evaluate(() => { const o = [...[...document.querySelectorAll("#glorp-vote .glorp-vote-one")].find((x) => /74 voted/.test(x.textContent)).querySelectorAll(".glorp-vote-opt")]; return [o.length, new Set(o.map((x) => Math.round(x.getBoundingClientRect().left))).size]; });
         assert.deepStrictEqual(done, [10, 2]);
+        const over = c.page.locator("#glorp-vote .glorp-vote-one", { hasText: "74 voted" });
+        await over.locator(".glorp-vote-fold").click();
+        assert.strictEqual(await over.locator(".glorp-vote-opt").count(), 0, "folded to its line");
+        await shot(c, "films-folded");
+        await over.locator(".glorp-vote-fold").click();
+        assert.strictEqual(await over.locator(".glorp-vote-opt").count(), 10);
       });
       assert.deepStrictEqual(c.errors, []);
       await c.close();
