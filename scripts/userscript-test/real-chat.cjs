@@ -38,17 +38,17 @@ const GM_STUB = (seed) => `(function () {
 
 /**
  * Chat with Glorp's [settings]; [file] is another build of the userscript. { page, errors, asked
- * (the manager's requests), send(frame), say(nick, text, "platform/id"), settle(), close() }.
+ * (the manager's requests), sent (what chat sent), send(frame), say(nick, text, "platform/id"), settle(), close() }.
  */
 module.exports = async function openChat(browser, settings, file, server) {
   const script = fs.readFileSync(file || path.join(root, "pages/userscript/glorp.user.js"), "utf8");
   const context = await browser.newContext({ viewport: { width: 420, height: 700 } });
   const page = await context.newPage();
-  const errors = [], asked = [], ids = {};
+  const errors = [], asked = [], sent = [], ids = {};
   page.on("pageerror", (e) => errors.push(String(e)));
   let chat = null, id = 1, at = Date.now() - 3600000; // a new time each: chat-gui drops a message it has already
   await page.routeWebSocket(/^wss:/, (ws) => {
-    ws.onMessage(() => {});
+    ws.onMessage((m) => { sent.push(String(m)); });
     if (/\/\/chat\./.test(ws.url())) { chat = ws; ws.send('NAMES {"connectioncount":1,"users":[]}'); }
   });
   await page.exposeFunction("__glorpServer", (r) => { asked.push(r); return (server && server(r)) || [404, ""]; });
@@ -59,7 +59,7 @@ module.exports = async function openChat(browser, settings, file, server) {
   await page.goto("https://www.destiny.gg/embed/chat", { waitUntil: "load" });
   await page.waitForSelector("#glorp-stuck", { state: "attached", timeout: 8000 });
   await page.waitForTimeout(500);
-  return { page, errors, asked, send: (f) => chat.send(f), settle: () => page.waitForTimeout(500), close: () => context.close(),
+  return { page, errors, asked, sent, send: (f) => chat.send(f), settle: () => page.waitForTimeout(500), close: () => context.close(),
     say: (nick, text, on) => {
       ids[nick] = ids[nick] || ++id;
       const p = on && on.split("/");

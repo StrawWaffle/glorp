@@ -5678,10 +5678,18 @@
       stuck.querySelector(".glorp-stuck-line").innerHTML = "";
       var copy = m.cloneNode(true);
       copy.removeAttribute("id");
+      copy.querySelectorAll(".message-actions-trigger").forEach(function (b) { b.remove(); });
       stuck.querySelector(".glorp-stuck-line").appendChild(copy);
     }
     stuck.hidden = false;
     placeSticky();
+  }
+  /** A click on the kept mention goes to it in chat (as in the app); its links, names and emotes keep their own clicks. */
+  function goToMention(e) {
+    if (!latestMention || !latestMention.isConnected || e.target.closest("a,button,.user,.chat-user,.emote,.ctrl") || String(window.getSelection())) return;
+    // Your own scroll, so chat stops following the newest line (see followChat).
+    if (follower) follower.state.input(Date.now());
+    latestMention.scrollIntoView({ block: "center" });
   }
   // Chat's pinned message lies over the top of chat too, above everything else there:
   // the bar goes under it while it's open, and leaves room on the right for chat's pin
@@ -14581,6 +14589,50 @@
     if (!lwodOn() && isLwod()) closeMentions();
   }
 
+  // ---- Options in two columns, in chat's polls and the movie votes below.
+  var TWO_FROM = 4, TWO_MIN = 130;
+  /** Two columns in [box] where there are enough options ([cells]) and none has to be cut or wrapped for it: [cramped] says of a cell whether it is. */
+  function twoColumns(box, cells, cramped) {
+    box.classList.remove("glorp-two");
+    if (cells.length < TWO_FROM || box.clientWidth < 2 * TWO_MIN) return;
+    box.classList.add("glorp-two");
+    if (Array.prototype.some.call(cells, cramped)) box.classList.remove("glorp-two");
+  }
+  /**
+   * chat-gui's poll. It folds a poll whose options don't fit down to its question, but measures
+   * before this runs, in the columns of the poll before: judged again here by the same rule
+   * (chat's setting to fold every poll, or options that would have to scroll). A poll the
+   * reader opened is left open.
+   */
+  function layPoll() {
+    var frame = document.getElementById("chat-poll-frame"), box = frame && frame.querySelector(".poll-options");
+    if (!box || !frame.classList.contains("active")) return;
+    var lines = document.querySelector("#chat-win-main > .chat-lines");
+    var atEnd = lines && lines.scrollHeight - lines.scrollTop - lines.clientHeight < 5;
+    // The options can only be measured unfolded; nothing is painted in between.
+    frame.classList.remove("poll-collapsed");
+    twoColumns(box, box.querySelectorAll(".opt"), function (o) {
+      var name = o.querySelector(".opt-bar-option"), line = name && document.createRange();
+      if (!name) return true;
+      line.selectNodeContents(name);
+      return line.getBoundingClientRect().height > 1.7 * parseFloat(getComputedStyle(name).fontSize) || name.scrollWidth > name.clientWidth + 1;
+    });
+    if (!frame.classList.contains("poll-expanded") && (chatSetting("collapsepolls") === true || box.scrollHeight > box.clientHeight + 1)) frame.classList.add("poll-collapsed");
+    if (atEnd) lines.scrollTop = lines.scrollHeight;
+  }
+  function layVotes() {
+    if (vote.el) vote.el.querySelectorAll(".glorp-vote-opts").forEach(function (box) {
+      // A film with what to show along with it (a sub-row) keeps the one column.
+      twoColumns(box, box.querySelector(".glorp-vote-sub") ? [] : box.children, function (o) { var n = o.querySelector(".glorp-vote-name"); return n.scrollWidth > n.clientWidth; });
+    });
+  }
+  function watchPoll() {
+    var frame = document.getElementById("chat-poll-frame"), box = frame && frame.querySelector(".poll-options");
+    if (box) new MutationObserver(layPoll).observe(box, { childList: true });
+    // After chat-gui's own look at chat's size, which was asked for first.
+    new ResizeObserver(function () { layPoll(); layVotes(); placeSticky(); }).observe(document.getElementById("chat"));
+  }
+
   // ---- Votes pinned over chat.
   // As DinkDonkBot broadcasts them: a vote's bare link when it opens, often the same link
   // again partway through, and at the end a line with the outcome and the link to /results.
@@ -14676,6 +14728,7 @@
     vote.list.forEach(function (v) { v.left = null; });
     votesShown(vote.list, now).forEach(function (v) { box.appendChild(voteBlock(v, now)); });
     box.hidden = !box.firstChild;
+    layVotes();
     placeSticky();
   }
   function voteBlock(v, now) {
@@ -14705,10 +14758,12 @@
     function more(text) {
       return el("button", { type: "button", "class": "glorp-vote-more", text: v.all ? "Fewer" : text, "aria-expanded": String(!!v.all), onclick: function () { v.all = !v.all; renderVotes(); } });
     }
+    var opts = el("div", { "class": "glorp-vote-opts" });
     if (over && !res.hidden) {
+      block.appendChild(opts);
       var rows = voteRows(res), many = rows.length > VOTE_ROWS;
       (many && !v.all ? rows.slice(0, VOTE_TOP) : rows).forEach(function add(r, i, all, under) {
-        block.appendChild(el("div", { "class": "glorp-vote-opt" + (r.lead ? " glorp-vote-lead" : "") + (under === true ? " glorp-vote-sub" : "") }, [
+        opts.appendChild(el("div", { "class": "glorp-vote-opt" + (r.lead ? " glorp-vote-lead" : "") + (under === true ? " glorp-vote-sub" : "") }, [
           el("span", { "class": "glorp-vote-bar", style: "width:" + r.bar + "%" }),
           el("span", { "class": "glorp-vote-name", text: r.title, tip: r.title }),
           el("span", { "class": "glorp-vote-count", text: r.says }),
@@ -14718,10 +14773,13 @@
       if (many) block.appendChild(more(rows.length - VOTE_TOP + " more"));
       return block;
     }
-    // Still open: the options, a long list of them as text cut to two lines.
+    // Still open: the options, a long list of them as text cut to two lines until it's opened.
     var names = res.options.map(function (o) { return o.title + (o.sub ? " (" + o.sub.map(function (x) { return x.title; }).join(" / ") + ")" : ""); });
-    if (names.length <= VOTE_ROWS) names.forEach(function (n) { block.appendChild(el("div", { "class": "glorp-vote-opt" }, [el("span", { "class": "glorp-vote-name", text: n, tip: n })])); });
-    else block.appendChild(el("div", { "class": "glorp-vote-names" }, [el("span", { "class": v.all ? "" : "glorp-vote-cut", text: names.join("  \u00b7  ") }), more("All " + names.length)]));
+    if (names.length <= VOTE_ROWS || v.all) {
+      names.forEach(function (n) { opts.appendChild(el("div", { "class": "glorp-vote-opt" }, [el("span", { "class": "glorp-vote-name", text: n, tip: n })])); });
+      block.appendChild(opts);
+      if (v.all) block.appendChild(more());
+    } else block.appendChild(el("div", { "class": "glorp-vote-names" }, [el("span", { "class": "glorp-vote-cut", text: names.join("  \u00b7  ") }), more("All " + names.length)]));
     return block;
   }
   /** A broadcast line with a dinkdonk vote's link: one to pin, or the end of one that's pinned. */
@@ -16899,8 +16957,18 @@
       // Log search, Mentions and Conversation: on one line where they fit, else wrapping, never cut off.
       "#glorp-userinfo .glorp-logrow{flex-wrap:wrap}#glorp-userinfo .glorp-logrow .btn{flex:1 1 auto;min-width:0;white-space:nowrap}" +
       "#glorp-userinfo .btn{border-radius:9999px;padding:.3em .9em}" +
-      "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333;display:flex;align-items:flex-start}#glorp-stuck[hidden]{display:none}" +
-      "#glorp-stuck .glorp-stuck-line{flex:1;min-width:0}#glorp-stuck .glorp-stuck-close{cursor:pointer;padding:.3em .6em;opacity:.6}#glorp-stuck.glorp-stuck-pin{padding-right:2.2em}";
+      "#glorp-stuck{position:absolute;top:0;left:0;right:0;z-index:5;background:inherit;border-bottom:1px solid #333}#glorp-stuck[hidden]{display:none}" +
+      // The line keeps its own colour from edge to edge, the close button over it; two lines of it at most, a click goes to the rest.
+      "#glorp-stuck .glorp-stuck-line{cursor:pointer}#glorp-stuck .glorp-stuck-line>.msg-chat{margin:0;padding:.3em 2.4em 0 .6em;border-bottom:.3em solid transparent;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}" +
+      "#glorp-stuck .glorp-stuck-line>.msg-chat>.text{display:inline}#glorp-stuck.glorp-stuck-pin .glorp-stuck-line>.msg-chat{padding-right:4.6em}" +
+      "#glorp-stuck .glorp-stuck-close{position:absolute;top:0;right:0;cursor:pointer;padding:.3em .7em;opacity:.6}#glorp-stuck .glorp-stuck-close:hover{opacity:1}#glorp-stuck.glorp-stuck-pin .glorp-stuck-close{right:2.2em}" +
+      // Polls in two columns: an option's name gets the whole width, its votes go beside the bar.
+      "#chat-poll-frame .poll-options.glorp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;align-content:start}" +
+      ".glorp-two>.opt{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;margin:0}.glorp-two>.opt .opt-info{display:contents}" +
+      ".glorp-two>.opt .opt-bar-option{grid-column:2/4;display:block;min-width:0}.glorp-two>.opt .opt-vote-number{margin-bottom:0}" +
+      ".glorp-two>.opt .opt-bar{grid-area:2/1/3/3}.glorp-two>.opt .opt-bar-value{grid-area:2/3/3/4;min-width:6.6em;margin:0 0 0 .5em;text-align:right;font-size:.78em;font-variant-numeric:tabular-nums}" +
+      ".poll-collapsed.poll-completed .glorp-two>.opt-winner{grid-column:1/-1}" +
+      ".glorp-vote-opts.glorp-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:.4em}";
     document.head.appendChild(style);
 
     var button = el("a", { id: "chat-glorp-btn", "class": "chat-tool-btn", tip: "Glorp", "aria-label": "Glorp" }, [el("i", { "class": "btn-icon" })]);
@@ -16943,12 +17011,13 @@
 
     // The sticky mention bar, over the top of chat.
     stuck = el("div", { id: "glorp-stuck", hidden: "" }, [
-      el("div", { "class": "glorp-stuck-line" }),
+      el("div", { "class": "glorp-stuck-line", onclick: goToMention }),
       el("span", { "class": "glorp-stuck-close", tip: "Close", text: "✕", onclick: function () { closedMention = latestMention; stuck.hidden = true; } }),
     ]);
     vote.el = el("div", { id: "glorp-vote", hidden: "", role: "status" });
     if (output) { output.style.position = output.style.position || "relative"; output.appendChild(vote.el); output.appendChild(stuck); }
     openVotes();
+    watchPoll();
     var pinnedFrame = document.getElementById("chat-pinned-message");
     if (pinnedFrame) new MutationObserver(placeSticky).observe(pinnedFrame, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
 

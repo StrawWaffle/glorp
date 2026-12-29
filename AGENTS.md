@@ -463,9 +463,14 @@
   `hidingSelectors()`, one list for the CSS and (as `data-glorp-hides` on `<html>`) the trim:
   a new way of hiding lines belongs there. The names in an emote combo come from the same
   list, asked for on hover (`glorp-combo`).
+- What's kept over chat (the app's `KeptLine`: the pinned message, a mention; the userscript's
+  `#glorp-stuck`) is the chat line itself, its colour from edge to edge, the close button over
+  it. Polls go in two columns from four options, if every name fits on one line of half the
+  width: the app's `pollColumns`, the userscript's `twoColumns` (chat-gui's poll through
+  `layPoll`, which also judges its folding again; movie votes through `layVotes`).
 - Checks on destiny.gg's own chat page and chat-gui, with chat's sockets answered in the test
-  (`scripts/userscript-test/real-chat.cjs`; nothing goes to chat): `chat-lines-check.cjs`
-  and `upload-kinds-check.cjs`, in the installed Chrome (they play MP3). The other checks
+  (`scripts/userscript-test/real-chat.cjs`; nothing goes to chat): `chat-lines-check.cjs`,
+  `pins-polls-check.cjs` and `upload-kinds-check.cjs`, in the installed Chrome (they play MP3). The other checks
   need Playwright's own Chromium: in full Chrome `multi-check` and `passthrough-check` fail
   now and then without anything being wrong.
 - Uploads also take sound files ("Audio cleaning": MP3, WAV, FLAC, Ogg and Opus put together
