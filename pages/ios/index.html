@@ -48,6 +48,7 @@
     <ul class="checks">
       <li><b>Works:</b> chat, emotes (animated ones too), the menu and settings (with a search, new in build 40), signing in, Sync, Back on every screen (and the swipe from the left edge), and Menu → Report a problem.</li>
       <li><b>Streams:</b> Kick, Twitch and YouTube live streams play in the iPhone's own video player, with the stream's title on the lock screen and next/previous to switch streams; everything else, YouTube's recordings included, plays in the platform's web player. In full screen, a tile in the top-left corner takes you out again.</li>
+      <li><b>New in build 111, untried on a real iPhone so far:</b> a tidier pinned message, and mentions kept at the top of chat that take you to the message when tapped; polls with their options side by side when they fit, an arrow to fold them, and hidden polls as just their options until the votes are in; and DGG Radio's length limit, station rules, song previews and a mark on songs that can't play in the station's country.</li>
       <li><b>New in build 110, untried on a real iPhone so far:</b> uploading pictures from the photo picker; listening to DGG Radio inside Glorp (sound only, and it keeps playing with the phone locked); YouTube live in the iPhone's own player; notifications; and the menu saying when a newer test build is out, with a button to SideStore. Notifications are local ones: mentions and whispers notify right away while Glorp is open or playing a stream in the background; otherwise iOS decides when Glorp gets to look, often hours apart, and never after you swipe Glorp away. Please report what goes wrong.</li>
       <li><b>New and least tested:</b> DGG Radio's line and view, the Mentions window, look profiles, per-stream rules, cards under messages, and the mention chime. These came from the Android app and haven't had much use on an iPhone yet.</li>
       <li><b>Not yet:</b> sharing a picture to Glorp from another app's share sheet, and YouTube's recordings in the iPhone's own player.</li>
@@ -113,7 +114,8 @@
       <li><b>Full screen.</b> Turn the phone sideways while a stream plays, then go to full screen and back out with the tile in the top-left corner. (Video and chat fit the screen, and the video stays put whichever way round the phone is.)</li>
       <li><b>Lock screen.</b> Lock the phone while Kick or Twitch plays. (The stream's title shows on the lock screen; next and previous switch to the other streams in the list.)</li>
       <li><b>Going back.</b> Open Whispers from the envelope in chat, a conversation, then Settings from the menu; go back with the back row and with a swipe from the left edge. (Each goes back to where you came from: a conversation to the list, Whispers to chat.)</li>
-      <li><b>DGG Radio.</b> Tap the radio line under the player bar. (A view replaces chat with the station, what's playing, its progress, who's listening, and the Up next, Your queue and Played before tabs.) Try Watch on Kick, signing in to DGG Radio from the view, a vote, and holding the heart to pick a playlist. (Each does what it does on the website. Listen isn't on iPhone yet; the view says so.)</li>
+      <li><b>DGG Radio.</b> Tap the radio line under the player bar. (A view replaces chat with the station, what's playing, its progress, who's listening, and the Up next, Your queue and Played before tabs.) Try Watch on Kick, signing in to DGG Radio from the view, a vote, and holding the heart to pick a playlist. Then tap Listen and lock the phone. (Each does what it does on the website; the music keeps playing with the phone locked.)</li>
+      <li><b>Polls and pins.</b> When a poll or a pinned message comes up in chat, vote, fold the poll with its arrow and open it again. (Every option can be read and tapped, and some chat stays in view.)</li>
       <li><b>Mentions and conversations.</b> Open Mentions from the menu, try the Log search tab, and tap a line. (Chat from around that line opens with it marked; a name's menu offers their messages, their mentions, and just the two of you.)</li>
       <li><b>Looks.</b> Settings → Look: make a look profile, change its theme and mention colour, switch between profiles. (Chat changes straight away; with Sync on, the same profiles show up on your other Glorps.)</li>
       <li><b>Per-stream rules.</b> In the list of streams, hold one and pick hide, only or a highlight colour. (Chat from people watching that stream hides, stands alone or gets the colour; whispers are never affected.)</li>
@@ -132,13 +134,9 @@
     <h2>Not expected to work yet</h2>
     <p>No need to report these; they're known and not built for iPhone yet:</p>
     <ul class="checks">
-      <li><b>Notifications</b> (Destiny going live, mentions, whispers): nothing arrives while Glorp is closed.</li>
-      <li><b>Uploading pictures</b>: the option isn't there.</li>
-      <li><b>Listening to DGG Radio</b> inside Glorp: Listen is hidden on iPhone for now. Watch on Kick plays the station's restream instead.</li>
       <li><b>.webm video links</b> get no tile under the message: the iPhone's player can't play WebM. The link itself still opens.</li>
-      <li><b>Checking for new versions</b> inside Glorp: SideStore does that.</li>
       <li><b>Passkeys</b> when signing in: use a password or an authenticator code.</li>
-      <li><b>Streams in the web player</b> (anything that isn't Kick or Twitch) stop when you lock the phone or leave the app.</li>
+      <li><b>Streams in the web player</b> (YouTube's recordings, and sites other than Kick, Twitch and YouTube) stop when you lock the phone or leave the app.</li>
       <li><b>ControlC</b>: paused everywhere, not just on iPhone.</li>
     </ul>
   </section>
