@@ -11,6 +11,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.width
@@ -412,19 +414,28 @@ private fun ChatBody(
                 }
             }
             val stuck = latest?.let { displayed.getOrNull(it)?.line }
+            // Not the bar's own: it goes as soon as the mention comes into view, mid-scroll.
+            val toMention = rememberCoroutineScope()
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
             if (input.options.stickyMentions && sticky && stuck != null && stuck.id != closedMention) {
-                val scope = rememberCoroutineScope()
-                StickyMention(
-                    stuck,
-                    Modifier.align(Alignment.TopCenter),
-                    onShow = { scope.launch { list.animateScrollToItem(latest); following = false } },
+                CompositionLocalProvider(LocalChatLook provides look) { StickyMention(
+                    stuck, flairs, emotes, me, mention, openEmbed,
+                    onShow = {
+                        following = false
+                        // To the middle of chat (the list runs from the bottom up).
+                        toMention.launch { list.animateScrollToItem(latest, -list.layoutInfo.viewportSize.height / 2) }
+                    },
                     onClose = { closedMention = stuck.id },
-                )
+                ) }
             }
-            ModWarning(modNotes(input.watch), Modifier.align(Alignment.TopStart).padding(6.dp))
-            Column(Modifier.align(Alignment.TopEnd).padding(6.dp), horizontalAlignment = Alignment.End) {
-                if (pinned != null && pinned.dismissed) Tab("Pinned message", Palette.NavyLight) { onShowPin(true) }
-                focus?.let { f -> Tab("Only ${f.nick} · show all", Palette.NavyLight) { focus = null } }
+            // Under the mention, not over its text and its close button.
+            Row(Modifier.fillMaxWidth().padding(6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Box(Modifier.weight(1f, fill = false)) { ModWarning(modNotes(input.watch), Modifier) }
+                Column(horizontalAlignment = Alignment.End) {
+                    if (pinned != null && pinned.dismissed) Tab("Pinned message", Palette.NavyLight) { onShowPin(true) }
+                    focus?.let { f -> Tab("Only ${f.nick} · show all", Palette.NavyLight) { focus = null } }
+                }
+            }
             }
             if (!following) {
                 val scope = rememberCoroutineScope()
@@ -458,31 +469,42 @@ private fun ChatBody(
     }
 }
 
-/** A mention of you that scrolled past: who and what, tap to go to it, × to close. */
+/** A mention of you that scrolled past, as its chat line, cut to two lines: a tap goes to it, × closes it. */
 @Composable
-private fun StickyMention(line: ChatLine, modifier: Modifier, onShow: () -> Unit, onClose: () -> Unit) {
-    Row(
-        modifier.fillMaxWidth().background(Palette.Navy)
-            .drawBehind { drawRect(Palette.Orange, size = Size(4.dp.toPx(), size.height)) }
-            .clickable(onClickLabel = "Go to the mention", onClick = onShow)
-            .padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            buildAnnotatedString {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(line.nick) }
-                append(": ")
-                append(line.text)
-            },
-            color = Palette.White,
-            fontSize = 13.sp,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-        )
-        Box(Modifier.size(44.dp).clickable(onClickLabel = "Close", onClick = onClose), contentAlignment = Alignment.Center) {
-            Icon(GlorpIcons.Close, "Close", tint = Palette.TextDim, modifier = Modifier.size(18.dp))
+private fun StickyMention(
+    line: ChatLine, flairs: Flairs, emotes: Emotes, me: String?, mention: Regex?,
+    onEmbed: (Embed) -> Unit, onShow: () -> Unit, onClose: () -> Unit,
+) {
+    CompositionLocalProvider(LocalChatBlankTap provides onShow, LocalInlinePictures provides null) {
+        KeptLine(GlorpIcons.At, "Close", onClose) { pad ->
+            ChatRow(line, false, flairs, emotes, me, mention, false, onEmbed, onNick = { onShow() }, pad = pad, maxLines = 2)
         }
+    }
+}
+
+/**
+ * A chat line kept over the top of chat (the pinned message, a mention): [line] draws it with
+ * room at its sides, so its own colour runs from edge to edge, under what it is on the left
+ * ([icon]) and its close button on the right.
+ */
+@Composable
+internal fun KeptLine(icon: androidx.compose.ui.graphics.vector.ImageVector, closeLabel: String, onClose: () -> Unit, line: @Composable (PaddingValues) -> Unit) {
+    val edge = Palette.NavyLight
+    Box(
+        Modifier.fillMaxWidth().background(Palette.Navy)
+            .drawWithContent { drawContent(); drawRect(edge, topLeft = Offset(0f, size.height - 1.dp.toPx()), size = Size(size.width, 1.dp.toPx())) },
+    ) {
+        line(PaddingValues(start = 36.dp, top = 9.dp, end = 44.dp, bottom = 9.dp))
+        Icon(icon, null, tint = Palette.TextDim, modifier = Modifier.padding(start = 13.dp, top = 13.dp).size(15.dp))
+        CloseButton(closeLabel, onClose, Modifier.align(Alignment.TopEnd))
+    }
+}
+
+/** The × of what's kept over chat: a finger's size, wherever it is. */
+@Composable
+internal fun CloseButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(modifier.size(44.dp, 41.dp).clickable(onClickLabel = label, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(GlorpIcons.Close, label, tint = Palette.TextDim, modifier = Modifier.size(18.dp))
     }
 }
 
@@ -649,6 +671,7 @@ internal fun tagColor(name: String): Color = when (name) {
 
 /** chat-gui's tag bar is 0.45em wide: about 6 dp beside 14 sp text. */
 private val TAG_BAR = 6.dp
+private val ROW_PAD = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
 
 /** chat-gui's `.chat-lines { line-height: 1.65em }`: emotes don't make a line taller, they reach over the one above. */
 private val LINE_HEIGHT = 1.65.em
@@ -732,6 +755,9 @@ internal fun ChatRow(
     onNick: (String) -> Unit,
     /** Holding the line: its message's sheet, or the held name's. Null for lines that have none. */
     onHold: ((ChatLine, String?) -> Unit)? = null,
+    /** Room around the text, inside the line's colour. */
+    pad: PaddingValues = ROW_PAD,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val look = LocalChatLook.current
     // The chat text size setting scales the text, not the emotes and badges,
@@ -816,7 +842,7 @@ internal fun ChatRow(
         val emoteTap = LocalEmoteTap.current
         val rowLook = placed.fillMaxWidth().then(if (faded) Modifier.alpha(0.3f) else Modifier).background(background, rowShape)
             .then(if (bar == null) Modifier else Modifier.drawBehind { drawRect(bar, size = Size(TAG_BAR.toPx(), size.height)) })
-            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .padding(pad)
         // Pictures and X posts under the message, when turned on (see InlinePictures).
         val inline = LocalInlinePictures.current
         val inlineOptions = inline?.options
@@ -825,16 +851,16 @@ internal fun ChatRow(
             inlinePreviews(line.text, segments(line, emotes).mapNotNull { (it as? io.github.strawwaffle.glorp.chat.Segment.Link)?.url }, inlineOptions)
         }
         if (inline == null || previews.isEmpty()) {
-            ChatRowText(prepared, density, rowLook, look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold) { revealed = true }
+            ChatRowText(prepared, density, rowLook, look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold, maxLines) { revealed = true }
         } else {
             Column(rowLook) {
-                ChatRowText(prepared, density, Modifier.fillMaxWidth(), look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold) { revealed = true }
+                ChatRowText(prepared, density, Modifier.fillMaxWidth(), look.animations, line, onNick, onEmbed, emoteTap, uri, openLink, linkCard, onHold, maxLines) { revealed = true }
                 InlinePreviewRow(previews, inline, onEmbed)
             }
         }
         return
     }
-    ChatRowOld(line, renderedOld!!, density, look, faded, background, rowShape, bar, onHold, gate, placed)
+    ChatRowOld(line, renderedOld!!, density, look, faded, background, rowShape, bar, onHold, gate, placed, pad, maxLines)
 }
 
 /** A row's text in one element (see [ChatText]), and what its taps do. */
@@ -852,6 +878,7 @@ private fun ChatRowText(
     openLink: (String) -> Boolean,
     linkCard: (String, String) -> Boolean,
     onHold: ((ChatLine, String?) -> Unit)?,
+    maxLines: Int,
     reveal: () -> Unit,
 ) {
         ChatText(
@@ -872,6 +899,7 @@ private fun ChatRowText(
             },
             onHold = onHold?.let { hold -> { nick -> hold(line, nick) } },
             onHoldLink = LocalLinkHold.current?.let { hold -> { url -> hold(url, line.text) } },
+            maxLines = maxLines,
         )
 }
 
@@ -889,6 +917,8 @@ private fun ChatRowOld(
     onHold: ((ChatLine, String?) -> Unit)?,
     gate: HoldGate,
     placed: Modifier,
+    pad: PaddingValues,
+    maxLines: Int,
 ) {
     val rainbowName = rendered.rainbowName
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
@@ -937,8 +967,10 @@ private fun ChatRowOld(
                     )
                 },
             )
-            .padding(horizontal = 10.dp, vertical = 2.dp)
+            .padding(pad)
             .then(rainbowLayer),
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
         color = look.ink.text,
         fontSize = 14.sp,
         lineHeight = 20.sp,

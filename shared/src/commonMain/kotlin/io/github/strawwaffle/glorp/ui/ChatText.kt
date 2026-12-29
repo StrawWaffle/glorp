@@ -430,6 +430,8 @@ internal fun ChatText(
     onHold: ((String?) -> Unit)?,
     /** Holding a link: its address to copy or open. Null leaves a held link to [onHold]. */
     onHoldLink: ((String) -> Unit)? = null,
+    /** Lines shown at most, the last ending in "…" when there's more. */
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val context = LocalPlatformContext.current
     val overVideo = LocalChatLook.current.overVideo
@@ -568,12 +570,14 @@ internal fun ChatText(
     val layer = remember(prepared, playsItself) { playsItself || (animate && prepared.moves(Clock.System.now().toEpochMilliseconds())) }
     Layout(modifier.then(semantics).then(taps).then(drawText).then(if (layer) Modifier.graphicsLayer() else Modifier).then(drawPictures)) { _, constraints ->
         val ready = prepared.measured
-        val layout = if (ready != null && ready.layoutInput.constraints.maxWidth == constraints.maxWidth && ready.layoutInput.style == style &&
+        val layout = if (ready != null && maxLines == Int.MAX_VALUE && ready.layoutInput.constraints.maxWidth == constraints.maxWidth && ready.layoutInput.style == style &&
             ready.layoutInput.density.density == density.density && ready.layoutInput.density.fontScale == density.fontScale
         ) ready
         else measurer.measure(
             prepared.text,
             style,
+            overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
+            maxLines = maxLines,
             placeholders = prepared.placeholders,
             constraints = Constraints(maxWidth = constraints.maxWidth),
             density = density,
