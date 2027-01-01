@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.41
+// @version      4.42
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -14961,8 +14961,14 @@
     if (box) {
       new MutationObserver(function () { pollFolded = false; frame.querySelector(".poll-toggle").title = "Hide the options"; layPoll(); }).observe(box, { childList: true });
       frame.addEventListener("click", foldPoll, true);
-      // A hidden poll's votes come with its end: laid out again for them.
-      new MutationObserver(function () { if (frame.classList.contains("poll-hidden") !== pollHidden) layPoll(); }).observe(frame, { attributes: true, attributeFilter: ["class"] });
+      // A hidden poll's votes come with its end: laid out again for them. And chat-gui judges the
+      // fold again with every vote, which opens a poll that fits: one the reader folded is folded
+      // again before it's painted.
+      new MutationObserver(function () {
+        var has = frame.classList;
+        if (has.contains("poll-hidden") !== pollHidden || pollFolded && (!has.contains("poll-collapsed") || has.contains("poll-expanded"))) layPoll();
+        if (pollFolded) frame.querySelector(".poll-toggle").title = "Show the options";
+      }).observe(frame, { attributes: true, attributeFilter: ["class"] });
     }
     // After chat-gui's own look at chat's size, which was asked for first.
     new ResizeObserver(function () { layPoll(); layVotes(); placeSticky(); }).observe(document.getElementById("chat"));

@@ -109,6 +109,15 @@ const server = (r) => {
         assert(p.fromEnd < 5, "from the end: " + p.fromEnd);
         await c.page.setViewportSize({ width: 440, height: 680 }); await c.settle();
         assert.strictEqual((await pollNow(c)).folded, true, "still folded");
+        for (let i = 1; i < 4; i++) {
+          const before = await c.page.locator("#chat-poll-frame .poll-votes").textContent();
+          c.send("VOTECAST " + JSON.stringify({ vote: String(i), quantity: 1 }));
+          await c.page.waitForFunction((t) => document.querySelector("#chat-poll-frame .poll-votes").textContent !== t, before, { timeout: 3000 });
+          await c.settle();
+          p = await pollNow(c);
+          assert.deepStrictEqual([p.shown, p.folded], [0, true], "still folded after a vote");
+          assert(p.fromEnd < 5, "from the end after a vote: " + p.fromEnd);
+        }
         await c.page.setViewportSize({ width: 420, height: 700 }); await c.settle();
         const votes = c.sent.filter((m) => /^CASTVOTE/.test(m)).length;
         await c.page.click("#chat-poll-frame .poll-show-all"); await c.settle();
