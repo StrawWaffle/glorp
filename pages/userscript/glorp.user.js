@@ -3400,18 +3400,150 @@
   // This browser only (state.local), like the app, where it doesn't sync either.
   var overlayStyle = document.createElement("style");
   var SIDE_BY_SIDE_QUERY = "(orientation: landscape) and (min-width: 40.0625rem)";
-  var SIDE_BY_SIDE = "@media " + SIDE_BY_SIDE_QUERY;
+  // Chat beside the stream or under it. The site decides by the window's shape alone (the query
+  // above); state.local.chatAt can say otherwise: "auto" (whichever leaves the stream clearly
+  // bigger), "beside" or "under"; none is the site's own. Bigscreen's page decides (placeChat) and
+  // says it on its <html> as data-glorp-chat, which chat's frame reads and follows; everything that
+  // asks goes through chatBeside(), never the query. This browser only, like the overlay.
+  var NARROW_QUERY = "(max-width: 40rem)"; // no room for the two beside each other, whatever is asked
+  var STACK_MIN_CHAT = 336, DRAG_MIN_CHAT = 220, MIN_STREAM = 120; // the site's own least height for chat under the stream; by hand, less
+  /** Whether chat is beside the stream on bigscreen's page [w]. */
+  function chatBeside(w) {
+    var at = w.document.documentElement.getAttribute("data-glorp-chat");
+    return at ? at === "beside" : w.matchMedia(SIDE_BY_SIDE_QUERY).matches;
+  }
   // The chat frame's own media queries measure the frame (a narrow column), so it
   // asks bigscreen's page, which is the same site, and follows it as it's resized.
-  var sideBySide = null;
+  var parentWatched = false;
   function parentSideBySide() {
-    if (sideBySide) return sideBySide.matches;
     try {
-      sideBySide = window.parent.matchMedia(SIDE_BY_SIDE_QUERY);
-      sideBySide.addEventListener("change", applyOverlay);
-      return sideBySide.matches;
+      var w = window.parent;
+      if (!parentWatched) {
+        parentWatched = true;
+        w.matchMedia(SIDE_BY_SIDE_QUERY).addEventListener("change", applyOverlay);
+        new MutationObserver(function () { applyOverlay(); if (stageOpen()) { homeFinder(); showStage(); } })
+          .observe(w.document.documentElement, { attributes: true, attributeFilter: ["data-glorp-chat"] });
+      }
+      return chatBeside(w);
     } catch (e) { return false; }
   }
+  function chatAt() { var a = state.local.chatAt; return a === "auto" || a === "beside" || a === "under" ? a : "site"; }
+  /**
+   * Where chat goes in a window [w] by [h], with chat [chatW] wide when beside; [site] is what the
+   * site would do, [now] where it is. Auto moves it only for a stream 15% wider, so a window
+   * resized about the middle doesn't flip back and forth.
+   */
+  function pickChatPlace(want, w, h, chatW, site, now) {
+    if (want === "beside" || want === "under") return want;
+    if (want !== "auto") return site;
+    var size = { beside: Math.min(w - chatW, h * 16 / 9), under: Math.min(w, (h - STACK_MIN_CHAT) * 16 / 9) };
+    var at = now || site, other = at === "beside" ? "under" : "beside";
+    return size[other] > size[at] * 1.15 ? other : at;
+  }
+  /** On bigscreen's page: puts chat where it goes now. True if it moved. */
+  function placeChat() {
+    var layout = document.getElementById("bigscreen-layout"), panel = document.getElementById("chat-panel"), root = document.documentElement;
+    if (window.top !== window || !layout || !panel) return false;
+    watchChatPlace(layout, panel);
+    var site = window.matchMedia(SIDE_BY_SIDE_QUERY).matches ? "beside" : "under", was = root.getAttribute("data-glorp-chat"), want = chatAt();
+    // Chat over the stream, and streams beside the main one, have no small stream to save: Auto leaves them be.
+    if (want === "auto" && ((state.local.overlay === true && cinemaOn(document)) || multiBeside().length)) want = "site";
+    var at = window.matchMedia(NARROW_QUERY).matches ? "under" : pickChatPlace(want, window.innerWidth, window.innerHeight, parseFloat(panel.style.width) || 380, site, was);
+    layout.classList.toggle("glorp-under", at === "under" && site !== "under");
+    layout.classList.toggle("glorp-beside", at === "beside" && site !== "beside");
+    if (was !== at) root.setAttribute("data-glorp-chat", at);
+    fitUnder();
+    return was !== at;
+  }
+  /** The stream's height over chat: as dragged (state.local.underShare, of the window's), or all its width if chat keeps room. */
+  function streamRoom() {
+    var panel = document.getElementById("stream-panel"), embed = document.getElementById("embed");
+    if (!panel || !embed) return null;
+    var around = cinemaOn(document) ? 0 : Math.max(0, panel.offsetHeight - embed.offsetHeight), full = document.documentElement.clientWidth * 9 / 16;
+    return { now: embed.offsetHeight, most: function (chat) { return Math.max(MIN_STREAM, Math.min(full, window.innerHeight - around - chat)); } };
+  }
+  function setStreamHeight(layout, h) {
+    layout.classList.toggle("glorp-sized", h != null);
+    if (h == null) layout.style.removeProperty("--glorp-stream-w"); else layout.style.setProperty("--glorp-stream-w", Math.round(h * 16 / 9) + "px");
+  }
+  function fitUnder() {
+    var layout = document.getElementById("bigscreen-layout");
+    if (!layout || layout.classList.contains("glorp-moving-chat")) return;
+    var share = state.local.underShare, own = typeof share === "number" && share > 0;
+    // The site's own stacking, never dragged: left as the site has it.
+    if (chatBeside(window) || (!own && !layout.classList.contains("glorp-under"))) { setStreamHeight(layout, null); return; }
+    var room = streamRoom();
+    if (!room) return;
+    setStreamHeight(layout, own ? Math.max(MIN_STREAM, Math.min(share * window.innerHeight, room.most(DRAG_MIN_CHAT))) : room.most(STACK_MIN_CHAT));
+  }
+  var placeWatched = false;
+  function watchChatPlace(layout, panel) {
+    if (placeWatched) return;
+    placeWatched = true;
+    var again = guard("chat's place", function () { if (placeChat()) { applyOverlay(); applyMulti(); } });
+    window.addEventListener("resize", again);
+    // The site's width for chat is on the panel itself, where its stacked rule overrides it: kept
+    // as a variable too, for chat beside the stream in a window the site would stack.
+    var width = function () { if (panel.style.width && panel.style.getPropertyValue("--glorp-pw") !== panel.style.width) panel.style.setProperty("--glorp-pw", panel.style.width); };
+    width();
+    new MutationObserver(width).observe(panel, { attributes: true, attributeFilter: ["style"] });
+    // What's around the player (the header, the title under it) changes height: fitted again.
+    var stream = document.getElementById("stream-panel");
+    if (stream && typeof ResizeObserver !== "undefined") new ResizeObserver(function () { fitUnder(); }).observe(stream);
+    // The line between the stream and chat under it.
+    var grip = el("div", { id: "glorp-under-grip", "aria-hidden": "true", title: "Drag to size the stream; double-click to put it back" }), from = 0, h = 0, most = 0;
+    panel.appendChild(grip);
+    dragFrom(grip, null, function () {
+      var room = streamRoom();
+      if (!room) return false;
+      from = h = room.now; most = room.most(DRAG_MIN_CHAT);
+      layout.classList.add("glorp-moving-chat");
+    }, function (dx, dy) {
+      h = Math.max(MIN_STREAM, Math.min(from + dy, most));
+      setStreamHeight(layout, h);
+    }, function (gone) {
+      layout.classList.remove("glorp-moving-chat");
+      if (gone) { state.local.underShare = h / window.innerHeight; save(); }
+      fitUnder();
+    });
+    grip.addEventListener("dblclick", function () { delete state.local.underShare; save(); fitUnder(); });
+  }
+  // The site's rules for chat under the stream (its "@media(orientation: portrait),(max-width: 40rem)"),
+  // for a window it would put them side by side in; and its plain ones back, for the other way round.
+  var UNDER = "#bigscreen-layout.glorp-under", BESIDE = "#bigscreen-layout.glorp-beside";
+  var PLACE_CSS =
+    UNDER + "{flex-direction:column !important}" +
+    UNDER + ">#chat-panel{flex:1;width:100% !important;min-height:21rem}" +
+    UNDER + " :is(#chat-panel-resize-bar,#swap,#close){display:none}" +
+    UNDER + ">#stream-panel{flex:0 0 auto;contain:none;container-type:unset}" +
+    UNDER + " #stream-wrap{container-type:inline-size;padding:0}" +
+    UNDER + " #stream-panel .stream-controls{flex-direction:row;justify-content:space-between;padding:1rem}" +
+    UNDER + " #stream-panel .stream-controls__group{gap:.75rem}" +
+    UNDER + " #stream-panel .control-buttons{flex-direction:column;align-self:center}" +
+    UNDER + " #stream-panel .chat-toggle{display:none !important}" +
+    UNDER + ">.stream-panel--theater :is(.header,.stream-controls){display:none !important}" +
+    UNDER + ">.stream-panel--theater #stream-wrap{position:relative;height:auto}" +
+    UNDER + ">.stream-panel--theater #embed{position:static}" +
+    BESIDE + "{flex-direction:row !important}" + BESIDE + ".chat-left{flex-direction:row-reverse !important}" +
+    // (One id only: floating chat's own size goes before it.)
+    ":where(#bigscreen-layout.glorp-beside)>#chat-panel{flex:0 1 auto;width:var(--glorp-pw,380px) !important;min-height:0}" +
+    BESIDE + " #chat-panel-resize-bar{display:block}" + BESIDE + " :is(#swap,#close){display:flex}" +
+    BESIDE + ">#stream-panel{flex:1;contain:layout;container-type:inline-size}" +
+    BESIDE + "[data-chat-shown=false] #stream-panel .chat-toggle{display:block !important}" +
+    BESIDE + " #stream-wrap{container-type:size;padding:2rem}" +
+    BESIDE + " #embed{width:auto !important}" + BESIDE + " #embed:is(.stream-panel__embed--tall,.stream-panel__embed--close){width:100% !important}" +
+    BESIDE + ">.stream-panel--theater .header{display:block}" +
+    BESIDE + ">.stream-panel--theater #stream-wrap{position:absolute;padding:0}" +
+    BESIDE + ">.stream-panel--theater #embed{position:absolute;width:unset !important}" +
+    // The stream sized by the line: narrower than the window, black at its sides.
+    "#bigscreen-layout.glorp-sized #embed{width:min(100%,var(--glorp-stream-w)) !important;height:auto !important;aspect-ratio:16/9 !important}" +
+    "#bigscreen-layout.glorp-sized #stream-wrap{align-items:center}#bigscreen-layout.glorp-sized .stream-panel--theater #stream-wrap{background:#000}" +
+    "#bigscreen-layout.glorp-sized .stream-panel--theater #embed{position:relative}" +
+    "#bigscreen-layout.glorp-sized #stream-panel .stream-controls{width:100% !important;box-sizing:border-box}" +
+    "#bigscreen-layout.glorp-sized>#chat-panel{min-height:" + DRAG_MIN_CHAT + "px}" +
+    "#glorp-under-grip{display:none}html[data-glorp-chat=under] #glorp-under-grip{display:block;position:absolute;left:0;right:0;top:-4px;height:8px;z-index:201;cursor:ns-resize;touch-action:none}" +
+    "#glorp-under-grip::after{content:'';position:absolute;left:0;right:0;top:3px;height:2px;background:rgba(255,255,255,.5);opacity:0;transition:opacity .15s}#glorp-under-grip:hover::after,html.glorp-moving #glorp-under-grip::after{opacity:1}" +
+    "html.glorp-moving #glorp-under-grip{cursor:ns-resize}";
   // When chat's message area fades: the mouse is elsewhere, nothing is typed, no menu is open.
   var FADED = "html:not(:hover):not(:has(#chat-input-control:not(:placeholder-shown))):not(:has(.chat-menu.active))";
   // The OBS chat overlay's "strong outline": four 1px shadows and a soft glow.
@@ -3484,6 +3616,13 @@
         save();
       } });
     layoutButton.parentNode.insertBefore(shadeInput, layoutButton.nextSibling);
+    // Before Popout: chat under the stream or beside it, where there's room for both.
+    placeButtonTop = el("button", { type: "button", id: "glorp-chat-at", onclick: function () {
+      state.local.chatAt = chatBeside(window) ? "under" : "beside";
+      save();
+      apply();
+    } });
+    popout.parentNode.insertBefore(placeButtonTop, popout);
     markOverlayButton();
     return true;
   }
@@ -3499,7 +3638,9 @@
   };
   var LAYOUT_NAMES = { strip: "the main stream big, the others under it", side: "the main stream big, the others beside it", grid: "all the same size", float: "floating over the main stream" };
   var LAYOUT_ORDER = ["strip", "side", "grid", "float"];
-  var floatButton = null, layoutButton = null, shadeInput = null;
+  // Lucide's panel-bottom and panel-right (ISC): where chat would go.
+  var AT_ICONS = { under: LUCIDE_SVG + '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 15h18"/></svg>', beside: LUCIDE_SVG + '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>' };
+  var floatButton = null, layoutButton = null, shadeInput = null, placeButtonTop = null;
   function markOverlayButton() {
     if (!overlayButton) return;
     var cinema = cinemaOn(document);
@@ -3509,6 +3650,12 @@
     overlayButton.setAttribute("aria-pressed", String(on && cinema));
     overlayButton.setAttribute("aria-disabled", String(!cinema));
     overlayButton.title = !cinema ? "Chat over the stream (in cinema mode)" : on ? "Chat beside the stream" : "Chat over the stream";
+    if (placeButtonTop) {
+      var to = chatBeside(window) ? "under" : "beside";
+      if (placeButtonTop.dataset.to !== to) { placeButtonTop.dataset.to = to; placeButtonTop.innerHTML = AT_ICONS[to]; }
+      placeButtonTop.title = to === "under" ? "Chat under the stream" : "Chat beside the stream";
+      placeButtonTop.setAttribute("aria-label", placeButtonTop.title);
+    }
     if (floatButton) {
       var floating = state.local.overlayFloat === true;
       floatButton.hidden = !(on && cinema);
@@ -3793,6 +3940,7 @@
     var shade = typeof state.local.overlayShade === "number" ? state.local.overlayShade : 0;
     var inFrame = window.top !== window;
     var bigscreenFrame = inFrame && /^\/embed\/chat/.test(location.pathname) && /[?&]follow=%2Fbigscreen|[?&]follow=\/bigscreen/.test(location.search);
+    placeChat();
     var cinema = false;
     try { followCinema(inFrame ? window.parent.document : document); cinema = cinemaOn(inFrame ? window.parent.document : document); } catch (e) { cinema = false; }
     markOverlayButton();
@@ -3800,17 +3948,19 @@
     // cinema mode it's there but greyed out.
     // The site's "Cinema Mode" button holds its label as bare text in a bar 2rem high, and
     // with chat narrow (with Glorp's buttons in the bar too) it wrapped onto a second line
-    // that spilled out of the bar. It stays on one line; in a bar under 320px only its
+    // that spilled out of the bar. It stays on one line; in a bar under 346px only its
     // icon shows (its title still says what it is), and if even that is too wide it's
     // cut off rather than pushing the bar's other buttons out.
-    var button = inFrame ? "" : ":is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn){display:none}" +
-      SIDE_BY_SIDE + "{:is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn):not([hidden]){display:flex}}" +
-      "#glorp-shade-quick{display:none;flex:none;width:72px;margin:0 6px;cursor:pointer}" + SIDE_BY_SIDE + "{#glorp-shade-quick:not([hidden]){display:block}}" +
+    var sideMedia = "@media " + (!inFrame && chatBeside(window) ? "all" : "not all");
+    var button = inFrame ? "" : PLACE_CSS + ":is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn){display:none}" +
+      sideMedia + "{:is(#glorp-overlay,#glorp-chat-float,#glorp-multi-layout-btn):not([hidden]){display:flex}}" +
+      "#glorp-shade-quick{display:none;flex:none;width:72px;margin:0 6px;cursor:pointer}" + sideMedia + "{#glorp-shade-quick:not([hidden]){display:block}}" +
       "#glorp-overlay.glorp-overlay-off{opacity:.35;cursor:default}:where(.glorp-chat-grip){display:none}" +
       // Something being moved or sized: the pointer isn't lost over a player or chat.
+      "@media " + NARROW_QUERY + "{#glorp-chat-at{display:none !important}}" +
       "html.glorp-moving iframe{pointer-events:none !important}html.glorp-moving{cursor:grabbing}" +
       "#chat-controls{container-type:inline-size}#chat-controls #theater-mode{white-space:nowrap;min-width:0;overflow:hidden}" +
-      "@container (max-width: 320px){#chat-controls #theater-mode{font-size:0}#chat-controls #theater-mode svg{margin-inline-end:0}}";
+      "@container (max-width: 346px){#chat-controls #theater-mode{font-size:0}#chat-controls #theater-mode svg{margin-inline-end:0}}";
     if (!inFrame) applyAmbient();
     if (!on || !cinema) { overlayStyle.textContent = button; return; }
     var layout = document.getElementById("bigscreen-layout");
@@ -3822,7 +3972,7 @@
       if (floating) mountFloatChat(layout);
       // Bigscreen's page: chat lifts out of the row and lies over the stream's side,
       // below the site's header so its buttons stay reachable.
-      overlayStyle.textContent = SIDE_BY_SIDE + "{" +
+      overlayStyle.textContent = sideMedia + "{" +
         "#bigscreen-layout{position:relative}" +
         (floating ?
           // Floating: where it was put, any size, moved by its bar and sized from its bottom corners.
@@ -5035,7 +5185,7 @@
     var wrap = document.getElementById("stream-wrap");
     if (!wrap) return;
     watchMulti(wrap);
-    var wide = window.matchMedia(SIDE_BY_SIDE_QUERY).matches;
+    var wide = chatBeside(window);
     var main = multiMain(), one = multiOneSound(), parents = multiParents(document);
     var keys = wide ? multiBeside() : [];
     var want = {}, radioKey = multiRadioLoud() ? radioStreamKey() : null;
@@ -5385,7 +5535,7 @@
         soon = setTimeout(function () { soon = null; guard("several streams", applyMulti)(); }, 200);
       }).observe(embed, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
     }
-    window.matchMedia(SIDE_BY_SIDE_QUERY).addEventListener("change", guard("several streams", applyMulti));
+    window.matchMedia(SIDE_BY_SIDE_QUERY).addEventListener("change", guard("several streams", function () { placeChat(); applyMulti(); }));
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(function () { placeMultiFloat(); }).observe(wrap);
     window.addEventListener("resize", guard("several streams", placeMultiFloat));
   }
@@ -12610,22 +12760,29 @@
   /** Where the window can go bigger now ("side" or "centre", as [want] asks), or null: in chat. */
   function bigRoom(want) {
     var doc = panelHost(), frame = chatFrame();
-    if (doc === document || !frame || !parentSideBySide() || doc.fullscreenElement) return null;
+    if (doc === document || !frame || doc.fullscreenElement) return null;
     var w = doc.defaultView, r = frame.getBoundingClientRect();
+    // Chat under the stream: over the stream above it, if that's tall enough to read in.
+    if (!parentSideBySide()) return want === "centre" ? "centre" : aboveChat(doc) >= 260 ? "side" : null;
     // Floating chat (off both edges): only the middle makes sense.
     if (r.left > 4 && r.right < w.innerWidth - 4) return "centre";
     if (want === "centre") return "centre";
     var room = r.left + r.width / 2 > w.innerWidth / 2 ? r.left : w.innerWidth - r.right;
     return room >= 380 ? "side" : "centre";
   }
+  /** How much of bigscreen's page [doc] is in view above chat, chat being under the stream. */
+  function aboveChat(doc) { var p = doc.getElementById("chat-panel"); return p ? Math.min(p.getBoundingClientRect().top, doc.defaultView.innerHeight) : 0; }
   /** Whether it's Transcript's window that's opening ([p]) or open. It has a place of its own: beside the stream, or in chat. */
   function isLwod(p) { return !!lwod.panel && (p ? p === lwod.panel : lwod.panel.classList.contains("active")); }
+  /** Transcript is read beside the stream, never over it: with chat under the stream it's in chat. */
+  function lwodRoom() { return parentSideBySide() && bigRoom("side") === "side"; }
   function bigPlace(p) {
-    if (isLwod(p)) return state.local.lwodPlace !== "chat" && bigRoom("side") === "side" ? "side" : null;
+    if (isLwod(p)) return state.local.lwodPlace !== "chat" && lwodRoom() ? "side" : null;
     var want = finderPlace();
     return want === "chat" ? null : bigRoom(want);
   }
-  function boxKey() { return isLwod() ? "lwodFloat" : "finderBox"; }
+  /** Where a moved window is kept: a place of its own for chat under the stream, the page being another shape then. */
+  function boxKey() { return isLwod() ? "lwodFloat" : parentSideBySide() ? "finderBox" : "finderBoxUnder"; }
   function copyChatStyles(st) {
     st.sheets.textContent = "";
     document.querySelectorAll('link[rel~="stylesheet"],style').forEach(function (n) { st.sheets.appendChild(n.cloneNode(true)); });
@@ -12688,6 +12845,8 @@
     });
     var again = function () { if (stageOpen()) { homeFinder(); showStage(); } };
     doc.defaultView.addEventListener("resize", again);
+    // Chat under the stream can be scrolled to on a short page, and its line moves it.
+    doc.defaultView.addEventListener("scroll", function () { if (!parentSideBySide()) again(); }, { passive: true });
     doc.addEventListener("fullscreenchange", again);
     if (window.ResizeObserver && chatFrame()) new ResizeObserver(again).observe(chatFrame());
     // Chat swapped to the other side, or cinema mode: chat keeps its size, so only the classes tell.
@@ -12730,7 +12889,7 @@
         e.stopPropagation(); delete state.local.lwodFloat; save(); showStage();
       } }), b);
     }
-    var could = place || (p === lwod.panel ? bigRoom("side") === "side" : bigRoom(state.local.finderBig === "centre" ? "centre" : "side"));
+    var could = place || (p === lwod.panel ? lwodRoom() : bigRoom(state.local.finderBig === "centre" ? "centre" : "side"));
     b.hidden = !could;
     b.textContent = place ? "\u2198" : "\u2196";
     setTip(b, place ? "Show in chat" : p === lwod.panel ? "Show beside the stream" : "Show bigger, over the stream");
@@ -12833,6 +12992,12 @@
     if (kept && isFinite(kept.l) && isFinite(kept.t) && kept.w > 0 && kept.h > 0) {
       var b = fitFloatBox(kept, w);
       s.left = b.l + "px"; s.top = b.t + "px"; s.width = b.w + "px"; s.height = b.h + "px";
+      return;
+    }
+    if (!parentSideBySide()) {
+      var wide = Math.min(w.innerWidth - 16, 860);
+      s.width = wide + "px"; s.left = Math.round((w.innerWidth - wide) / 2) + "px";
+      s.top = "8px"; s.height = Math.max(200, aboveChat(st.doc) - 16) + "px";
       return;
     }
     var r = chatFrame().getBoundingClientRect(), right = r.left + r.width / 2 > w.innerWidth / 2;
@@ -15402,7 +15567,7 @@
   function radioPlayStream(key) {
     var r = radio, top = r.doc.defaultView;
     if (!multiMain()) { top.location.hash = key; return; }
-    if (!top.matchMedia(SIDE_BY_SIDE_QUERY).matches) { r.ui.say("This window is too narrow for streams beside the main one; widen it, or pick the station's stream in bigscreen's list."); return; }
+    if (!chatBeside(top)) { r.ui.say("There's no room for streams beside the main one with chat under it; put chat beside it in a wider window, or pick the station's stream in bigscreen's list."); return; }
     if (multiBeside().length >= MULTI_MAX) { r.ui.say("Already " + MULTI_MAX + " streams beside the main one: close one to add the station's."); return; }
     setMulti(key, true);
   }
@@ -15960,13 +16125,13 @@
       if (place.value !== "chat") state.local.finderBig = place.value;
       save(); homeFinder(); showStage();
     } });
-    [["side", "Floating over the stream, starting beside chat"], ["centre", "Bigger, in the middle of the page"], ["chat", "In chat, as chat's own menus"]].forEach(function (o) {
+    [["side", "Floating over the stream, next to chat"], ["centre", "Bigger, in the middle of the page"], ["chat", "In chat, as chat's own menus"]].forEach(function (o) {
       var opt = el("option", { value: o[0], text: o[1] }); if (finderPlace() === o[0]) opt.selected = true; place.appendChild(opt);
     });
     form.appendChild(el("div", { "class": "form-group" }, [el("label", { "for": "glorp-finder-place", text: "Mentions, Log search, Conversation and Links" }), place,
-      el("p", { "class": "glorp-note", text: "On bigscreen while chat is beside the stream; under it, or with a player in fullscreen, they open in chat. Floating: drag its bar to move it, its edges or corners to size it, double-click its bar to put it back beside chat. This browser only." })]));
-    if (state.local.finderBox) form.appendChild(el("div", { "class": "form-group" }, [el("button", { type: "button", "class": "btn glorp-secondary", text: "Put the floating window back beside chat", onclick: function () {
-      delete state.local.finderBox; save(); showStage(); apply();
+      el("p", { "class": "glorp-note", text: "On bigscreen; with a player in fullscreen, or too little room, they open in chat. With chat under the stream, floating covers the stream and leaves chat in view. Drag its bar to move it, its edges or corners to size it, double-click its bar to put it back. This browser only." })]));
+    if (state.local.finderBox || state.local.finderBoxUnder) form.appendChild(el("div", { "class": "form-group" }, [el("button", { type: "button", "class": "btn glorp-secondary", text: "Put the floating window back next to chat", onclick: function () {
+      delete state.local.finderBox; delete state.local.finderBoxUnder; save(); showStage(); apply();
     } })]));
     form.appendChild(checkRow("Keep my latest mention in view", get("stickyMentions", true) !== false, function (v) { set("stickyMentions", v); },
       { key: "stickyMentions", title: "Your newest mention stays at the top of chat after it scrolls past, until you close it" }));
@@ -16256,6 +16421,17 @@
   function note(text) { return el("p", { "class": "glorp-note", text: text }); }
   function fillStream(form) {
     form.appendChild(note("All of this is kept in this browser only."));
+    var places = { site: "as the site has it", auto: "whichever makes the stream bigger", beside: "beside the stream", under: "under the stream" };
+    form.appendChild(group("stream-chat-at", "Where chat goes", places[chatAt()], function (box) {
+      pickRow(box, "glorp-chat-at-pick", "Chat", chatAt(), [
+        ["site", "As the site has it: under the stream in a window taller than wide"],
+        ["auto", "Auto: whichever makes the stream clearly bigger"],
+        ["beside", "Beside the stream"],
+        ["under", "Under the stream"]], function (v) { if (v === "site") delete state.local.chatAt; else state.local.chatAt = v; save(); apply(); });
+      box.appendChild(note("The button before Popout above chat switches it too. Under the stream, drag the line between them to size the stream; double-click it to put it back. A very narrow window always has chat under it. Chat over the stream, and streams beside the main one, need chat beside it."));
+      if (typeof state.local.underShare === "number") box.appendChild(el("div", { "class": "form-group" }, [el("button", { type: "button", "class": "btn glorp-secondary", text: "Put the stream's size back",
+        onclick: function () { delete state.local.underShare; save(); apply(); } })]));
+    }));
     form.appendChild(group("stream-platform", "Destiny's stream", state.local.preferKick === true ? "Kick when he's live there" : "as bigscreen picks", function (box) {
       box.appendChild(checkRow("Destiny on Kick when he's live there", state.local.preferKick === true, setPreferKick,
         { title: "Kick runs ahead of YouTube's delay" }));
@@ -16768,7 +16944,7 @@
       "#glorp-search .chat-menu-inner,#glorp-convo .chat-menu-inner,#glorp-links .chat-menu-inner,#glorp-names .chat-menu-inner{display:flex;flex-direction:column}" +
       // The three tabs in the window's bar.
       // As wide as chat, so the three tabs fit on one line; in a very narrow chat they scroll sideways.
-      "#glorp-mentions,#glorp-search,#glorp-convo,#glorp-links{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
+      "#glorp-mentions,#glorp-search,#glorp-convo,#glorp-links,#glorp-schedule,#glorp-movies{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
       // Transcript: the lines take the room that's left, the rows for the sheet under them.
       "#glorp-lwod .chat-menu-inner{display:flex;flex-direction:column;container-type:inline-size}#glorp-lwod{left:0 !important;right:0 !important;width:auto !important;min-width:0 !important;max-width:none !important}" +
       "#glorp-lwod .toolbar h5{display:flex;align-items:center;gap:.4em}#glorp-lwod [hidden]{display:none !important}" +
@@ -16853,10 +17029,11 @@
       ".glorp-vote-bar{position:absolute;left:0;top:0;bottom:0;background:rgba(232,163,61,.18)}.glorp-vote-lead .glorp-vote-bar{background:rgba(232,163,61,.35)}" +
       ".glorp-vote-names{display:flex;align-items:flex-end;gap:.5em}.glorp-vote-names>span{flex:1;min-width:0}.glorp-vote-cut{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}" +
       ".glorp-vote-name{position:relative;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.glorp-vote-count{position:relative;flex:none;opacity:.75;font-variant-numeric:tabular-nums;white-space:pre}" +
-      ".glorp-tabs{display:flex;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
+      // (chat makes the spans in a menu's bar blocks, by a rule that would win.)
+      ".glorp-tabs{display:flex !important;flex-wrap:nowrap;gap:0;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none}" +
       ".glorp-tab{flex:none;padding:.2em .5em;border:0;border-bottom:2px solid transparent;background:none;color:inherit;font:inherit;opacity:.65;cursor:pointer;white-space:nowrap}" +
       ".glorp-tab:hover{opacity:1}.glorp-tab[aria-selected=true]{opacity:1;border-bottom-color:currentColor}" +
-      "#glorp-mentions .toolbar h5,#glorp-search .toolbar h5,#glorp-convo .toolbar h5,#glorp-links .toolbar h5{display:flex;align-items:center;gap:.4em}" +
+      "#glorp-mentions .toolbar h5,#glorp-search .toolbar h5,#glorp-convo .toolbar h5,#glorp-links .toolbar h5,#glorp-schedule .toolbar h5,#glorp-movies .toolbar h5{display:flex;align-items:center;gap:.4em}" +
       "#glorp-convo .glorp-convo-form{display:flex;flex-direction:column;gap:.4em;margin:.6em}" +
       "#glorp-convo input.form-control{min-width:0;border-radius:.25em;padding:.3em;box-sizing:border-box;width:100%}" +
       "#glorp-convo .glorp-convo-times{display:flex;gap:.4em}#glorp-convo .glorp-convo-row{display:flex;align-items:center;justify-content:space-between;gap:.4em}" +

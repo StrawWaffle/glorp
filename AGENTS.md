@@ -438,7 +438,7 @@
   the userscript no longer writes `theme`. The app's side is `chat/Looks.kt`,
   which keeps `theme` level with the `mobile` profile for older versions.
 - Mentions, Log search, Conversation and Links on bigscreen (`homeFinder`, `stage`):
-  while chat is beside the stream they move out of chat's frame into a shadow
+  they move out of chat's frame into a shadow
   root on bigscreen's page (`#glorp-finder-stage`), beside chat over the stream
   or in the middle (`state.local.finderPlace`: side, centre, chat; this browser
   only). Side floats: dragged by its bar, sized from its edges (`dragStage`,
@@ -448,8 +448,18 @@
   `<head>`, again when it changes), so lines, emotes and flairs look as in chat
   and nothing reaches bigscreen. Code there must not assume chat's `document`:
   use the node's `ownerDocument` / `getRootNode()`; a click chat's page handles
-  for its lines goes through `pageClick`, which listens on the window too. Chat under the stream, a
-  player in fullscreen or under 380 px beside chat: back in chat.
+  for its lines goes through `pageClick`, which listens on the window too. Chat under the stream:
+  over the stream above it (moved, kept apart as `finderBoxUnder`), in chat when under 260 px of it
+  shows; Transcript then always in chat. A player in fullscreen: in chat.
+- Chat beside the stream or under it (`placeChat`, "Chat beside the stream or under it" in the
+  userscript): the site decides by a media query alone; `state.local.chatAt` (auto, beside, under;
+  none is the site's own, the default) overrides it on bigscreen with classes on
+  `#bigscreen-layout` (`PLACE_CSS` repeats the site's stacked rules and puts back its plain ones:
+  look at them again if the site changes its bigscreen CSS). Bigscreen's page says where chat is
+  as `data-glorp-chat` on `<html>`; ask `chatBeside(window)`, or `parentSideBySide()` in chat's
+  frame, never the query. The line over chat under the stream sizes the stream (`underShare`).
+  `scripts/userscript-test/small-windows-check.cjs` checks it on the real pages, in Chrome and
+  with BROWSER=firefox.
 - Userscript test builds: `pages/userscript/test/glorp.user.js`, the branch's
   script with `@version 3.45-test.N` and the test address as its update URL
   (same name, so installing it replaces Glorp and keeps its settings). Published
