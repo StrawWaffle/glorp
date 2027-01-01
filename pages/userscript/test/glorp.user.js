@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.40-test.2
+// @version      4.40-test.3
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -3454,9 +3454,11 @@
     var site = window.matchMedia(SIDE_BY_SIDE_QUERY).matches ? "beside" : "under", was = root.getAttribute("data-glorp-chat"), want = chatAt();
     // Chat over the stream, and streams beside the main one, have no small stream to save: Auto leaves them be.
     if (want === "auto" && ((state.local.overlay === true && cinemaOn(document)) || multiBeside().length)) want = "site";
-    var at = window.matchMedia(NARROW_QUERY).matches ? "under" : pickChatPlace(want, window.innerWidth, window.innerHeight, parseFloat(panel.style.width) || 380, site, was,
+    var narrow = window.matchMedia(NARROW_QUERY).matches;
+    var at = narrow ? "under" : pickChatPlace(want, window.innerWidth, window.innerHeight, parseFloat(panel.style.width) || 380, site, was,
       cinemaOn(document) ? null : headerHeight());
-    layout.classList.toggle("glorp-under", at === "under" && site !== "under");
+    // Asked for, it's Glorp's tighter stacking in a tall window too, where the site stacks by itself.
+    layout.classList.toggle("glorp-under", at === "under" && !narrow && (site !== "under" || chatAt() !== "site"));
     layout.classList.toggle("glorp-beside", at === "beside" && site !== "beside");
     if (was !== at) root.setAttribute("data-glorp-chat", at);
     fitUnder();
