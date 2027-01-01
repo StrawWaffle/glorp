@@ -100,6 +100,24 @@ test("mutelinks repeat: a link from the last 10 minutes is held back, another ge
   assert.strictEqual(draftWarning("https://x.com/a", { nukes: [], mutelinks: { status: "off" }, links }), null);
 });
 
+test("the links posted are kept over a refresh, for their 10 minutes", () => {
+  const kept = {}, store = { getItem: (k) => (k in kept ? kept[k] : null), setItem: (k, v) => { kept[k] = v; }, removeItem: (k) => { delete kept[k]; } };
+  const now = Date.now(), a = recentLinks(store);
+  a.note("https://x.com/a", now - 60000, now);
+  a.note("https://x.com/b", now - 599000, now);
+  const b = recentLinks(store);
+  assert(b.has("https://x.com/a?s=1", now) && b.has("https://x.com/b", now));
+  assert(!b.has("https://x.com/b", now + 2000));
+  b.note("https://x.com/c", now + 2000, now + 2000); // writing drops what's too old
+  assert.deepStrictEqual(JSON.parse(Object.values(kept)[0]).map((p) => p[0]), ["x.com/a", "x.com/c"]);
+  b.clear();
+  assert.deepStrictEqual(kept, {});
+  for (const bad of ["nope", "{}", "[null]"]) assert(!recentLinks({ ...store, getItem: () => bad }).has("https://x.com/a", now));
+  const full = recentLinks({ getItem: () => null, setItem: () => { throw new Error("full"); }, removeItem: () => {} });
+  full.note("https://x.com/a", now, now);
+  assert(full.has("https://x.com/a", now));
+});
+
 test("the app's words", () => {
   assert.strictEqual(warningText(draftWarning("GLORP", watch(on))), "“Glorp” is nuked: a 10m mute.");
   assert.strictEqual(warningText(draftWarning("see example.com", watch({ status: "all", duration: "10m" }))), "Mutelinks is on. Posting a link gets you a 10m mute.");

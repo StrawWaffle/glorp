@@ -466,7 +466,7 @@
   `WarningsTest` and `warnings.test.cjs`) follow destinygg/chat-bot's own rules: a plain nuke is the
   whole word; mutelinks "on" catches links in messages that name the moderator, "all" any, "repeat"
   links posted in the last 10 minutes (`RecentLinks`/`recentLinks`, from every message seen, ignored people's
-  too; in memory only). A link that isn't caught gets a note that holds nothing back (`soft`).
+  too; the app keeps them in memory, the userscript in localStorage `glorp-recent-links`, so a refresh keeps them). A link that isn't caught gets a note that holds nothing back (`soft`).
   `scripts/userscript-test/warnings-check.cjs` checks it on the real page.
 - Userscript test builds: `pages/userscript/test/glorp.user.js`, the branch's
   script with `@version 3.45-test.N` and the test address as its update URL

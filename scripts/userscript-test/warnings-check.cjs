@@ -17,7 +17,6 @@ async function test(name, fn) { try { await fn(); console.log("ok  " + name); } 
   async function open(mutelinks, settings) {
     const c = await openChat(browser, settings || {}, process.argv[3] || undefined, (r) => /\/modstate$/.test(r.url) ?
       [200, JSON.stringify({ nukes: [{ word: "cat", type: "mute", duration: "10m" }], mutelinks, stale: false })] : null);
-    await c.page.evaluate(() => { document.getElementById("chat-input-control").placeholder = "Write something Me ..."; });
     c.write = (text) => c.page.evaluate((t) => {
       const i = document.getElementById("chat-input-control"); i.value = t; i.dispatchEvent(new Event("input", { bubbles: true }));
       const b = document.getElementById("glorp-alert");
@@ -32,7 +31,12 @@ async function test(name, fn) { try { await fn(); console.log("ok  " + name); } 
       i.dispatchEvent(e); i.removeEventListener("keypress", stop, true); i.value = v;
       return e.defaultPrevented;
     });
-    for (let n = 0; n < 40 && !(await c.write("a cat")); n++) await c.page.waitForTimeout(250);
+    /** Signed in, and the nukes and mutelinks read. */
+    c.ready = async () => {
+      await c.page.evaluate(() => { document.getElementById("chat-input-control").placeholder = "Write something Me ..."; });
+      for (let n = 0; n < 40 && !(await c.write("a cat")); n++) await c.page.waitForTimeout(250);
+    };
+    await c.ready();
     return c;
   }
   const repeat = { status: "repeat", user: "SomeMod", duration: "10m" };
@@ -57,6 +61,18 @@ async function test(name, fn) { try { await fn(); console.log("ok  " + name); } 
         assert.strictEqual(await c.write("hello"), null);
         const w = await c.write("https://x.com/b"); assert(w.soft);
         if (process.argv[4]) await c.page.screenshot({ path: path.join(process.argv[4], "note.png") });
+      });
+      await test("repeat: a refresh keeps the links posted; turning the warnings off drops them", async () => {
+        await c.page.reload({ waitUntil: "load" });
+        await c.page.waitForSelector("#glorp-stuck", { state: "attached", timeout: 8000 });
+        assert.strictEqual(await c.page.evaluate(() => document.querySelectorAll("#chat-win-main .msg-user").length), 0, "chat's lines are gone");
+        await c.ready();
+        assert.strictEqual((await c.write("https://x.com/a/status/1")).soft, false);
+        await c.page.evaluate(() => window.__setGlorp("warnings", false));
+        await c.settle();
+        assert.strictEqual(await c.page.evaluate(() => localStorage.getItem("glorp-recent-links")), null);
+        await c.page.evaluate(() => window.__setGlorp("warnings", true));
+        await c.ready();
       });
       await test("a nuke catches the word, not a longer one", async () => {
         assert.strictEqual(await c.write("a category"), null);

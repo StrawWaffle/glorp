@@ -4523,7 +4523,7 @@
       var msg; try { msg = JSON.parse(String(e.detail)); } catch (x) { return; }
       var d = msg && msg.pairs;
       if (!Array.isArray(d)) return;
-      if (Array.isArray(msg.dotted)) { modWatch.links.note(msg.dotted.join(" "), Date.now(), Date.now()); checkDraft(); }
+      if (Array.isArray(msg.dotted) && warningsOn()) { modWatch.links.note(msg.dotted.join(" "), Date.now(), Date.now()); checkDraft(); }
       if (msg.all) setTimeout(noteShownLinks, 1000);
       if (!heard.frames) diag("streams", "hearing chat's connection");
       heard.frames++;
@@ -5973,15 +5973,29 @@
       } catch (e) { return null; }
     }).filter(Boolean);
   }
-  /** The links posted in the last 10 minutes, as long as the bot remembers them for "!mutelinks repeat". Kept in this page only. */
-  var LINK_TTL = 600000;
-  function recentLinks() {
+  /** The links posted in the last 10 minutes, as long as the bot remembers them for "!mutelinks repeat".
+   * store (optional, localStorage's calls) keeps them over a refresh; what's older is dropped on reading and writing. */
+  var LINK_TTL = 600000, LINKS_KEY = "glorp-recent-links";
+  function recentLinks(store) {
     var seen = new Map(); // key -> when it was last posted
+    function prune(now) { seen.forEach(function (t, k) { if (now - t >= LINK_TTL) seen.delete(k); }); }
+    function save() {
+      try { if (seen.size) store.setItem(LINKS_KEY, JSON.stringify(Array.from(seen))); else store.removeItem(LINKS_KEY); } catch (e) { /* none, or full: this page only */ }
+    }
+    try {
+      (JSON.parse(store.getItem(LINKS_KEY)) || []).forEach(function (p) { if (typeof p[0] === "string" && typeof p[1] === "number") seen.set(p[0], p[1]); });
+      prune(Date.now());
+      save();
+    } catch (e) { /* none kept */ }
     return {
       note: function (text, at, now) {
-        linkKeys(text).forEach(function (k) { if (!(seen.get(k) >= at)) seen.set(k, at); });
-        if (seen.size > 200) seen.forEach(function (t, k) { if (now - t >= LINK_TTL) seen.delete(k); });
+        var fresh = linkKeys(text).filter(function (k) { return now - at < LINK_TTL && !(seen.get(k) >= at); });
+        if (!fresh.length) return;
+        fresh.forEach(function (k) { seen.set(k, at); });
+        prune(now);
+        save();
       },
+      clear: function () { seen.clear(); save(); },
       has: function (text, now) { return linkKeys(text).some(function (k) { return now - seen.get(k) < LINK_TTL; }); },
     };
   }
@@ -6406,7 +6420,9 @@
   // this browser's, as the app keeps it on the phone.
   var VYNEER = "https://vyneer.me/tools/";
   var MOD_EVERY = 30000;
-  var modWatch = { nukes: [], mutelinks: null, links: recentLinks() };
+  var modWatch = { nukes: [], mutelinks: null, links: recentLinks(linkStore()) };
+  /** This browser's storage for the site; null where it's blocked. */
+  function linkStore() { try { return window.localStorage; } catch (e) { return null; } }
   var modStamps = {}, modLast = 0, modBusy = false, modTimer = null;
   function archiveModstate() {
     return request("GET", API + "/modstate").then(function (r) {
@@ -6454,7 +6470,7 @@
       checkDraft();
     });
   }
-  function clearMods() { modWatch.nukes = []; modWatch.mutelinks = null; modStamps = {}; modLast = 0; }
+  function clearMods() { modWatch.links.clear(); modWatch.nukes = []; modWatch.mutelinks = null; modStamps = {}; modLast = 0; }
   /** Starts or stops the watch with the setting. */
   function applyMods() {
     if (!warningsOn()) {
@@ -6476,6 +6492,7 @@
   var armed = null;
   /** The links in the lines chat shows: those from before this script heard chat's frames. */
   function noteShownLinks() {
+    if (!warningsOn()) return;
     document.querySelectorAll("#chat-win-main .msg-chat.msg-user .text a.externallink").forEach(function (a) {
       var t = a.closest(".msg-chat").querySelector("time[data-unixtimestamp]"), at = t ? Number(t.getAttribute("data-unixtimestamp")) : 0;
       if (at) modWatch.links.note(a.href, at, Date.now());
