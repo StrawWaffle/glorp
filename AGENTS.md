@@ -136,7 +136,8 @@
   `MessageEvent.prototype.data`'s getter, handle each chat frame once as
   chat-gui reads it (MSG, JOIN, NAMES, UPDATEUSER) and hand
   `[nick, "platform/id"]` pairs to the userscript as JSON text in a
-  `glorp-watching` CustomEvent on the document (no message text). The event says
+  `glorp-watching` CustomEvent on the document, with a MSG's words that have a dot inside
+  (`dotted`, for the links "!mutelinks repeat" mutes) and no other message text. The event says
   whether the frame was a MSG (`said`), so `chatNames` keeps each name as
   written and when it last wrote: the name suggestions in Mentions, Log
   search and Conversation (`suggestNames`, chat-gui's own can't be reached)
@@ -461,6 +462,12 @@
   frame, never the query. The line over chat under the stream sizes the stream (`underShare`).
   `scripts/userscript-test/small-windows-check.cjs` checks it on the real pages, in Chrome and
   with BROWSER=firefox.
+- Warnings before sending (the app's `chat/Warnings.kt`, the userscript's `draftWarning`; the same cases in
+  `WarningsTest` and `warnings.test.cjs`) follow destinygg/chat-bot's own rules: a plain nuke is the
+  whole word; mutelinks "on" catches links in messages that name the moderator, "all" any, "repeat"
+  links posted in the last 10 minutes (`RecentLinks`/`recentLinks`, from every message seen, ignored people's
+  too; in memory only). A link that isn't caught gets a note that holds nothing back (`soft`).
+  `scripts/userscript-test/warnings-check.cjs` checks it on the real page.
 - Userscript test builds: `pages/userscript/test/glorp.user.js`, the branch's
   script with `@version 3.45-test.N` and the test address as its update URL
   (same name, so installing it replaces Glorp and keeps its settings). Published

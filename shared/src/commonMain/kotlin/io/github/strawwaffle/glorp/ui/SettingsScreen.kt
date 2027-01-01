@@ -411,7 +411,7 @@ fun SettingsScreen(
         item {
             SwitchRow(
                 "Warn about nukes and mutelinks",
-                "Before a message would get you muted or banned. Glorp reads them from the chat bot's answers in chat, every 30 seconds while chat is open. Banned phrases can't be warned about: destiny.gg's chat tells only moderators about them",
+                "Before a message would get you muted or banned. Glorp reads them from the chat bot's answers in chat, every 30 seconds while chat is open. While links are being muted, a note shows as soon as you put one in, and a link already posted in the last 10 minutes asks first if repeats are muted. Banned phrases can't be warned about: destiny.gg's chat tells only moderators about them",
                 warnings,
                 onWarnings,
             )

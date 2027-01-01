@@ -12,8 +12,8 @@ const src = fs.readFileSync(path.join(root, "pages/userscript/glorp.user.js"), "
 const start = src.indexOf("  // ---- Hiding: matching\n");
 const end = src.indexOf("  // ---- end of Hiding: matching\n");
 assert(start > 0 && end > start, "the Hiding: matching block is in the userscript");
-const { draftWarning, warningText, readStamps, readNukes, readMutelinks, readModstate, trapList } = new Function(src.slice(start, end) +
-  "\nreturn { draftWarning, warningText, readStamps, readNukes, readMutelinks, readModstate, trapList };")();
+const { draftWarning, warningText, readStamps, readNukes, readMutelinks, readModstate, trapList, linkKeys, recentLinks } = new Function(src.slice(start, end) +
+  "\nreturn { draftWarning, warningText, readStamps, readNukes, readMutelinks, readModstate, trapList, linkKeys, recentLinks };")();
 
 let tests = 0;
 function test(name, fn) { tests++; fn(); console.log("ok  " + name); }
@@ -25,7 +25,7 @@ const watch = (mutelinks) => ({ nukes, mutelinks });
 const kind = (w) => w && w.kind;
 
 test("links come before nukes", () => {
-  assert.strictEqual(kind(draftWarning("glorp https://x.com/a", watch(on))), "links");
+  assert.strictEqual(kind(draftWarning("glorp @SomeMod https://x.com/a", watch(on))), "links");
   assert.strictEqual(kind(draftWarning("GLORP", watch(on))), "nuke");
   assert.strictEqual(draftWarning("glorp", watch(null)).duration, "10m");
   assert.strictEqual(draftWarning("hello", watch(on)), null);
@@ -33,7 +33,7 @@ test("links come before nukes", () => {
 
 test("links only while mutelinks is on", () => {
   const w = (m) => ({ nukes: [], mutelinks: m });
-  assert.strictEqual(kind(draftWarning("see example.com", w(on))), "links");
+  assert.strictEqual(draftWarning("somemod see example.com", w(on)).soft, false);
   assert.strictEqual(kind(draftWarning("see example.com", w({ status: "all", duration: "5m" }))), "links");
   assert.strictEqual(draftWarning("see example.com", w({ status: "off", by: null, duration: "10m" })), null);
   assert.strictEqual(draftWarning("no link here.", w(on)), null);
@@ -60,9 +60,50 @@ test("alert words come last, and work with no lists", () => {
   assert.strictEqual(draftWarning("glorp", null, []), null);
 });
 
+test("a nuke catches the whole word only, as the chat bot does", () => {
+  const w = (word) => ({ nukes: readNukes({ data: [{ word, type: "mute", duration: "10m" }] }), mutelinks: null });
+  assert.strictEqual(draftWarning("a category", w("cat")), null);
+  assert.strictEqual(kind(draftWarning("a Cat.", w("cat"))), "nuke");
+  assert.strictEqual(kind(draftWarning("caté", w("cat"))), "nuke"); // JavaScript's \b
+  assert.strictEqual(kind(draftWarning("say a(b now", w("a(b"))), "nuke"); // not a pattern: plain text
+});
+
+test("mutelinks on: held back only when it names the moderator, else a note", () => {
+  const w = { nukes, mutelinks: on };
+  for (const t of ["SomeMod x.com/a", "x.com/a @somemod, look", "x.com/a somemod."]) assert.strictEqual(draftWarning(t, w).soft, false, t);
+  for (const t of ["x.com/a", "x.com/a SomeModerator", "x.com/a somemod.exe"]) assert.strictEqual(draftWarning(t, w).soft, true, t);
+  assert.strictEqual(kind(draftWarning("glorp x.com/a", w)), "nuke"); // a real one goes before a note
+  assert.strictEqual(draftWarning("x.com/a", { nukes: [], mutelinks: { status: "on", by: null, duration: "1m" } }).soft, false);
+});
+
+test("links are told apart as the chat bot does", () => {
+  assert.deepStrictEqual(linkKeys("https://Example.com"), ["example.com/"]);
+  assert.deepStrictEqual(linkKeys("see https://x.com/a/status/1?s=20#m. and (kick.com/xqc), ok"), ["x.com/a/status/1", "kick.com/xqc"]);
+  assert.deepStrictEqual(linkKeys("https://en.wikipedia.org/wiki/A_(b)"), ["en.wikipedia.org/wiki/A_(b)"]);
+  assert.deepStrictEqual(linkKeys("https://www.youtube.com/watch?t=1&v=abc https://youtube.com/watch?v=abc"), ["youtube.com/watch?v=abc", "youtube.com/watch?v=abc"]);
+  assert.deepStrictEqual(linkKeys("https://youtu.be/abc?t=1 https://www.youtube.com/@x"), ["youtu.be/abc", "www.youtube.com/@x"]);
+  assert.deepStrictEqual(linkKeys("no link... here"), []);
+});
+
+test("mutelinks repeat: a link from the last 10 minutes is held back, another gets a note", () => {
+  const links = recentLinks(), now = Date.now(), w = { nukes: [], mutelinks: { status: "repeat", by: null, duration: "10m" }, links };
+  links.note("https://x.com/a?s=20", now - 60000, now);
+  links.note("https://x.com/old", now - 600001, now);
+  assert.strictEqual(warningText(draftWarning("look https://x.com/a", w)), "This link was posted in the last 10 minutes. Repeating it gets you a 10m mute.");
+  const note = draftWarning("https://x.com/old", w);
+  assert.strictEqual(note.soft, true);
+  assert.strictEqual(warningText(note), "Repeated links get you a 10m mute right now. Glorp hasn't seen this one in the last 10 minutes.");
+  links.note("https://x.com/old", now - 5000, now);
+  links.note("https://x.com/old", now - 900000, now); // an older line read later changes nothing
+  assert.strictEqual(draftWarning("https://x.com/old", w).soft, false);
+  assert.strictEqual(draftWarning("no link", w), null);
+  assert.strictEqual(draftWarning("https://x.com/a", { nukes: [], mutelinks: { status: "off" }, links }), null);
+});
+
 test("the app's words", () => {
   assert.strictEqual(warningText(draftWarning("GLORP", watch(on))), "“Glorp” is nuked: a 10m mute.");
-  assert.strictEqual(warningText(draftWarning("see example.com", watch(on))), "Mutelinks is on. Posting a link gets you a 10m mute.");
+  assert.strictEqual(warningText(draftWarning("see example.com", watch({ status: "all", duration: "10m" }))), "Mutelinks is on. Posting a link gets you a 10m mute.");
+  assert.strictEqual(warningText(draftWarning("see example.com", watch(on))), "Mutelinks is on. A link in a message that names SomeMod gets you a 10m mute.");
   assert.strictEqual(warningText({ kind: "alert", what: "cat" }), "“cat” is one of your alert words.");
   assert.strictEqual(warningText({ kind: "nuke", what: "x", type: "meganuke", duration: "" }), "“x” is nuked: a mute.");
 });
