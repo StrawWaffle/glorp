@@ -251,7 +251,8 @@
   Kick's timeline above them. They show on mouse moves that change the
   pointer's place (the browser also sends moves when the page changes under a
   still mouse) and hide 3 s after, or at once when it leaves. Kick: IVS found through React as Kickstiny
-  finds it, the delay from `getLiveLatency`, speed by `setPlaybackRate`;
+  finds it. Kick's page unmutes its player and sets 60% whenever it gets 768 px wide or less;
+  `keepSoundOnResize` keeps that listener from it, Glorp's controls on or off. The delay from `getLiveLatency`, speed by `setPlaybackRate`;
   rewinding loads the broadcast's recording (`web.kick.com/api/v1/stream/<vod_id>/playback`,
   as `Resolver.kt`) into the same player with Kick's `Ended` listeners held,
   and going live loads the live playlist again, no reload. Pausing while live
