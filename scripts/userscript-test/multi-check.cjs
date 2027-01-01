@@ -54,6 +54,7 @@ const code = "(function () {\n\"use strict\";\n" +
   "function headerBottom() { return 0; }\nfunction placeGlow() {}\nfunction applyOverlay() { markOverlayButton(); }\n" +
   "var SIDE_BY_SIDE_QUERY = '(orientation: landscape) and (min-width: 40.0625rem)';\n" +
   "function apply() { applyOverlay(); applyMulti(); placeFloatChat(); }\n" +
+  cut("  // Chat beside the stream or under it.", "  // When chat's message area fades:") +
   cut("  // Lucide's picture-in-picture-2", "  var cinemaFollow") +
   cut("  // Chat over the stream, Alt held", "  // The event bar's tiles") +
   cut("  function el(tag, attrs, children) {", "  // Glorp's settings open over the whole page") +

@@ -63,6 +63,29 @@ async function until(fn, ms, what) {
     // Moves the mouse over the player, so the bars show.
     const wake = async (p) => { await p.mouse.move(300 + Math.random() * 50, 200); await p.mouse.move(320 + Math.random() * 50, 210); };
 
+    await check("Kick: resized across 768 px it stays muted, and at the volume set, with Glorp's controls and without", async () => {
+      for (const on of [true, false]) {
+        const p = await context.newPage();
+        await p.setViewportSize({ width: 960, height: 540 });
+        if (!process.env.NO_GLORP) await p.addInitScript(init("kick", "", Object.assign({}, CONFIG, { kick: on })));
+        await p.goto(kickUrl);
+        await until(() => p.evaluate(() => { const v = document.querySelector("video"); return v && !v.paused && v.readyState > 2; }), 30000, "it plays");
+        await sleep(2000);
+        const sound = () => p.evaluate(() => { const v = document.querySelector("video"); return [v.muted, Math.round(v.volume * 100)]; });
+        const resize = async () => { for (const w of [700, 960, 600, 900]) { await p.setViewportSize({ width: w, height: 480 }); await sleep(400); } };
+        const before = await sound();
+        assert.strictEqual(before[0], true, "it starts muted");
+        await resize();
+        assert.deepStrictEqual(await sound(), before, "muted");
+        if (on && !process.env.NO_GLORP) {
+          await p.evaluate(() => { const r = document.querySelector("#glorp-player .gp-vol"); r.value = "0.2"; r.dispatchEvent(new Event("input", { bubbles: true })); });
+          await until(async () => (await sound())[1] === 20, 3000, "20%");
+          await resize();
+          assert.deepStrictEqual(await sound(), [false, 20], "at 20%");
+        }
+        await p.close();
+      }
+    });
     await check("Kick: Glorp's controls instead of Kick's, title, delay, catching up, rewind, faster, back to live", async () => {
       const p = await context.newPage();
       await p.addInitScript(init("kick"));

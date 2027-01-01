@@ -737,8 +737,16 @@ async function test(name, fn) { if (process.env.ONLY && !new RegExp(process.env.
       await shot(top, "finder-big-centre");
       await top.mouse.click(20, 780);
       assert(!(await top.isVisible("#glorp-finder-stage")));
-      // Chat under the stream (an upright window): in chat whatever the setting.
+      // Chat under the stream (an upright window): in the middle still, if set so; floating with no
+      // stream in view above chat (as on this stand-in), in chat. small-windows-check has the rest.
       await top.setViewportSize({ width: 600, height: 900 });
+      await frame.click("#chat-glorp-mentions-btn");
+      await top.waitForSelector("#glorp-finder-stage[data-place=centre] #glorp-search.active");
+      await top.keyboard.press("Escape");
+      await frame.evaluate(() => { document.querySelector("#chat-glorp-btn").click(); });
+      await top.click("#glorp-settings .gs-nav-item:has-text('Chat')");
+      await top.selectOption("#glorp-finder-place", "side");
+      await top.keyboard.press("Escape");
       await frame.click("#chat-glorp-mentions-btn");
       await frame.waitForSelector("#glorp-search.active");
       assert(!(await top.isVisible("#glorp-finder-stage")));

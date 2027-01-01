@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.40-test.3
+// @version      4.40
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -1262,6 +1262,7 @@
     function kick() {
       var slug = (location.pathname.split("/")[1] || "").toLowerCase();
       if (!/^[\w-]{1,40}$/.test(slug)) return;
+      keepSoundOnResize();
       var loadedAt = 0, tries = 0, core = null, other = null, running = false, timer = null, ui = null;
       window.addEventListener("load", function () { loadedAt = Date.now(); });
       if (document.readyState === "complete") loadedAt = Date.now();
@@ -1281,6 +1282,21 @@
         decide();
       }
       find();
+      // Kick's page unmutes its player and sets it to 60% each time it gets 768 px wide or less: a
+      // window made smaller, chat moved or sized. That's all its listener for that width does (seen
+      // 1 Jan 2027, the only one in its code), so it isn't given one: the sound stays as it was set,
+      // whoever's controls are on.
+      function keepSoundOnResize() {
+        var real = window.matchMedia;
+        window.matchMedia = function (query) {
+          var list = real.call(window, query);
+          if (/^\(max-width:\s*768px\)$/.test(String(query).trim())) {
+            var add = list.addEventListener;
+            list.addEventListener = function (type) { if (type !== "change") return add.apply(list, arguments); };
+          }
+          return list;
+        };
+      }
       function kickstiny() { return !!(window.__kickQualityExtensionInjected || document.getElementById("kickstiny")); }
       function findCore() {
         var video = document.querySelector("video"), f = video && fiberOf(video);
