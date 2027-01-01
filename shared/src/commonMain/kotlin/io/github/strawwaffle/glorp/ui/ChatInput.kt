@@ -168,13 +168,16 @@ fun ChatInput(
     // and the first Send only arms it; a second sends it anyway.
     val watch = state.watch
     val alertWords = state.options.alertWords
-    val warning = remember(draft.text, watch.nukes, watch.mutelinks, alertWords) { watch.check(draft.text, alertWords) }
+    // Another's link changes the answer only while repeated ones are muted.
+    val posted = if (watch.mutelinks?.status == "repeat") watch.links.seen else null
+    val warning = remember(draft.text, watch.nukes, watch.mutelinks, posted, alertWords) { watch.check(draft.text, alertWords) }
+    val holds = warning != null && !warning.soft
     val holdToSend = LocalHoldToSend.current
     val showSent = LocalShowSent.current
     // How far a held Send has got: shown across the message box too, which the thumb doesn't cover.
     val holdProgress = remember { Animatable(0f) }
     val send = {
-        if (warning != null && state.armed != draft.text) {
+        if (holds && state.armed != draft.text) {
             state.armed = draft.text
             false
         } else {
@@ -186,10 +189,10 @@ fun ChatInput(
     Column(Modifier.fillMaxWidth().background(Palette.Navy)) {
         if (warning != null) {
             Text(
-                warning.text + if (state.armed == draft.text) " Send again to send it anyway." else " Sending asks again first.",
+                warning.text + if (warning.soft) "" else if (state.armed == draft.text) " Send again to send it anyway." else " Sending asks again first.",
                 color = Palette.White,
                 fontSize = 13.sp,
-                modifier = Modifier.fillMaxWidth().background(WarningTint).padding(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth().background(if (warning.soft) NoteTint else WarningTint).padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
         // An uploaded link just put in the message: Undo takes that link out again, for a few seconds.
@@ -261,7 +264,7 @@ fun ChatInput(
                         }
                     }
                     .then(Palette.FieldBorder?.let { Modifier.border(if (Palette.Tile != null) 2.dp else 1.dp, it, fieldShape()) } ?: Modifier)
-                    .background(if (warning != null) WarningTint else Palette.Field, fieldShape())
+                    .background(if (holds) WarningTint else Palette.Field, fieldShape())
                     .drawBehind {
                         val held = holdProgress.value
                         if (held > 0f) {
@@ -427,11 +430,17 @@ private fun HistoryStrip(recent: List<String>, onPick: (String) -> Unit) {
 }
 
 private val WarningTint = Color(0xFF5A1A12)
+private val NoteTint = Color(0xFF4A3A12)
 
 /** What's running that could catch a message: nukes and mutelinks, a line each (see ModWarning). */
 internal fun modNotes(watch: ModWatch): List<String> = buildList {
     watch.mutelinks?.takeIf { it.active }?.let {
-        add(if (it.status == "all") "Mutelinks: any link, ${it.duration}" else "Mutelinks: links naming someone, ${it.duration}")
+        val which = when (it.status) {
+            "all" -> "any link"
+            "repeat" -> "links posted in the last 10 minutes"
+            else -> "links in messages that name ${it.by ?: "a moderator"}"
+        }
+        add("Mutelinks: $which, ${it.duration}")
     }
     for (nuke in watch.nukes) add("Nuked: ${nuke.word} (${nuke.type} ${nuke.duration})")
 }

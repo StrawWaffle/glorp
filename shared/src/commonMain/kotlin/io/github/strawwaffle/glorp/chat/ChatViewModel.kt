@@ -1287,6 +1287,8 @@ class ChatViewModel(
         else nickWord.findAll(incoming.text).map { it.value }.filter { it.lowercase() in present }.distinct().toList()
             .let { if (it.isEmpty()) incoming else incoming.copy(mentioned = it) }
         val nick = line.nick
+        // An ignored chatter's links count too: the chat bot goes by everyone's.
+        if (line.kind == ChatLine.Kind.User) input.watch.links.note(line.text, line.at)
         if (nick != null) {
             if (nick in input.ignored) return false
             input.completer.heard(nick, line.at)
