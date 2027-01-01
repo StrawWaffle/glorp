@@ -180,6 +180,11 @@ let failed = 0;
         await c.wait(); const p = await c.at(); await c.shot("under-embed-895x790");
         assert(under(p) && p.stream.w > 560 && p.page <= 790 && p.wide <= 895, JSON.stringify(p)); ratio(p.stream);
       });
+      await test("the same in a window taller than wide, where the site stacks by itself: header, whole stream and chat in view", async () => {
+        await c.size(895, 998); const p = await c.at(); await c.shot("under-embed-895x998");
+        assert(under(p) && p.stream.w >= 890 && p.stream.y > 50 && p.page <= 998 && p.chat.b <= 998, JSON.stringify(p)); ratio(p.stream);
+        await c.size(600, 900); assert(!(await c.page.evaluate(() => document.getElementById("bigscreen-layout").classList.contains("glorp-under"))), "very narrow: the site's own");
+      });
       await test("no errors (embed)", async () => assert.deepStrictEqual(c.errors, []));
       await c.close();
     },
