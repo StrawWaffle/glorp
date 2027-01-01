@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Glorp
 // @namespace    https://strawwaffle.github.io/glorp/
-// @version      4.40
+// @version      4.41
 // @description  Glorp's own chat features in destiny.gg's chat on a computer: themes, name icons, hiding other streams' chat, sticky mentions, and settings synced with the Glorp app. In bigscreen's Kick, AngelThump and Linkers players: catching up with live, rewinding, saving the stream while paused, quality and server picks.
 // @match        https://www.destiny.gg/*
 // @match        https://www.omniliberal.dev/*
@@ -4501,7 +4501,7 @@
   // chat-gui knows what each sender was watching (its MSG, JOIN, NAMES and UPDATEUSER
   // frames say), but puts only "same stream as you" on a line. So a few lines of page
   // script read chat's frames as chat-gui does and pass on just [nick, "platform/id"]
-  // pairs (no text) to this script. Each new line then
+  // pairs, and a message's links (no other text), to this script. Each new line then
   // carries its sender's stream as it was when they wrote it (data-glorp-on), for the
   // per-stream rules below. Frames of other kinds aren't read; one JSON parse each.
   var watchingOf = new Map(); // nick (lower case) -> "platform/id" or ""
@@ -4523,6 +4523,8 @@
       var msg; try { msg = JSON.parse(String(e.detail)); } catch (x) { return; }
       var d = msg && msg.pairs;
       if (!Array.isArray(d)) return;
+      if (Array.isArray(msg.dotted) && warningsOn()) { modWatch.links.note(msg.dotted.join(" "), Date.now(), Date.now()); checkDraft(); }
+      if (msg.all) setTimeout(noteShownLinks, 1000);
       if (!heard.frames) diag("streams", "hearing chat's connection");
       heard.frames++;
       if (msg.all) { watchingOf.clear(); heard.names = true; }
@@ -4566,7 +4568,9 @@
         else if (o && o.nick) out.push([o.nick, on(o)]);
         if (!out.length) return;
         mark("frames");
-        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES", said: kind === "MSG" }) }));
+        document.dispatchEvent(new CustomEvent("glorp-watching", { detail: JSON.stringify({ pairs: out, all: kind === "NAMES", said: kind === "MSG",
+          // Only the words with a dot inside, which may be links ("!mutelinks repeat" mutes one posted twice).
+          dotted: kind === "MSG" && typeof o.data === "string" && o.data.match(/\S+\.\S+/g) || undefined }) }));
       }
       // Bigscreen's live socket (wss://live.<host>): where Destiny is live and what's hosted,
       // for Glorp's streams that open by themselves. Only those two kinds, reduced to that.
@@ -5944,9 +5948,68 @@
   // The app's link test: an address, or a word ending in a common top-level domain.
   var MOD_LINK = /(?:https?:\/\/|www\.)\S|\b[\w-]+\.(?:com|org|ru|net|uk|au|in|de|ir|ca|gov|be|tv|it|gg|io|ly|co|me)\b/i;
   /**
+   * A nuke's word as the chat bot matches it (destinygg/chat-bot, nuke.js): the whole
+   * word only, unlike a trap; written /like this/, a pattern. The bot reads a plain
+   * word as a pattern too. \b is spelled out, as in the app, where it knows more letters.
+   */
+  function nukeTrap(raw) {
+    var t = String(raw).trim();
+    if (t.length > 2 && t.charAt(0) === "/" && t.charAt(t.length - 1) === "/") return trap(t);
+    var edge = "(?:(?<![A-Za-z0-9_])(?=[A-Za-z0-9_])|(?<=[A-Za-z0-9_])(?![A-Za-z0-9_]))";
+    try { var re = new RegExp(edge + "(?:" + t.toLowerCase() + ")" + edge, "i"); return function (m) { return t !== "" && re.test(m); }; } catch (e) { return trap(t); }
+  }
+  var LINKS_IN = /(?:https?:\/\/|www\.)[^\s<>"\\{}]+|(?:[\w-]+\.)+(?:com|org|ru|net|uk|au|in|de|ir|ca|gov|be|tv|it|gg|io|ly|co|me)\b(?::\d+)?(?:\/[^\s<>"\\{}]*)?/gi;
+  /**
+   * The links in a message as the chat bot tells them apart (normalize-url.js): site and
+   * path, and for a YouTube watch page its video. What follows a ? or # doesn't count.
+   */
+  function linkKeys(text) {
+    return (String(text).match(LINKS_IN) || []).map(function (l) {
+      // The end of a sentence isn't the link's; a closing bracket is when it was opened in it.
+      while (/[.,:'?!#@|)\]([]$/.test(l) && !(/\)$/.test(l) && l.split("(").length >= l.split(")").length) && !(/\]$/.test(l) && l.split("[").length >= l.split("]").length)) l = l.slice(0, -1);
+      try {
+        var u = new URL(/^https?:\/\//i.test(l) ? l : "http://" + l), v = /^(?:www\.)?youtube\.com$/.test(u.hostname) && u.searchParams.get("v");
+        return v ? "youtube.com/watch?v=" + v : u.hostname + u.pathname;
+      } catch (e) { return null; }
+    }).filter(Boolean);
+  }
+  /** The links posted in the last 10 minutes, as long as the bot remembers them for "!mutelinks repeat".
+   * store (optional, localStorage's calls) keeps them over a refresh; what's older is dropped on reading and writing. */
+  var LINK_TTL = 600000, LINKS_KEY = "glorp-recent-links";
+  function recentLinks(store) {
+    var seen = new Map(); // key -> when it was last posted
+    function prune(now) { seen.forEach(function (t, k) { if (now - t >= LINK_TTL) seen.delete(k); }); }
+    function save() {
+      try { if (seen.size) store.setItem(LINKS_KEY, JSON.stringify(Array.from(seen))); else store.removeItem(LINKS_KEY); } catch (e) { /* none, or full: this page only */ }
+    }
+    try {
+      (JSON.parse(store.getItem(LINKS_KEY)) || []).forEach(function (p) { if (typeof p[0] === "string" && typeof p[1] === "number") seen.set(p[0], p[1]); });
+      prune(Date.now());
+      save();
+    } catch (e) { /* none kept */ }
+    return {
+      note: function (text, at, now) {
+        var fresh = linkKeys(text).filter(function (k) { return now - at < LINK_TTL && !(seen.get(k) >= at); });
+        if (!fresh.length) return;
+        fresh.forEach(function (k) { seen.set(k, at); });
+        prune(now);
+        save();
+      },
+      clear: function () { seen.clear(); save(); },
+      has: function (text, now) { return linkKeys(text).some(function (k) { return now - seen.get(k) < LINK_TTL; }); },
+    };
+  }
+  /** Whether a message names [nick], as the bot tells (message-matching.js). */
+  function namesUser(text, nick) {
+    return new RegExp("(?:^|\\s)@?" + String(nick).replace(/[^\w]/g, "\\$&") + "(?=$|\\s|[?!,]|\\.(?!\\S))", "i").test(text);
+  }
+  /**
    * Why a draft would get its sender in trouble, in the app's order: links
    * while mutelinks is on, nukes, then your own alert words.
-   * watch: { nukes, mutelinks } as they are read below.
+   * watch: { nukes, mutelinks, links } as they are read below; links is recentLinks().
+   * Mutelinks as the bot has it: "all" mutes any link, "on" one in a message that names
+   * the moderator, "repeat" one posted in the last 10 minutes. A link that none of
+   * those catches still gets a note (soft: nothing is held back).
    * Null when nothing, and for whispers and commands (but /me), which don't go to chat.
    */
   function draftWarning(draft, watch, alertTraps) {
@@ -5956,17 +6019,26 @@
     if (WHISPER_COMMANDS.some(function (c) { return lower.indexOf(c) === 0; })) return null;
     if (lower.charAt(0) === "/" && lower.indexOf("/me ") !== 0) return null;
     var k, list, links = watch && watch.mutelinks;
-    if (links && (links.status === "on" || links.status === "all") && MOD_LINK.test(text)) return { kind: "links", what: "links", type: "mute", duration: links.duration };
+    var note = null;
+    if (links && /^(?:on|all|repeat)$/.test(links.status) && MOD_LINK.test(text)) {
+      var caught = links.status === "repeat" ? !!watch.links && watch.links.has(text, Date.now()) : links.status === "all" || !links.by || namesUser(text, links.by);
+      note = { kind: "links", what: links.status, by: links.by, type: "mute", duration: links.duration, soft: !caught };
+      if (caught) return note;
+    }
     list = (watch && watch.nukes) || [];
     for (k = 0; k < list.length; k++) if (list[k].catches(text)) return { kind: "nuke", what: list[k].word, type: list[k].type, duration: list[k].duration };
     var word = alertIn(text, alertTraps || []);
-    return word ? { kind: "alert", what: word, type: "", duration: "" } : null;
+    return word ? { kind: "alert", what: word, type: "", duration: "" } : note;
   }
   /** One line, for over the message box: the app's words (Warning.text). */
   function warningText(w) {
     var penalty = "a " + (w.duration ? w.duration + " " : "") + (/^ban/i.test(w.type || "") ? "ban" : "mute");
     if (w.kind === "nuke") return "\u201c" + w.what + "\u201d is nuked: " + penalty + ".";
-    if (w.kind === "links") return "Mutelinks is on. Posting a link gets you " + penalty + ".";
+    if (w.kind === "links") {
+      if (w.what === "repeat") return w.soft ? "Repeated links get you " + penalty + " right now. Glorp hasn't seen this one in the last 10 minutes." :
+        "This link was posted in the last 10 minutes. Repeating it gets you " + penalty + ".";
+      return "Mutelinks is on. " + (w.what === "on" && w.by ? "A link in a message that names " + w.by : "Posting a link") + " gets you " + penalty + ".";
+    }
     return "\u201c" + w.what + "\u201d is one of your alert words.";
   }
   function vyneerStr(x) { return typeof x === "string" ? x : typeof x === "number" ? String(x) : null; }
@@ -5981,7 +6053,7 @@
   function readNukes(body) {
     var list = vyneerEntries(body);
     return list && list.filter(function (e) { return vyneerStr(e.word) !== null; }).map(function (e) {
-      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.word)) };
+      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: nukeTrap(vyneerStr(e.word)) };
     });
   }
   /**
@@ -5991,7 +6063,7 @@
   function readModstate(body) {
     if (!body || typeof body !== "object" || Array.isArray(body) || body.stale === true || String(body.stale) === "true" || !Array.isArray(body.nukes)) return null;
     var nukes = body.nukes.filter(function (e) { return e && typeof e === "object" && vyneerStr(e.word) !== null && vyneerStr(e.word).trim() !== ""; }).map(function (e) {
-      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: trap(vyneerStr(e.word)) };
+      return { word: vyneerStr(e.word), type: vyneerStr(e.type) || "mute", duration: vyneerStr(e.duration) || "", catches: nukeTrap(vyneerStr(e.word)) };
     });
     var m = body.mutelinks && typeof body.mutelinks === "object" ? body.mutelinks : null;
     return { nukes: nukes, mutelinks: m ? { status: vyneerStr(m.status) || "off", by: vyneerStr(m.user), duration: vyneerStr(m.duration) || "" } : { status: "off", by: null, duration: "" } };
@@ -6309,7 +6381,7 @@
     ".chat:not(.pref-hideflairicons) .msg-user.msg-continue.glorp-run-head .features{display:inline-flex}" +
     ".msg-continue.glorp-run-head .text:before{content:none}" +
     ".msg-continue.glorp-run-head .ctrl:empty::before{content:\": \"}" +
-    "#glorp-alert{padding:.35em .9em;font-size:.95em;line-height:1.35;background:#5a1a12;color:#fff}#glorp-alert[hidden]{display:none}\n";
+    "#glorp-alert{padding:.35em .9em;font-size:.95em;line-height:1.35;background:#5a1a12;color:#fff}#glorp-alert.glorp-soft{background:#4a3a12}#glorp-alert[hidden]{display:none}\n";
 
   // The site's flairs (flairs.json), as the app lists them to choose from
   // (Flairs.allBadges): those with a picture that chat shows, by priority. Read
@@ -6348,7 +6420,9 @@
   // this browser's, as the app keeps it on the phone.
   var VYNEER = "https://vyneer.me/tools/";
   var MOD_EVERY = 30000;
-  var modWatch = { nukes: [], mutelinks: null };
+  var modWatch = { nukes: [], mutelinks: null, links: recentLinks(linkStore()) };
+  /** This browser's storage for the site; null where it's blocked. */
+  function linkStore() { try { return window.localStorage; } catch (e) { return null; } }
   var modStamps = {}, modLast = 0, modBusy = false, modTimer = null;
   function archiveModstate() {
     return request("GET", API + "/modstate").then(function (r) {
@@ -6396,7 +6470,7 @@
       checkDraft();
     });
   }
-  function clearMods() { modWatch = { nukes: [], mutelinks: null }; modStamps = {}; modLast = 0; }
+  function clearMods() { modWatch.links.clear(); modWatch.nukes = []; modWatch.mutelinks = null; modStamps = {}; modLast = 0; }
   /** Starts or stops the watch with the setting. */
   function applyMods() {
     if (!warningsOn()) {
@@ -6416,6 +6490,14 @@
   // off is held back once.
   var alertBar = null;
   var armed = null;
+  /** The links in the lines chat shows: those from before this script heard chat's frames. */
+  function noteShownLinks() {
+    if (!warningsOn()) return;
+    document.querySelectorAll("#chat-win-main .msg-chat.msg-user .text a.externallink").forEach(function (a) {
+      var t = a.closest(".msg-chat").querySelector("time[data-unixtimestamp]"), at = t ? Number(t.getAttribute("data-unixtimestamp")) : 0;
+      if (at) modWatch.links.note(a.href, at, Date.now());
+    });
+  }
   function warningFor(draft) { return draftWarning(draft, warningsOn() ? modWatch : null, trapsOf("alertWords")); }
   function checkDraft() {
     var input = document.getElementById("chat-input-control");
@@ -6424,21 +6506,24 @@
     var w = warningFor(input.value);
     if (!w && (!alertBar || alertBar.hidden)) return;
     if (!alertBar) { alertBar = el("div", { id: "glorp-alert", role: "status", hidden: "" }); frame.insertBefore(alertBar, frame.firstChild); }
-    var text = w ? warningText(w) + (armed === input.value ? " Send again to send it anyway." : " Sending asks again first.") : "";
+    var text = w ? warningText(w) + (w.soft ? "" : armed === input.value ? " Send again to send it anyway." : " Sending asks again first.") : "";
     if (alertBar.textContent === text && alertBar.hidden === !w) return;
     alertBar.textContent = text; alertBar.hidden = !w;
+    alertBar.classList.toggle("glorp-soft", !!(w && w.soft));
   }
   function watchDraft() {
     var input = document.getElementById("chat-input-control");
     if (!input || input._glorpAlert) return;
     input._glorpAlert = true;
+    noteShownLinks();
     input.addEventListener("input", checkDraft);
     // Chat's history (up and down) and sending change the box without an input event.
     input.addEventListener("keyup", checkDraft);
     // Ahead of chat's own handler on the box.
     document.addEventListener("keypress", function (e) {
       if (e.target !== input || (e.key !== "Enter" && e.keyCode !== 13) || e.shiftKey || e.ctrlKey) return;
-      if (!warningFor(input.value)) { armed = null; return; }
+      var w = warningFor(input.value);
+      if (!w || w.soft) { armed = null; setTimeout(checkDraft, 0); return; }
       if (armed !== input.value) {
         armed = input.value;
         e.preventDefault();
@@ -16168,7 +16253,7 @@
         "Off unless you turn it on: turning it on asks those sites (api.fxtwitter.com for X) for the titles of links other people post, so they see your IP address. The link still opens the same page (YouTube's the plain watch page, at the same time), and copying it copies the link" }));
     // The app's "Warn about nukes and mutelinks", kept on the phone; here in this browser.
     form.appendChild(checkRow("Warn about nukes and mutelinks", warningsOn(), function (v) { set("warnings", v); },
-      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. Glorp reads them from the chat bot's answers in chat, every 30 seconds while chat is open. Banned phrases can't be warned about: destiny.gg's chat tells only moderators about them" }));
+      { key: "warnings", title: "Before a message would get you muted or banned, the first Enter only asks. Glorp reads them from the chat bot's answers in chat, every 30 seconds while chat is open. While links are being muted, a note shows as soon as you put one in, and a link already posted in the last 10 minutes asks first if repeats are muted. Banned phrases can't be warned about: destiny.gg's chat tells only moderators about them" }));
     form.appendChild(checkRow("Rainbow names play twice, then hold", get("rainbowOnce", false) === true, function (v) { set("rainbowOnce", v); },
       { key: "rainbowOnce", title: "Tier 5's rainbow names never stop on the site, and while one moves anywhere in chat the browser redraws all of chat many times a second. " +
         "This lets each play twice and stop, which keeps chat lighter on slower computers, most of all scrolled up in busy chat" }));

@@ -46,7 +46,8 @@ data class Mutelinks(val status: String, val by: String?, val duration: String) 
 }
 
 private const val ENDINGS = "com|org|ru|net|uk|au|in|de|ir|ca|gov|be|tv|it|gg|io|ly|co|me"
-private val linksIn = Regex("""(?:https?://|www\.)[^\s<>"\\{}]+|(?:[\w-]+\.)+(?:$ENDINGS)\b(?::\d+)?(?:/[^\s<>"\\{}]*)?""", RegexOption.IGNORE_CASE)
+// Braces escaped: Android's own pattern engine is stricter than the one the tests run on.
+private val linksIn = Regex("""(?:https?://|www\.)[^\s<>"\\\{\}]+|(?:[\w-]+\.)+(?:$ENDINGS)\b(?::\d+)?(?:/[^\s<>"\\\{\}]*)?""", RegexOption.IGNORE_CASE)
 private val scheme = Regex("^https?://", RegexOption.IGNORE_CASE)
 
 /**
