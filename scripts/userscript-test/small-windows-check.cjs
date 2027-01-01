@@ -161,11 +161,26 @@ let failed = 0;
         await c.cinema(); await c.page.click("#glorp-overlay"); await c.wait(); await c.size(960, 950);
         const p = await c.at(); assert.strictEqual(p.place, "beside"); assert.strictEqual(p.stream.w, 960);
       });
+      await test("a low half screen outside cinema mode: the stream is bigger under than beside, no page scroll", async () => {
+        await c.page.hover("#chat-panel"); await c.page.click("#theater-mode"); await c.wait(); await c.size(895, 790);
+        const p = await c.at(); await c.shot("under-895x790");
+        assert(under(p), JSON.stringify(p)); ratio(p.stream); assert(p.stream.w > 560 && p.page <= 790, JSON.stringify(p));
+      });
       await test("the settings say where chat goes", async () => {
         await c.click("chat-glorp-btn"); await c.page.fill("#glorp-settings-search", "where chat goes"); await c.wait(); await c.shot("setting");
         await c.page.selectOption("#glorp-chat-at-pick", "under"); await c.wait(); assert(under(await c.at()));
       });
       await test("no errors (Auto)", async () => assert.deepStrictEqual(c.errors, []));
+      await c.close();
+    },
+    async () => {
+      const c = await open("/bigscreen#kick/destiny", 895, 790, { chatAt: "under" });
+      await test("an embed with a long title and all its buttons: one low row, the stream keeps its size", async () => {
+        await c.page.evaluate(() => { document.getElementById("control-title").textContent = "A LONG TITLE THAT WOULD TAKE THREE LINES OR MORE IN A WINDOW AS SMALL AS THIS ONE IS, AND THEN SOME"; });
+        await c.wait(); const p = await c.at(); await c.shot("under-embed-895x790");
+        assert(under(p) && p.stream.w > 560 && p.page <= 790 && p.wide <= 895, JSON.stringify(p)); ratio(p.stream);
+      });
+      await test("no errors (embed)", async () => assert.deepStrictEqual(c.errors, []));
       await c.close();
     },
     async () => {

@@ -3407,6 +3407,9 @@
   // asks goes through chatBeside(), never the query. This browser only, like the overlay.
   var NARROW_QUERY = "(max-width: 40rem)"; // no room for the two beside each other, whatever is asked
   var STACK_MIN_CHAT = 336, DRAG_MIN_CHAT = 220, MIN_STREAM = 120; // the site's own least height for chat under the stream; by hand, less
+  // Outside cinema mode the header and the title under the stream take their height too: chat gives some back.
+  var PLAIN_MIN_CHAT = 260, TITLE_ROW = 90;
+  function minChat() { return cinemaOn(document) ? STACK_MIN_CHAT : PLAIN_MIN_CHAT; }
   /** Whether chat is beside the stream on bigscreen's page [w]. */
   function chatBeside(w) {
     var at = w.document.documentElement.getAttribute("data-glorp-chat");
@@ -3431,15 +3434,18 @@
   /**
    * Where chat goes in a window [w] by [h], with chat [chatW] wide when beside; [site] is what the
    * site would do, [now] where it is. Auto moves it only for a stream 15% wider, so a window
-   * resized about the middle doesn't flip back and forth.
+   * resized about the middle doesn't flip back and forth. [head] is the site's header, null in
+   * cinema mode, where the stream has neither that, the title nor a margin around it.
    */
-  function pickChatPlace(want, w, h, chatW, site, now) {
+  function pickChatPlace(want, w, h, chatW, site, now, head) {
     if (want === "beside" || want === "under") return want;
     if (want !== "auto") return site;
-    var size = { beside: Math.min(w - chatW, h * 16 / 9), under: Math.min(w, (h - STACK_MIN_CHAT) * 16 / 9) };
+    var plain = head != null, room = plain ? h - head - TITLE_ROW : h, edge = plain ? 64 : 0;
+    var size = { beside: Math.min(w - chatW - edge, (room - edge) * 16 / 9), under: Math.min(w, (room - (plain ? PLAIN_MIN_CHAT : STACK_MIN_CHAT)) * 16 / 9) };
     var at = now || site, other = at === "beside" ? "under" : "beside";
     return size[other] > size[at] * 1.15 ? other : at;
   }
+  function headerHeight() { var head = document.querySelector("#stream-panel .header"); return head ? head.offsetHeight : 0; }
   /** On bigscreen's page: puts chat where it goes now. True if it moved. */
   function placeChat() {
     var layout = document.getElementById("bigscreen-layout"), panel = document.getElementById("chat-panel"), root = document.documentElement;
@@ -3448,7 +3454,8 @@
     var site = window.matchMedia(SIDE_BY_SIDE_QUERY).matches ? "beside" : "under", was = root.getAttribute("data-glorp-chat"), want = chatAt();
     // Chat over the stream, and streams beside the main one, have no small stream to save: Auto leaves them be.
     if (want === "auto" && ((state.local.overlay === true && cinemaOn(document)) || multiBeside().length)) want = "site";
-    var at = window.matchMedia(NARROW_QUERY).matches ? "under" : pickChatPlace(want, window.innerWidth, window.innerHeight, parseFloat(panel.style.width) || 380, site, was);
+    var at = window.matchMedia(NARROW_QUERY).matches ? "under" : pickChatPlace(want, window.innerWidth, window.innerHeight, parseFloat(panel.style.width) || 380, site, was,
+      cinemaOn(document) ? null : headerHeight());
     layout.classList.toggle("glorp-under", at === "under" && site !== "under");
     layout.classList.toggle("glorp-beside", at === "beside" && site !== "beside");
     if (was !== at) root.setAttribute("data-glorp-chat", at);
@@ -3474,7 +3481,7 @@
     if (chatBeside(window) || (!own && !layout.classList.contains("glorp-under"))) { setStreamHeight(layout, null); return; }
     var room = streamRoom();
     if (!room) return;
-    setStreamHeight(layout, own ? Math.max(MIN_STREAM, Math.min(share * window.innerHeight, room.most(DRAG_MIN_CHAT))) : room.most(STACK_MIN_CHAT));
+    setStreamHeight(layout, own ? Math.max(MIN_STREAM, Math.min(share * window.innerHeight, room.most(DRAG_MIN_CHAT))) : room.most(minChat()));
   }
   var placeWatched = false;
   function watchChatPlace(layout, panel) {
@@ -3517,9 +3524,11 @@
     UNDER + " :is(#chat-panel-resize-bar,#swap,#close){display:none}" +
     UNDER + ">#stream-panel{flex:0 0 auto;contain:none;container-type:unset}" +
     UNDER + " #stream-wrap{container-type:inline-size;padding:0}" +
-    UNDER + " #stream-panel .stream-controls{flex-direction:row;justify-content:space-between;padding:1rem}" +
-    UNDER + " #stream-panel .stream-controls__group{gap:.75rem}" +
-    UNDER + " #stream-panel .control-buttons{flex-direction:column;align-self:center}" +
+    // The title and its buttons in one low row, so the stream gets the height.
+    UNDER + " #stream-panel .stream-controls{flex-direction:row;align-items:center;justify-content:space-between;gap:1rem;padding:.5rem 1rem}" +
+    UNDER + " #stream-panel .stream-controls__group{flex:1;min-width:0;gap:.4rem}" +
+    UNDER + " #stream-panel .stream-controls__title{-webkit-line-clamp:1;font-size:1.5rem}" +
+    UNDER + " #stream-panel .control-buttons{flex-direction:row;flex:none;align-self:center;gap:.5rem}" +
     UNDER + " #stream-panel .chat-toggle{display:none !important}" +
     UNDER + ">.stream-panel--theater :is(.header,.stream-controls){display:none !important}" +
     UNDER + ">.stream-panel--theater #stream-wrap{position:relative;height:auto}" +
